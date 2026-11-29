@@ -1097,6 +1097,7 @@ pub struct Session {
     /// **サーバ側へは移さない**（設計§2-2 からの読み替え）。これは PC 上のファイルの
     /// 場所で、サーバに JSONL は存在しない（§3-3）ため、向こうへ置いても使えない。
     transcript_path: Mutex<Option<String>>,
+    stale_source_noted: Mutex<Option<String>>,
     /// **利用者がダッシュボードから終わらせた**ことの印。立てるのは [`Session::kill`] だけで、
     /// 一度立つと下りない。
     ///
@@ -1122,6 +1123,7 @@ pub struct Session {
     /// 取り消されるのは、次のフックが1件届いたとき（死んだプロセスはフックを出さない）か、
     /// 猶予を過ぎても生きていたとき。確定は [`SessionManager::on_exit`] が受け持つ。
     end_report: EndReportCell,
+    showed_life: AtomicBool,
     /// PTY が何か出力したか（設計§11 の「フック未受信」判定の片側）。
     ///
     /// 「CLI は動いているのにフックが1件も来ない」を見分けるために要る。出力が無い
@@ -2276,6 +2278,18 @@ impl Session {
             .lock()
             .expect("ロックが壊れていない")
             .clone()
+    }
+
+    fn note_stale_source(&self, source: &str) -> bool {
+        let mut noted = self
+            .stale_source_noted
+            .lock()
+            .expect("ロックが壊れていない");
+        if noted.as_deref() == Some(source) {
+            return false;
+        }
+        *noted = Some(source.to_string());
+        true
     }
 
     /// 届いたフック1件を状態機械へ通す（設計§5）。
@@ -4005,9 +4019,11 @@ impl SessionManager {
             pause_requests: Mutex::new(HashSet::new()),
             settings,
             transcript_path: Mutex::new(None),
+            stale_source_noted: Mutex::new(None),
             expected_exit: AtomicBool::new(false),
             end_waiters: Arc::default(),
             end_report: EndReportCell::default(),
+            showed_life: AtomicBool::new(false),
             saw_output: AtomicBool::new(false),
             hook_silence_noted: AtomicBool::new(false),
             terminal_size: Mutex::new((INITIAL_COLS, INITIAL_ROWS)),
@@ -5049,7 +5065,10 @@ impl SessionManager {
         // 理由の綴りにも、到着順にも依らない
         match input.event {
             state::HookEvent::SessionEnd => session.report_end(input.end_reason()),
-            other => session.clear_end_report(other),
+            other => {
+                session.showed_life.store(true, Ordering::SeqCst);
+                session.clear_end_report(other);
+            }
         }
         let (changed, new_transcript) = session.apply_hook(input);
         // JSONL の場所が分かった／変わった時点でパーサへ監視を頼む。resume で別ファイルに
@@ -5161,7 +5180,24 @@ impl SessionManager {
         next_offset: u64,
         nodes: &[ParsedNode],
     ) {
-        if nodes.is_empty() || self.get(card_id).is_none() {
+        if nodes.is_empty() {
+            return;
+        }
+        let Some(session) = self.get(card_id) else {
+            return;
+        };
+        if let Some(current) = session.transcript_path()
+            && !transcript_source_belongs_to(&current, source)
+        {
+            if session.note_stale_source(source) {
+                tracing::info!(
+                    %card_id,
+                    %source,
+                    current = %current,
+                    nodes = nodes.len(),
+                    "いま見ているファイルではない出どころの追記を捨てました"
+                );
+            }
             return;
         }
         self.events.report_transcript(TranscriptReport {
@@ -5177,7 +5213,8 @@ impl SessionManager {
     ///
     /// # 門をここ1枚にしている理由
     ///
-    /// ノードの報告は門を2枚持っている（受け口の `watched` と、ここの `get`）が、
+    /// ノードの報告は門を3枚持っている（受け口の `watched` と、[`Self::report_transcript`] の
+    /// `get` と出どころの照合）が、
     /// **名前は「どこまで読んだか」の持ち主に依存しない**ので1枚で足りる。
     /// [`Self::report_transcript_reset`] と同じ形にしてある。
     ///
@@ -5625,6 +5662,7 @@ impl SessionManager {
         // 跨がない約束）。下の早期 return を通ると取り出したぶんは捨てられるが、そこは
         // 終了が二重に届いたときしか通らない
         let reported = session.take_end_report();
+        let mut discounted_report = false;
         let 二重 = {
             let mut meta = session.meta.lock().expect("ロックが壊れていない");
             // 終了は oneshot で1回だけ届くので二重には来ない。防御として残す
@@ -5635,13 +5673,27 @@ impl SessionManager {
                 // 使わない。「異常終了」と出してよいのは、誰も終わりを意図していなかったとき
                 // だけである——ダッシュボードから終了させた場合は強制終了なので終了コードが
                 // 非ゼロになり、CLI が自分で終わりを名乗った場合も落ちたわけではない
-                let ok =
-                    exit.ok || session.expected_exit.load(Ordering::SeqCst) || reported.is_some();
+                let expected = session.expected_exit.load(Ordering::SeqCst);
+                let failed_to_start =
+                    meta.resumed_from.is_some() && !session.showed_life.load(Ordering::SeqCst);
+                let ok = ended_ok(exit.ok, expected, reported.is_some(), failed_to_start);
+                discounted_report = reported.is_some() && failed_to_start && !exit.ok && !expected;
                 meta.status = SessionStatus::Ended { ok };
                 meta.last_activity_at = now_ms();
                 false
             }
         };
+        if discounted_report {
+            tracing::warn!(
+                %card_id,
+                exit_code = exit.code,
+                reason = reported
+                    .as_ref()
+                    .and_then(|report| report.reason.as_deref())
+                    .unwrap_or_default(),
+                "--resume で起こした CLI が、起動しきる前に終わりを名乗って落ちました。異常終了として扱います"
+            );
+        }
         // **報告してよいのは、いま表に載っている実体だけ。** 畳まれた古い実体の終了を
         // 配ると、同じ札で「終了」が飛び、起こし直したばかりのカードが終了扱いになる。
         // 自分の meta を直すところまでは通す——あの実体は本当に終わっているので、
@@ -5680,6 +5732,22 @@ impl SessionManager {
             session: Box::new(session.meta()),
         });
     }
+}
+
+fn ended_ok(exit_ok: bool, expected: bool, reported: bool, failed_to_start: bool) -> bool {
+    exit_ok || expected || (reported && !failed_to_start)
+}
+
+fn transcript_source_belongs_to(current: &str, source: &str) -> bool {
+    let current = Path::new(current);
+    let source = Path::new(source);
+    if source == current {
+        return true;
+    }
+    let (Some(dir), Some(stem)) = (current.parent(), current.file_stem()) else {
+        return false;
+    };
+    source.parent() == Some(dir.join(stem).join("subagents").as_path())
 }
 
 /// 起動引数から `--model <値>` の値を取り出す。
@@ -6730,6 +6798,59 @@ mod tests {
         assert!(
             !display_form_moved(Some(&同じ), Some(&実数だけ動いた), context_display_form),
             "パーセントと分母が同じなら、実数が動いても落ちること"
+        );
+    }
+
+    #[test]
+    fn 出どころの照合は本体とサブエージェントの下だけを通す() {
+        let 本体 = "/p/9115e772.jsonl";
+        assert!(transcript_source_belongs_to(本体, 本体), "本体そのもの");
+        assert!(
+            transcript_source_belongs_to(本体, "/p/9115e772/subagents/agent-a7b850ae4.jsonl"),
+            "サブエージェントのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/aaaaaaaa.jsonl"),
+            "別のセッションのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/aaaaaaaa/subagents/agent-a7b850ae4.jsonl"),
+            "別のセッションのサブエージェントのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/9115e772/subagents/deeper/agent-a.jsonl"),
+            "subagents の下の更に下は持ち物ではない"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/q/9115e772/subagents/agent-a7b850ae4.jsonl"),
+            "別のフォルダの同名のセッション"
+        );
+    }
+
+    #[test]
+    fn 正常終了と読むのは名乗りが起動しきる前でなく終了コードも0でないとき以外() {
+        for exit_ok in [false, true] {
+            for expected in [false, true] {
+                for reported in [false, true] {
+                    for failed_to_start in [false, true] {
+                        let 期待 = exit_ok || expected || (reported && !failed_to_start);
+                        assert_eq!(
+                            ended_ok(exit_ok, expected, reported, failed_to_start),
+                            期待,
+                            "終了コード0={exit_ok} 終わらせた={expected} 名乗った={reported} \
+                             起動しきる前={failed_to_start}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            !ended_ok(false, false, true, true),
+            "★起動しきる前に名乗って非ゼロで落ちたものが、正常終了に見えている"
+        );
+        assert!(
+            ended_ok(false, false, true, false),
+            "★起動しきったあとの `/exit` 相当（名乗って非ゼロ）が、異常終了に見えている"
         );
     }
 }
