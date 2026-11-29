@@ -1536,9 +1536,10 @@ test("縁を右へ引き切っても、セッションの面が押せる大き�
 }) => {
   await page.setViewportSize({ width: 1000, height: 780 });
   await セッション専用画面でファイルを開く(page);
-  await expect
-    .poll(async () => セッションの面の幅(page))
-    .toBeGreaterThanOrEqual(200);
+  expect(
+    await セッションの面の幅(page),
+    "開いた直後（引く前）もセッションの面が押せる大きさを保つこと",
+  ).toBeGreaterThanOrEqual(200);
 
   await 縁を引く(page, "file", 2000);
 
