@@ -754,6 +754,46 @@ async fn ファイル閲覧の上限は_CLI_から変えられ_ローカルで�
 }
 
 #[tokio::test]
+async fn 画像の上限は_CLI_から変えられ_選択肢外は送らない() {
+    // 追加要件（入力欄から送る画像の上限を設定画面から変えられるようにする）。
+    // 画面の操作は全部 CLI から叩ける（PJT の決まり）
+    let body = client::settings_update_body("image_upload_max_bytes", "20MB").expect("組めること");
+    assert_eq!(body, r#"{"image_upload_max_bytes":20971520}"#);
+    let body =
+        client::settings_update_body("image_upload_max_bytes", "default").expect("組めること");
+    assert_eq!(body, r#"{"image_upload_max_bytes":"default"}"#);
+    let err = client::settings_update_body("image_upload_max_bytes", "15MB")
+        .expect_err("選択肢外は断ること");
+    assert!(err.contains("image_upload_max_bytes"), "{err}");
+
+    let dir = work_dir("settings-image-upload");
+    let fake_global = dir.join("claude-settings.json");
+    std::fs::write(&fake_global, "{}").expect("偽のグローバル設定を書けること");
+    let server = TestServer::start_with_settings(Config::default(), fake_global).await;
+    let target = target_of(&server);
+
+    client::image_upload_limit_before(&target)
+        .await
+        .expect("この版のサーバは上限を持っていること");
+    let body = client::settings_update_body("image_upload_max_bytes", "20MB").expect("組めること");
+    let raw = client::settings_set(&target, body)
+        .await
+        .expect("変えられること");
+    let view: serde_json::Value = serde_json::from_str(&raw).expect("応答を読めること");
+    assert_eq!(view["image_upload"]["max_bytes"], 20_971_520, "{raw}");
+    assert_eq!(view["image_upload"]["configured"], true, "{raw}");
+
+    let body =
+        client::settings_update_body("image_upload_max_bytes", "default").expect("組めること");
+    let raw = client::settings_set(&target, body)
+        .await
+        .expect("既定へ戻せること");
+    let view: serde_json::Value = serde_json::from_str(&raw).expect("応答を読めること");
+    assert_eq!(view["image_upload"]["configured"], false, "{raw}");
+    assert_eq!(view["image_upload"]["max_bytes"], 10_485_760, "{raw}");
+}
+
+#[tokio::test]
 async fn 受けられない設定はサーバの断りがそのまま伝わる() {
     // LAN のパスワードは **127.0.0.1 からだけ**変えられる（設計§8-3）。LAN の向こうの
     // ふりで叩き、断りの理由（次の一手）が CLI の言葉に残ることを見る

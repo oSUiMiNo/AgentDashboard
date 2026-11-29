@@ -130,6 +130,8 @@ pub struct SettingsView {
     /// - `editable` は**保存ボタンを出すかの判定にしか使わない**。変えてよい人かを弾くのは
     ///   サーバ（`PUT` が 403 を返す）
     pub file_view: FileViewView,
+    /// 入力欄から送る画像の上限の一式（追加要件）。画面は定数の写しを持たない
+    pub image_upload: ImageUploadView,
 }
 
 /// ファイル閲覧の上限の一式（設計§6-2）。
@@ -159,6 +161,27 @@ pub struct FileViewView {
     pub preview_max_bytes: u64,
     /// 画像の上限（この設定では変わらない、と説明するため）
     pub image_max_bytes: u64,
+}
+
+/// 入力欄から送る画像の上限の一式（追加要件）。
+#[derive(Debug, Serialize)]
+pub struct ImageUploadView {
+    /// いま効いている上限（バイト）
+    pub max_bytes: u64,
+    /// 値を入れてあるか（`false`＝既定のまま）
+    pub configured: bool,
+    /// 既定（10 MiB。構成の天井で切った値）
+    pub default_bytes: u64,
+    /// 選べる値（構成の天井以下。名前は `protocol::fs::limit_label`）
+    pub choices: Vec<FileViewChoice>,
+    /// 構成の天井（ローカル 100 MiB／サーバを介すとき 10 MiB）
+    pub cap_bytes: u64,
+    /// サーバを介す構成か（サーバモード）
+    pub via_server: bool,
+    /// この人が上限を変えてよいか（`file_view` と同じ線）
+    pub editable: bool,
+    /// claude が読める画素数の上限（画面の説明文に使う）
+    pub max_pixels: u64,
 }
 
 /// 上限の選択肢1つ。
@@ -375,6 +398,11 @@ async fn api_server_settings(
             server_core::file_view::limit_state(hub.db(), &policy).await,
             crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity),
         ),
+        image_upload: image_upload_view(
+            &policy,
+            server_core::image_upload::limit_state(hub.db(), &policy).await,
+            crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity),
+        ),
     }))
 }
 
@@ -434,6 +462,9 @@ pub struct SettingsUpdate {
     /// **変えられるのはサーバ全体に効く操作をしてよい人だけ**（`versions_api` の線）。
     /// 確かめるのは、ほかの項目を1つも保存する前。
     pub file_view_max_bytes: Option<FileViewLimitInput>,
+    /// 入力欄から送る画像の上限（追加要件）。数ならバイト数で選択肢のどれか、文字列なら
+    /// `"default"` だけ。変えられるのは `file_view_max_bytes` と同じ人。
+    pub image_upload_max_bytes: Option<FileViewLimitInput>,
 }
 
 /// ファイル閲覧の上限の入力（設計§6-3）。
@@ -497,6 +528,25 @@ impl SettingsUpdate {
                     StatusCode::BAD_REQUEST,
                     format!(
                         "file_view_max_bytes に文字列で渡せるのは \"default\"（既定へ戻す）だけです（\"{word}\" が入っています）"
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        // 画像の上限も同じ形（5つの選択肢と "default" だけ）
+        match &self.image_upload_max_bytes {
+            Some(FileViewLimitInput::Bytes(bytes)) => {
+                db::settings::check(
+                    db::settings::IMAGE_UPLOAD_MAX_BYTES,
+                    &serde_json::json!(bytes),
+                )
+                .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+            }
+            Some(FileViewLimitInput::Keyword(word)) if word != "default" => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "image_upload_max_bytes に文字列で渡せるのは \"default\"（既定へ戻す）だけです（\"{word}\" が入っています）"
                     ),
                 ));
             }
@@ -597,6 +647,11 @@ pub async fn api_settings(
             server_core::file_view::limit_state(state.auth.db(), &state.file_view).await,
             crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
         ),
+        image_upload: image_upload_view(
+            &state.file_view,
+            server_core::image_upload::limit_state(state.auth.db(), &state.file_view).await,
+            crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
+        ),
     }))
 }
 
@@ -614,6 +669,20 @@ pub async fn api_update_settings(
         && !crate::versions_api::may_operate_server_wide(state.auth.mode, &identity)
     {
         return Err(refuse_file_view_limit(state.auth.mode));
+    }
+    if update.image_upload_max_bytes.is_some()
+        && !crate::versions_api::may_operate_server_wide(state.auth.mode, &identity)
+    {
+        return Err(refuse_image_upload_limit(state.auth.mode));
+    }
+    // 構成の天井を超える値は、ほかの項目を保存する前に断る（`change_limit` と同じ文）
+    if let Some(FileViewLimitInput::Bytes(bytes)) = &update.image_upload_max_bytes
+        && *bytes > server_core::image_upload::cap(&state.file_view)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            server_core::image_upload::over_cap_reason(&state.file_view),
+        ));
     }
 
     if let Some(password) = &update.lan_password {
@@ -698,6 +767,15 @@ pub async fn api_update_settings(
         log_file_view_limit_changed(&state.file_view, &identity, stored, change);
     }
 
+    if let Some(input) = &update.image_upload_max_bytes {
+        let stored = input.stored();
+        server_core::image_upload::change_limit(state.auth.db(), &state.file_view, stored)
+            .await
+            .map_err(save_failed)?
+            .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+        tracing::info!(kind = "image_upload_limit_changed", account_id = %identity.account_id, bytes = ?stored, "入力欄から送る画像の上限を変えました");
+    }
+
     // **設定の持ち主が居なくても、DB のぶんは保存できている。** 居ないことを理由に
     // 404 を返すと、保存されたのに失敗したように見える（統合テストは画面を立てずに
     // セッションだけを確かめることがある）
@@ -736,6 +814,11 @@ pub async fn api_update_settings(
                 server_core::file_view::limit_state(state.auth.db(), &state.file_view).await,
                 crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
             ),
+            image_upload: image_upload_view(
+                &state.file_view,
+                server_core::image_upload::limit_state(state.auth.db(), &state.file_view).await,
+                crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
+            ),
         }));
     }
     api_settings(State(state), Extension(identity)).await
@@ -761,6 +844,20 @@ async fn api_server_update_settings(
         && !crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity)
     {
         return Err(refuse_file_view_limit(AuthMode::Account));
+    }
+    if update.image_upload_max_bytes.is_some()
+        && !crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity)
+    {
+        return Err(refuse_image_upload_limit(AuthMode::Account));
+    }
+    // 構成の天井を超える値は、ほかの項目を保存する前に断る（`change_limit` と同じ文）
+    if let Some(FileViewLimitInput::Bytes(bytes)) = &update.image_upload_max_bytes
+        && *bytes > server_core::image_upload::cap(&policy)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            server_core::image_upload::over_cap_reason(&policy),
+        ));
     }
 
     if update.lan_password.is_some() {
@@ -836,6 +933,15 @@ async fn api_server_update_settings(
             .await
             .map_err(save_failed)?;
         log_file_view_limit_changed(&policy, &identity, stored, change);
+    }
+
+    if let Some(input) = &update.image_upload_max_bytes {
+        let stored = input.stored();
+        server_core::image_upload::change_limit(hub.db(), &policy, stored)
+            .await
+            .map_err(save_failed)?
+            .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+        tracing::info!(kind = "image_upload_limit_changed", account_id = %identity.account_id, bytes = ?stored, "入力欄から送る画像の上限を変えました");
     }
 
     api_server_settings(State(hub), Extension(identity), Extension(policy)).await
@@ -1072,7 +1178,37 @@ fn file_view_view(
         whole_text_bytes: protocol::fs::WHOLE_TEXT_BYTES,
         window_bytes: protocol::fs::WINDOW_BYTES,
         preview_max_bytes: server_core::file_view::PREVIEW_MAX_BYTES,
-        image_max_bytes: protocol::fs::MAX_BLOB_BYTES,
+        // 生の口の画像の上限は天井に揃う。サーバを介すときは線の上限（10 MiB）
+        image_max_bytes: match policy.deployment {
+            Deployment::Server => protocol::fs::WIRE_BLOB_MAX_BYTES,
+            Deployment::Local => protocol::fs::MAX_BLOB_BYTES,
+        },
+    }
+}
+
+/// 入力欄から送る画像の上限の一式を組む（追加要件）。`SettingsView` を組む3か所は全部
+/// ここを呼ぶ（[`file_view_view`] と同じ理由）。
+fn image_upload_view(
+    policy: &FileViewPolicy,
+    state: server_core::image_upload::LimitState,
+    editable: bool,
+) -> ImageUploadView {
+    let cap = server_core::image_upload::cap(policy);
+    ImageUploadView {
+        max_bytes: state.max_bytes,
+        configured: state.configured,
+        default_bytes: protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES.min(cap),
+        choices: server_core::image_upload::choices(policy)
+            .into_iter()
+            .map(|bytes| FileViewChoice {
+                bytes,
+                label: protocol::fs::limit_label(bytes),
+            })
+            .collect(),
+        cap_bytes: cap,
+        via_server: policy.deployment == Deployment::Server,
+        editable,
+        max_pixels: protocol::fs::MAX_IMAGE_PIXELS,
     }
 }
 
@@ -1092,6 +1228,20 @@ fn refuse_file_view_limit(mode: AuthMode) -> (StatusCode, String) {
         AuthMode::LanPassword => "ファイル閲覧の上限を変えるには、合言葉を通っている必要があります",
         AuthMode::Open => {
             "ファイル閲覧の上限は、この PC のブラウザ（127.0.0.1）からだけ変えられます"
+        }
+    };
+    (StatusCode::FORBIDDEN, reason.to_string())
+}
+
+/// 画像の上限を変えてよくない人への断り方（追加要件）。[`refuse_file_view_limit`] と同じ形。
+fn refuse_image_upload_limit(mode: AuthMode) -> (StatusCode, String) {
+    let reason = match mode {
+        AuthMode::Account => "入力欄から送る画像の上限は、サーバの管理者だけが変えられます",
+        AuthMode::LanPassword => {
+            "入力欄から送る画像の上限を変えるには、合言葉を通っている必要があります"
+        }
+        AuthMode::Open => {
+            "入力欄から送る画像の上限は、この PC のブラウザ（127.0.0.1）からだけ変えられます"
         }
     };
     (StatusCode::FORBIDDEN, reason.to_string())
@@ -1174,6 +1324,7 @@ mod tests {
             writable_roots: None,
             file_modes: None,
             file_view_max_bytes: None,
+            image_upload_max_bytes: None,
         }
     }
 

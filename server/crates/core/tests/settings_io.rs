@@ -483,3 +483,123 @@ async fn ファイル閲覧の上限を入れても書き出しに乗らない()
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 応答の `image_upload` を取り出す。
+fn image_upload(body: &str) -> serde_json::Value {
+    let value: serde_json::Value = serde_json::from_str(body).expect("JSON であること");
+    value["image_upload"].clone()
+}
+
+/// 入力欄から送る画像の上限の一式が返り、変えると残り、`"default"` で既定へ戻ること
+/// （追加要件。画面は定数の写しを持たないので、選択肢・既定・天井・画素数は全部ここで返す）。
+#[tokio::test]
+async fn 画像の上限は既定で選択肢5つを返し変えると残る() {
+    const MIB: u64 = 1024 * 1024;
+    let (server, dir) = server().await;
+
+    let (status, body) = server.get("/api/settings").await;
+    assert_eq!(status, 200, "{body}");
+    let view = image_upload(&body);
+    assert_eq!(view["max_bytes"], 10 * MIB, "{view}");
+    assert_eq!(view["configured"], false, "{view}");
+    assert_eq!(view["default_bytes"], 10 * MIB, "{view}");
+    assert_eq!(view["cap_bytes"], 100 * MIB, "{view}");
+    assert_eq!(view["via_server"], false, "{view}");
+    assert_eq!(view["editable"], true, "{view}");
+    assert_eq!(view["max_pixels"], 268_402_689, "{view}");
+    let labels: Vec<&str> = view["choices"]
+        .as_array()
+        .expect("配列であること")
+        .iter()
+        .map(|choice| choice["label"].as_str().expect("文字列であること"))
+        .collect();
+    assert_eq!(labels, ["10 MB", "20 MB", "30 MB", "50 MB", "100 MB"]);
+
+    // 変えると、答えにも次の読みにも残る
+    let (status, body) = server
+        .put("/api/settings", r#"{"image_upload_max_bytes":20971520}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(image_upload(&body)["max_bytes"], 20 * MIB, "{body}");
+    assert_eq!(image_upload(&body)["configured"], true, "{body}");
+    let (_, body) = server.get("/api/settings").await;
+    assert_eq!(
+        image_upload(&body)["max_bytes"],
+        20 * MIB,
+        "残っていない: {body}"
+    );
+    assert_eq!(image_upload(&body)["configured"], true, "{body}");
+
+    // "default" で既定へ戻る
+    let (status, body) = server
+        .put("/api/settings", r#"{"image_upload_max_bytes":"default"}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(image_upload(&body)["configured"], false, "{body}");
+    assert_eq!(image_upload(&body)["max_bytes"], 10 * MIB, "{body}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 画像の上限は選択肢の5つと `"default"` だけを受け、断ったら何も変えないこと。
+#[tokio::test]
+async fn 画像の上限は選択肢以外を断る() {
+    let (server, dir) = server().await;
+
+    for body in [
+        r#"{"image_upload_max_bytes":2097152}"#,
+        r#"{"image_upload_max_bytes":0}"#,
+        r#"{"image_upload_max_bytes":"20MB"}"#,
+        r#"{"image_upload_max_bytes":"Default"}"#,
+    ] {
+        let (status, answer) = server.put("/api/settings", body).await;
+        assert_eq!(status, 400, "{body} → {answer}");
+        assert!(
+            answer.contains("image_upload_max_bytes"),
+            "どのキーが駄目かが分かる文であること: {body} → {answer}"
+        );
+    }
+    // 型が合わないものは本文の解釈で弾かれる（`file_view_max_bytes` の同じ試験と同じ扱い）
+    for body in [
+        r#"{"image_upload_max_bytes":-1}"#,
+        r#"{"image_upload_max_bytes":true}"#,
+    ] {
+        let (status, answer) = server.put("/api/settings", body).await;
+        assert!(status == 400 || status == 422, "{body} → {status} {answer}");
+    }
+    let (_, body) = server.get("/api/settings").await;
+    assert_eq!(
+        image_upload(&body)["configured"],
+        false,
+        "断ったのに書き換わっている: {body}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 画像の上限は持ち出し（書き出し・読み込み）に乗らない。
+///
+/// サーバ全体の鍵なので、アカウントの書き出しに乗せると、別の構成へ読み込んだ人が
+/// その構成の上限を動かせる。
+#[tokio::test]
+async fn 画像の上限は持ち出しに乗らない() {
+    assert!(
+        !server_core::db::settings::ACCOUNT_KEYS
+            .contains(&server_core::db::settings::IMAGE_UPLOAD_MAX_BYTES),
+        "持ち出しの対象に入っている"
+    );
+    let (server, dir) = server().await;
+    let (status, body) = server
+        .put("/api/settings", r#"{"image_upload_max_bytes":20971520}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    let (status, exported) = server.get("/api/settings/export").await;
+    assert_eq!(status, 200, "{exported}");
+    assert!(
+        !exported.contains("image_upload"),
+        "サーバ全体の鍵が書き出しに乗っている: {exported}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

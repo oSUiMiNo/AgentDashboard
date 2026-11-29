@@ -12,9 +12,11 @@ use axum::{
     http::StatusCode,
 };
 
-/// 画像の口（添付・メモの画像）の本文の上限。**画像1枚の上限そのもの**。
+/// 画像の口（添付・メモの画像）の本文の上限。**天井**（`MAX_BLOB_BYTES`、100 MiB）。
 ///
-/// 本文は画像のバイト列そのもので包みが無いので、余白は足さない。
+/// 設定の上限（既定 10 MiB）は、ルータを組む時点では決まらない（DB にある）ので、口の中で
+/// [`crate::image_upload::effective_limit`] と比べる。本文は画像のバイト列そのもので包みが
+/// 無いので、余白は足さない。
 pub const IMAGE_BODY_LIMIT: usize = protocol::fs::MAX_BLOB_BYTES as usize;
 
 /// 書き戻しの口の本文の上限。一括で読める大きさ（3 MiB）＋ 1 MiB。
@@ -69,6 +71,48 @@ pub fn 画像の断り(
     }
 }
 
+/// 設定の上限（いま効いている上限）を超えた画像の断り。413。
+///
+/// `limit` はいま効いている上限、`cap` は構成の天井。`limit < cap` のときだけ、設定画面で
+/// 上げられることを案内する（天井に達していれば、上げられると言わない）。`route`・
+/// `ターミナルへの案内` は [`画像の断り`] と同じ。
+pub fn 設定を超えた画像の断り(
+    bytes: usize,
+    limit: u64,
+    cap: u64,
+    route: &'static str,
+    account_id: uuid::Uuid,
+    ターミナルへの案内: bool,
+) -> (StatusCode, String) {
+    tracing::warn!(
+        kind = "upload_refused",
+        route,
+        account_id = %account_id,
+        status = 413u16,
+        bytes,
+        limit,
+        cap,
+        "画像が設定の上限を超えたので断った"
+    );
+    let 案内 = if ターミナルへの案内 {
+        "画像を縮めてから送り直すか、claude のターミナルに直接貼ってください"
+    } else {
+        "画像を縮めてから貼り直してください"
+    };
+    let mut text = format!(
+        "画像が大きすぎて受け取れませんでした（この画像は {}。送れるのは1枚 {} まで）。{案内}",
+        protocol::fs::human_bytes(bytes as u64),
+        protocol::fs::limit_label(limit)
+    );
+    if limit < cap {
+        text.push_str(&format!(
+            "。設定画面の「入力欄から送る画像の上限」で {} まで上げられます。",
+            protocol::fs::limit_label(cap)
+        ));
+    }
+    (StatusCode::PAYLOAD_TOO_LARGE, text)
+}
+
 /// 書き戻しの本文を受け取れなかったときの断り。
 pub fn 書き戻しの断り(
     rejection: &StringRejection,
@@ -114,6 +158,43 @@ mod tests {
         // **数を字で書く。** 定数から期待値を組み立てると、壊し方を当てたときに
         // テストも一緒に動いて通ってしまう
         assert_eq!(IMAGE_BODY_LIMIT, 104_857_600);
+    }
+
+    #[test]
+    fn 設定の上限を超えた断りは_上げられるときだけ設定画面を案内する() {
+        let account = uuid::Uuid::from_u128(1);
+        let mib = 1024 * 1024_u64;
+        let (status, text) = 設定を超えた画像の断り(
+            11 * mib as usize,
+            10 * mib,
+            100 * mib,
+            "attachments",
+            account,
+            true,
+        );
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(text.contains("大きすぎ"), "{text}");
+        assert!(
+            text.contains("11.0 MB"),
+            "この画像の大きさを言うこと: {text}"
+        );
+        assert!(text.contains("10 MB"), "{text}");
+        assert!(text.contains("設定画面"), "{text}");
+        assert!(text.contains("100 MB"), "{text}");
+
+        let (_, text) = 設定を超えた画像の断り(
+            101 * mib as usize,
+            100 * mib,
+            100 * mib,
+            "attachments",
+            account,
+            true,
+        );
+        assert!(
+            !text.contains("設定画面"),
+            "天井ではもう上げられない: {text}"
+        );
+        assert!(text.contains("100 MB"), "{text}");
     }
 
     #[test]

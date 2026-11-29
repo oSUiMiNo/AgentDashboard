@@ -144,7 +144,8 @@ async fn 二メビバイトを超える添付も受け口を通って置かれ�
 #[tokio::test]
 async fn 上限ちょうどの添付は置ける() {
     let server = common::TestServer::start_with(config_for("attachmax")).await;
-    let limit = protocol::fs::MAX_BLOB_BYTES as usize;
+    // 既定の上限（設定を変えていないとき）ちょうど
+    let limit = protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES as usize;
 
     let response = server
         .send_bytes("POST", &添付の道(), "image/png", 画像(limit))
@@ -153,13 +154,13 @@ async fn 上限ちょうどの添付は置ける() {
     let text = String::from_utf8_lossy(&response.body).into_owned();
     assert_eq!(response.status, 200, "{text}");
     let written: protocol::fs::WrittenBlob = serde_json::from_slice(&response.body).expect("JSON");
-    assert_eq!(written.bytes, protocol::fs::MAX_BLOB_BYTES);
+    assert_eq!(written.bytes, protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES);
 }
 
 #[tokio::test]
 async fn 上限を超える添付は日本語で断る() {
     let server = common::TestServer::start_with(config_for("attachover")).await;
-    let limit = protocol::fs::MAX_BLOB_BYTES as usize;
+    let limit = protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES as usize;
 
     let response = server
         .send_bytes("POST", &添付の道(), "image/png", 画像(limit + 1))
@@ -169,8 +170,15 @@ async fn 上限を超える添付は日本語で断る() {
     assert_eq!(response.status, 413, "{text}");
     assert!(text.contains("大きすぎ"), "日本語で断ること：{text}");
     assert!(
-        text.contains(&protocol::fs::limit_label(protocol::fs::MAX_BLOB_BYTES)),
+        text.contains(&protocol::fs::limit_label(
+            protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES
+        )),
         "上限の大きさを言うこと：{text}"
+    );
+    assert!(text.contains("10 MB"), "いまの上限を言うこと：{text}");
+    assert!(
+        text.contains("設定"),
+        "設定で上げられることを案内すること：{text}"
     );
     assert!(
         !text.contains("Failed to buffer") && !text.contains("length limit"),
@@ -201,7 +209,7 @@ async fn 二メビバイトを超えるメモの画像も置ける() {
 #[tokio::test]
 async fn 上限を超えるメモの画像は日本語で断る() {
     let server = common::TestServer::start_with(config_for("memoover")).await;
-    let limit = protocol::fs::MAX_BLOB_BYTES as usize;
+    let limit = protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES as usize;
 
     let response = server
         .send_bytes("POST", "/api/memo-blobs", "image/png", 画像(limit + 1))
@@ -210,6 +218,68 @@ async fn 上限を超えるメモの画像は日本語で断る() {
     let text = String::from_utf8_lossy(&response.body).into_owned();
     assert_eq!(response.status, 413, "{text}");
     assert!(text.contains("大きすぎ"), "日本語で断ること：{text}");
+    assert!(text.contains("10 MB"), "いまの上限を言うこと：{text}");
+    assert!(
+        !text.contains("Failed to buffer") && !text.contains("length limit"),
+        "英語の部品の文を返さないこと：{text}"
+    );
+}
+
+/// 設定で上限を変える（`PUT /api/settings`）。
+async fn 画像の上限を変える(server: &common::TestServer, bytes: u64) {
+    let (status, body) = server
+        .put(
+            "/api/settings",
+            &format!(r#"{{"image_upload_max_bytes":{bytes}}}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn 設定で上げると_既定を超える添付も置ける() {
+    let server = common::TestServer::start_with(config_for("attachraised")).await;
+    画像の上限を変える(&server, 20 * MIB as u64).await;
+
+    let response = server
+        .send_bytes("POST", &添付の道(), "image/png", 画像(15 * MIB))
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 200, "{text}");
+    let written: protocol::fs::WrittenBlob = serde_json::from_slice(&response.body).expect("JSON");
+    assert_eq!(written.bytes, (15 * MIB) as u64);
+}
+
+#[tokio::test]
+async fn 設定で上げると_既定を超えるメモの画像も置ける() {
+    let server = common::TestServer::start_with(config_for("memoraised")).await;
+    画像の上限を変える(&server, 20 * MIB as u64).await;
+
+    let response = server
+        .send_bytes("POST", "/api/memo-blobs", "image/png", 画像(15 * MIB))
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 200, "{text}");
+    let answer: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
+    assert_eq!(answer["bytes"], (15 * MIB) as u64, "{text}");
+}
+
+#[tokio::test]
+async fn 天井を超える添付は_設定に関係なく日本語で断る() {
+    let server = common::TestServer::start_with(config_for("attachcap")).await;
+    画像の上限を変える(&server, protocol::fs::MAX_BLOB_BYTES).await;
+    let limit = protocol::fs::MAX_BLOB_BYTES as usize;
+
+    let response = server
+        .send_bytes("POST", &添付の道(), "image/png", 画像(limit + 1))
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 413, "{text}");
+    assert!(text.contains("大きすぎ"), "日本語で断ること：{text}");
+    assert!(text.contains("100 MB"), "天井の大きさを言うこと：{text}");
     assert!(
         !text.contains("Failed to buffer") && !text.contains("length limit"),
         "英語の部品の文を返さないこと：{text}"

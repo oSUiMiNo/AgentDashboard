@@ -2030,7 +2030,7 @@ pub fn settings_update_body(key: &str, value: &str) -> Result<String, String> {
         server_core::db::settings::MEMO_RETENTION_DAYS,
         server_core::db::settings::MEMO_MAX_BYTES,
     ];
-    let listing = "受け付けるキー：always_bypass_permissions / project_autostart_session（true・false）、sync_interval_secs / screen_interval_ms / scrollback_lines / memo_retention_days / memo_max_bytes（数値）、motion_quiet（lively・calm・still）、lan_password（文字列）、file_modes（md=editor,html=editor の並び）、writable_roots（絶対パスの並び）、file_view_max_bytes（3MB・5GB のような書き方かバイト数。default で既定へ）";
+    let listing = "受け付けるキー：always_bypass_permissions / project_autostart_session（true・false）、sync_interval_secs / screen_interval_ms / scrollback_lines / memo_retention_days / memo_max_bytes（数値）、motion_quiet（lively・calm・still）、lan_password（文字列）、file_modes（md=editor,html=editor の並び）、writable_roots（絶対パスの並び）、file_view_max_bytes（3MB・5GB のような書き方かバイト数。default で既定へ）、image_upload_max_bytes（10MB・100MB のような書き方かバイト数。default で既定へ）";
     let json_value = if BOOL_KEYS.contains(&key) {
         match value {
             "true" => serde_json::Value::Bool(true),
@@ -2058,6 +2058,8 @@ pub fn settings_update_body(key: &str, value: &str) -> Result<String, String> {
         serde_json::Value::String(value.to_string())
     } else if key == server_core::db::settings::FILE_VIEW_MAX_BYTES {
         file_view_limit_value(value)?
+    } else if key == server_core::db::settings::IMAGE_UPLOAD_MAX_BYTES {
+        image_upload_limit_value(value)?
     } else if key == server_core::db::settings::FILE_MODES {
         serde_json::Value::Object(file_modes_map(value)?)
     } else if key == server_core::db::settings::WRITABLE_ROOTS {
@@ -2112,6 +2114,67 @@ fn file_view_limit_value(value: &str) -> Result<serde_json::Value, String> {
             ))
         }
     }
+}
+
+/// `settings set image_upload_max_bytes <値>` の値を読む（追加要件）。
+///
+/// [`file_view_limit_value`] と同じ作り（`20MB`・`100MB` のような書き方・バイト数・`default`）。
+/// 選択肢は `IMAGE_UPLOAD_LIMIT_CHOICES` の5つ。**選択肢に無い値はここで断る**。`gb` の読みは
+/// 残してある（`1GB` は選択肢に無いので断られる）。
+fn image_upload_limit_value(value: &str) -> Result<serde_json::Value, String> {
+    use protocol::fs::{IMAGE_UPLOAD_LIMIT_CHOICES, limit_label};
+    let key = server_core::db::settings::IMAGE_UPLOAD_MAX_BYTES;
+    let squeezed: String = value
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if squeezed == "default" {
+        return Ok(serde_json::Value::String("default".to_string()));
+    }
+    let scaled = |digits: &str, unit: u64| digits.parse::<u64>().ok()?.checked_mul(unit);
+    let bytes = if let Some(digits) = squeezed.strip_suffix("gb") {
+        scaled(digits, 1024 * 1024 * 1024)
+    } else if let Some(digits) = squeezed.strip_suffix("mb") {
+        scaled(digits, 1024 * 1024)
+    } else {
+        scaled(&squeezed, 1)
+    };
+    match bytes {
+        Some(bytes) if IMAGE_UPLOAD_LIMIT_CHOICES.contains(&bytes) => {
+            Ok(serde_json::Value::Number(bytes.into()))
+        }
+        _ => {
+            let choices = IMAGE_UPLOAD_LIMIT_CHOICES
+                .iter()
+                .map(|bytes| format!("{}（{bytes}）", limit_label(*bytes)))
+                .collect::<Vec<_>>()
+                .join(" / ");
+            Err(format!(
+                "`{key}` の値は次のどれかです：{choices}、または default（既定へ戻す）。\
+                 20MB・100MB のような書き方かバイト数で指定します（`{value}` は読めません）"
+            ))
+        }
+    }
+}
+
+/// `settings set image_upload_max_bytes` の前に、接続先がこの設定を持っているかを1回読む。
+///
+/// **答えに `image_upload` が無ければ送らずに断る。** 古いサーバは知らない欄を黙って捨てて
+/// 200 を返すので、確かめずに送ると「変えました」と嘘をつく（[`file_view_limit_before`] と同じ）。
+pub async fn image_upload_limit_before(target: &Target) -> Result<(), ClientError> {
+    let raw = settings_raw(target).await?;
+    let view: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| ClientError::BadUrl(format!("答えを読めません: {err}")))?;
+    if view["image_upload"]["max_bytes"].as_u64().is_some() {
+        return Ok(());
+    }
+    Err(ClientError::Refused {
+        status: 200,
+        message: "接続先のダッシュボードは版が古く、入力欄から送る画像の上限を持っていません。\
+                  サーバを新しくしてください"
+            .to_string(),
+    })
 }
 
 /// `settings set file_view_max_bytes` の前に、いま効いている上限を1回読む（設計§8-2）。
@@ -2650,6 +2713,64 @@ mod tests {
         // 知らないキーの断り文の一覧にも載る
         let err = settings_update_body("no_such_key", "1").expect_err("知らないキーは断る");
         assert!(err.contains("file_view_max_bytes"), "一覧に無い: {err}");
+    }
+
+    // --- 入力欄から送る画像の上限（追加要件） ---
+
+    fn 画像の上限の本文(value: &str) -> Result<serde_json::Value, String> {
+        let body = settings_update_body("image_upload_max_bytes", value)?;
+        let value: serde_json::Value = serde_json::from_str(&body).expect("JSON であること");
+        let object = value.as_object().expect("オブジェクトであること");
+        assert_eq!(object.len(), 1, "触っていない項目が混ざっている: {body}");
+        Ok(object["image_upload_max_bytes"].clone())
+    }
+
+    #[test]
+    fn 画像の上限は2進の書き方とバイト数とdefaultを受ける() {
+        assert_eq!(画像の上限の本文("20MB").unwrap(), 20_971_520u64);
+        assert_eq!(画像の上限の本文(" 100 mb ").unwrap(), 104_857_600u64);
+        assert_eq!(画像の上限の本文("10485760").unwrap(), 10_485_760u64);
+        assert_eq!(画像の上限の本文("default").unwrap(), "default");
+        for bytes in protocol::fs::IMAGE_UPLOAD_LIMIT_CHOICES {
+            assert_eq!(画像の上限の本文(&bytes.to_string()).unwrap(), bytes);
+            let label = protocol::fs::limit_label(bytes);
+            assert_eq!(
+                画像の上限の本文(&label).unwrap(),
+                bytes,
+                "選択肢の名前 {label} を読めること"
+            );
+        }
+    }
+
+    #[test]
+    fn 画像の上限は選択肢に無い値を送る前に断る() {
+        for bad in ["2MB", "15MB", "1GB", "0", "3.5MB", "abc", ""] {
+            let err = 画像の上限の本文(bad).expect_err(&format!("`{bad}` は断ること"));
+            assert!(
+                err.contains("`image_upload_max_bytes` の値は次のどれか"),
+                "理由が読めない: {err}"
+            );
+            assert!(
+                err.contains("100 MB（104857600）"),
+                "選択肢の一覧が無い: {err}"
+            );
+        }
+        let err = settings_update_body("no_such_key", "1").expect_err("知らないキーは断る");
+        assert!(err.contains("image_upload_max_bytes"), "一覧に無い: {err}");
+    }
+
+    #[test]
+    fn 画像の上限は持ち出しの対象のキーに入らない() {
+        // ACCOUNT_KEYS を全部通す試験（`ACCOUNT_KEYS` の全キーを CLI が知っていること）とは別。
+        // こちらは `settings set` が知っていて、持ち出しには乗らないことを見る
+        assert!(
+            settings_update_body("image_upload_max_bytes", "20MB").is_ok(),
+            "CLI が知らない"
+        );
+        assert!(
+            !server_core::db::settings::ACCOUNT_KEYS
+                .contains(&server_core::db::settings::IMAGE_UPLOAD_MAX_BYTES)
+        );
     }
 
     fn 上限の答え(max_bytes: u64, via_server: bool, cloud: serde_json::Value) -> String {

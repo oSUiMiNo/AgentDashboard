@@ -1160,6 +1160,135 @@ async fn ローカルで上限を変えられるのは手元か合言葉を通�
     let _ = std::fs::remove_file(&toml);
 }
 
+/// 応答の `image_upload` を取り出す。
+fn image_upload_of(body: &str) -> serde_json::Value {
+    let value: serde_json::Value = serde_json::from_str(body).expect("JSON であること");
+    value["image_upload"].clone()
+}
+
+/// 入力欄から送る画像の上限（追加要件）を変えてよい人は、**ファイル閲覧の上限と同じ人**。
+///
+/// 手元に限る（鍵の無い構成）・合言葉を通った人（ローカル）・管理者だけ（セルフホスト）。
+/// サーバを介す構成では 10 MB より上げられず、その断りは**ほかの項目が保存される前**に返る。
+#[tokio::test]
+async fn 画像の上限を変えられるのは_ファイル閲覧の上限と同じ人だけ() {
+    // 鍵の無い構成（`Open`）で LAN の向こうから：断られる
+    let toml = std::env::temp_dir().join(format!(
+        "agentdashboard-image-limit-open-{}.toml",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let there = common::TestServer::start_with_settings_from(
+        agentdashboard_core::config::Config::default(),
+        toml.clone(),
+        lan_peer(),
+    )
+    .await;
+    let (status, body) = there.get("/api/settings").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(image_upload_of(&body)["editable"], false, "{body}");
+    let (status, body) = there
+        .put("/api/settings", r#"{"image_upload_max_bytes":20971520}"#)
+        .await;
+    assert_eq!(status, 403, "LAN の向こうから上限を変えられている: {body}");
+    assert!(body.contains("画像の上限"), "何の上限かを書くこと: {body}");
+    assert!(
+        body.contains("127.0.0.1"),
+        "どこからなら変えられるかを書くこと: {body}"
+    );
+    let (_, body) = there.get("/api/settings").await;
+    assert_eq!(
+        image_upload_of(&body)["configured"],
+        false,
+        "断ったのに変わった: {body}"
+    );
+    drop(there);
+    let _ = std::fs::remove_file(&toml);
+
+    // セルフホスト：管理者だけ。サーバを介すので 10 MB より上げられない
+    let mut server = selfhost().await;
+    server.setup("あるじ", "とてもながいあいことば").await;
+    let (status, body) = server.get("/api/settings").await;
+    assert_eq!(status, 200, "{body}");
+    let view = image_upload_of(&body);
+    assert_eq!(view["editable"], true, "{view}");
+    assert_eq!(view["via_server"], true, "{view}");
+    assert_eq!(view["cap_bytes"], 10_485_760, "{view}");
+    assert_eq!(
+        view["choices"].as_array().map(Vec::len),
+        Some(1),
+        "サーバを介すときの選択肢は 10 MB だけ: {view}"
+    );
+
+    server.add_member("ひとり").await;
+    let (status, body) = server.login("ひとり", "とてもながいあいことば").await;
+    assert_eq!(status, 200, "入れない: {body}");
+    let (_, body) = server.get("/api/settings").await;
+    assert_eq!(image_upload_of(&body)["editable"], false, "{body}");
+    let (status, body) = server
+        .request(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"image_upload_max_bytes":20971520}"#),
+        )
+        .await;
+    assert_eq!(status, 403, "管理者でない人が上限を変えられている: {body}");
+    assert!(body.contains("画像の上限"), "何の上限かを書くこと: {body}");
+    assert!(
+        body.contains("管理者"),
+        "誰なら変えられるかを書くこと: {body}"
+    );
+}
+
+#[tokio::test]
+async fn サーバを介す構成では_画像の上限を上げようとすると断り_ほかの項目も保存されない() {
+    let mut server = selfhost().await;
+    server.setup("あるじ", "とてもながいあいことば").await;
+    let (_, body) = server.get("/api/settings").await;
+    let quiet_before =
+        serde_json::from_str::<serde_json::Value>(&body).expect("JSON")["motion_quiet"]
+            .as_str()
+            .expect("静けさは文字列")
+            .to_string();
+    let other = if quiet_before == "still" {
+        "calm"
+    } else {
+        "still"
+    };
+
+    let (status, body) = server
+        .request(
+            "PUT",
+            "/api/settings",
+            Some(
+                &serde_json::json!({ "motion_quiet": other, "image_upload_max_bytes": 20_971_520 })
+                    .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.contains("サーバを介す構成では"),
+        "なぜ上げられないかを書くこと: {body}"
+    );
+    let (_, body) = server.get("/api/settings").await;
+    assert!(
+        body.contains(&format!("\"motion_quiet\":\"{quiet_before}\"")),
+        "断られたのに一部が保存された: {body}"
+    );
+    assert_eq!(image_upload_of(&body)["configured"], false, "{body}");
+
+    // 10 MB（サーバを介す構成の天井ちょうど）は通る
+    let (status, body) = server
+        .request(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"image_upload_max_bytes":10485760}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(image_upload_of(&body)["max_bytes"], 10_485_760, "{body}");
+}
+
 #[tokio::test]
 async fn セルフホストでは管理者だけが上限を変えられ_変えた値は全員に効く() {
     let mut server = selfhost().await;

@@ -104,6 +104,15 @@ pub const DEFAULT_UPDATE_CHECK_ENABLED: bool = true;
 /// 読み込んだ人が**その構成の上限を動かせる**。
 pub const FILE_VIEW_MAX_BYTES: &str = "file_view_max_bytes";
 
+/// 入力欄（とメモ）から送る画像1枚の上限（バイト）。**サーバ全体スコープ**（追加要件）。
+///
+/// 行が無ければ [`protocol::fs::DEFAULT_IMAGE_UPLOAD_MAX_BYTES`]。値は
+/// [`protocol::fs::IMAGE_UPLOAD_LIMIT_CHOICES`] の5つのどれかだけを通す。
+///
+/// # なぜ持ち出し（[`ACCOUNT_KEYS`]）に入れないのか
+/// [`FILE_VIEW_MAX_BYTES`] と同じ。大きい本文を受けるメモリと転送の負担はサーバの持ち主が払う。
+pub const IMAGE_UPLOAD_MAX_BYTES: &str = "image_upload_max_bytes";
+
 /// メモを残しておく日数（メモ設計§11-2）。**行が無ければ既定。**
 ///
 /// **既定はファイル側（`config.rs` の添付の保持日数）と同じ 90 日**にしてある。
@@ -230,6 +239,20 @@ pub fn check(key: &str, value: &serde_json::Value) -> Result<(), String> {
             Some(bytes) => Err(format!(
                 "{key} は次のどれかで指定してください：{}（{bytes} が入っています）",
                 protocol::fs::FILE_VIEW_LIMIT_CHOICES
+                    .iter()
+                    .map(|choice| format!("{}（{choice}）", protocol::fs::limit_label(*choice)))
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            )),
+            None => Err(format!("{key} には数値を指定してください")),
+        },
+        // `FILE_VIEW_MAX_BYTES` と同じ形。範囲ではなく5つのどれか——選択肢の間の値を通すと、
+        // 画面の選ぶ欄が「いまの値」を示せなくなる
+        IMAGE_UPLOAD_MAX_BYTES => match value.as_u64() {
+            Some(bytes) if protocol::fs::IMAGE_UPLOAD_LIMIT_CHOICES.contains(&bytes) => Ok(()),
+            Some(bytes) => Err(format!(
+                "{key} は次のどれかで指定してください：{}（{bytes} が入っています）",
+                protocol::fs::IMAGE_UPLOAD_LIMIT_CHOICES
                     .iter()
                     .map(|choice| format!("{}（{choice}）", protocol::fs::limit_label(*choice)))
                     .collect::<Vec<_>>()
@@ -735,6 +758,37 @@ pub async fn set_file_view_max_bytes(
     }
 }
 
+/// 入力欄から送る画像の上限として保存してある値。行が無ければ `None`。
+///
+/// **選択肢かどうかはここでは見ない**（[`crate::image_upload::limit_state`] が見て、外れていれば
+/// 既定へ倒す）。
+pub async fn image_upload_max_bytes(db: &DatabaseConnection) -> Result<Option<u64>, DbErr> {
+    Ok(get(db, super::SERVER_SCOPE_ID, IMAGE_UPLOAD_MAX_BYTES)
+        .await?
+        .and_then(|value| value.as_u64()))
+}
+
+/// 入力欄から送る画像の上限を保存する。`None` は行を消す＝既定へ戻す。
+///
+/// **呼ぶ前に [`check`] を通すこと。** ここは書くだけで、選択肢かどうかを見ない。
+pub async fn set_image_upload_max_bytes(
+    db: &DatabaseConnection,
+    value: Option<u64>,
+) -> Result<(), DbErr> {
+    match value {
+        Some(bytes) => {
+            put(
+                db,
+                super::SERVER_SCOPE_ID,
+                IMAGE_UPLOAD_MAX_BYTES,
+                serde_json::json!(bytes),
+            )
+            .await
+        }
+        None => remove(db, super::SERVER_SCOPE_ID, IMAGE_UPLOAD_MAX_BYTES).await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(non_snake_case)]
@@ -909,6 +963,35 @@ mod tests {
         ] {
             let reason = check(FILE_VIEW_MAX_BYTES, &wrong).unwrap_err();
             assert!(reason.contains(FILE_VIEW_MAX_BYTES), "{wrong}: {reason}");
+        }
+    }
+
+    /// 画像の上限は**5つの選択肢だけ**を通すこと（追加要件）。持ち出しにも入らない。
+    #[test]
+    fn 画像の上限は5つだけを通す() {
+        assert!(!ACCOUNT_KEYS.contains(&IMAGE_UPLOAD_MAX_BYTES));
+        for choice in protocol::fs::IMAGE_UPLOAD_LIMIT_CHOICES {
+            assert!(
+                check(IMAGE_UPLOAD_MAX_BYTES, &serde_json::json!(choice)).is_ok(),
+                "{choice} が通らない"
+            );
+        }
+        let between = 15 * 1024 * 1024_u64;
+        let reason = check(IMAGE_UPLOAD_MAX_BYTES, &serde_json::json!(between)).unwrap_err();
+        assert!(reason.contains(IMAGE_UPLOAD_MAX_BYTES), "{reason}");
+        assert!(reason.contains(&between.to_string()), "{reason}");
+        assert!(reason.contains("10 MB（10485760）"), "{reason}");
+        assert!(reason.contains("100 MB（104857600）"), "{reason}");
+        for wrong in [
+            serde_json::json!(0),
+            serde_json::json!(101 * 1024 * 1024_u64),
+            serde_json::json!("20MB"),
+            serde_json::json!(null),
+            serde_json::json!(true),
+            serde_json::json!(-1),
+        ] {
+            let reason = check(IMAGE_UPLOAD_MAX_BYTES, &wrong).unwrap_err();
+            assert!(reason.contains(IMAGE_UPLOAD_MAX_BYTES), "{wrong}: {reason}");
         }
     }
 

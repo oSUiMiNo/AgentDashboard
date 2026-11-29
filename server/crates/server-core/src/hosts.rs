@@ -631,6 +631,19 @@ pub async fn api_attachment(
         crate::body_limit::画像の断り(&rejection, "attachments", identity.account_id, true)
     })?;
 
+    // **設定の上限と比べる。** 本文の上限は天井（100 MiB）で、設定は DB にあるのでここで見る
+    let limit = crate::image_upload::effective_limit(state.registry.db(), &state.file_view).await;
+    if body.len() as u64 > limit {
+        return Err(crate::body_limit::設定を超えた画像の断り(
+            body.len(),
+            limit,
+            crate::image_upload::cap(&state.file_view),
+            "attachments",
+            identity.account_id,
+            true,
+        ));
+    }
+
     // **媒体型はヘッダから取る。** 中身から推測すると、外したときに嘘の拡張子で置くことになる
     let media_type = headers
         .get(axum::http::header::CONTENT_TYPE)

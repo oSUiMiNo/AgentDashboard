@@ -738,10 +738,11 @@ enum SettingsCmd {
         /// キー（always_bypass_permissions / project_autostart_session /
         /// sync_interval_secs / screen_interval_ms / scrollback_lines /
         /// motion_quiet / memo_retention_days / memo_max_bytes / lan_password /
-        /// file_modes / writable_roots / file_view_max_bytes）
+        /// file_modes / writable_roots / file_view_max_bytes / image_upload_max_bytes）
         key: String,
         /// 値（トグルは true・false、間隔は数値、静けさは lively・calm・still、
-        /// ファイル閲覧の上限は 3MB・5GB のような書き方かバイト数、既定へ戻すなら default）
+        /// ファイル閲覧の上限は 3MB・5GB、入力欄から送る画像の上限は 20MB・100MB のような
+        /// 書き方かバイト数、既定へ戻すなら default）
         value: String,
         #[command(flatten)]
         out: OutputArgs,
@@ -1847,6 +1848,11 @@ async fn client_settings(
             // 全般の受け皿で、終了コードの写像（§10-3）がそのままここにも当てはまる
             let body =
                 client::settings_update_body(&key, &value).map_err(client::ClientError::BadUrl)?;
+            // 画像の上限だけは、送る前に接続先が持っているかを読む（古いサーバは知らない欄を
+            // 黙って捨てて 200 を返すので、確かめずに送ると「変えました」と嘘をつく）
+            if key == server_core::db::settings::IMAGE_UPLOAD_MAX_BYTES {
+                client::image_upload_limit_before(target).await?;
+            }
             // ファイル閲覧の上限だけは、送る前にいまの値を読む（警告は「上げるとき」だけなので
             // 前の値が要る。古いサーバならここで送らずに断る。設計§8-2）
             let before = if key == server_core::db::settings::FILE_VIEW_MAX_BYTES {

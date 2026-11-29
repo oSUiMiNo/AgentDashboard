@@ -48,6 +48,18 @@ pub async fn api_put(
     let body = body.map_err(|rejection| {
         crate::body_limit::画像の断り(&rejection, "memo_blobs", identity.account_id, false)
     })?;
+    // **設定の上限と比べる。** 入力欄と同じ「画像を貼る」なので、同じ1つの設定に従う
+    let limit = crate::image_upload::effective_limit(state.registry.db(), &state.file_view).await;
+    if body.len() as u64 > limit {
+        return Err(crate::body_limit::設定を超えた画像の断り(
+            body.len(),
+            limit,
+            crate::image_upload::cap(&state.file_view),
+            "memo_blobs",
+            identity.account_id,
+            false,
+        ));
+    }
     let media_type = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
