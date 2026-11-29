@@ -66,49 +66,57 @@ export function CopyMessageButton({
     })
   }
 
+  const button = (
+    <button
+      type="button"
+      data-testid="copy-message"
+      data-state={state}
+      aria-label="この発言をコピー"
+      title="この発言をコピー"
+      onClick={(event) => {
+        event.stopPropagation()
+        copy()
+      }}
+      className={`text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-2 after:content-[''] focus-visible:ring-2 ${className}`}
+    >
+      {state === 'done' ? (
+        <svg
+          aria-hidden
+          viewBox="0 0 24 24"
+          className="size-3.5 text-emerald-400"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </svg>
+      ) : (
+        <CopyGlyph className="size-3.5" />
+      )}
+      <span role="status" className="sr-only">
+        {state === 'done' ? 'コピーしました' : ''}
+      </span>
+    </button>
+  )
+
+  // **普段は素のボタンだけ。** Popover（Radix）は行ごとに1つ要るが、全部の行へ常に組むと、
+  // 履歴が多い画面の初回の描画が重くなる（画面の遷移の直後を見る試験が、状態の復元より先に
+  // 読んでしまって落ちた）。写せなかったときだけ、ボタンを Popover で包む
+  if (state !== 'failed') {
+    return button
+  }
   return (
     <Popover
-      open={state === 'failed'}
+      open
       onOpenChange={(open) => {
         if (!open) {
           setState('idle')
         }
       }}
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-testid="copy-message"
-          data-state={state}
-          aria-label="この発言をコピー"
-          title="この発言をコピー"
-          onClick={(event) => {
-            event.stopPropagation()
-            copy()
-          }}
-          className={`text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-2 after:content-[''] focus-visible:ring-2 ${className}`}
-        >
-          {state === 'done' ? (
-            <svg
-              aria-hidden
-              viewBox="0 0 24 24"
-              className="size-3.5 text-emerald-400"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M5 12.5l4.5 4.5L19 7.5" />
-            </svg>
-          ) : (
-            <CopyGlyph className="size-3.5" />
-          )}
-          <span role="status" className="sr-only">
-            {state === 'done' ? 'コピーしました' : ''}
-          </span>
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         data-testid="copy-message-fallback"
         className="flex flex-col gap-1.5"

@@ -1190,7 +1190,8 @@ test('表と箇条書きが要素として出る', async ({ page }) => {
   // **アシスタントの発言には見出しの行そのものが無い**（イシューグループ_2026-0820-2129
   // 設計§5-3）。要約を横に出す形が消えたので、「二重に出ていない」は
   // **見出しが無く、本文が1度だけ出る**という形で見る
-  await expect(markdownRow(page).getByRole('button')).toHaveCount(0)
+  // コピーのボタン（`copy-message`）は数えない。見ているのは見出しの行が無いこと
+  await expect(markdownRow(page).locator('button:not([data-testid="copy-message"])')).toHaveCount(0)
   await expect(markdownRow(page).getByTestId('row-body')).toHaveCount(1)
 })
 
