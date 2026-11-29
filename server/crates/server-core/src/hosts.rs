@@ -605,6 +605,9 @@ fn fold_parents(path: &str) -> String {
 /// 媒体型は `Content-Type` から取る。表に無いものは **415**、大きすぎるものは **413**、
 /// 他人のカードは **403**——[`status_of`] の写し表に従う。
 ///
+/// 画素数が [`protocol::fs::MAX_IMAGE_PIXELS`] を超えるものは **422**（claude が読めないので、
+/// 置く前に断る。画面はサーバの日本語の文をそのまま出す）。
+///
 /// 本文の上限（[`crate::body_limit::IMAGE_BODY_LIMIT`]）を超えたものは、関数に入る前に axum が
 /// 断るので、その断りを日本語の文へ言い換えて返す（`body` を `Result` で受けるのはそのため）。
 pub async fn api_attachment(
@@ -650,6 +653,28 @@ pub async fn api_attachment(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_string();
+
+    // **claude が読めない画素数を、置く前に断る**（追加要件）。claude は画面に何も出さずに
+    // 捨てるので、ここで言わないと「印が出ませんでした」としか伝わらない。読めない形は通す
+    if let Some((幅, 高さ)) = crate::image_pixels::寸法(&body)
+        && u64::from(幅) * u64::from(高さ) > protocol::fs::MAX_IMAGE_PIXELS
+    {
+        tracing::warn!(
+            kind = "upload_refused",
+            route = "attachments",
+            account_id = %identity.account_id,
+            status = 422u16,
+            width = 幅,
+            height = 高さ,
+            "画像の画素数が claude の読める上限を超えたので断った"
+        );
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "この画像は {幅}×{高さ} 画素で、claude が読める画素数（縦横 16383 画素まで。約2億6840万画素）を超えているため送れません。画素数を減らして（縮めて）から付け直してください"
+            ),
+        ));
+    }
 
     let written = state
         .agent

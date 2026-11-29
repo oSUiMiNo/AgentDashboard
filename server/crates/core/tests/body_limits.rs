@@ -225,6 +225,75 @@ async fn 上限を超えるメモの画像は日本語で断る() {
     );
 }
 
+/// 画素数（幅×高さ）だけを名乗る小さな PNG。中身は空で、読む側はヘッダしか見ない。
+fn 画素数だけのpng(幅: u32, 高さ: u32) -> Vec<u8> {
+    let mut body = b"\x89PNG\r\n\x1a\n".to_vec();
+    body.extend_from_slice(&[0, 0, 0, 13]);
+    body.extend_from_slice(b"IHDR");
+    body.extend_from_slice(&幅.to_be_bytes());
+    body.extend_from_slice(&高さ.to_be_bytes());
+    body.extend_from_slice(&[8, 6, 0, 0, 0]);
+    // CRC（読む側は見ない）
+    body.extend_from_slice(&[0, 0, 0, 0]);
+    body.extend_from_slice(&[0, 0, 0, 0]);
+    body.extend_from_slice(b"IEND");
+    body.extend_from_slice(&[0xAE, 0x42, 0x60, 0x82]);
+    body
+}
+
+#[tokio::test]
+async fn 画素数が多すぎる添付は置く前に日本語で断る() {
+    let server = common::TestServer::start_with(config_for("pixelsover")).await;
+
+    let response = server
+        .send_bytes(
+            "POST",
+            &添付の道(),
+            "image/png",
+            画素数だけのpng(16384, 16384),
+        )
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 422, "{text}");
+    assert!(text.contains("16384×16384"), "画素数を言うこと：{text}");
+    assert!(text.contains("画素"), "日本語で断ること：{text}");
+}
+
+#[tokio::test]
+async fn 画素数の上限ちょうどの添付は置ける() {
+    let server = common::TestServer::start_with(config_for("pixelsmax")).await;
+
+    let response = server
+        .send_bytes(
+            "POST",
+            &添付の道(),
+            "image/png",
+            画素数だけのpng(16383, 16383),
+        )
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 200, "{text}");
+}
+
+#[tokio::test]
+async fn 横長でも画素数が上限以下なら置ける() {
+    let server = common::TestServer::start_with(config_for("pixelswide")).await;
+
+    let response = server
+        .send_bytes(
+            "POST",
+            &添付の道(),
+            "image/png",
+            画素数だけのpng(12000, 3000),
+        )
+        .await;
+
+    let text = String::from_utf8_lossy(&response.body).into_owned();
+    assert_eq!(response.status, 200, "{text}");
+}
+
 /// 設定で上限を変える（`PUT /api/settings`）。
 async fn 画像の上限を変える(server: &common::TestServer, bytes: u64) {
     let (status, body) = server

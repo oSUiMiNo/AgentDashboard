@@ -23,6 +23,7 @@ pub mod embed;
 pub mod file_view;
 pub mod gateway;
 pub mod hosts;
+pub mod image_pixels;
 pub mod image_upload;
 pub mod lan_address;
 pub mod memo_blobs;
