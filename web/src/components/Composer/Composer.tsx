@@ -85,6 +85,7 @@ import { listDir, readWholeFile, uploadAttachment } from '@/lib/hostfs'
 import { isCandidateAccept, isCandidateMove, isComposerSubmit } from '@/lib/keys'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
+import { 控えを持つ長さ } from '@/lib/sendRestoreWindow'
 import {
   harvestCandidates,
   matchCandidates,
@@ -493,7 +494,13 @@ export function Composer({ cardId, status, host, className = '' }: Props) {
     const held: 控え = {
       text,
       attachments,
-      timer: setTimeout(控えを捨てる, RESTORE_WINDOW_MS),
+      timer: setTimeout(
+        控えを捨てる,
+        控えを持つ長さ(
+          RESTORE_WINDOW_MS,
+          attachments.reduce((sum, one) => sum + one.bytes.size, 0),
+        ),
+      ),
       見張りを外す: () => {},
     }
     控え中.current = held

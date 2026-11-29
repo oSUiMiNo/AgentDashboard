@@ -531,6 +531,37 @@ describe('断られたら戻す', () => {
     }
   })
 
+  it('大きい画像を付けて送ったときは、控えを持つ時間も画像の大きさのぶん伸びる', async () => {
+    // サーバが印を待つ時間が画像の合計 1 MiB あたり 0.1 秒伸びる（10 MiB なら 1 秒）。
+    // 控えの窓が先に閉じると、そのあいだに届いた断りで文も画像も戻らない
+    vi.useFakeTimers()
+    try {
+      置けたことにする()
+      置く()
+      await 選ぶ([
+        new File([new Uint8Array(10 * 1024 * 1024)], 'big.png', {
+          type: 'image/png',
+        }),
+      ])
+      fireEvent.submit(screen.getByTestId('composer'))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000)
+      })
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:preview')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000)
+      })
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('畳まれるとき、控えの絵を捨てる', async () => {
     // 残すとブラウザの中に溜まる（`FileView` が後始末で捨てているのと同じ約束）
     置けたことにする()
