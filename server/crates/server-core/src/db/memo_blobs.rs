@@ -83,10 +83,15 @@ pub async fn survey_or_sweep(
     apply: bool,
 ) -> Result<protocol::AttachmentSweep, DbErr> {
     // **古い順に引く。** 掃除も同意の画面も、この並びを根拠にしている
-    let rows = memo_blobs::Entity::find()
+    let rows: Vec<(Uuid, i64, i64)> = memo_blobs::Entity::find()
+        .select_only()
+        .column(memo_blobs::Column::Id)
+        .column(memo_blobs::Column::Bytes)
+        .column(memo_blobs::Column::CreatedAt)
         .filter(memo_blobs::Column::AccountId.eq(account))
         .order_by_asc(memo_blobs::Column::CreatedAt)
         .order_by_asc(memo_blobs::Column::Id)
+        .into_tuple()
         .all(db)
         .await?;
 
@@ -96,19 +101,19 @@ pub async fn survey_or_sweep(
         ..Default::default()
     };
 
-    let mut 残り: Vec<&memo_blobs::Model> = Vec::new();
+    let mut 残り: Vec<(Uuid, u64)> = Vec::new();
     let mut 期限切れ: Vec<Uuid> = Vec::new();
-    for row in &rows {
-        let size = u64::try_from(row.bytes).unwrap_or(0);
+    for (id, bytes, created_at) in &rows {
+        let size = u64::try_from(*bytes).unwrap_or(0);
         answer.total = answer.total.saturating_add(size);
-        if row.created_at < cutoff {
+        if *created_at < cutoff {
             // **期間で消えるぶんには同意を求めない**（既存の振る舞い）
             answer.expiring += 1;
             answer.expiring_bytes = answer.expiring_bytes.saturating_add(size);
-            期限切れ.push(row.id);
+            期限切れ.push(*id);
             continue;
         }
-        残り.push(row);
+        残り.push((*id, size));
     }
 
     // 期間で消したあとの合計が上限を超えているか
@@ -118,15 +123,14 @@ pub async fn survey_or_sweep(
     let mut 消す: Vec<Uuid> = Vec::new();
     if answer.over_budget {
         let mut freed: u64 = 0;
-        for row in 残り {
+        for (id, size) in 残り {
             if freed >= sweep_bytes {
                 break;
             }
-            let size = u64::try_from(row.bytes).unwrap_or(0);
             answer.removed += 1;
             answer.freed = answer.freed.saturating_add(size);
             freed = freed.saturating_add(size);
-            消す.push(row.id);
+            消す.push(id);
         }
     }
 
