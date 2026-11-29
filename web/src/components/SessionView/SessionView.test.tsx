@@ -19,6 +19,7 @@ import {
   markReviving,
   setCardError,
 } from '@/stores/sessions'
+import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
@@ -956,6 +957,87 @@ describe('SessionView の ✕（閉じる）', () => {
     )
     expect(並び).toEqual(['project-files-toggle', 'close-session'])
     expect(screen.getByTestId('close-session').className).toContain('ml-auto')
+  })
+})
+
+describe('SessionView の ✕ の行き先は、枠の一覧が届くまで決めない', () => {
+  function 開く(entries: string[]) {
+    clearSessions()
+    applySessionSnapshot([meta()])
+    return render(
+      <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
+        <Routes>
+          <Route path="/" element={<p>PJT の一覧に居ます</p>} />
+          <Route path="/harness" element={<p>ハーネスの一覧に居ます</p>} />
+          <Route path="/s/:cardId" element={<SessionView cardId={CARD} />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  beforeEach(() => {
+    clearProjects()
+    useSettingsStore.setState({ settings: settingsFixture(), loading: false })
+    useWsStore.setState({ kill: vi.fn(), archive: vi.fn(), revive: vi.fn() })
+  })
+
+  afterEach(() => {
+    clearProjects()
+  })
+
+  it('枠の一覧が届く前に押すと、届くまで動かず、ハーネスの枠だと分かればハーネスの一覧へ行く', async () => {
+    開く([`/s/${CARD}`])
+
+    await userEvent.click(screen.getByTestId('close-session'))
+
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+    expect(screen.queryByText('ハーネスの一覧に居ます')).toBeNull()
+    expect(screen.getByTestId('close-session')).toBeInTheDocument()
+
+    act(() =>
+      applyProjectSnapshot([
+        {
+          id: 'h',
+          host: 'local',
+          path: '/home/example/dev/app',
+          created_at: 1,
+          position: 0,
+          kind: 'harness',
+        },
+      ]),
+    )
+
+    expect(await screen.findByText('ハーネスの一覧に居ます')).toBeInTheDocument()
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+  })
+
+  it('枠の一覧が届く前に押し、届いた一覧にその枠が無ければ、PJT の一覧へ行く', async () => {
+    開く([`/s/${CARD}`])
+
+    await userEvent.click(screen.getByTestId('close-session'))
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+
+    act(() => applyProjectSnapshot([]))
+
+    expect(await screen.findByText('PJT の一覧に居ます')).toBeInTheDocument()
+  })
+
+  it('戻る先があれば、枠の一覧が届く前でもすぐ戻る', async () => {
+    開く(['/harness', `/s/${CARD}`])
+
+    await userEvent.click(screen.getByTestId('close-session'))
+
+    expect(screen.getByText('ハーネスの一覧に居ます')).toBeInTheDocument()
+  })
+
+  it('終了は、枠の一覧が届く前でも待たずに archive を送る', async () => {
+    const archive = vi.fn()
+    useWsStore.setState({ archive })
+    開く([`/s/${CARD}`])
+
+    await userEvent.click(screen.getByTestId('close-card'))
+
+    expect(archive).toHaveBeenCalledWith(CARD)
   })
 })
 

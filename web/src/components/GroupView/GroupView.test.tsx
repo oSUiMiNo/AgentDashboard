@@ -5,14 +5,14 @@
  * 端末を作る部品を巻き込むと、**確かめたいのは配置なのに、落ちる理由が xterm になる**。
  */
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GroupView } from '@/components/GroupView/GroupView'
 import type { SessionMeta } from '@/lib/protocol'
 import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
-import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
+import { applyProjectSnapshot, clearProjects, loadProjects } from '@/stores/projects'
 import { useSettingsStore } from '@/stores/settings'
 import { settingsFixture } from '@/test/fixtures'
 
@@ -62,6 +62,7 @@ function show() {
 
 beforeEach(() => {
   clearSessions()
+  clearProjects()
   globalThis.localStorage.clear()
   useSettingsStore.setState({
     settings: settingsFixture(),
@@ -236,6 +237,7 @@ describe('GroupView のヘッダは、セッション専用画面と揃ってい
 
   it('いきなり開いた画面で ✕ を押しても、一覧へ行く', async () => {
     // **戻り先が無いときの分岐**（`backTargetFor`）。セッション専用画面と同じ関数
+    applyProjectSnapshot([])
     開く([`/p/${HOST}/x`])
     await userEvent.click(screen.getByTestId('close-group'))
     expect(screen.getByText('一覧に居ます')).toBeInTheDocument()
@@ -280,6 +282,80 @@ describe('GroupView のヘッダは、セッション専用画面と揃ってい
         </Routes>
       </MemoryRouter>,
     )
+
+    await userEvent.click(screen.getByTestId('close-group'))
+
+    expect(screen.getByText('PJT の一覧に居ます')).toBeInTheDocument()
+  })
+
+  function 一覧の届く前に開く(entries: string[]) {
+    render(
+      <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
+        <Routes>
+          <Route path="/" element={<p>PJT の一覧に居ます</p>} />
+          <Route path="/harness" element={<p>ハーネスの一覧に居ます</p>} />
+          <Route
+            path="/p/:host/:project"
+            element={<GroupView host={HOST} project={PROJECT} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('枠の一覧が届く前に ✕ を押すと、届くまで動かず、ハーネスの枠だと分かればハーネスの一覧へ行く', async () => {
+    一覧の届く前に開く([`/p/${HOST}/x`])
+
+    await userEvent.click(screen.getByTestId('close-group'))
+
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+    expect(screen.queryByText('ハーネスの一覧に居ます')).toBeNull()
+    expect(screen.getByTestId('close-group')).toBeInTheDocument()
+
+    act(() =>
+      applyProjectSnapshot([
+        { id: 'h', host: HOST, path: PROJECT, created_at: 1, position: 0, kind: 'harness' },
+      ]),
+    )
+
+    expect(await screen.findByText('ハーネスの一覧に居ます')).toBeInTheDocument()
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+  })
+
+  it('枠の一覧が届く前に ✕ を押し、届いた一覧にその枠が無ければ、PJT の一覧へ行く', async () => {
+    一覧の届く前に開く([`/p/${HOST}/x`])
+
+    await userEvent.click(screen.getByTestId('close-group'))
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+
+    act(() => applyProjectSnapshot([]))
+
+    expect(await screen.findByText('PJT の一覧に居ます')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['応答が失敗のとき', async () => new Response('', { status: 500 })],
+    [
+      '通信が失敗したとき',
+      async () => {
+        throw new TypeError('network')
+      },
+    ],
+  ])('枠の一覧の取得が決着すれば、%sも ✕ は PJT の一覧へ行く', async (_name, answer) => {
+    一覧の届く前に開く([`/p/${HOST}/x`])
+    await userEvent.click(screen.getByTestId('close-group'))
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+
+    vi.stubGlobal('fetch', vi.fn(answer))
+    await act(async () => {
+      await loadProjects()
+    })
+
+    expect(await screen.findByText('PJT の一覧に居ます')).toBeInTheDocument()
+  })
+
+  it('戻る先があれば、枠の一覧が届く前でも ✕ はすぐ戻る', async () => {
+    一覧の届く前に開く(['/', `/p/${HOST}/x`])
 
     await userEvent.click(screen.getByTestId('close-group'))
 

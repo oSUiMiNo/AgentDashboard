@@ -20,6 +20,7 @@ import type { ProjectKind, ProjectView } from '@/lib/protocol'
 
 /** 利用者が並べた順（`position`）のまま持つ（並べ替え設計§2-3）。 */
 let projects: ProjectView[] = []
+let settled = false
 const listeners = new Set<() => void>()
 
 function notify() {
@@ -32,6 +33,23 @@ function notify() {
 export function applyProjectSnapshot(list: ProjectView[]) {
   // 並びの正は `position`。同着は `id` で崩す——崩さないとサーバと並びが食い違う
   projects = [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  settled = true
+  notify()
+}
+
+/**
+ * 枠の一覧の取得が決着した印（届いた・読めなかった、のどちらでも立つ）。
+ *
+ * **ある枠が一覧に無いとき、「枠が無い」のか「まだ届いていない」のかを分けるために使う。**
+ * 読み込み直した直後は一覧が空で、枠の種類（PJT かハーネスか）が分からない。ここが立つまで
+ * 種類を既定の PJT と決めつけると、ハーネスの枠の画面の ✕ が PJT の一覧へ落ちる。
+ * **一度立てたら再接続でも戻さない**——戻すと、繋ぎ直しのたびに ✕ が待たされる。
+ */
+function settleProjects() {
+  if (settled) {
+    return
+  }
+  settled = true
   notify()
 }
 
@@ -74,6 +92,7 @@ export function removeProject(projectId: string) {
 /** テストの後始末用。ストアがモジュール単位で生き残るので、明示的に畳む。 */
 export function clearProjects() {
   projects = []
+  settled = false
   notify()
 }
 
@@ -105,6 +124,15 @@ export function getProjects(): ProjectView[] {
   return projects
 }
 
+/** 枠の一覧の取得が決着したか（[`settleProjects`]）。 */
+export function useProjectsSettled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => settled,
+    () => settled,
+  )
+}
+
 /**
  * その（PC, パス）に枠があるか。
  *
@@ -125,11 +153,13 @@ export async function loadProjects(): Promise<void> {
   try {
     const response = await fetch('/api/projects')
     if (!response.ok) {
+      settleProjects()
       return
     }
     applyProjectSnapshot((await response.json()) as ProjectView[])
   } catch {
     // 読めなくても画面は出す。枠が無い状態＝カードから逆算した箱だけが並ぶ
+    settleProjects()
   }
 }
 

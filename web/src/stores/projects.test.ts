@@ -5,15 +5,18 @@
  * カードが0枚の箱を作れるかどうかが、この工事の芯にあたる。
  */
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectView, SessionMeta } from '@/lib/protocol'
 import {
   applyProjectSnapshot,
   clearProjects,
   getProjects,
   hasProject,
+  loadProjects,
   removeProject,
   upsertProject,
+  useProjectsSettled,
 } from '@/stores/projects'
 import {
   applySessionSnapshot,
@@ -181,5 +184,73 @@ describe('枠から箱を作る', () => {
       '/c',
       '/a',
     ])
+  })
+})
+
+describe('枠の一覧の取得が決着した印', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('何も届いていないうちは立っていない', () => {
+    const { result } = renderHook(() => useProjectsSettled())
+
+    expect(result.current).toBe(false)
+  })
+
+  it('枠が1つ届いただけでは立たない（一覧の全体ではない）', () => {
+    const { result } = renderHook(() => useProjectsSettled())
+
+    act(() => upsertProject(frame('a', '/a')))
+
+    expect(result.current).toBe(false)
+  })
+
+  it('一覧が届くと、空の一覧でも立つ', () => {
+    const { result } = renderHook(() => useProjectsSettled())
+
+    act(() => applyProjectSnapshot([]))
+
+    expect(result.current).toBe(true)
+  })
+
+  it.each([
+    ['応答が失敗のとき', async () => new Response('', { status: 500 })],
+    [
+      '通信が失敗したとき',
+      async () => {
+        throw new TypeError('network')
+      },
+    ],
+  ])('%sも立つ', async (_name, answer) => {
+    vi.stubGlobal('fetch', vi.fn(answer))
+    const { result } = renderHook(() => useProjectsSettled())
+
+    await act(async () => {
+      await loadProjects()
+    })
+
+    expect(result.current).toBe(true)
+  })
+
+  it('一度立ったら、あとの取得が失敗しても戻らない', async () => {
+    const { result } = renderHook(() => useProjectsSettled())
+    act(() => applyProjectSnapshot([frame('a', '/a')]))
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })))
+    await act(async () => {
+      await loadProjects()
+    })
+
+    expect(result.current).toBe(true)
+  })
+
+  it('後始末（clearProjects）で戻る', () => {
+    const { result } = renderHook(() => useProjectsSettled())
+    act(() => applyProjectSnapshot([]))
+
+    act(() => clearProjects())
+
+    expect(result.current).toBe(false)
   })
 })

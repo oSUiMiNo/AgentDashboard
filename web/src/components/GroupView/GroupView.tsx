@@ -44,8 +44,8 @@ import { SessionView } from '@/components/SessionView/SessionView'
 import { useFilesPanel } from '@/lib/filesPanel'
 import { useSnapToFile } from '@/lib/snapToFile'
 import { projectDisplayName } from '@/lib/path'
-import { kindOf } from '@/lib/path'
-import { backTargetFor, homeFor } from '@/lib/routes'
+import { backTargetFor } from '@/lib/routes'
+import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
@@ -116,9 +116,7 @@ export function GroupView({ host, project }: Props) {
   useRailPan(画面の外枠 ?? rootRef, railRef)
   const [filesOpen, toggleFiles] = useFilesPanel()
   const projects = useProjects()
-  const kind = kindOf(
-    projects.find((entry) => entry.host === host && entry.path === project) ?? {},
-  )
+  const goHome = useGoHome(useHomeFor(host, project))
   const navigate = useNavigate()
   const location = useLocation()
   /*
@@ -211,7 +209,7 @@ export function GroupView({ host, project }: Props) {
               navigate(-1)
               return
             }
-            navigate(homeFor(kind))
+            goHome()
           }}
         >
           <CloseGlyph />
