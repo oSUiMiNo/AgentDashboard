@@ -486,9 +486,13 @@ fn フォルダはバイト列でも断る() {
 fn 上限を超えたら大きさを添えて断る() {
     let sandbox = Sandbox::new("blob-large");
     let size = MAX_BLOB_BYTES as usize + 1;
-    sandbox.file("大きい.png", &vec![0u8; size]);
+    // 開く前に大きさで断るので、中身は読まれない。大きさだけ持つ空のファイルでよい
+    let path = sandbox.path().join("大きい.png");
+    let file = std::fs::File::create(&path).expect("置けること");
+    file.set_len(size as u64).expect("大きさを決められること");
+    drop(file);
 
-    let err = hostfs::read_blob(&sandbox.path().join("大きい.png")).expect_err("断ること");
+    let err = hostfs::read_blob(&path).expect_err("断ること");
 
     assert_eq!(err.reason, HostFailure::TooLarge);
     assert!(
@@ -508,7 +512,11 @@ fn リンク越しでも上限をすり抜けられない() {
     // `symlink_metadata`（辿らない側）で測ると、**リンク1本で上限をすり抜けられる**
     let sandbox = Sandbox::new("blob-link");
     let real = sandbox.path().join("本体.png");
-    std::fs::write(&real, vec![0u8; MAX_BLOB_BYTES as usize + 1]).expect("置けること");
+    // 大きさだけ持つ空のファイル（開く前に大きさで断るので、中身は読まれない）
+    let file = std::fs::File::create(&real).expect("置けること");
+    file.set_len(MAX_BLOB_BYTES + 1)
+        .expect("大きさを決められること");
+    drop(file);
     let link = sandbox.path().join("近道.png");
     std::os::unix::fs::symlink(&real, &link).expect("リンクを張れること");
 

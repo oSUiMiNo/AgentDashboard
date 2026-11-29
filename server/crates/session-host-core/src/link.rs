@@ -1342,7 +1342,12 @@ fn answer_ask(outgoing: mpsc::UnboundedSender<Outgoing>, request_id: RequestId, 
                     Err(err) => failed(err),
                 }
             }
-            Ask::Blob(path) => match crate::hostfs::read_blob(Path::new(&path)) {
+            // サーバを介す道なので、線の上限で断る。天井（100 MiB）のまま載せると
+            // 16 MiB のフレームを超えて接続が切れる
+            Ask::Blob(path) => match crate::hostfs::read_blob_within(
+                Path::new(&path),
+                protocol::fs::WIRE_BLOB_MAX_BYTES,
+            ) {
                 Ok(blob) => HostReply::Blob(blob),
                 Err(err) => failed(err),
             },

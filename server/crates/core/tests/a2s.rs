@@ -1927,11 +1927,13 @@ async fn バイト列を名乗らない_PC_でもフォルダとテキストは�
     assert!(content.text.contains("- [x] 済み"));
 }
 
-/// 上限いっぱいの画像が、**本物の線を往復する**
+/// 線の上限いっぱい（10 MiB）の画像が、**本物の線を往復する**
 /// （設計§4-2・§15 の1。テスト計画フェーズ1 未決1 の恒久版）。
 ///
-/// 机上では「base64 で 10.7 MiB、フレームの上限 16 MiB の内側」と言えるが、
+/// 机上では「base64 で 13.3 MiB、フレームの上限 16 MiB の内側」と言えるが、
 /// **通ることは通してみないと言えない**。ここが唯一その1通を実際に流す場所になる。
+/// 天井（`MAX_BLOB_BYTES`、100 MiB）ではなく線の上限（`WIRE_BLOB_MAX_BYTES`）で流す——
+/// サーバを介す道で運べるのはこちらまでで、天井の大きさは線に載せずに断る。
 #[tokio::test]
 async fn 上限いっぱいの画像が線を往復する() {
     let a2s = A2s::start("blob-large").await;
@@ -1940,7 +1942,7 @@ async fn 上限いっぱいの画像が線を往復する() {
 
     // **その場で作ってその場で消す**（`fixtures/` にも一時フォルダにも残さない）。
     // 中身を 0 埋めにしないのは、base64 の往復で桁がずれても気づけるようにするため
-    let size = protocol::fs::MAX_BLOB_BYTES as usize;
+    let size = protocol::fs::WIRE_BLOB_MAX_BYTES as usize;
     let body: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
     let path = root.join("大きい.png");
     std::fs::write(&path, &body).expect("置けること");
@@ -1961,6 +1963,103 @@ async fn 上限いっぱいの画像が線を往復する() {
     assert_eq!(blob.media_type, "image/png");
 
     let _ = std::fs::remove_file(&path);
+}
+
+/// 線の上限を超える画像は、**PC が線へ載せずに**大きすぎると断る。
+///
+/// 載せると 16 MiB のフレームを超えて、受け取る側が**無言で接続を切る**
+/// （`session-host-core/src/link.rs` の注記）。断りが返ることと、**断った後も接続が生きて
+/// いること**の両方を見る——切れていれば、続く小さな読みが落ちる。
+#[tokio::test]
+async fn 線の上限を超える画像は_PC_が線へ載せずに大きすぎると断る() {
+    let a2s = A2s::start("blob-over-wire").await;
+    let root = sample_tree(&a2s.dir);
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+
+    // 中身を読まずに大きさで断るので、大きさだけ持つ空のファイルでよい
+    let path = root.join("大きい.png");
+    let file = std::fs::File::create(&path).expect("置けること");
+    file.set_len(protocol::fs::WIRE_BLOB_MAX_BYTES + 1)
+        .expect("大きさを決められること");
+    drop(file);
+
+    let err = a2s
+        .browser
+        .read_blob(
+            ask(a2s.account_id, Some(target)),
+            &path.display().to_string(),
+        )
+        .await
+        .expect_err("断ること");
+    match err {
+        server_core::session_host::HostAskError::Failed {
+            reason: protocol::a2s::HostFailure::TooLarge,
+            detail,
+        } => assert!(
+            detail.contains("サーバを介すと"),
+            "サーバを介す構成の理由が出ること: {detail}"
+        ),
+        other => panic!("TooLarge で断ること: {other:?}"),
+    }
+    let _ = std::fs::remove_file(&path);
+
+    // 接続は無事。同じ線で小さな画像が読める
+    let small = root.join("小さい.png");
+    std::fs::write(&small, vec![0x89u8; 1024]).expect("置けること");
+    let blob = a2s
+        .browser
+        .read_blob(
+            ask(a2s.account_id, Some(target)),
+            &small.display().to_string(),
+        )
+        .await
+        .expect("断った後も同じ線で読めること");
+    assert_eq!(blob.bytes, 1024);
+    let _ = std::fs::remove_file(&small);
+}
+
+/// 線の上限を超える添付は、**サーバが線へ載せずに**大きすぎると断る（書く向き）。
+///
+/// 読む向きの試験（上）の鏡。載せてしまうと、PC へ届く前にフレームの壁で接続が切れる。
+#[tokio::test]
+async fn 線の上限を超える添付は_サーバが線へ載せずに大きすぎると断る() {
+    let a2s = A2s::start("blob-write-over-wire").await;
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+    let card_id = protocol::CardId(uuid::Uuid::new_v4());
+
+    let err = a2s
+        .browser
+        .write_blob(
+            ask(a2s.account_id, Some(target)),
+            card_id,
+            "image/png",
+            vec![0u8; protocol::fs::WIRE_BLOB_MAX_BYTES as usize + 1],
+        )
+        .await
+        .expect_err("断ること");
+    match err {
+        server_core::session_host::HostAskError::Failed {
+            reason: protocol::a2s::HostFailure::TooLarge,
+            detail,
+        } => assert!(
+            detail.contains("サーバを介すと"),
+            "サーバを介す構成の理由が出ること: {detail}"
+        ),
+        other => panic!("TooLarge で断ること: {other:?}"),
+    }
+
+    // 接続は無事。同じ線で小さな添付が置ける
+    let written = a2s
+        .browser
+        .write_blob(
+            ask(a2s.account_id, Some(target)),
+            card_id,
+            "image/png",
+            vec![0x89, 0x50, 0x4e, 0x47],
+        )
+        .await
+        .expect("断った後も同じ線で置けること");
+    assert_eq!(written.bytes, 4);
 }
 
 /// 上限いっぱいの**テキスト**が、本物の線を往復する

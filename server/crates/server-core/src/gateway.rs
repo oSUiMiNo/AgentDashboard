@@ -2160,6 +2160,18 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         data: Vec<u8>,
     ) -> Result<protocol::fs::WrittenBlob, crate::session_host::HostAskError> {
         let media_type = media_type.to_string();
+        // **線に載せる前に、線の上限で断る。** 載せると 16 MiB のフレームを超えて、
+        // 受け取る側が無言で接続を切る（`session-host-core/src/link.rs` の注記）
+        if data.len() as u64 > protocol::fs::WIRE_BLOB_MAX_BYTES {
+            return Err(crate::session_host::HostAskError::Failed {
+                reason: protocol::a2s::HostFailure::TooLarge,
+                detail: format!(
+                    "画像が大きすぎて PC へ運べません（{}）。サーバを介すと、送れる画像は1枚 {} までです",
+                    protocol::fs::human_bytes(data.len() as u64),
+                    protocol::fs::limit_label(protocol::fs::WIRE_BLOB_MAX_BYTES)
+                ),
+            });
+        }
         // **境を跨ぐところに1行残す**（画像添付 設計§13／PJTガイドライン「ログを残すとき」）。
         // ここから先はサーバの外なので、届かなかったときに**どちら側の話なのか**が
         // この行の有無で分かれる。1件ごとに回る場所ではないので入れてよい

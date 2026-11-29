@@ -247,6 +247,15 @@ pub fn list_dir(path: &Path) -> Result<DirListing, HostFsError> {
 /// 描く側**なので、そこで言う（設計§7-2）。ここで中身を見に行くと、
 /// 「読めない」と「壊れている」が同じ断りに潰れる。
 pub fn read_blob(path: &Path) -> Result<FileBlob, HostFsError> {
+    read_blob_within(path, MAX_BLOB_BYTES)
+}
+
+/// [`read_blob`] の、上限を引数で受ける版。
+///
+/// サーバを介す道（`link.rs`）は、天井（`MAX_BLOB_BYTES`）ではなく線の上限
+/// （`WIRE_BLOB_MAX_BYTES`）で断る——天井のまま載せると 16 MiB のフレームを超えて
+/// 接続が切れる。ローカルの道は [`read_blob`]（天井）のまま。
+pub fn read_blob_within(path: &Path, limit: u64) -> Result<FileBlob, HostFsError> {
     let shown = path.display().to_string();
 
     // **種別を先に見る。** ここは画像専用の道なので、大きさを測るまでもなく相手ではない。
@@ -274,11 +283,16 @@ pub fn read_blob(path: &Path) -> Result<FileBlob, HostFsError> {
 
     // **開く前に大きさで断る。** 読んでから捨てるのでは、上限を置いた意味が無い
     let bytes = meta.len();
-    if bytes > MAX_BLOB_BYTES {
-        return Err(HostFsError::new(
-            HostFailure::TooLarge,
-            format!("{shown} は {bytes} バイトで、上限の {MAX_BLOB_BYTES} バイトを超えています"),
-        ));
+    if bytes > limit {
+        let mut detail =
+            format!("{shown} は {bytes} バイトで、上限の {limit} バイトを超えています");
+        if limit == protocol::fs::WIRE_BLOB_MAX_BYTES {
+            detail.push_str(&format!(
+                " サーバを介すと、送れる画像は1枚 {} までです",
+                protocol::fs::limit_label(limit)
+            ));
+        }
+        return Err(HostFsError::new(HostFailure::TooLarge, detail));
     }
 
     let data = std::fs::read(path).map_err(|err| {

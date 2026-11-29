@@ -265,12 +265,43 @@ pub struct FileRange {
 /// 読む」ための線なので、片方を動かす理由がもう片方に当てはまらない。1つにまとめると、
 /// 次に動かすときにどちらの理由で動かしているのか読めなくなる。
 ///
-/// 10 MiB にしたのは `入力欄から2MBを超える画像を送れず、英語のエラーが出る`（利用者の指示
-/// 「10MB くらいまで」）。線に載ると base64 で 4/3 に膨らみ約 13.3 MiB になり、WebSocket の
-/// 1フレーム（16 MiB）の内側（余白約 2.6 MiB）に収まる。12 MiB にすると base64 でちょうど
-/// 16 MiB になり壁に当たるので、これが切りのよい最大。Valkey の中継（サーバを2台並べたとき）
-/// は 10 MiB では確かめていない。
-pub const MAX_BLOB_BYTES: u64 = 10 * 1024 * 1024;
+/// 100 MiB にしたのは `入力欄から2MBを超える画像を送れず、英語のエラーが出る` の追加要件
+/// （設定で 100MB まで上げられるように）。これは**天井**——1枚の画像をバイト列で扱える
+/// 上限で、添付を置く PC 側・メモの画像・生ファイルの口が揃える。入力欄から送る画像の
+/// いまの上限は設定（既定 10 MiB）で、この天井以下で選ぶ。
+///
+/// Claude Code の貼り付けの道にバイト数の上限は無く（実測で 315 MB まで通った）、
+/// Read ツールの 128 MB の内側に収まる。
+///
+/// **サーバを介す道ではこれではなく [`WIRE_BLOB_MAX_BYTES`] が効く。**
+pub const MAX_BLOB_BYTES: u64 = 100 * 1024 * 1024;
+
+/// サーバを介す道（サーバ ↔ PC の WebSocket）で運べる画像1枚の上限。
+///
+/// 線に載ると base64 で 4/3 に膨らみ約 13.3 MiB になり、WebSocket の1フレーム（16 MiB）の
+/// 内側（余白約 2.6 MiB）に収まる。12 MiB にすると base64 でちょうど 16 MiB になり壁に当たる。
+/// 超えると受け取る側が無言で接続を切る（`session-host-core/src/link.rs` の注記）ので、
+/// 載せる前に断る（読む向きは PC の `link.rs`、書く向きはサーバの `gateway.rs`）。
+pub const WIRE_BLOB_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// 入力欄から送る画像1枚の上限の既定（追加要件。利用者の「10MB くらいまで許容してOK」）。
+pub const DEFAULT_IMAGE_UPLOAD_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// 入力欄から送る画像1枚の上限として選べる値（設定画面と CLI）。最後が天井 [`MAX_BLOB_BYTES`]。
+pub const IMAGE_UPLOAD_LIMIT_CHOICES: [u64; 5] = [
+    10 * 1024 * 1024,
+    20 * 1024 * 1024,
+    30 * 1024 * 1024,
+    50 * 1024 * 1024,
+    100 * 1024 * 1024,
+];
+
+/// claude が読める画像の画素数（幅×高さ）の上限。16383×16383。
+///
+/// claude（Claude Code）は貼られた画像を Bun の画像機能で開いて縮める。その既定の上限
+/// （約 268 MP。sharp と同じ 16383×16383）を超えると、画面に何も出さずに捨てる
+/// （2.1.332 で実測：16383×16383 は通り、16384×16384 は 0.36 MB のファイルでも断られた）。
+pub const MAX_IMAGE_PIXELS: u64 = 16_383 * 16_383;
 
 /// ファイルの見せ方の種別（設計§2）。
 ///
@@ -707,12 +738,23 @@ mod tests {
         }
 
         #[test]
-        fn 画像の上限は十メビバイト() {
+        fn 画像の天井は百メビバイトで線の上限は十メビバイト() {
             // **数を字で書く。** 定数から期待値を組み立てると、壊し方を当てたときに
             // テストも一緒に動いて通ってしまう
-            assert_eq!(MAX_BLOB_BYTES, 10_485_760);
+            assert_eq!(MAX_BLOB_BYTES, 104_857_600);
             // テキストの上限とは別の値であること（設計§4-1）
             assert_ne!(MAX_BLOB_BYTES, WHOLE_TEXT_BYTES);
+            // サーバを介す道の上限は今までの 10 MiB のまま
+            assert_eq!(WIRE_BLOB_MAX_BYTES, 10_485_760);
+            assert_eq!(MAX_IMAGE_PIXELS, 268_402_689);
+            assert_eq!(*IMAGE_UPLOAD_LIMIT_CHOICES.last().unwrap(), MAX_BLOB_BYTES);
+            assert_eq!(
+                IMAGE_UPLOAD_LIMIT_CHOICES[0],
+                DEFAULT_IMAGE_UPLOAD_MAX_BYTES
+            );
+            // 線の余白：base64 で 4/3 に膨らんでも、1フレーム 16 MiB の内側
+            assert!(WIRE_BLOB_MAX_BYTES.div_ceil(3) * 4 < 16 * 1024 * 1024);
+            assert_eq!(limit_label(100 * 1024 * 1024), "100 MB");
         }
 
         #[test]

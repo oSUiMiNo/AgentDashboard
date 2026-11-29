@@ -110,10 +110,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 画像の口の上限は十メビバイト() {
+    fn 画像の口の上限は百メビバイト() {
         // **数を字で書く。** 定数から期待値を組み立てると、壊し方を当てたときに
         // テストも一緒に動いて通ってしまう
-        assert_eq!(IMAGE_BODY_LIMIT, 10_485_760);
+        assert_eq!(IMAGE_BODY_LIMIT, 104_857_600);
     }
 
     #[test]
@@ -125,7 +125,7 @@ mod tests {
     fn 断り文に入れる大きさの言い方() {
         assert_eq!(
             protocol::fs::limit_label(protocol::fs::MAX_BLOB_BYTES),
-            "10 MB"
+            "100 MB"
         );
         assert_eq!(protocol::fs::limit_label(WRITE_BODY_LIMIT as u64), "4 MB");
     }

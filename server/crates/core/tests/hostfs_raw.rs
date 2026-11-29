@@ -339,7 +339,13 @@ async fn 指定が無ければ今までどおりjsonが返る() {
 async fn 画像の上限は生の口でも効く() {
     let sandbox = Sandbox::new("toolarge");
     let size = protocol::fs::MAX_BLOB_BYTES as usize + 1;
-    let path = sandbox.file("大きい.png", &vec![0u8; size]);
+    // 大きさだけ持つ空のファイル（開く前に大きさで断るので、中身は読まれない）。
+    // 土台はローカルモードなので、天井（100 MiB）が効く
+    let path = sandbox.0.join("大きい.png");
+    let file = std::fs::File::create(&path).expect("置けること");
+    file.set_len(size as u64).expect("大きさを決められること");
+    drop(file);
+    let path = path.display().to_string();
     let server = common::TestServer::start_with(config_for("toolarge")).await;
 
     let response = server
@@ -556,7 +562,7 @@ async fn 大きいファイルのjsonは先頭の窓だけを運び書き戻せ�
 #[tokio::test]
 async fn htmlは画像の上限ではなくテキストの道を通る() {
     // **種別ごとに別の道を通っている**ことの裏取り（`ファイル閲覧で画像とHTMLも表示する`
-    // 設計§5-2）。画像の上限（10 MiB）で判定していたら、この大きさは断られる。
+    // 設計§5-2）。サーバを介す画像の上限（10 MiB）で判定していたら、この大きさは断られる。
     //
     // 2026-11-23 の仕様変更（`ファイル閲覧の上限を設定から変え、大きいものは流し読みする`
     // 方針§2）で、3 MiB を超える HTML も**窓を繰り返し読んで流して返す**ようになった。
@@ -564,9 +570,11 @@ async fn htmlは画像の上限ではなくテキストの道を通る() {
     // `htmlにはプレビューの天井が効く` の2本に分けた
     let sandbox = Sandbox::new("htmlstream");
     let mut text = String::from("<!doctype html><pre>\n");
-    text.push_str(&混ぜた本文(protocol::fs::MAX_BLOB_BYTES as usize + 1));
+    text.push_str(&混ぜた本文(
+        protocol::fs::WIRE_BLOB_MAX_BYTES as usize + 1,
+    ));
     text.push_str("</pre>\n");
-    assert!(text.len() as u64 > protocol::fs::MAX_BLOB_BYTES);
+    assert!(text.len() as u64 > protocol::fs::WIRE_BLOB_MAX_BYTES);
     let path = sandbox.file("大きい.html", text.as_bytes());
     let server = common::TestServer::start_with(config_for("htmlstream")).await;
 
