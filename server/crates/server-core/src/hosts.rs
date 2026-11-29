@@ -180,6 +180,7 @@ pub async fn api_file(
     };
     let harness_roots = harness_roots_for(&state, &identity, &host).await?;
     if 鍵のファイルか(&query.path, &harness_roots) {
+        note_key_refused("read", &host, identity.account_id);
         return Err((
             StatusCode::FORBIDDEN,
             "鍵のファイルは画面から開けません".to_string(),
@@ -297,6 +298,17 @@ fn range_of(query: &PathQuery) -> Result<protocol::fs::FileRange, HostAskError> 
 ///
 /// **パスは載せない**【エージェントの仮置き（利用者未承認）】——ファイル名に個人の情報が
 /// 入りうる。断った理由と数で足りる。頼み方の誤り（400）と他人の PC（404）は出さない。
+fn note_key_refused(op: &'static str, host: &str, account_id: uuid::Uuid) {
+    tracing::info!(
+        kind = "file_refused",
+        reason = "key_file",
+        op,
+        host,
+        account_id = %account_id,
+        "鍵のファイルを画面から扱う道を断った"
+    );
+}
+
 fn note_refused(err: &HostAskError, limit: u64, host: &str, account_id: uuid::Uuid) {
     let reason = match err {
         HostAskError::Failed {
@@ -359,6 +371,7 @@ pub async fn api_write_file(
 
     let harness_roots = harness_roots_for(&state, &identity, &host).await?;
     if 鍵のファイルか(&query.path, &harness_roots) {
+        note_key_refused("write", &host, identity.account_id);
         return Err((
             StatusCode::FORBIDDEN,
             "鍵のファイルは画面から書けません".to_string(),
