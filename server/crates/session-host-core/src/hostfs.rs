@@ -288,7 +288,7 @@ pub fn read_blob_within(path: &Path, limit: u64) -> Result<FileBlob, HostFsError
             format!("{shown} は {bytes} バイトで、上限の {limit} バイトを超えています");
         if limit == protocol::fs::WIRE_BLOB_MAX_BYTES {
             detail.push_str(&format!(
-                " サーバを介すと、送れる画像は1枚 {} までです",
+                "。サーバを介すと、PC とやり取りできる画像は1枚 {} までです",
                 protocol::fs::limit_label(limit)
             ));
         }

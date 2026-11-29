@@ -108,9 +108,10 @@ function 本体({
       <p className="text-muted-foreground text-xs">
         入力欄とメモに付ける画像1枚の上限です。claude
         は大きい画像も縮めて（長辺 2000
-        画素ほどに）読むので、上げても claude が見る細かさは変わりません。縦横{' '}
+        画素ほどに）読むので、上げても claude が見る細かさは変わりません。幅×高さが{' '}
+        {Math.floor(Math.sqrt(imageUpload.max_pixels))}×
         {Math.floor(Math.sqrt(imageUpload.max_pixels))}{' '}
-        画素を超える画像は、大きさに関係なく送れません。
+        画素を超える画像は、ファイルの大きさに関係なく送れません。
       </p>
       {via_server && (
         <p data-testid="image-upload-limit-via-server" className="text-xs">

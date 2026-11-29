@@ -69,7 +69,9 @@ describe('カードの中身', () => {
     const text = screen.getByTestId('image-upload-limit').textContent
     expect(text).toContain('入力欄とメモに付ける画像1枚の上限です')
     expect(text).toContain('縮めて')
-    expect(text).toContain('縦横 16383 画素を超える画像は、大きさに関係なく送れません')
+    expect(text).toContain(
+      '幅×高さが 16383×16383 画素を超える画像は、ファイルの大きさに関係なく送れません',
+    )
   })
 
   it('読み込み中は選ぶ欄を出さず、「変えられません」とも言わない', () => {
