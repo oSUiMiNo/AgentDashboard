@@ -2673,17 +2673,71 @@ async fn 便が名乗ったPCではなく出どころのPCへ入る() {
     }
 }
 
-/// **同じ窓なら大きいほうを採る**（status設計「手当ては2つ」）。
+/// **同じ窓なら、後から届いた報告を採る**（`merge_rate_limits` の doc「同じ窓なら後勝ち」）。
 ///
-/// # 大きいほうを先に流すと、どちらの実装でも通る
+/// # 「大きいほうを採る」だったものの書き換え（2026-11-30）
 ///
-/// 素直に上書きする実装でも、**大→小の順なら最後に小が入る**ので差が出る。
-/// だから**小さいほうを後に流す**——上書きなら 20 に、畳み込みなら 41 のままになる。
+/// かつては「同じ窓の中では使用率は減らない」として、小さい報告で上書きしなかった。
+/// **リセット（上限を途中で戻す手段）は `resets_at` を動かさずに使用率だけを下げる**ので、
+/// 下がった新しい値が捨てられ、画面が週の区切りまで 100% のまま固まった
+/// （`使用上限をリセットしても、画面の週の使用率が100%のまま下がらない`）。
 ///
-/// **届く順は保証されない**（セッションごとに別の経路で来る）ので、これが要る。
+/// # 大きい値を先に、小さい値を後に流す
+///
+/// 「大きいほうを採る」実装と「後勝ち」の実装を分けるのは、**小さい値が後から届く順**だけ。
+/// 大→小の順で流して、**小さい値が採られる**ことを見る。
+///
+/// 休んでいるセッションが古い値を送り続けても数字が行き来しないことは、サーバではなく
+/// **送る側の関門**が受け持つ（`session-host-core` の `休んでいるセッションが古い値を送り
+/// 続けても報告しない`）。
 #[tokio::test]
-async fn 同じ窓なら小さい報告で上書きされない() {
-    for backend in common::backends("rl_max_wins").await {
+async fn 同じ窓でも後から届いた報告を採る() {
+    for backend in common::backends("rl_last_wins").await {
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        let 甲 = protocol::AgentId::new();
+        let 甲から = ReportOrigin {
+            agent_id: Some(甲),
+            ..local()
+        };
+
+        // 週の上限に達して止まった
+        registry
+            .apply(&甲から, rate_limits(&[("seven_day", 100, 1_000)]))
+            .await;
+        // **リセットを使った。** 区切りの時刻はそのまま、使用率だけが下がる
+        registry
+            .apply(&甲から, rate_limits(&[("seven_day", 0, 1_000)]))
+            .await;
+        assert_eq!(
+            windows_of(&registry, Some(甲)),
+            vec![("seven_day".to_string(), 0, 1_000)],
+            "[{}] リセットで下がった値が捨てられている（週の使用率が100%のまま固まる）",
+            backend.name
+        );
+
+        // そのあとの使い増しも、そのまま追いかける
+        registry
+            .apply(&甲から, rate_limits(&[("seven_day", 3, 1_000)]))
+            .await;
+        assert_eq!(
+            windows_of(&registry, Some(甲)),
+            vec![("seven_day".to_string(), 3, 1_000)],
+            "[{}] リセット後の報告を採っていない",
+            backend.name
+        );
+
+        backend.finish().await;
+    }
+}
+
+/// **5時間の窓も同じ決まりで扱う。** リセットは全部の上限に効くので、5時間の行も同じ形で
+/// 固まりうる。**2本を同じ報告に載せ、片方だけが下がる**形で、窓ごとに採られることを見る。
+#[tokio::test]
+async fn 窓ごとに後勝ちで採る() {
+    for backend in common::backends("rl_last_wins_per_window").await {
         let registry =
             SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
                 .await
@@ -2695,17 +2749,25 @@ async fn 同じ窓なら小さい報告で上書きされない() {
         };
 
         registry
-            .apply(&甲から, rate_limits(&[("five_hour", 41, 1_000)]))
+            .apply(
+                &甲から,
+                rate_limits(&[("five_hour", 100, 1_000), ("seven_day", 87, 5_000)]),
+            )
             .await;
-        // **小さいほうを後から。** 遅れて届いた古い報告にあたる
         registry
-            .apply(&甲から, rate_limits(&[("five_hour", 20, 1_000)]))
+            .apply(
+                &甲から,
+                rate_limits(&[("five_hour", 2, 1_000), ("seven_day", 88, 5_000)]),
+            )
             .await;
 
         assert_eq!(
             windows_of(&registry, Some(甲)),
-            vec![("five_hour".to_string(), 41, 1_000)],
-            "[{}] 小さい報告で上書きされている（使用率が行き来する画面になる）",
+            vec![
+                ("five_hour".to_string(), 2, 1_000),
+                ("seven_day".to_string(), 88, 5_000),
+            ],
+            "[{}] 窓ごとに後から届いた値を採っていない",
             backend.name
         );
 
@@ -2815,12 +2877,12 @@ async fn 別のログインへ切り替わったら使用上限を入れ替え�
     }
 }
 
-/// **同じログインの中では、いままでどおり数字を戻さない。**
+/// **同じログインの中では、古い窓の報告で数字を戻さない。**
 ///
 /// 切り替えを入れ替えにしたことで、**合流そのものを壊していないか**を見る。ここが
-/// 緩むと、セッションを N 本走らせているときに数字が跳ね回る（合流はそのために在る）。
+/// 緩むと、遅れて届いた前の窓の報告で数字が戻る（`resets_at` が古いものを捨てる腕）。
 #[tokio::test]
-async fn 同じログインなら遅れて届いた報告で数字は戻らない() {
+async fn 同じログインでも古い窓の報告では数字は戻らない() {
     for backend in common::backends("rl_same_login").await {
         let registry =
             SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
@@ -2843,14 +2905,15 @@ async fn 同じログインなら遅れて届いた報告で数字は戻らな�
             backend.name
         );
 
-        // 腕2：**同じ**窓なら大きいほうを採る（小さい値は古い報告）
+        // 腕2：**同じ**窓なら、後から届いた報告を採る（2026-11-30 に「大きいほうを採る」から
+        // 変えた。リセットで下がった値を捨てて固まったため）
         registry
             .apply(&local(), rate_limits_as(同じ, &[("five_hour", 2, 2_000)]))
             .await;
         assert_eq!(
             windows_of(&registry, None),
-            vec![("five_hour".to_string(), 4, 2_000)],
-            "[{}] 遅れて届いた小さい値で数字が戻っている",
+            vec![("five_hour".to_string(), 2, 2_000)],
+            "[{}] 同じ窓の後から届いた値を採っていない",
             backend.name
         );
 
@@ -2860,7 +2923,7 @@ async fn 同じログインなら遅れて届いた報告で数字は戻らな�
             .await;
         assert_eq!(
             windows_of(&registry, None),
-            vec![("five_hour".to_string(), 4, 2_000)],
+            vec![("five_hour".to_string(), 2, 2_000)],
             "[{}] 遅れて届いた古い窓が採られている",
             backend.name
         );

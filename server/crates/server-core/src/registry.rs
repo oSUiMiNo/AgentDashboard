@@ -3650,18 +3650,37 @@ async fn load_branches(
 ///
 /// **セッションが N 本走っていれば、同じ PC の値が N 本の経路から届く**。どれも
 /// その瞬間の真実だが、**届く順は保証されない**——あとから来たものが古いことがある。
-/// 素直に上書きすると、**使用率が行ったり来たりする画面**になる。
+/// 窓が切り替わった（`resets_at` が進んだ）あとに、遅れて前の窓の報告が届くと戻ってしまう
+/// ので、**窓の新旧は `resets_at` で見る**。
 ///
 /// # 窓ごとの規則は3つ
 ///
 /// | 届いた `resets_at` | どうするか | なぜ |
 /// |---|---|---|
 /// | 手元より**新しい** | **そのまま採る** | **窓が切り替わった。** パーセントは当然下がる |
-/// | 手元と**同じ** | **大きいほうを採る** | 同じ窓の中では減らない。小さい値は古い報告 |
+/// | 手元と**同じ** | **届いたものを採る（後から届いた報告が勝つ）** | 下の「同じ窓なら後勝ち」 |
 /// | 手元より**古い** | **捨てる** | 遅れて届いた報告 |
 ///
 /// **`resets_at` を鍵に入れないと、窓が切り替わってパーセントが偶然同じだったときに
 /// 切替を配り落とす**（[`protocol::RateLimitWindow::resets_at`] の doc）。
+///
+/// # 同じ窓なら後勝ち（2026-11-30 に「大きいほうを採る」から変えた）
+///
+/// かつては「同じ窓の中では使用率は減らない。小さい値は休んでいるセッションの古い報告」と
+/// 決め、**大きいほうを採って**いた。**リセット（Anthropic が配る、上限を途中で戻す手段）は
+/// `resets_at` を動かさずに使用率だけを下げる**ので、下がった新しい値が「小さい古い報告」と
+/// 読まれて捨てられ、画面の使用率が週の区切りまで 100% のまま固まった。
+///
+/// **届く報告は、どれも「そのセッションが API の応答を受け取って、使用率が動いた」ときの
+/// ものだけである。** 根拠は2つ。**`rate_limits` は、そのセッションが最初の API の応答を
+/// 受け取ったあとにだけ現れ**（公式の statusLine の文書）、**休んでいるセッションが同じ値を
+/// 送り続けても、PC 側の関門（`Session::store_rate_limits` の「画面に出る形が動いたときだけ」）
+/// が落とす**。つまり古い値は、動いたときには届かない。だから、**値の大きさではなく、
+/// どの報告が後に届いたか**で決める。
+///
+/// **残る弱点**：別々のセッションがほぼ同時に出した2つの報告が、届く順を入れ替えると、
+/// 次に使用率が動くまで1〜数%古い値が残りうる（どちらも真実の近くにある）。サーバを経由する
+/// 構成で、**この版より前の PC**（束ねずに古い値を送りうる実装）を繋ぐときも同じ。
 ///
 /// # 並びは手元のものを保つ
 ///
@@ -3698,10 +3717,7 @@ fn merge_rate_limits(current: Option<&RateLimits>, incoming: &RateLimits) -> Rat
     let mut windows = current.windows.clone();
     for fresh in &incoming.windows {
         match windows.iter_mut().find(|known| known.name == fresh.name) {
-            Some(known) if fresh.resets_at > known.resets_at => *known = fresh.clone(),
-            Some(known) if fresh.resets_at == known.resets_at => {
-                known.used_percentage = known.used_percentage.max(fresh.used_percentage);
-            }
+            Some(known) if fresh.resets_at >= known.resets_at => *known = fresh.clone(),
             // 古い `resets_at` は捨てる
             Some(_) => {}
             None => windows.push(fresh.clone()),
