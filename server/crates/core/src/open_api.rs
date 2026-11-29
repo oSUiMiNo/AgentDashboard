@@ -44,6 +44,7 @@ pub struct OpenApiState {
     pub book: Arc<OpenedBook>,
     /// WSL の仮想スイッチの網（親PC の判定に使う）。
     pub link: Arc<WslLinkCache>,
+    pub own: Arc<OwnAddrCache>,
     /// この口が `local` を受け持つか。**サーバモードでは false**（PTY も窓も無い）。
     pub serves_local: bool,
 }
@@ -55,6 +56,7 @@ impl OpenApiState {
             launcher: open_in::launcher_from_env(),
             book: OpenedBook::new(OPENED_CAP),
             link: Arc::new(WslLinkCache::new()),
+            own: Arc::new(OwnAddrCache::new()),
             serves_local: true,
         }
     }
@@ -66,6 +68,7 @@ impl OpenApiState {
             launcher: Arc::new(BlockedLauncher),
             book: OpenedBook::new(OPENED_CAP),
             link: Arc::new(WslLinkCache::fixed(None)),
+            own: Arc::new(OwnAddrCache::fixed(Vec::new())),
             serves_local: false,
         }
     }
@@ -275,6 +278,22 @@ pub fn judge(peer: Option<SocketAddr>, host_header: Option<&str>, link: Option<W
     Judge::Elsewhere(FROM_ELSEWHERE)
 }
 
+pub fn judge_with_own(
+    peer: Option<SocketAddr>,
+    host_header: Option<&str>,
+    link: Option<WslLink>,
+    own: &[Ipv4Addr],
+) -> Judge {
+    let from_own = peer.is_some_and(|peer| match peer.ip() {
+        IpAddr::V4(v4) => own.contains(&v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| own.contains(&v4)),
+    });
+    if from_own {
+        return Judge::Here;
+    }
+    judge(peer, host_header, link)
+}
+
 /// 接続元のアドレス。**無ければ無いまま渡す。**
 ///
 /// `Option<ConnectInfo<..>>` は取り出し器にならない（axum 0.8）。`client_logs.rs` の同じ形は
@@ -383,6 +402,77 @@ async fn read_link() -> Option<WslLink> {
     })
 }
 
+#[derive(Debug)]
+pub struct OwnAddrCache {
+    fixed: Option<Vec<Ipv4Addr>>,
+    cell: Mutex<Option<(Instant, Vec<Ipv4Addr>)>>,
+}
+
+impl Default for OwnAddrCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OwnAddrCache {
+    pub fn new() -> Self {
+        Self {
+            fixed: None,
+            cell: Mutex::new(None),
+        }
+    }
+
+    pub fn fixed(addrs: Vec<Ipv4Addr>) -> Self {
+        Self {
+            fixed: Some(addrs),
+            cell: Mutex::new(None),
+        }
+    }
+
+    pub async fn get(&self) -> Vec<Ipv4Addr> {
+        if let Some(addrs) = &self.fixed {
+            return addrs.clone();
+        }
+        {
+            let cell = self
+                .cell
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((at, addrs)) = cell.as_ref()
+                && at.elapsed() < LINK_TTL
+            {
+                return addrs.clone();
+            }
+        }
+        let addrs = read_own_addrs().await;
+        let mut cell = self
+            .cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *cell = Some((Instant::now(), addrs.clone()));
+        addrs
+    }
+}
+
+async fn read_own_addrs() -> Vec<Ipv4Addr> {
+    if is_wsl(&WslSense::read()) {
+        return Vec::new();
+    }
+    match lan_address::run_with_timeout(
+        "ip",
+        &["-4", "-o", "addr", "show"],
+        lan_address::ASK_TIMEOUT,
+    )
+    .await
+    {
+        Ok(out) => lan_address::parse_ip_addr(&out)
+            .into_iter()
+            .map(|local| local.nic.addr)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ハンドラ（設計§4-5）
 
@@ -427,7 +517,12 @@ async fn api_status(
 ) -> Result<Json<OpenInView>, Refusal> {
     local_only(&state, &host)?;
     let host_header = headers.get(HOST).and_then(|v| v.to_str().ok());
-    let judge = judge(peer, host_header, state.link.get().await);
+    let judge = judge_with_own(
+        peer,
+        host_header,
+        state.link.get().await,
+        &state.own.get().await,
+    );
     let tools = tools_of(&state).await?;
     // **ログは出さない**——3 秒おきに来るので、いちばん読みたい行が埋まる
     Ok(Json(view(judge, &tools, state.book.list())))
@@ -449,7 +544,12 @@ async fn api_open(
     local_only(&state, &host)?;
 
     let host_header = headers.get(HOST).and_then(|v| v.to_str().ok());
-    let judge = judge(peer, host_header, state.link.get().await);
+    let judge = judge_with_own(
+        peer,
+        host_header,
+        state.link.get().await,
+        &state.own.get().await,
+    );
     if judge != Judge::Here {
         tracing::info!(
             kind = "open_in_refused",
@@ -483,7 +583,7 @@ async fn api_open(
         return Err(unavailable(body.app, &path, reason));
     }
 
-    let class = open_in::classify(Path::new(&path));
+    let class = open_in::classify_here(Path::new(&path));
     let target = Target {
         path: PathBuf::from(&path),
         kind,
@@ -726,6 +826,79 @@ mod tests {
         );
     }
 
+    fn この機械の番号() -> Vec<Ipv4Addr> {
+        vec![
+            Ipv4Addr::new(192, 168, 0, 193),
+            Ipv4Addr::new(172, 17, 0, 1),
+        ]
+    }
+
+    #[test]
+    fn 素のLinuxではこの機械自身の番号からの接続は何を打っても親PC() {
+        for from in [
+            "192.168.0.193:5000",
+            "[::ffff:192.168.0.193]:5000",
+            "172.17.0.1:5000",
+        ] {
+            for host in [Some("192.168.0.193:8787"), Some("example.com"), None] {
+                assert_eq!(
+                    judge_with_own(peer(from), host, None, &この機械の番号()),
+                    Judge::Here,
+                    "接続元 {from}・Host {host:?} は親PC と判定されること"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn この機械でない番号はlocalhostと打っても別の端末() {
+        for from in [
+            "192.168.0.212:5000",
+            "172.17.0.2:5000",
+            "192.168.0.194:5000",
+        ] {
+            assert_eq!(
+                judge_with_own(peer(from), Some("localhost:8787"), None, &この機械の番号()),
+                Judge::Elsewhere(FROM_ELSEWHERE),
+                "接続元 {from} は別の端末と判定されること"
+            );
+        }
+        assert_eq!(
+            judge_with_own(None, Some("localhost:8787"), None, &この機械の番号()),
+            Judge::Elsewhere(NO_PEER)
+        );
+    }
+
+    #[test]
+    fn 番号の一覧が空なら今までの判定と同じ答え() {
+        let froms = [
+            None,
+            peer("127.0.0.1:5000"),
+            peer("[::1]:5000"),
+            peer("192.168.144.1:5000"),
+            peer("192.168.147.44:5000"),
+            peer("192.168.1.50:5000"),
+        ];
+        let hosts = [
+            None,
+            Some("localhost:8787"),
+            Some("192.168.147.44:8787"),
+            Some("192.168.0.12:8787"),
+            Some("example.com"),
+        ];
+        for from in froms {
+            for host in hosts {
+                for link in [None, Some(link())] {
+                    assert_eq!(
+                        judge_with_own(from, host, link, &[]),
+                        judge(from, host, link),
+                        "接続元 {from:?}・Host {host:?}・網 {link:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn Hostの名前を読む() {
         assert_eq!(host_name("localhost:8787"), HostName::Loopback);
@@ -822,6 +995,7 @@ mod tests {
             }),
             book: open_in::OpenedBook::new(open_in::OPENED_CAP),
             link: Arc::new(WslLinkCache::fixed(None)),
+            own: Arc::new(OwnAddrCache::fixed(Vec::new())),
             serves_local: true,
         };
         let press = |state: OpenApiState, path: String| {
@@ -883,6 +1057,7 @@ mod tests {
             }),
             book: open_in::OpenedBook::new(open_in::OPENED_CAP),
             link: Arc::new(WslLinkCache::fixed(None)),
+            own: Arc::new(OwnAddrCache::fixed(Vec::new())),
             serves_local: true,
         };
         let sink = session_host_core::logging::capture::sink();

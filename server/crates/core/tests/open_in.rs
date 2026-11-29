@@ -7,7 +7,7 @@
 
 mod common;
 
-use agentdashboard_core::open_api::{self, OpenApiState, WslLink, WslLinkCache};
+use agentdashboard_core::open_api::{self, OpenApiState, OwnAddrCache, WslLink, WslLinkCache};
 use session_host_core::open_in::{
     App, BlockedLauncher, OPENED_CAP, OpenError, OpenLauncher, OpenedBook, Target, ToolState,
     Tools, Waiter,
@@ -140,7 +140,16 @@ fn state_with(launcher: Arc<dyn OpenLauncher>) -> OpenApiState {
         launcher,
         book: OpenedBook::new(OPENED_CAP),
         link: Arc::new(WslLinkCache::fixed(Some(link()))),
+        own: Arc::new(OwnAddrCache::fixed(Vec::new())),
         serves_local: true,
+    }
+}
+
+fn 素のlinuxの状態(launcher: Arc<dyn OpenLauncher>) -> OpenApiState {
+    OpenApiState {
+        link: Arc::new(WslLinkCache::fixed(None)),
+        own: Arc::new(OwnAddrCache::fixed(vec![Ipv4Addr::new(192, 168, 0, 193)])),
+        ..state_with(launcher)
     }
 }
 
@@ -346,6 +355,52 @@ async fn LANから開いた画面には窓を開かせない() {
         !sink.matching(mark, "kind", "open_in_refused").is_empty(),
         "断ったことがログに残ること"
     );
+}
+
+#[tokio::test]
+async fn 素のLinuxではこの機械自身の番号で開いた画面からも開ける() {
+    let scratch = Scratch::new();
+    let fake = Fake::new();
+    let own_peer: SocketAddr = "192.168.0.193:5000".parse().unwrap();
+    let addr = start(素のlinuxの状態(fake.clone()), Some(own_peer), false).await;
+
+    let (status, body) = get(addr, OPEN, "192.168.0.193:8787").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json(&body)["same_machine"], true, "{body}");
+    let (status, body) = post_json(
+        addr,
+        OPEN,
+        "192.168.0.193:8787",
+        &open_body("explorer", &scratch.dir()),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json(&body)["outcome"], "launched", "{body}");
+    assert_eq!(
+        fake.calls(),
+        vec![(App::Explorer, PathBuf::from(scratch.dir()), false)]
+    );
+}
+
+#[tokio::test]
+async fn 素のLinuxでも別の端末からはlocalhostと打っても開かせない() {
+    let scratch = Scratch::new();
+    let fake = Fake::new();
+    let other: SocketAddr = "192.168.0.212:5000".parse().unwrap();
+    let addr = start(素のlinuxの状態(fake.clone()), Some(other), false).await;
+
+    let (status, body) = get(addr, OPEN, "localhost:8787").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json(&body)["same_machine"], false, "{body}");
+    let (status, body) = post_json(
+        addr,
+        OPEN,
+        "localhost:8787",
+        &open_body("explorer", &scratch.dir()),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert!(fake.calls().is_empty(), "起こし口は呼ばれないこと");
 }
 
 #[tokio::test]
