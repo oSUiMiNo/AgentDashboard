@@ -18,6 +18,7 @@
 
 pub mod account_toml;
 pub mod activity;
+pub mod asking;
 pub mod cwd;
 pub mod hooks_settings;
 pub mod input;
@@ -1210,6 +1211,7 @@ pub struct Session {
     /// 時計を進めるから、**前回と違っていれば走っている**。1枚では決まらないので、
     /// ここに持って見比べる。
     waiting_tree: Mutex<Option<String>>,
+    asking: asking::AskingCell,
     /// 添付の印を待つ上限（画像添付 設計§21 読み替え2）。
     ///
     /// **設定から取る**（`attachment_mark_wait_ms`）。定数のままにすると、
@@ -2301,7 +2303,8 @@ impl Session {
         let mut meta = self.meta.lock().expect("ロックが壊れていない");
         let before = meta.status;
         let now = now_ms();
-        let changed = state::apply(&mut meta, input, now);
+        let changed = state::apply_owned(&mut meta, input, now, self.asking.owns());
+        self.asking.after_hook(input);
 
         // **ターンが動き出したら、画面読みの間引きを解く**（設計§14 読み替え）。
         //
@@ -2513,6 +2516,8 @@ impl Session {
             }
         };
 
+        let asking_moved = self.sync_asking(now);
+
         if silent {
             // `Starting → Unknown` の遷移そのものがラッチ。ここへ来るのは1本につき1回だけ
             self.report_hook_silence(input, now, created_at, true);
@@ -2524,7 +2529,7 @@ impl Session {
             // **`woke` を落とさないこと。** 落とすと状態は変わるのに配信が呼ばれず、
             // ブラウザは停滞のまま見続ける。テストは `session.status()` を直に見るので
             // **緑になってしまう**
-            status: stalled || silent || woke || subagent_moved,
+            status: stalled || silent || woke || subagent_moved || asking_moved,
             meta: mode_changed,
         }
     }
@@ -4018,6 +4023,7 @@ impl SessionManager {
             waiting_gone_streak: AtomicU32::new(0),
             waiting_moved_at: AtomicI64::new(0),
             waiting_tree: Mutex::new(None),
+            asking: asking::AskingCell::default(),
             model_alias: Mutex::new(initial_alias),
             model_switching: AtomicBool::new(false),
             // 画面を作るかどうかは**報告先が決める**（設計§7-2・§22 読み替え2）

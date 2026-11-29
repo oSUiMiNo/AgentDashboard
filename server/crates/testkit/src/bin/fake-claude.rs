@@ -22,6 +22,7 @@
 //!   dequeue       待ち行列から1件取り出す（本文を持たない）
 //!   said <本文>   読まれた指示を、本物の発言レコードとして書く
 //!   /branch       会話を枝分かれさせる（**名乗るIDだけが新しくなり、席はそのまま**）
+//!   ask / unask   選択式の質問を画面のいちばん下へ描く／空行で消す（画面読みの検証用）
 //!   crash <N>     終了コード N で自ら異常終了する
 //!   exit          終了する
 //!   その他        受け取った行を返す
@@ -44,7 +45,7 @@ use std::io::{Read as _, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use testkit::fake_claude::{
-    ARGV_PREFIX, BRANCHED_PREFIX, BYE_MARKER, BYPASS_ACCEPTED_MARKER, BYPASS_NOTICE,
+    ARGV_PREFIX, ASK_DIALOG, BRANCHED_PREFIX, BYE_MARKER, BYPASS_ACCEPTED_MARKER, BYPASS_NOTICE,
     BYPASS_OPTIONS, CANCELLED_MARKER, CRASH_MARKER, CYCLE_MODES, DEQUEUED_MARKER, DUMP_END_MARKER,
     ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN, FOOTER_PREFIX, HOOK_FAILED_PREFIX,
     HOOK_SENT_PREFIX, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX, MODEL_SET_PREFIX,
@@ -681,6 +682,16 @@ fn main() {
 
         if let Some(rest) = line.strip_prefix("tree ") {
             tree_block(&mut out, rest.trim_end());
+            continue;
+        }
+
+        if line == "ask" {
+            tree_block(&mut out, ASK_DIALOG);
+            continue;
+        }
+
+        if line == "unask" {
+            tree_block(&mut out, &"|".repeat(ASK_DIALOG.matches('|').count()));
             continue;
         }
 
