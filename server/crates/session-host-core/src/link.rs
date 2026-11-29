@@ -66,6 +66,13 @@ const SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// 名乗りの応答を待つ上限。
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// 繋ぎに行く（TCP・TLS・WebSocket の upgrade）のを待つ上限。
+///
+/// **前段（中継）が居ると、相手が受けたまま答えない形がある**ので、時間切れの無い待ちは
+/// 何時間でも返らない（2026-08-16 に実測：2時間半、ログも出ず繋ぎ直しもしない）。
+/// 値は CLI が同じ `connect_async` に置いている `CONNECT_TIMEOUT` と揃えてある。
+const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// 送る側が守る量の上限（設計§3-1・§4-1・§4-6）。
 ///
 /// **1つの構造体にまとめてあるのは、テストから小さく差し替えるため**である。既定値のままだと
@@ -841,12 +848,20 @@ async fn run(
     loop {
         // **繋がるのを待っている間も報告は受け取る。** 待ち行列を止めると、報告を出す側
         // （フックの処理・パーサの読み取り）が詰まる
-        let socket =
-            match connect_waiting(&config, &manager, &mut inbox, &mut outbox, attempt).await {
-                Some(socket) => socket,
-                // 送り口が全部落ちた＝プロセスが畳まれている
-                None => return,
-            };
+        let socket = match connect_waiting(
+            &config,
+            manager.as_ref(),
+            &mut inbox,
+            &mut outbox,
+            attempt,
+            DIAL_TIMEOUT,
+        )
+        .await
+        {
+            Some(socket) => socket,
+            // 送り口が全部落ちた＝プロセスが畳まれている
+            None => return,
+        };
 
         match handshake(socket, &config).await {
             Ok((socket, mut intervals)) => {
@@ -882,12 +897,16 @@ async fn run(
 }
 
 /// 待ち時間を置いてから繋ぐ。待っている間に届いた報告は溜める。
+///
+/// **`dial_timeout` を超えて繋がらなければ諦めて、失敗と同じ道（回数に数えて待ち時間を
+/// 伸ばす）へ流す。** 相手が断るのではなく握ったまま黙る形でも、ここで必ず戻る。
 async fn connect_waiting(
     config: &LinkConfig,
-    manager: &Arc<SessionManager>,
+    watch: &(dyn TranscriptWatch + Sync),
     inbox: &mut mpsc::UnboundedReceiver<Outgoing>,
     outbox: &mut Outbox,
     attempt: usize,
+    dial_timeout: Duration,
 ) -> Option<Socket> {
     let mut attempt = attempt;
     loop {
@@ -898,18 +917,22 @@ async fn connect_waiting(
                 tokio::select! {
                     _ = tokio::time::sleep_until(deadline) => break,
                     received = inbox.recv() => match received {
-                        Some(outgoing) => absorb(outbox, outgoing, manager.as_ref()),
+                        Some(outgoing) => absorb(outbox, outgoing, watch),
                         None => return None,
                     },
                 }
             }
         }
 
-        match dial(config).await {
+        match dial(config, dial_timeout).await {
             Ok(socket) => return Some(socket),
             Err(err) => {
                 attempt += 1;
-                tracing::warn!("ダッシュボードサーバへ繋げません（{err}）。待って試し直します");
+                tracing::warn!(
+                    server_url = %config.server_url,
+                    attempt,
+                    "ダッシュボードサーバへ繋げません（{err}）。待って試し直します"
+                );
             }
         }
     }
@@ -985,7 +1008,7 @@ fn apply_marks(outbox: &mut Outbox, watch: &dyn TranscriptWatch) {
     }
 }
 
-async fn dial(config: &LinkConfig) -> anyhow::Result<Socket> {
+async fn dial(config: &LinkConfig, timeout: Duration) -> anyhow::Result<Socket> {
     use tungstenite::client::IntoClientRequest as _;
 
     let mut request = agent_ws_url(&config.server_url).into_client_request()?;
@@ -998,7 +1021,15 @@ async fn dial(config: &LinkConfig) -> anyhow::Result<Socket> {
         .headers_mut()
         .insert("sec-websocket-protocol", A2S_PROTOCOL.parse()?);
 
-    let (socket, _response) = tokio_tungstenite::connect_async(request).await?;
+    let (socket, _response) =
+        tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "{}秒たっても接続が成立しません（相手が受けたまま答えません）",
+                    timeout.as_secs()
+                )
+            })??;
     Ok(socket)
 }
 
@@ -1061,14 +1092,19 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // `hostfs::read_file_range` を持っている**ので常に真
         supports_file_range: true,
     };
-    socket
-        .send(tungstenite::Message::text(serde_json::to_string(&hello)?))
-        .await?;
-
-    let reply = tokio::time::timeout(HELLO_TIMEOUT, socket.next())
-        .await
-        .map_err(|_| anyhow::anyhow!("名乗りの応答がありません"))?
-        .ok_or_else(|| anyhow::anyhow!("名乗りの途中で切れました"))??;
+    let hello_text = serde_json::to_string(&hello)?;
+    // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
+    // 返らず、応答を待つ時間切れまで辿り着けない
+    let reply = tokio::time::timeout(HELLO_TIMEOUT, async {
+        socket.send(tungstenite::Message::text(hello_text)).await?;
+        socket
+            .next()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("名乗りの途中で切れました"))?
+            .map_err(anyhow::Error::from)
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("名乗りの応答がありません"))??;
 
     let tungstenite::Message::Text(text) = reply else {
         anyhow::bail!("名乗りの応答が文字ではありません");
@@ -2910,5 +2946,147 @@ mod tests {
         assert_eq!(watch.stopped(), vec![card_id], "監視を二度止めている");
         assert_eq!(watch.rewatched(), vec![card_id], "読み直しを二度頼んでいる");
         let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 繋ぎに行ったまま黙って固まる（接続を受けたまま答えない相手）。
+    ///
+    /// **前段（中継）が居ると、TCP と TLS は中継が受け、その先が消えていても upgrade を
+    /// 握ったまま黙ることがある。** 断る相手なら `Err` が返るので、この形だけが
+    /// 時間切れ無しの `await` を永久に待たせる。
+    mod 黙る相手 {
+        use super::*;
+        use crate::logging::capture;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::net::{TcpListener, TcpStream};
+
+        /// 受け付けるだけで何も返さない相手。
+        ///
+        /// **受けたソケットは持ち続ける。** 閉じると相手の切断（EOF）で `Err` が返り、
+        /// 時間切れの無い版でも試験が通ってしまう。
+        struct 無言の相手 {
+            addr: std::net::SocketAddr,
+            accepted: Arc<AtomicUsize>,
+            task: tokio::task::JoinHandle<()>,
+        }
+
+        impl 無言の相手 {
+            async fn 立てる() -> Self {
+                let listener = TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .expect("空きポートで待てること");
+                let addr = listener.local_addr().expect("待ち先を取れること");
+                let accepted = Arc::new(AtomicUsize::new(0));
+                let counter = Arc::clone(&accepted);
+                let task = tokio::spawn(async move {
+                    let mut held: Vec<TcpStream> = Vec::new();
+                    while let Ok((stream, _)) = listener.accept().await {
+                        held.push(stream);
+                        counter.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+                Self {
+                    addr,
+                    accepted,
+                    task,
+                }
+            }
+
+            fn 受けた数(&self) -> usize {
+                self.accepted.load(Ordering::SeqCst)
+            }
+        }
+
+        impl Drop for 無言の相手 {
+            fn drop(&mut self) {
+                self.task.abort();
+            }
+        }
+
+        fn 設定(addr: std::net::SocketAddr) -> LinkConfig {
+            LinkConfig {
+                server_url: format!("http://{addr}"),
+                pairing_token: "テスト用の札".to_string(),
+                agent_name: "テスト用PC".to_string(),
+                available_modes: Vec::new(),
+                always_bypass_permissions: false,
+            }
+        }
+
+        #[tokio::test]
+        async fn 握ったまま黙る相手には時間切れで諦めてエラーを返す() {
+            let peer = 無言の相手::立てる().await;
+            let config = 設定(peer.addr);
+
+            // **試験の外側に自前の上限を置く。** 時間切れの無い版では `dial` が返らないので、
+            // これが無いと試験そのものが固まり、落ち方が「狙った assert」にならない
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(10),
+                dial(&config, Duration::from_millis(300)),
+            )
+            .await;
+            let result = outcome.expect("`dial` が時間切れを持たず、握ったまま黙る相手で返らない");
+
+            let Err(err) = result else {
+                panic!("何も答えない相手に繋がったことになっている");
+            };
+            assert!(
+                err.to_string().contains("接続が成立しません"),
+                "時間切れだと分かる文面であること: {err}"
+            );
+        }
+
+        #[tokio::test]
+        async fn 握ったまま黙る相手には諦めて繋ぎ直しその理由が1行残る() {
+            let peer = 無言の相手::立てる().await;
+            let config = 設定(peer.addr);
+            let server_url = config.server_url.clone();
+            let (mut outbox, _offsets, dir) = outbox("silent-peer");
+            let (_keep_open, mut inbox) = mpsc::unbounded_channel();
+            let watch = FakeWatch::default();
+            let mark = capture::sink().mark();
+
+            let attempt = tokio::spawn(async move {
+                connect_waiting(
+                    &config,
+                    &watch,
+                    &mut inbox,
+                    &mut outbox,
+                    0,
+                    Duration::from_millis(300),
+                )
+                .await
+                .is_some()
+            });
+
+            // **2回目の接続を受けたかで「繋ぎ直した」を見る。** 時間切れの無い版では
+            // 1回目で固まり、受けた数が1のまま増えない
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while peer.受けた数() < 2 {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "10秒たっても繋ぎ直していません（受けた接続 {} 件）。\
+                    握ったまま黙る相手で固まっている",
+                    peer.受けた数()
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(!attempt.is_finished(), "繋がっていないのに戻っている");
+            attempt.abort();
+
+            // **試験ごとの値（ポート入りの接続先）で絞る。** 同じプロセスで並行して走る
+            // 別の試験の行が混ざる
+            let lines: Vec<_> = capture::sink()
+                .matching(mark, "server_url", &server_url)
+                .into_iter()
+                .filter(|line| {
+                    line.get("msg")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|msg| msg.contains("接続が成立しません"))
+                })
+                .collect();
+            assert!(!lines.is_empty(), "諦めた理由がログに残っていない");
+            assert_eq!(lines[0]["level"], "WARN", "{lines:#?}");
+            assert_eq!(lines[0]["attempt"], 1, "{lines:#?}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
