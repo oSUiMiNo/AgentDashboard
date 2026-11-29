@@ -24,6 +24,7 @@ use session_host_core::selfheal::ops::{CanarySample, GateOutcome, SelfhealOps};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use testkit::fake_claude::{BYE_MARKER, READY_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE};
 
 /// テストごとに独立した作業場所。状態ファイルを共有すると、対応表や
 /// クールダウンが前のテストから漏れて結果が変わる。
@@ -435,6 +436,68 @@ async fn run_review(server: &TestServer) {
     review.await.expect("見直しが終わること");
 }
 
+/// 修復セッションの出力に `marker` のどれかが現れるまで待ち、そのときの出力を返す。
+///
+/// 信頼の確認は起動直後に出るので、購読より前に出た分も読める `scrollback_text` を見る。
+async fn wait_for_scrollback(
+    session: &Arc<session_host_core::session::Session>,
+    markers: &[&str],
+) -> String {
+    for _ in 0..300 {
+        let text = session.scrollback_text();
+        if markers.iter().any(|marker| text.contains(marker)) {
+            return text;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "{markers:?} が現れませんでした。実際の出力:\n{}",
+        session.scrollback_text()
+    );
+}
+
+/// 修復セッションの作業場所に、フォルダ信頼の確認を出させる目印を置く。
+///
+/// 検知を起こす（修復セッションが起動する）より前に置くこと。
+fn stage_trust_prompt(ops: &FakeOps, order: &str) {
+    std::fs::write(ops.worktree.join(TRUST_MARKER_FILE), order)
+        .expect("信頼の確認の目印を書けること");
+}
+
+/// 信頼の確認を出す修復セッションが、「信頼する」を確定して先へ進むまでを通す。
+async fn trust_prompt_is_answered_and_repair_proceeds(name: &str, order: &str) {
+    let dir = work_dir(name);
+    let ops = FakeOps::new(&dir);
+    ops.fail_gate(1);
+    stage_trust_prompt(&ops, order);
+    let server = TestServer::start_with_selfheal(config_for(&dir), ops.clone()).await;
+    let (_session, transcript) = start_watched(&server, &dir).await;
+
+    append_records(&transcript, 3, "9.9.9", 0);
+
+    let card = wait_for_repair_card(&server).await;
+    let repair = server.manager.get(card).expect("修復セッションが居る");
+    let seen = wait_for_scrollback(&repair, &[TRUST_ACCEPTED_MARKER, BYE_MARKER]).await;
+    assert!(
+        !seen.contains(BYE_MARKER),
+        "信頼の確認で「終了」を確定してしまった:\n{seen}"
+    );
+    assert!(
+        seen.contains(TRUST_ACCEPTED_MARKER),
+        "信頼するが確定されていない:\n{seen}"
+    );
+    wait_for_scrollback(&repair, &[READY_MARKER]).await;
+
+    play_repair_agent(&server, 1).await;
+
+    wait_for_call(&ops, "build", 1).await;
+    wait_for_call(&ops, "commit", 1).await;
+    assert!(
+        !repair.scrollback_text().contains(BYE_MARKER),
+        "修復セッションが終了している"
+    );
+}
+
 async fn fire(
     server: &TestServer,
     session: &Arc<session_host_core::session::Session>,
@@ -585,6 +648,92 @@ async fn 未知の版を見つけたら修復セッションを起こして差�
             .map(|node| node.id.0.clone())
             .collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn 信頼の確認の選択肢の並びが入れ替わっていても修復セッションは信頼するを選んで先へ進む() {
+    // claude 2.1.263 以降は「終了」が先頭でカーソルもそこにある（番号なし）。
+    // 確定キーだけを送ると「終了」を選んで、無人の修復セッションが黙って死ぬ
+    trust_prompt_is_answered_and_repair_proceeds("trust-no-first", "no-first").await;
+}
+
+#[tokio::test]
+async fn 信頼するが先頭の古い並びでも修復セッションは先へ進む() {
+    trust_prompt_is_answered_and_repair_proceeds("trust-yes-first", "yes-first").await;
+}
+
+#[tokio::test]
+async fn 信頼の確認に答えたあとで修復セッションが終わったらその旨がログに残る() {
+    let sink = session_host_core::logging::capture::sink();
+    let mark = sink.mark();
+    let dir = work_dir("trust-then-exit");
+    let ops = FakeOps::new(&dir);
+    ops.fail_gate(1);
+    stage_trust_prompt(&ops, "no-first");
+    let server = TestServer::start_with_selfheal(config_for(&dir), ops.clone()).await;
+    let (_session, transcript) = start_watched(&server, &dir).await;
+
+    append_records(&transcript, 3, "9.9.9", 0);
+
+    let card = wait_for_repair_card(&server).await;
+    let repair = server.manager.get(card).expect("修復セッションが居る");
+    // 信頼の確認と、続く全承認スキップの確認の両方に答え終えるまで待ってから終わらせる
+    wait_for_scrollback(&repair, &[READY_MARKER]).await;
+    repair.write_input(b"exit\r").expect("終了を送れること");
+
+    let card_id = card.to_string();
+    for _ in 0..200 {
+        let found = sink
+            .matching(mark, "card_id", &card_id)
+            .into_iter()
+            .find(|line| {
+                line["msg"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("フォルダ信頼の確認に答えたあとで終了しました"))
+            });
+        if let Some(line) = found {
+            assert_eq!(line["level"], "WARN");
+            assert_eq!(
+                line["chosen"], "yes, i trust this folder",
+                "選んだ文言が残ること: {line}"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "答えたあとで終了したことがログに残らなかった: {:#?}",
+        sink.matching(mark, "card_id", &card_id)
+    );
+}
+
+#[test]
+fn 実物の端末の試験が使う信頼の確認の読み方は並びが入れ替わっても正しい手を返す() {
+    let 終了が先頭 = include_str!("../../../../fixtures/synthetic/screens/trust-no-first.txt");
+    let 信頼するが先頭 = include_str!("../../../../fixtures/v2.1.228/screens/trust.txt");
+    let 下げた後 = 終了が先頭
+        .replace("❯ No, exit", "  No, exit")
+        .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder");
+
+    assert!(common::shows_trust_prompt(終了が先頭));
+    assert!(common::shows_trust_prompt(信頼するが先頭));
+    assert!(!common::shows_trust_prompt(
+        "added a workspace trust prompt for new folders"
+    ));
+    assert_eq!(common::trust_next_key(終了が先頭), Some("down"));
+    assert_eq!(common::trust_next_key(&下げた後), Some("enter"));
+    assert_eq!(common::trust_next_key(信頼するが先頭), Some("enter"));
+    assert_eq!(common::trust_next_key("ただの文章"), None);
+
+    let mut answer = common::TrustAnswer::default();
+    assert_eq!(answer.next(終了が先頭), common::TrustTask::Press("down"));
+    assert_eq!(
+        answer.next(終了が先頭),
+        common::TrustTask::Wait,
+        "描き直しの前に続けて送らない"
+    );
+    assert_eq!(answer.next(&下げた後), common::TrustTask::Press("enter"));
+    assert_eq!(answer.next(&下げた後), common::TrustTask::Wait);
 }
 
 #[tokio::test]

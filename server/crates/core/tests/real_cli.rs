@@ -22,7 +22,8 @@
 //!   何であっても権限確認が必ず出るよう、`--permission-mode manual` を足す小さな
 //!   ラッパースクリプトを CLI として起動する。製品コードには手を入れない
 //! - **フォルダ信頼の確認に答える**。使い捨てディレクトリで起動すると TUI が信頼を
-//!   尋ねてくるので、出てきたら Enter で確定する
+//!   尋ねてくるので、出てきたら画面を読み、カーソルが「信頼する」の上に来てから Enter で
+//!   確定する（並びは版で入れ替わる）
 
 // テスト名は日本語で書く。`statusLine` のように英大文字が混ざると snake_case 判定に
 // 引っかかるだけで実害はないため、このファイルに限って許可する
@@ -118,16 +119,28 @@ fn claude_wrapper_at(dir: &Path, extra: &[&str]) -> PathBuf {
 /// 使い捨てディレクトリで出るフォルダ信頼の確認に答える。
 ///
 /// 出ない環境（既に信頼済み）もあるので、少し待って出てこなければそのまま進む。
+/// `SessionStart` は信頼に答えるまで飛ばないので、入力待ちになっていれば確認は出ない（出終わった）。
 async fn accept_trust_prompt_if_any(session: &Session, watcher: &mut common::Watcher) {
     let deadline = Instant::now() + Duration::from_secs(20);
+    let mut answer = common::TrustAnswer::default();
     while Instant::now() < deadline {
-        watcher.drain_quiet_for(Duration::from_millis(500)).await;
-        let seen = watcher.seen().to_lowercase();
-        if seen.contains("trust") || seen.contains("do you trust") {
-            session.write_input(b"\r").expect("端末へ書き込めること");
-            // 確定したあと画面が描き直されるので、落ち着くまで待つ
-            watcher.drain_quiet_for(Duration::from_secs(2)).await;
+        if session.status() == SessionStatus::WaitingInput {
             return;
+        }
+        watcher.drain_quiet_for(Duration::from_millis(500)).await;
+        let screen = session.rendered_screen();
+        if !common::shows_trust_prompt(&screen) {
+            continue;
+        }
+        if let common::TrustTask::Press(key) = answer.next(&screen) {
+            session
+                .write_input(common::trust_key_bytes(key))
+                .expect("端末へ書き込めること");
+            if key == "enter" {
+                // 確定したあと画面が描き直されるので、落ち着くまで待つ
+                watcher.drain_quiet_for(Duration::from_secs(2)).await;
+                return;
+            }
         }
     }
 }
@@ -432,17 +445,18 @@ async fn CLIの画面とキーで信頼確認に答え長い単一行がター�
 
     // テF5-1：信頼の確認が `session screen` で読める（新しいフォルダなので出る。
     // 既に信頼済みの環境では出ないことがあるので、その場合は先へ進む）
-    // **照合はダイアログの文言（"do you trust"）で行う。** 裸の "trust" では、起動後の
-    // welcome 画面の What's new（"added a workspace trust prompt …"）にも一致してしまい、
+    // **照合はダイアログの文言（`common::shows_trust_prompt`）で行う。** 裸の "trust" では、
+    // 起動後の welcome 画面の What's new（"added a workspace trust prompt …"）にも一致してしまい、
     // 分岐が永久に welcome へ届かない（1回目の実行で実際に踏んだ）
     let deadline = Instant::now() + CLI_TIMEOUT;
     let mut trust_seen = false;
     loop {
-        let text = cli_screen_text(&target, prefix).await.to_lowercase();
-        if text.contains("do you trust") {
+        let text = cli_screen_text(&target, prefix).await;
+        if common::shows_trust_prompt(&text) {
             trust_seen = true;
             break;
         }
+        let text = text.to_lowercase();
         if text.contains("welcome back") || text.contains("❯") {
             break; // 信頼確認を出さない環境
         }
@@ -454,24 +468,16 @@ async fn CLIの画面とキーで信頼確認に答え長い単一行がター�
     }
 
     if trust_seen {
-        // テF5-2：`session key` で答える。**素直な down→enter は2つ目の選択肢
-        // （No, exit）を選んで claude ごと終わる**ので、矢印を往復してから既定へ
-        // 戻して確定する——矢印が効くことと確定が効くことの両方を見る形（設計§17）
-        client::send_keys(
-            &target,
-            prefix,
-            &["down".to_string(), "up".to_string(), "enter".to_string()],
-        )
-        .await
-        .expect("キーを送れること");
-
-        // テF5-3：答えたあと画面が進む（信頼確認が消える）
+        // テF5-2・3：`session key` で、カーソルが「信頼する」の上に来てから enter を送り、
+        // 画面が進む（信頼確認が消える）まで1手ずつ読み直す（設計§17）
+        let mut answer = common::TrustAnswer::default();
         let deadline = Instant::now() + CLI_TIMEOUT;
         loop {
-            let text = cli_screen_text(&target, prefix).await.to_lowercase();
-            if !text.contains("do you trust") {
+            let text = cli_screen_text(&target, prefix).await;
+            if !common::shows_trust_prompt(&text) {
                 break;
             }
+            common::answer_trust_by_keys(&target, prefix, &text, &mut answer).await;
             assert!(
                 Instant::now() < deadline,
                 "{CLI_TIMEOUT:?} 以内に信頼確認が消えませんでした: {text}"
@@ -547,14 +553,13 @@ async fn CLIのキーで権限確認に答えモデル切替が一覧へ映る()
 
     // 信頼確認（出れば）に CLI のキーで答える。照合はダイアログの文言で行う——
     // 裸の "trust" は welcome 画面の What's new にも一致する（テストAの注記と同じ罠）
+    let mut answer = common::TrustAnswer::default();
     let deadline = Instant::now() + CLI_TIMEOUT;
     loop {
-        let text = cli_screen_text(&target, prefix).await.to_lowercase();
-        if text.contains("do you trust") {
-            client::send_keys(&target, prefix, &["enter".to_string()])
-                .await
-                .expect("キーを送れること");
-        } else if text.contains("welcome back") || text.contains("❯") {
+        let text = cli_screen_text(&target, prefix).await;
+        if common::shows_trust_prompt(&text) {
+            common::answer_trust_by_keys(&target, prefix, &text, &mut answer).await;
+        } else if text.to_lowercase().contains("welcome back") || text.contains("❯") {
             break;
         }
         assert!(
@@ -2266,18 +2271,26 @@ impl Browser {
     /// ここが**画面配信の最初の実証**でもある——答えるには画面が読めていなければならない。
     async fn accept_trust_if_any(&mut self, card_id: protocol::CardId) {
         let deadline = Instant::now() + Duration::from_secs(60);
+        let mut answer = common::TrustAnswer::default();
         while Instant::now() < deadline {
             self.pump(Duration::from_millis(500)).await;
-            let screen = self.screen().to_lowercase();
-            if screen.contains("do you trust") || screen.contains("trust this folder") {
-                self.key(b"\r", card_id).await;
-                // 確定したあと画面が描き直される。落ち着くまで受け取り続ける
-                for _ in 0..10 {
-                    self.pump(Duration::from_millis(300)).await;
+            let screen = self.screen();
+            if common::shows_trust_prompt(&screen) {
+                // 確定は、カーソルが「信頼する」の上にあると画面から読めたときだけ
+                if let common::TrustTask::Press(key) = answer.next(&screen) {
+                    self.key(common::trust_key_bytes(key), card_id).await;
+                    if key == "enter" {
+                        // 確定したあと画面が描き直される。落ち着くまで受け取り続ける
+                        for _ in 0..10 {
+                            self.pump(Duration::from_millis(300)).await;
+                        }
+                        return;
+                    }
                 }
-                return;
+                continue;
             }
             // 確認が出ない環境では、そのまま普通の画面になる
+            let screen = screen.to_lowercase();
             if screen.contains("welcome") || screen.contains("bypassing permissions") {
                 return;
             }

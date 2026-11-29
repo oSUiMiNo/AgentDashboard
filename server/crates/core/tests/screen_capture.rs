@@ -197,13 +197,33 @@ async fn wait_screen_settled(target: &client::Target, prefix: &str) -> String {
 ///
 /// **`do you trust` では当たらない。** 実物の文言は
 /// `Quick safety check: Is this a project you created or one you trust?` で、
-/// `do you trust` という並びはどこにも無い（v2.1.228 で実測）。`real_cli.rs` はその綴りで
-/// 照合しているので、**信頼済みのフォルダで走る限り素通りしていた**。
+/// `do you trust` という並びはどこにも無い（v2.1.228 で実測）。`real_cli.rs` もかつてその綴りで
+/// 照合していて、**信頼済みのフォルダで走る限り素通りしていた**（いまは `common` の
+/// `shows_trust_prompt` で、同じ語を見る）。
 ///
 /// ここでは `session/selfheal` が実績を持っている綴り（`trust this folder`）を採り、
 /// 問いかけの側（`one you trust`）も併せ持つ。**複数持ち、どれか1つでも当たれば**という
 /// 作法（設計§4）は、この族の照合そのものに要る。
 const TRUST_MARKERS: [&str; 2] = ["trust this folder", "one you trust"];
+
+/// 信頼の確認が消えるまで、画面を読み直しながら1手ずつ答える（確定は「信頼する」の上でだけ）。
+async fn answer_trust_until_gone(target: &client::Target, prefix: &str) {
+    let mut answer = common::TrustAnswer::default();
+    let deadline = Instant::now() + CLI_TIMEOUT;
+    loop {
+        let text = cli_screen_text(target, prefix).await;
+        let lower = text.to_lowercase();
+        if !TRUST_MARKERS.iter().any(|marker| lower.contains(marker)) {
+            return;
+        }
+        common::answer_trust_by_keys(target, prefix, &text, &mut answer).await;
+        assert!(
+            Instant::now() < deadline,
+            "{CLI_TIMEOUT:?} 以内に信頼確認が消えませんでした: {text}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
 
 /// 採った画面の置き場所。**既定はリポジトリの外**（PJTガイドライン）。
 fn capture_dir() -> PathBuf {
@@ -264,7 +284,7 @@ async fn 選択待ちの画面と_そうでない画面を実物から採る() {
     loop {
         let text = cli_screen_text(&target, prefix).await;
         let lower = text.to_lowercase();
-        // **信頼確認の判定を先に置く。** あの画面も `❯ 1. Yes, I trust this folder` を
+        // **信頼確認の判定を先に置く。** あの画面も `❯ Yes, I trust this folder` を
         // 持つので、下の「入力欄が出た」の分岐が先だと必ずそちらへ落ちる
         if TRUST_MARKERS.iter().any(|marker| lower.contains(marker)) {
             save(&out, "trust", &text);
@@ -283,15 +303,7 @@ async fn 選択待ちの画面と_そうでない画面を実物から採る() {
     }
 
     if trust_seen {
-        // 矢印を往復して既定へ戻してから確定する。**素直な down→enter は `No, exit` を
-        // 選んで claude ごと終わる**（実CLI で実測済み）
-        client::send_keys(
-            &target,
-            prefix,
-            &["down".to_string(), "up".to_string(), "enter".to_string()],
-        )
-        .await
-        .expect("キーを送れること");
+        answer_trust_until_gone(&target, prefix).await;
     }
 
     wait_via_cli(&target, &card, "入力待ち", |meta| {
@@ -421,7 +433,8 @@ async fn 判定を直すために足りない画面を実物から採る() {
             .expect("CLI から起こせること");
         let prefix = spawned.human[..8].to_string();
 
-        // 信頼の確認が先に出ることがある。出たら既定へ戻してから通す
+        // 信頼の確認が先に出ることがある。出たら「信頼する」へカーソルを運んでから通す
+        let mut trust_answer = common::TrustAnswer::default();
         let deadline = Instant::now() + CLI_TIMEOUT;
         let mut captured = false;
         loop {
@@ -433,13 +446,7 @@ async fn 判定を直すために足りない画面を実物から採る() {
                 break;
             }
             if TRUST_MARKERS.iter().any(|marker| lower.contains(marker)) {
-                client::send_keys(
-                    &target,
-                    &prefix,
-                    &["down".to_string(), "up".to_string(), "enter".to_string()],
-                )
-                .await
-                .expect("信頼の確認に答えられること");
+                common::answer_trust_by_keys(&target, &prefix, &text, &mut trust_answer).await;
             }
             if Instant::now() >= deadline {
                 eprintln!("警告: 一括承認の画面が出ませんでした。この1枚は採れていません");
@@ -479,20 +486,14 @@ async fn 判定を直すために足りない画面を実物から採る() {
         let card = spawned.human.clone();
         let prefix = card[..8].to_string();
 
+        let mut trust_answer = common::TrustAnswer::default();
         let deadline = Instant::now() + CLI_TIMEOUT;
         loop {
             let text = cli_screen_text(&target, &prefix).await;
             let lower = text.to_lowercase();
             if TRUST_MARKERS.iter().any(|marker| lower.contains(marker)) {
-                client::send_keys(
-                    &target,
-                    &prefix,
-                    &["down".to_string(), "up".to_string(), "enter".to_string()],
-                )
-                .await
-                .expect("信頼の確認に答えられること");
-            }
-            if lower.contains("welcome back") || text.contains("❯") {
+                common::answer_trust_by_keys(&target, &prefix, &text, &mut trust_answer).await;
+            } else if lower.contains("welcome back") || text.contains("❯") {
                 break;
             }
             assert!(
@@ -679,19 +680,13 @@ async fn 長いツール実行の最中も走っている印が出続ける() {
     let card = spawned.human.clone();
     let prefix = &card[..8];
 
-    // 信頼確認が出たら既定へ戻して確定する（1枚目の採取と同じ作法）
+    // 信頼確認が出たら「信頼する」へカーソルを運んで確定する（1枚目の採取と同じ作法）
     let deadline = Instant::now() + CLI_TIMEOUT;
     loop {
         let text = cli_screen_text(&target, prefix).await;
         let lower = text.to_lowercase();
         if TRUST_MARKERS.iter().any(|marker| lower.contains(marker)) {
-            client::send_keys(
-                &target,
-                prefix,
-                &["down".to_string(), "up".to_string(), "enter".to_string()],
-            )
-            .await
-            .expect("キーを送れること");
+            answer_trust_until_gone(&target, prefix).await;
             break;
         }
         if lower.contains("welcome back") || text.contains("❯") {

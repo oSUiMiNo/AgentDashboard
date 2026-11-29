@@ -50,7 +50,9 @@ use testkit::fake_claude::{
     HOOK_SENT_PREFIX, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX, MODEL_SET_PREFIX,
     MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER, QUEUED_PREFIX, READY_MARKER,
     RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX, STATUS_LINE_SENT_PREFIX,
-    TREE_END_MARKER, footer_for, physical_lines, render_dialog, resolve_model,
+    TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE, TRUST_NOTICE,
+    TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines, render_dialog,
+    resolve_model,
 };
 
 /// 起動時に受け取った、フック実行に必要な情報。
@@ -331,7 +333,12 @@ fn main() {
     // ここを先に出してしまうと、受諾より先に指示が届いて黙って捨てられる
     // （テストからは「フックが飛ばない」という分かりにくい形でしか見えない）
     let mut awaiting_accept = launched_bypass;
-    if awaiting_accept {
+    // フォルダ信頼の確認は、全承認スキップの確認より前に出る（本物と同じ順）。
+    // 作業ディレクトリに目印のファイルがあるときだけ出す
+    let mut awaiting_trust: Option<&'static [&'static str]> = trust_options_from_cwd();
+    if let Some(options) = awaiting_trust {
+        let _ = writeln!(out, "{}", render_dialog(TRUST_NOTICE, options, 0));
+    } else if awaiting_accept {
         let _ = writeln!(out, "{}", render_dialog(BYPASS_NOTICE, BYPASS_OPTIONS, 0));
     } else {
         let _ = writeln!(out, "{READY_MARKER}");
@@ -364,7 +371,7 @@ fn main() {
         let line = match input {
             // Shift+Tab。モードを1つ進めてフッタを出し直す
             Input::Cycle => {
-                if awaiting_accept {
+                if awaiting_accept || awaiting_trust.is_some() {
                     continue;
                 }
                 injected.mode = injected.next_mode();
@@ -375,7 +382,9 @@ fn main() {
             // 矢印。**選択ダイアログが出ている間だけ**選択を動かして描き直す。
             // 出ていないときに何もしないのは本物と同じ（気を利かせない）
             key @ (Input::Up | Input::Down) => {
-                let options = if awaiting_accept {
+                let options = if let Some(items) = awaiting_trust {
+                    Some((TRUST_NOTICE, items))
+                } else if awaiting_accept {
                     Some((BYPASS_NOTICE, BYPASS_OPTIONS))
                 } else if awaiting_model_choice.is_some() {
                     Some((MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS))
@@ -435,6 +444,31 @@ fn main() {
             Input::Line(line) => line,
         };
         let line = line.trim_end_matches('\r');
+
+        // 信頼の確認が出ている間は、CR（いま選ばれているものを確定）だけを受ける。
+        // 本物は番号を持たない並びなので、番号は受けない
+        if let Some(items) = awaiting_trust {
+            if !line.trim().is_empty() {
+                continue;
+            }
+            if items[choice].starts_with("No, exit") {
+                let _ = writeln!(out, "{BYE_MARKER}");
+                let _ = out.flush();
+                break;
+            }
+            awaiting_trust = None;
+            clear_dialog(&mut out, &render_dialog(TRUST_NOTICE, items, choice));
+            choice = 0;
+            let _ = writeln!(out, "{TRUST_ACCEPTED_MARKER}");
+            if awaiting_accept {
+                let _ = writeln!(out, "{}", render_dialog(BYPASS_NOTICE, BYPASS_OPTIONS, 0));
+            } else {
+                let _ = writeln!(out, "{READY_MARKER}");
+                let _ = writeln!(out, "{FOOTER_PREFIX}{}", footer_for(&injected.mode));
+            }
+            let _ = out.flush();
+            continue;
+        }
 
         // 受諾の画面が出ている間は、選択肢の番号か **CR（いま選ばれているものを確定）** を受ける。
         // 本物は方向キーで選んで Enter で確定するので、番号だけを受ける形は嘘になる
@@ -778,6 +812,16 @@ fn main() {
         conversation_started = true;
         send_status_line(&mut out, &mut injected, true);
     }
+}
+
+/// 作業ディレクトリに信頼の確認の目印があれば、その並びの選択肢を返す。
+fn trust_options_from_cwd() -> Option<&'static [&'static str]> {
+    let text = std::fs::read_to_string(TRUST_MARKER_FILE).ok()?;
+    Some(if text.trim() == "yes-first" {
+        TRUST_OPTIONS_YES_FIRST
+    } else {
+        TRUST_OPTIONS_NO_FIRST
+    })
 }
 
 /// 選択ダイアログを画面から消す。

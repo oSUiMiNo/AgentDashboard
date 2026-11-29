@@ -72,11 +72,19 @@ const READY_TIMEOUT: Duration = Duration::from_secs(180);
 /// （実測）。つまり「フックを待つ」だけでは永久に進まない。
 const TRUST_PROMPT_MARKERS: [&str; 2] = ["trust this folder", "do you trust"];
 
-/// 信頼の確認を探すときに読むスクロールバックの末尾の長さ（バイト）。
+/// 信頼の確認で「受け入れる」側の選択肢の文言（小文字の前方一致）。
 ///
-/// 全体（既定 1MiB）を 300ms ごとに複製すると、180秒で 600 回コピーすることになる。
-/// 確認は起動直後の画面に出るので、末尾だけで足りる。
-const TRUST_TAIL: usize = 32 * 1024;
+/// **「yes で始まる行」にしない。** 続けて出る別の確認（全承認スキップの `Yes, I accept`）に
+/// まで答えることになる。
+const TRUST_AFFIRMATIVE: [&str; 1] = ["yes, i trust"];
+
+/// カーソルを1つ動かしたあと、描き直しを待つ上限。超えても画面が動かなければ、
+/// 方向キーが届かなかったとみなして、もう1回送る。
+const TRUST_MOVE_SETTLE: Duration = Duration::from_secs(2);
+
+/// 信頼の確認でカーソルを動かす回数の上限。選択肢は2つ前後なので、これを超えるのは
+/// 画面の読み違いか、キーが効いていない。**闇雲に送り続けない。**
+const TRUST_MAX_MOVES: usize = 6;
 
 /// 修復セッションの worktree とブランチの名前。
 ///
@@ -1091,6 +1099,118 @@ async fn wait_until_settled(session: &Arc<crate::session::Session>) {
     }
 }
 
+/// 描き終えた画面に、フォルダ信頼の確認が出ているか。
+///
+/// **空白を当てにしない。** TUI は語ごとに別々に書き、間をカーソル移動で埋めるので、
+/// 生のバイト列では `trust this folder` が `trustthisfolder` になる
+/// （PJTガイドライン「端末の表示を読んで判断するとき」）。描き終えた画面でも、念のため
+/// 空白を詰めて比べる。
+fn shows_trust_prompt(screen: &str) -> bool {
+    use crate::session::permission::squeeze;
+    let screen = squeeze(&screen.to_lowercase());
+    TRUST_PROMPT_MARKERS
+        .iter()
+        .any(|marker| screen.contains(&squeeze(marker).to_lowercase()))
+}
+
+/// 信頼の確認への答え方の進み具合。
+///
+/// **確定（Enter）を送るのは、カーソルが「受け入れる」の上にあると画面から読めたときだけ。**
+/// 以前は確定キーだけを送っていたので、claude 2.1.263 以降のように選択肢の並びが入れ替わって
+/// 先頭が `No, exit` になると、「終了」を確定して無人のセッションが黙って死んだ。
+#[derive(Debug, Default)]
+struct TrustAnswer {
+    /// 確定を送った。以後は何も送らない（確認が消えたあとの画面を読み違えない）
+    answered: Option<String>,
+    /// カーソルを動かした回数
+    moves: usize,
+    /// 最後にカーソルを動かした印（動かす前の位置と、動かした時刻）
+    last_move: Option<(usize, tokio::time::Instant)>,
+    /// 読めないことを知らせた。ログを埋めないため1回だけ
+    warned: bool,
+}
+
+/// [`TrustAnswer::next`] の答え。
+#[derive(Debug, PartialEq, Eq)]
+enum TrustAction {
+    /// 何もしない（待つ・もう答えた）
+    Wait,
+    /// 端末へキーを送る
+    Press {
+        key: &'static [u8],
+        what: &'static str,
+        /// 確定のときだけ、選んだ選択肢の文言
+        chosen: Option<String>,
+    },
+    /// 読めない・決められない。何も送らず、理由と画面をログへ残す
+    Unreadable(&'static str),
+    /// カーソルを動かす回数の上限に達した
+    GiveUp,
+}
+
+impl TrustAnswer {
+    fn next(&mut self, screen: &str, now: tokio::time::Instant) -> TrustAction {
+        use crate::session::permission::{
+            ConfirmStep, KEY_DOWN, KEY_ENTER, KEY_UP, next_confirm_step,
+        };
+        if self.answered.is_some() {
+            return TrustAction::Wait;
+        }
+        let (key, what, from) = match next_confirm_step(screen, &TRUST_AFFIRMATIVE) {
+            ConfirmStep::Confirm { label } => {
+                self.answered = Some(label.clone());
+                return TrustAction::Press {
+                    key: KEY_ENTER,
+                    what: "フォルダ信頼の確認への回答（受け入れる）",
+                    chosen: Some(label),
+                };
+            }
+            ConfirmStep::MoveDown { selected } => {
+                (KEY_DOWN, "フォルダ信頼の確認のカーソルを下げる", selected)
+            }
+            ConfirmStep::MoveUp { selected } => {
+                (KEY_UP, "フォルダ信頼の確認のカーソルを上げる", selected)
+            }
+            ConfirmStep::Unreadable(reason) => {
+                if self.warned {
+                    return TrustAction::Wait;
+                }
+                self.warned = true;
+                return TrustAction::Unreadable(reason);
+            }
+        };
+        // **動かしたあとは、描き直されるのを待つ。** 画面が前と同じ（カーソルが動いていない）
+        // うちに続けて送ると、行き過ぎて別の選択肢へ届く
+        if let Some((before, at)) = self.last_move
+            && before == from
+            && now.duration_since(at) < TRUST_MOVE_SETTLE
+        {
+            return TrustAction::Wait;
+        }
+        if self.moves >= TRUST_MAX_MOVES {
+            return TrustAction::GiveUp;
+        }
+        self.moves += 1;
+        self.last_move = Some((from, now));
+        TrustAction::Press {
+            key,
+            what,
+            chosen: None,
+        }
+    }
+}
+
+/// 画面の末尾（描き終えた姿の最後の行たち）。ログに「どの画面で止まったか」を残すため。
+fn screen_tail(screen: &str) -> String {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let from = lines.len().saturating_sub(8);
+    lines[from..].join(" / ")
+}
+
 /// 起動が済んで指示を受け付けられる状態になるまで待つ。
 ///
 /// # 画面を見てから答える
@@ -1099,50 +1219,87 @@ async fn wait_until_settled(session: &Arc<crate::session::Session>) {
 /// `SessionStart` フックは発火しない**（実測）。つまりフックだけを待っていると
 /// 永久に進まない。かといって時間で区切って闇雲に確定キーを送ると、別の画面へ
 /// 届いて意図しない選択をしてしまう（フェーズ3で実測した事故）。
-/// **その画面が出ていることを確かめてから**答える。
+/// **その画面が出ていることを確かめ、さらに「受け入れる」の上にカーソルがあることを
+/// 画面から読んでから**確定する（[`TrustAnswer`]）。
+///
+/// # 全承認スキップの確認は、ここでは答えない
+///
+/// 続けて出る全承認スキップの確認（`Yes, I accept`）に答える処理は別にある
+/// （`session/mod.rs` の `answer_bypass_notice`）。**そちらを同じ部品へ寄せるのは、
+/// 修復が通ったあとに知らない版の検知が繰り返されないようにする直し（イシューグループ
+/// `自己修復の無人セッションが全承認スキップの確認で止まり、新しい版に追随できない`）と
+/// 同じ版で入れる。** 起動だけ直すと、24時間の待ちが外れて本物の claude を起こす
+/// カナリアが繰り返し走るおそれがある。
 async fn wait_ready(
     selfheal: &Arc<Selfheal>,
     session: &Arc<crate::session::Session>,
     card_id: CardId,
 ) -> bool {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
-    let mut answered_trust = false;
+    let mut trust = TrustAnswer::default();
 
     while tokio::time::Instant::now() < deadline {
         match selfheal.manager.get(card_id).map(|found| found.status()) {
             // SessionStart が届いた＝指示を受け付けられる
             Some(SessionStatus::WaitingInput) => return true,
-            Some(SessionStatus::Ended { .. }) | None => return false,
+            Some(SessionStatus::Ended { .. }) | None => {
+                if let Some(chosen) = &trust.answered {
+                    // **答えたあとに終わったことを、黙らせない。** 選んだ文言と最後の画面で、
+                    // 何を確定して終わったのかが後から分かる
+                    tracing::warn!(
+                        card_id = %session.card_id,
+                        chosen = %chosen,
+                        screen = %screen_tail(&session.rendered_screen()),
+                        "修復セッションが、フォルダ信頼の確認に答えたあとで終了しました"
+                    );
+                }
+                return false;
+            }
             // `WaitingSubagents`（設計§14）もここへ落ちて待ち続ける。**これでよい**——
             // サブが終われば `WaitingInput` になるので、待っていれば必ず捕まる
             _ => {}
         }
 
-        if !answered_trust {
-            // **空白を当てにしない。** TUI は語ごとに別々に書き、間をカーソル移動で埋めるので、
-            // 生のバイト列では `trust this folder` が `trustthisfolder` になる
-            // （PJTガイドライン「端末の表示を読んで判断するとき」）。
-            // ここを素の contains で見ていたせいで、確認が出ている実機で
-            // 180秒待って落ちていた。**開発環境では既に信頼済みで確認が出ず、気づけなかった**
-            let screen = crate::session::permission::squeeze(
-                &crate::session::permission::strip_ansi(&session.scrollback_tail(TRUST_TAIL)),
-            )
-            .to_lowercase();
-            if TRUST_PROMPT_MARKERS.iter().any(|marker| {
-                screen.contains(&crate::session::permission::squeeze(marker).to_lowercase())
-            }) {
-                tracing::info!(
-                    card_id = %session.card_id,
-                    "修復セッションのフォルダ信頼の確認に答えます"
-                );
-                // 設計§10-3 の表には無いが**同じ性質**。無人の修復セッションが確認に
-                // 答えられずに落ちる事故を実測しているので、ここも声を持たせる
-                session.send_key(b"\r", "フォルダ信頼の確認への回答");
-                answered_trust = true;
+        if trust.answered.is_none() {
+            let screen = session.rendered_screen();
+            if shows_trust_prompt(&screen) {
+                match trust.next(&screen, tokio::time::Instant::now()) {
+                    TrustAction::Wait => {}
+                    TrustAction::Press { key, what, chosen } => {
+                        if let Some(chosen) = chosen {
+                            tracing::info!(
+                                card_id = %session.card_id,
+                                chosen = %chosen,
+                                "修復セッションのフォルダ信頼の確認に答えます"
+                            );
+                        }
+                        session.send_key(key, what);
+                    }
+                    TrustAction::Unreadable(reason) => tracing::warn!(
+                        card_id = %session.card_id,
+                        reason,
+                        screen = %screen_tail(&screen),
+                        "修復セッションのフォルダ信頼の確認が出ていますが、答えられません。\
+                        何も送りません"
+                    ),
+                    TrustAction::GiveUp => tracing::warn!(
+                        card_id = %session.card_id,
+                        moves = trust.moves,
+                        screen = %screen_tail(&screen),
+                        "フォルダ信頼の確認で、カーソルを動かしても「受け入れる」に届きません。\
+                        これ以上は送りません"
+                    ),
+                }
             }
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
+    tracing::warn!(
+        card_id = %session.card_id,
+        answered = ?trust.answered,
+        screen = %screen_tail(&session.rendered_screen()),
+        "修復セッションが入力を受け付ける状態になりませんでした（{READY_TIMEOUT:?} 待ちました）"
+    );
     false
 }
 
@@ -1374,39 +1531,131 @@ mod tests {
 mod trust_tests {
     #![allow(non_snake_case)]
 
-    use super::TRUST_PROMPT_MARKERS;
-    use crate::session::permission::{squeeze, strip_ansi};
+    use super::{TRUST_MAX_MOVES, TRUST_MOVE_SETTLE, TrustAction, TrustAnswer, shows_trust_prompt};
+    use crate::session::permission::{KEY_DOWN, KEY_ENTER, KEY_UP};
+    use tokio::time::Instant;
 
-    /// `wait_ready` が行っている照合と同じ手順。
-    fn matches(raw: &str) -> bool {
-        let screen = squeeze(&strip_ansi(raw)).to_lowercase();
-        TRUST_PROMPT_MARKERS
-            .iter()
-            .any(|marker| screen.contains(&squeeze(marker).to_lowercase()))
+    const 終了が先頭: &str =
+        include_str!("../../../../../fixtures/synthetic/screens/trust-no-first.txt");
+    const 前の版: &str = include_str!("../../../../../fixtures/v2.1.228/screens/trust.txt");
+
+    /// カーソルを「信頼する」へ動かした後の画面。
+    fn 下げた後() -> String {
+        終了が先頭
+            .replace("❯ No, exit", "  No, exit")
+            .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder")
     }
 
     #[test]
     fn 実機に出た信頼の確認を見分けられる() {
-        // 実機のダッシュボードで実際に止まっていた画面
-        let screen = "\
-Quick safety check: Is this a project you created or one you trust?
-❯ 1. Yes, I trust this folder
-  2. No, exit
-Enter to confirm · Esc to cancel";
-        assert!(matches(screen));
+        assert!(shows_trust_prompt(前の版));
+        assert!(shows_trust_prompt(終了が先頭));
     }
 
     #[test]
     fn 語間の空白が消えていても見分けられる() {
         // **これができていなかった。** TUI は語ごとに別々に書くので、生のバイト列では
         // 空白が落ちる。素の contains で見ていたせいで実機で 180 秒待って落ちた
-        assert!(matches("Yes,Itrustthisfolder"));
-        assert!(matches("\u{1b}[32mDo you\u{1b}[0m trust this folder?"));
+        assert!(shows_trust_prompt("Yes,Itrustthisfolder"));
+        assert!(shows_trust_prompt("Do you trust this folder?"));
     }
 
     #[test]
     fn 関係のない画面は信頼の確認と間違えない() {
-        assert!(!matches(""));
-        assert!(!matches("⏵⏵ accept edits on\n> 何かしますか"));
+        assert!(!shows_trust_prompt(""));
+        assert!(!shows_trust_prompt("⏵⏵ accept edits on\n> 何かしますか"));
+        // 起動後の画面の What's new に出る語（実機で踏んだ。裸の `trust` で見ない）
+        assert!(!shows_trust_prompt(
+            "added a workspace trust prompt for new folders"
+        ));
+    }
+
+    /// **「終了」が先頭の画面で、素の Enter を送らない**（この不具合そのもの）。
+    #[test]
+    fn 終了が先頭ならまず下げ_下げた後の画面で初めて確定する() {
+        let mut answer = TrustAnswer::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            answer.next(終了が先頭, t0),
+            TrustAction::Press {
+                key: KEY_DOWN,
+                what: "フォルダ信頼の確認のカーソルを下げる",
+                chosen: None
+            }
+        );
+        // 描き直しが遅れて、画面がまだ前のまま。**続けて送らない**（行き過ぎる）
+        assert_eq!(answer.next(終了が先頭, t0), TrustAction::Wait);
+
+        // 描き直された
+        assert_eq!(
+            answer.next(&下げた後(), t0),
+            TrustAction::Press {
+                key: KEY_ENTER,
+                what: "フォルダ信頼の確認への回答（受け入れる）",
+                chosen: Some("yes, i trust this folder".to_string())
+            }
+        );
+        // 確定したあとは何も送らない
+        assert_eq!(answer.next(&下げた後(), t0), TrustAction::Wait);
+        assert_eq!(answer.next(終了が先頭, t0), TrustAction::Wait);
+    }
+
+    #[test]
+    fn 前の版のようにカーソルが信頼するにあれば最初から確定する() {
+        let mut answer = TrustAnswer::default();
+        assert!(matches!(
+            answer.next(前の版, Instant::now()),
+            TrustAction::Press { key, .. } if key == KEY_ENTER
+        ));
+    }
+
+    #[test]
+    fn 方向キーが効かず画面が動かないなら待ってからもう1回送る() {
+        let mut answer = TrustAnswer::default();
+        let t0 = Instant::now();
+        assert!(matches!(
+            answer.next(終了が先頭, t0),
+            TrustAction::Press { key, .. } if key == KEY_DOWN
+        ));
+        assert_eq!(answer.next(終了が先頭, t0), TrustAction::Wait);
+        // 待ちの上限を過ぎても動いていない
+        assert!(matches!(
+            answer.next(終了が先頭, t0 + TRUST_MOVE_SETTLE),
+            TrustAction::Press { key, .. } if key == KEY_DOWN
+        ));
+    }
+
+    #[test]
+    fn カーソルを動かす回数に上限があり_超えたら送らない() {
+        let mut answer = TrustAnswer::default();
+        let mut t = Instant::now();
+        for _ in 0..TRUST_MAX_MOVES {
+            assert!(matches!(
+                answer.next(終了が先頭, t),
+                TrustAction::Press { key, .. } if key == KEY_DOWN
+            ));
+            t += TRUST_MOVE_SETTLE;
+        }
+        assert_eq!(answer.next(終了が先頭, t), TrustAction::GiveUp);
+    }
+
+    #[test]
+    fn 受け入れる選択肢が上にあるなら上げる() {
+        let 画面 = "Quick safety check\n\n  Yes, I trust this folder\n❯ No, exit\n";
+        let mut answer = TrustAnswer::default();
+        assert!(matches!(
+            answer.next(画面, Instant::now()),
+            TrustAction::Press { key, .. } if key == KEY_UP
+        ));
+    }
+
+    #[test]
+    fn 読めない画面では何も送らず_知らせるのは1回だけ() {
+        let 画面 = "Do you trust this folder?\nただの文章";
+        let mut answer = TrustAnswer::default();
+        let t0 = Instant::now();
+        assert!(matches!(answer.next(画面, t0), TrustAction::Unreadable(_)));
+        assert_eq!(answer.next(画面, t0), TrustAction::Wait);
     }
 }
