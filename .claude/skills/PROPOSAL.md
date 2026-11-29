@@ -11,6 +11,7 @@
 | 5 | [ ] | 2026-1123-0636 | a39c3ae7-f960-4b17-a49c-fce88c4be0df | 着手前から赤い E2E（make e2e）の名前の一覧を、共有の置き場所（例：.claude/docs/knowledg… |
 | 6 | [ ] | 2026-1123-0636 | a39c3ae7-f960-4b17-a49c-fce88c4be0df | E2E の helpers.ts に、サイドバーの開け閉めのボタンを『開いた状態にする』道具（aria-expanded… |
 | 7 | [ ] | 2026-1123-0923 | a39c3ae7-f960-4b17-a49c-fce88c4be0df | 札 `__重いテスト__` を、試験やビルドを流している間だけ握る使い方にする（別のポートでの目視や撮影の間は返す）か、… |
+| 8 | [ ] | 2026-1130-0320 | 6264a03b-7cc6-42cd-8ff2-6236a0ce60f9 | sandbox-dashboard に、外の道具（エクスプローラ・VSCode）の起こし口を本物にし、常駐の unit … |
 <!-- proposal_submit:summary-rows -->
 
 ---
@@ -54,6 +55,12 @@
 担当イシュー：無し
 背景：レビュー直し2回目（ファイル閲覧の上限のイシュー）で、並行のセッションが sandbox での確かめ（フェーズ6-A）の間ずっと札を握っていて、数秒で終わる『1行外して落ちるか』の確かめも数分ずつ待たされた。目視の間に要るのは『debug の実行ファイルを建て直さない』ことで、CPU の混雑ではない
 特記事項：札の仕組みは .claude/skills/_shared/bin/claim。札を返している間に debug が建て直されると目視の対象がずれるので、分けるなら札を2つにする
+
+### 8
+提案：sandbox-dashboard に、外の道具（エクスプローラ・VSCode）の起こし口を本物にし、常駐の unit と同じ形の環境（DISPLAY 系なし・XDG_RUNTIME_DIR と DBUS_SESSION_BUS_ADDRESS だけ）で、systemd の user の一時の unit として起こす選び方（例：--real-open-in）を足す。unit を止めて『道連れにならないか』を確かめる口（down が systemctl --user stop で止める）もそろえる。
+担当イシュー：サイドバーにエクスプローラで開くボタンが欲しい
+背景：いまの sandbox-dashboard は起こし口を記録だけ（record:）に固定し、ループバックで待ち受け、nohup の子として起こす。素の Linux で本物の窓が開くか・この PC の LAN の番号から親PC と判定されるか・ダッシュボードの unit を止めても VSCode の窓が残るかを確かめるために、env -i の起動 script と systemd-run の一時の unit を手で組み立てた（実行レポートのフェーズ10）。
+特記事項：LAN の番号で待ち受けるには先に LAN の合言葉が DB に要る（ensure_lan_password）。テスト計画 フェーズ7 の手順①〜⑤と同じ形を道具に入れると、毎回の手組みが要らなくなる。
 <!-- proposal_submit:detail-sections -->
 
 ---
