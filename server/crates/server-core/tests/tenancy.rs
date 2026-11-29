@@ -2849,3 +2849,152 @@ async fn 他人のPCの在否の便は届かない() {
         backend.finish().await;
     }
 }
+
+/// **眠っているカードへの操作は、持ち主にだけ理由つきで断る。**
+///
+/// 「見つかりません」と言うと、起こせるものを「もう無い」と読ませる。ただし事情を言い分けてよい
+/// のは持ち主の確認を通った後だけで、**他人のカードには眠っていても同じ言葉のまま**——
+/// 言い分けると、IDの総当たりで他人のカードの存在を調べられる。
+#[tokio::test]
+async fn 自分の眠っているカードへの操作は理由つきで断られ他人のカードは言い分けない() {
+    use protocol::ws::ErrorKind;
+
+    async fn 眠らせる(arena: &Arena, tenant: &Tenant, mut agent: common::SessionHostSocket) {
+        agent
+            .send(&AgentMessage::SessionUpsert {
+                session: Box::new(SessionMeta {
+                    claude_session_id: Some(protocol::ClaudeSessionId::new()),
+                    ..common::meta(tenant.card_id)
+                }),
+            })
+            .await;
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        while arena
+            .registry
+            .get(tenant.card_id)
+            .is_none_or(|record| record.meta().claude_session_id.is_none())
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "戻す先を記録に載せられませんでした"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(agent);
+        while arena
+            .registry
+            .get(tenant.card_id)
+            .is_some_and(|record| record.meta().agent_connected)
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "PC を切っても接続断にならない"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn 断りを受け取る(
+        browser: &mut Browser,
+        message: ClientMessage,
+        card_id: CardId,
+    ) -> (String, ErrorKind) {
+        browser.send(&message).await;
+        let got = browser
+            .wait_for("カードを名指しした断り", |message| {
+                matches!(
+                    message,
+                    ServerMessage::Error { card_id: Some(id), .. } if *id == card_id
+                )
+            })
+            .await;
+        let ServerMessage::Error { message, kind, .. } = got else {
+            unreachable!()
+        };
+        (message, kind)
+    }
+
+    for backend in common::backends("tenancy-bodiless").await {
+        let arena = Arena::start(backend.db.clone()).await;
+        let (mine, mine_agent) = arena.tenant("わたし").await;
+        let (theirs, their_agent) = arena.tenant("よそのひと").await;
+        眠らせる(&arena, &mine, mine_agent).await;
+        眠らせる(&arena, &theirs, their_agent).await;
+        let mut browser = arena.browser(&mine).await;
+
+        let 操作 = |card_id: CardId| {
+            [
+                (
+                    "端末の購読",
+                    ClientMessage::SubPty {
+                        card_id,
+                        cols: 80,
+                        rows: 24,
+                    },
+                    ErrorKind::SubPty,
+                ),
+                (
+                    "権限モードの切替",
+                    ClientMessage::SetPermissionMode {
+                        card_id,
+                        mode: protocol::PermissionMode::new("plan"),
+                    },
+                    ErrorKind::PermissionMode,
+                ),
+                (
+                    "モデルの切替",
+                    ClientMessage::SetModel {
+                        card_id,
+                        model: protocol::ModelId::new("opus"),
+                    },
+                    ErrorKind::Model,
+                ),
+                (
+                    "指示の送信",
+                    ClientMessage::SendInput {
+                        card_id,
+                        text: "こんにちは".to_string(),
+                        attachments: Vec::new(),
+                    },
+                    ErrorKind::SendInput,
+                ),
+            ]
+        };
+
+        for (what, message, kind) in 操作(mine.card_id) {
+            let (text, got) = 断りを受け取る(&mut browser, message, mine.card_id).await;
+            assert_eq!(
+                got, kind,
+                "[{}] {what}：断りの種別が操作とずれている",
+                backend.name
+            );
+            assert!(
+                text.contains("眠っているか、PC との接続が切れています"),
+                "[{}] {what}：眠っていると言っていない: {text}",
+                backend.name
+            );
+            assert!(
+                text.contains("『復旧』"),
+                "[{}] {what}：次にすることを言っていない: {text}",
+                backend.name
+            );
+            assert!(
+                !text.contains("見つかりません"),
+                "[{}] {what}：眠っているカードを「無い」と読ませている: {text}",
+                backend.name
+            );
+        }
+
+        for (what, message, _) in 操作(theirs.card_id) {
+            let (text, got) = 断りを受け取る(&mut browser, message, theirs.card_id).await;
+            assert_eq!(
+                text, "セッションが見つかりません",
+                "[{}] {what}：他人の眠っているカードだと分かる断り方になっている",
+                backend.name
+            );
+            assert_eq!(got, ErrorKind::NotFound, "[{}] {what}", backend.name);
+        }
+
+        backend.finish().await;
+    }
+}

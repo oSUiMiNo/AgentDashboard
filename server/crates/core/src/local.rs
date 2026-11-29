@@ -21,7 +21,11 @@ use bytes::Bytes;
 use protocol::{
     CardId, ModelId, PermissionMode, ws::ErrorKind, ws::ParserState, ws::ServerMessage,
 };
-use server_core::{registry::SessionRegistry, session_host::SessionHost};
+use server_core::{
+    refusal::{self, Attempt},
+    registry::SessionRegistry,
+    session_host::SessionHost,
+};
 use session_host_core::{
     events::{EventSink, LocalEventBus, TranscriptReport},
     offsets::OffsetStore,
@@ -84,6 +88,19 @@ impl LocalSessionHost {
     pub fn with_registry(mut self, registry: Arc<SessionRegistry>) -> Self {
         self.registry = Some(registry);
         self
+    }
+
+    /// 実体の居ないカードへの操作を断る言い分。
+    ///
+    /// **持ち主の確認は入口（`server_core::ws`）が済ませている**ので、記録は持ち主を問わずに
+    /// 引く。記録が無ければ「見つかりません」、あれば眠っている・終わっているの別を言う。
+    fn absent(&self, card_id: CardId, attempt: Attempt) -> String {
+        let meta = self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.get(card_id))
+            .map(|record| record.meta());
+        refusal::bodiless(meta.as_ref(), attempt)
     }
 }
 
@@ -293,7 +310,10 @@ impl SessionHost for LocalSessionHost {
     }
 
     fn write_input(&self, card_id: CardId, bytes: &[u8]) -> Result<(), String> {
-        let session = self.manager.get(card_id).ok_or(NOT_FOUND)?;
+        let session = self
+            .manager
+            .get(card_id)
+            .ok_or_else(|| self.absent(card_id, Attempt::Send))?;
         session
             .write_input(bytes)
             .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))
@@ -328,7 +348,10 @@ impl SessionHost for LocalSessionHost {
         attachments: Vec<String>,
         confirm: bool,
     ) -> Result<(), String> {
-        let session = self.manager.get(card_id).ok_or(NOT_FOUND)?;
+        let session = self
+            .manager
+            .get(card_id)
+            .ok_or_else(|| self.absent(card_id, Attempt::Send))?;
         // **確かめる送信は添付を運ばない。** 段取りが撃つのはスラッシュコマンドだけで、
         // 添付の印を待つ処理と二重に画面を覗く意味が無い（ブランチ設計§3-7）
         let outcome = if confirm {
@@ -344,7 +367,10 @@ impl SessionHost for LocalSessionHost {
         card_id: CardId,
         mode: PermissionMode,
     ) -> Result<(), String> {
-        let session = self.manager.get(card_id).ok_or(NOT_FOUND)?;
+        let session = self
+            .manager
+            .get(card_id)
+            .ok_or_else(|| self.absent(card_id, Attempt::Mode))?;
         let outcome = session.switch_permission_mode(&mode).await;
         // 着いても着かなくても、いまどこに居るのかは配る（途中まで動いた結果も伝わる）
         self.manager.broadcast_session(&session);
@@ -352,7 +378,10 @@ impl SessionHost for LocalSessionHost {
     }
 
     async fn set_model(&self, card_id: CardId, model: ModelId) -> Result<(), String> {
-        let session = self.manager.get(card_id).ok_or(NOT_FOUND)?;
+        let session = self
+            .manager
+            .get(card_id)
+            .ok_or_else(|| self.absent(card_id, Attempt::Model))?;
         match self.manager.switch_model(&session, &model).await {
             // 成功時の配信は切替の中で済んでいる（楽観更新と確定の2回）
             Ok(()) => Ok(()),

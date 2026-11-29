@@ -30,6 +30,7 @@ pub mod memo_blobs;
 pub mod notices;
 pub mod portable;
 pub mod projects;
+pub mod refusal;
 pub mod registry;
 pub mod session_host;
 pub mod transcript;

@@ -312,6 +312,114 @@ async fn 抜け殻のカードは同じidのまま起こし直せる() {
     session.kill();
 }
 
+/// サーバだけ再起動して眠ったカードへ、指示の送信・権限モードの切替・モデルの切替を頼むと、
+/// **「見つかりません」ではなく、眠っていることと起こし方を言って**断られる。
+///
+/// 起こせるカードを「もう無い」と読ませると、利用者は復旧できるものを諦める。ローカルモードは
+/// 実体（`SessionManager`）が生きたものしか引かないので、記録（`SessionRegistry`）の側から
+/// 事情を引いて言う。**本当に無いカード（他人のカードを含む）は従来どおり「見つかりません」**
+/// （`server-core` の `tenancy` が見ている）。
+#[tokio::test]
+async fn 眠っているカードへの送信と切替は眠っていると言って断られる() {
+    let config = config_for("sleeping-refusal");
+
+    // **わざと終了させない。** 終了させると `Ended` が最後の既知状態になり、CLI の待ちが
+    // 「待っている間にセッションが終了しました」で先に落ちて、断りの言葉を確かめられない。
+    // サーバだけが死んだ状態（眠っているカード）を作るため、控えを持ち越して最後に畳む
+    let session = {
+        let server = common::TestServer::start_with(config.clone()).await;
+        let (session, _) = 呼び戻し先つきで起こす(&server).await;
+        session
+    };
+    let card_id = session.card_id;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let server = common::TestServer::start_with(config).await;
+    let listed = server
+        .wait_for_listed("抜け殻が1枚戻る", |listed| listed.len() == 1)
+        .await;
+    assert!(listed[0].revivable(), "戻せる状態として見えていない");
+    assert!(
+        server.manager.get(card_id).is_none(),
+        "実体が居るなら、この検査は何も確かめていない"
+    );
+
+    let target = target_of(&server);
+    let prefix = card_id.to_string();
+    let outcomes = [
+        (
+            "モデルの切替",
+            agentdashboard_core::client::set_model(&target, &prefix, "opus").await,
+        ),
+        (
+            "権限モードの切替",
+            agentdashboard_core::client::set_mode(&target, &prefix, "plan").await,
+        ),
+        (
+            "指示の送信",
+            agentdashboard_core::client::send_input(&target, &prefix, "こんにちは", true, 10).await,
+        ),
+    ];
+    for (what, outcome) in outcomes {
+        let message = match outcome {
+            Err(error) => error.to_string(),
+            Ok(done) => panic!("{what}：眠っているカードへ通ってしまった: {done:?}"),
+        };
+        assert!(
+            message.contains("眠っています"),
+            "{what}：眠っていると言っていない: {message}"
+        );
+        assert!(
+            message.contains("『復旧』で起こしてから"),
+            "{what}：次にすることを言っていない: {message}"
+        );
+        assert!(
+            !message.contains("見つかりません"),
+            "{what}：起こせるカードを「もう無い」と読ませている: {message}"
+        );
+    }
+
+    // **入口（門）を抜けた後の4つの口でも同じ**（行き違いでここへ来ても、「見つかりません」と
+    // 言わない）。記録を繋いでいない土台だけが、引けないので「見つかりません」になる
+    use server_core::session_host::SessionHost as _;
+    let host =
+        agentdashboard_core::local::LocalSessionHost::new(std::sync::Arc::clone(&server.manager))
+            .with_registry(std::sync::Arc::clone(&server.registry));
+    let attempts = [
+        ("write_input", host.write_input(card_id, b"x")),
+        (
+            "send_input",
+            host.send_input(card_id, "こんにちは".to_string(), Vec::new(), false)
+                .await,
+        ),
+        (
+            "set_permission_mode",
+            host.set_permission_mode(card_id, protocol::PermissionMode::new("plan"))
+                .await,
+        ),
+        (
+            "set_model",
+            host.set_model(card_id, protocol::ModelId::new("opus"))
+                .await,
+        ),
+    ];
+    for (口, outcome) in attempts {
+        let message = outcome.expect_err("眠っているカードへは通らない");
+        assert!(
+            message.contains("眠っています") && !message.contains("見つかりません"),
+            "{口}：眠っていると言っていない: {message}"
+        );
+    }
+    let bare =
+        agentdashboard_core::local::LocalSessionHost::new(std::sync::Arc::clone(&server.manager));
+    assert_eq!(
+        bare.write_input(card_id, b"x"),
+        Err("セッションが見つかりません".to_string()),
+        "記録を引けない土台は、従来どおり見つかりませんと言う"
+    );
+    session.kill();
+}
+
 /// 空きが足りない機械（床を切らせて断らせるため）。
 #[derive(Debug)]
 struct 足りないメモリ;

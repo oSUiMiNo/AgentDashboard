@@ -1567,7 +1567,8 @@ fn screen_request_label(message: &ServerToAgent) -> &'static str {
 }
 
 /// そのカードを持つ PC が居ないときの説明。
-const NOT_CONNECTED: &str = "セッションが見つかりません（PC が繋がっていません）";
+const NOT_CONNECTED: &str =
+    "このセッションへは届けられません（眠っているか、PC が繋がっていません）";
 
 /// 知らないカードを指されたときの説明。**他人のカードにも同じ言葉**（設計§18）。
 const NOT_FOUND: &str = "セッションが見つかりません";

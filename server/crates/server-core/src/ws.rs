@@ -26,6 +26,7 @@
 use crate::{
     auth::Identity,
     config::ServerConfig,
+    refusal::{self, Attempt},
     registry::{AccountEvent, PageError, SessionRecord, SessionRegistry, TranscriptPage},
     session_host::SessionHost,
 };
@@ -695,8 +696,8 @@ async fn handle_request(
                 send_error(
                     outbound,
                     Some(card_id),
-                    NOT_FOUND.to_string(),
-                    ErrorKind::NotFound,
+                    bodiless_reason(state, identity, card_id, Attempt::Mode),
+                    ErrorKind::PermissionMode,
                 )
                 .await;
                 return;
@@ -720,8 +721,8 @@ async fn handle_request(
                 send_error(
                     outbound,
                     Some(card_id),
-                    NOT_FOUND.to_string(),
-                    ErrorKind::NotFound,
+                    bodiless_reason(state, identity, card_id, Attempt::Model),
+                    ErrorKind::Model,
                 )
                 .await;
                 return;
@@ -1063,8 +1064,8 @@ async fn handle_request(
                 send_error(
                     outbound,
                     Some(card_id),
-                    NOT_FOUND.to_string(),
-                    ErrorKind::NotFound,
+                    bodiless_reason(state, identity, card_id, Attempt::Terminal),
+                    ErrorKind::SubPty,
                 )
                 .await;
                 return;
@@ -1182,6 +1183,16 @@ async fn handle_request(
             text,
             attachments,
         } => {
+            if !state.agent.exists(card_id) {
+                send_error(
+                    outbound,
+                    Some(card_id),
+                    bodiless_reason(state, identity, card_id, Attempt::Send),
+                    ErrorKind::SendInput,
+                )
+                .await;
+                return;
+            }
             if let Err(message) = state
                 .agent
                 .send_input(card_id, text, attachments, false)
@@ -1241,6 +1252,21 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::MemoCheck { .. }
         | ClientMessage::MemoRemove { .. } => None,
     }
+}
+
+/// 実体の居ないカードへの操作を断る言い分。**持ち主の門（`handle_request` の頭）を通した
+/// あとにだけ呼ぶ**——他人のカードの事情を言い分けると、IDの総当たりで存在を調べられる。
+fn bodiless_reason(
+    state: &AppState,
+    identity: &Identity,
+    card_id: CardId,
+    attempt: Attempt,
+) -> String {
+    let meta = state
+        .registry
+        .owned(identity.account_id, card_id)
+        .map(|record| record.meta());
+    refusal::bodiless(meta.as_ref(), attempt)
 }
 
 // 見つからないときの言い分は**記録層が持つ**（`registry::NOT_FOUND`）。断る場所と
