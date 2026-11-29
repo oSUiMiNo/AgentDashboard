@@ -119,10 +119,14 @@ fn claude_wrapper_at(dir: &Path, extra: &[&str]) -> PathBuf {
 /// 使い捨てディレクトリで出るフォルダ信頼の確認に答える。
 ///
 /// 出ない環境（既に信頼済み）もあるので、少し待って出てこなければそのまま進む。
+/// `SessionStart` は信頼に答えるまで飛ばないので、入力待ちになっていれば確認は出ない（出終わった）。
 async fn accept_trust_prompt_if_any(session: &Session, watcher: &mut common::Watcher) {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut answer = common::TrustAnswer::default();
     while Instant::now() < deadline {
+        if session.status() == SessionStatus::WaitingInput {
+            return;
+        }
         watcher.drain_quiet_for(Duration::from_millis(500)).await;
         let screen = session.rendered_screen();
         if !common::shows_trust_prompt(&screen) {
