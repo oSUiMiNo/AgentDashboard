@@ -215,6 +215,133 @@ pub fn accept_option_key(screen: &str) -> Option<char> {
     None
 }
 
+/// 方向キーの下。
+pub const KEY_DOWN: &[u8] = b"\x1b[B";
+/// 方向キーの上。
+pub const KEY_UP: &[u8] = b"\x1b[A";
+/// 確定。
+pub const KEY_ENTER: &[u8] = b"\r";
+
+/// 確認の画面（選択肢を並べ、方向キーでカーソルを動かし、Enter で確定する形）の選択肢。
+///
+/// [`accept_option_key`] と違い、**番号を要らない**。claude 2.1.263 以降の信頼の確認と
+/// 全承認スキップの確認は、番号が消えて並びも「終了」が先頭に入れ替わった。
+/// **文言は1文字も変わっていないので、目印の照合だけでは並びの変化に気づけない。**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmMenu {
+    /// 上から順の選択肢。番号と印を除き、小文字にしてある
+    pub labels: Vec<String>,
+    /// カーソルがある選択肢の位置（`labels` の添字）
+    pub selected: usize,
+}
+
+/// 描き終えた画面から、カーソルのある選択肢の並びを読む。
+///
+/// # 渡すのは描き終えた画面である
+///
+/// [`crate::session::activity::render`] を通した文字列を渡す。生のバイト列から ANSI を
+/// 落としただけのものは、描き直しの途中の姿が積み重なっていて、**「いまカーソルがどこか」
+/// を決められない**（カーソルを動かすたびに画面を消して書き直すため、古い `❯` が残る）。
+///
+/// # どこまでを選択肢とみなすか
+///
+/// 最後の `❯` の行を起点に、**字下げがカーソルの行の2つ右**に揃った連続する行（`❯ ` の幅の
+/// ぶん）を選択肢とする。質問文や案内の行は字下げが違うか、空行で切れる。
+pub fn read_confirm_menu(screen: &str) -> Option<ConfirmMenu> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let cursor = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with('❯'))?;
+    let indent_of = |line: &str| line.chars().take_while(|ch| *ch == ' ').count();
+    let option_indent = indent_of(lines[cursor]) + 2;
+    let is_option = |line: &str| {
+        let lowered = line.trim().to_lowercase();
+        !lowered.is_empty()
+            && indent_of(line) == option_indent
+            && !lowered.starts_with("enter to")
+            && !lowered.starts_with("esc to")
+    };
+
+    let mut first = cursor;
+    while first > 0 && is_option(lines[first - 1]) {
+        first -= 1;
+    }
+    let mut last = cursor;
+    while last + 1 < lines.len() && is_option(lines[last + 1]) {
+        last += 1;
+    }
+    Some(ConfirmMenu {
+        labels: lines[first..=last]
+            .iter()
+            .map(|line| option_label(line))
+            .collect(),
+        selected: cursor - first,
+    })
+}
+
+/// 選択肢の1行から、カーソルの印と番号（`1.`）を除いた小文字の文字列を取る。
+fn option_label(line: &str) -> String {
+    let text = line.trim().trim_start_matches('❯').trim_start();
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    let text = match text[digits..].strip_prefix(['.', ')']) {
+        Some(rest) if digits > 0 => rest,
+        _ => text,
+    };
+    text.trim().to_lowercase()
+}
+
+/// 確認の画面を「受け入れる」側へ進めるための次の1手。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfirmStep {
+    /// カーソルが「受け入れる」の上にある。**Enter を送ってよいのはこのときだけ。**
+    Confirm { label: String },
+    /// 「受け入れる」はカーソルの下にある。方向キーの下を1回送って、描き直しを読み直す
+    MoveDown { selected: usize },
+    /// 「受け入れる」はカーソルの上にある。方向キーの上を1回送って、描き直しを読み直す
+    MoveUp { selected: usize },
+    /// 読めない・決められない。**何も送らない。** 理由はログに残す
+    Unreadable(&'static str),
+}
+
+/// 画面を読んで、「受け入れる」選択肢へカーソルを運ぶ次の1手を決める。
+///
+/// `affirmative` は「受け入れる」選択肢の文言の前方一致（小文字。例：`yes, i trust`）。
+/// **「yes で始まる行」のような広い指定にしない**——直後に出る別の確認（例：全承認
+/// スキップの `Yes, I accept`）にまで答えてしまう。
+///
+/// # 決め打ちで Enter を送らない
+///
+/// この種の確認は既定が「終了」のことがある。並びが入れ替わっても、**カーソルが
+/// 「受け入れる」の上にあると画面から読めたときだけ**確定する。**1手ごとに画面を読み直す**
+/// ので、描き直しが遅れても、別の選択肢を確定することは無い。
+pub fn next_confirm_step(screen: &str, affirmative: &[&str]) -> ConfirmStep {
+    let Some(menu) = read_confirm_menu(screen) else {
+        return ConfirmStep::Unreadable("カーソルのある選択肢を読み取れません");
+    };
+    let mut targets = menu.labels.iter().enumerate().filter(|(_, label)| {
+        affirmative
+            .iter()
+            .any(|prefix| label.starts_with(&prefix.to_lowercase()))
+    });
+    let Some((target, label)) = targets.next() else {
+        return ConfirmStep::Unreadable("「受け入れる」の選択肢が並びに見当たりません");
+    };
+    if targets.next().is_some() {
+        return ConfirmStep::Unreadable("「受け入れる」に当たる選択肢が2つ以上あります");
+    }
+    match target.cmp(&menu.selected) {
+        std::cmp::Ordering::Equal => ConfirmStep::Confirm {
+            label: label.clone(),
+        },
+        std::cmp::Ordering::Greater => ConfirmStep::MoveDown {
+            selected: menu.selected,
+        },
+        std::cmp::Ordering::Less => ConfirmStep::MoveUp {
+            selected: menu.selected,
+        },
+    }
+}
+
 /// `claude --help` の出力から `--permission-mode` の選択肢を取り出す。
 ///
 /// 出力は端末幅で折り返されるので、`(choices: …)` は複数行にまたがる。閉じ括弧までを
@@ -444,5 +571,157 @@ mod tests {
         assert!(parse_help_choices("--permission-mode <mode>  説明だけ").is_empty());
         assert!(parse_help_choices("--permission-mode (choices: 閉じ括弧が無い").is_empty());
         assert_eq!(fallback_modes().len(), CLAUDE_MODES.len());
+    }
+    /// 確認の画面の見本。**番号が無く、「終了」が先頭でカーソルもそこにある**（2.1.263 以降）。
+    ///
+    /// 手書きの再構成で、実物ではない（`fixtures/README.md` の `synthetic/screens/`）。
+    const 信頼_終了が先頭: &str =
+        include_str!("../../../../../fixtures/synthetic/screens/trust-no-first.txt");
+    const 全承認スキップ_終了が先頭: &str =
+        include_str!("../../../../../fixtures/synthetic/screens/bypass-notice-no-first.txt");
+    /// 前の版（2.1.228）の実物。**番号つきで「信頼する」が先頭**。
+    const 信頼_前の版: &str = include_str!("../../../../../fixtures/v2.1.228/screens/trust.txt");
+    const 権限確認: &str = include_str!("../../../../../fixtures/v2.1.228/screens/permission.txt");
+
+    const 信頼する: &[&str] = &["yes, i trust"];
+    const 受け入れる: &[&str] = &["yes, i accept"];
+
+    #[test]
+    fn 終了が先頭の画面では信頼する側へ下げてから確定する() {
+        assert_eq!(
+            read_confirm_menu(信頼_終了が先頭),
+            Some(ConfirmMenu {
+                labels: vec![
+                    "no, exit".to_string(),
+                    "yes, i trust this folder".to_string()
+                ],
+                selected: 0,
+            })
+        );
+        // **素の Enter はここで「終了」を確定する。** 送ってはいけない
+        assert_eq!(
+            next_confirm_step(信頼_終了が先頭, 信頼する),
+            ConfirmStep::MoveDown { selected: 0 }
+        );
+
+        // 1回下げて描き直された画面では、確定してよい
+        let 下げた後 = 信頼_終了が先頭
+            .replace("❯ No, exit", "  No, exit")
+            .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder");
+        assert_eq!(
+            next_confirm_step(&下げた後, 信頼する),
+            ConfirmStep::Confirm {
+                label: "yes, i trust this folder".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn 前の版のようにカーソルが信頼するにあれば確定する() {
+        assert_eq!(
+            next_confirm_step(信頼_前の版, 信頼する),
+            ConfirmStep::Confirm {
+                label: "yes, i trust this folder".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn 信頼するが上にあってカーソルが終了にあれば上げる() {
+        let 画面 = "\
+Quick safety check
+ 
+  1. Yes, I trust this folder
+❯ 2. No, exit
+
+Enter to confirm";
+        assert_eq!(
+            next_confirm_step(画面, 信頼する),
+            ConfirmStep::MoveUp { selected: 1 }
+        );
+    }
+
+    #[test]
+    fn 全承認スキップの確認も同じ部品で読める() {
+        assert_eq!(
+            next_confirm_step(全承認スキップ_終了が先頭, 受け入れる),
+            ConfirmStep::MoveDown { selected: 0 }
+        );
+        // **信頼の確認の文言では、この画面に答えない**（直後に出る別の確認へ答えてしまう
+        // 広い指定にしない）
+        assert!(matches!(
+            next_confirm_step(全承認スキップ_終了が先頭, 信頼する),
+            ConfirmStep::Unreadable(_)
+        ));
+    }
+
+    #[test]
+    fn 別の確認の画面には答えない() {
+        // 権限確認は「Yes」「Yes, allow all edits」「No」の3つ。信頼の文言には当たらない
+        assert!(matches!(
+            next_confirm_step(権限確認, 信頼する),
+            ConfirmStep::Unreadable(_)
+        ));
+        // 入力欄の `❯`（選択肢ではない）
+        assert!(matches!(
+            next_confirm_step("❯ report.txt というファイルを作って", 信頼する),
+            ConfirmStep::Unreadable(_)
+        ));
+        assert!(matches!(
+            next_confirm_step("", 信頼する),
+            ConfirmStep::Unreadable(_)
+        ));
+    }
+
+    #[test]
+    fn 受け入れる選択肢が2つあれば決められない() {
+        let 画面 = "\
+❯ Yes, I trust this folder
+  Yes, I trust this folder too
+  No, exit";
+        assert!(matches!(
+            next_confirm_step(画面, 信頼する),
+            ConfirmStep::Unreadable(_)
+        ));
+    }
+
+    #[test]
+    fn 描き直された端末は描き終えた画面で読む() {
+        // カーソルを動かすたびに、本物は選択肢の行を消して書き直す
+        let 描いた = "Security guide\r\n\r\n\x1b[36m❯\x1b[39m No, exit\r\n  Yes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder\r\n";
+        let 描き直し = "\x1b[2A\x1b[2K  No, exit\r\n\x1b[2K\x1b[36m❯\x1b[39m Yes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder\r\n";
+        let 流れ = format!("{描いた}{描き直し}");
+
+        let 画面 = crate::session::activity::render(流れ.as_bytes(), 80, 24);
+        let menu = read_confirm_menu(&画面).expect("描き終えた画面なら読める");
+        assert_eq!(menu.selected, 1, "描き終えた画面:\n{画面}");
+        assert_eq!(
+            next_confirm_step(&画面, 信頼する),
+            ConfirmStep::Confirm {
+                label: "yes, i trust this folder".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn 書く順と画面の並びが違っても描き終えた画面の並びで決める() {
+        // 画面の4行目に「終了」、5行目に「信頼する」を、**5行目から先に**書く。
+        // 書いた順に並べた文字列では「信頼する → 終了」に見えるが、**画面の並びは逆**
+        // （「終了」が上でカーソルもそこ）
+        let 流れ =
+            "\x1b[2J\x1b[3;1HSecurity guide\x1b[5;1H  Yes, I trust this folder\x1b[4;1H❯ No, exit";
+
+        let 画面 = crate::session::activity::render(流れ.as_bytes(), 80, 24);
+        assert_eq!(
+            next_confirm_step(&画面, 信頼する),
+            ConfirmStep::MoveDown { selected: 0 },
+            "描き終えた画面:\n{画面}"
+        );
+        // 同じ流れから ANSI だけを落とした文字列では、行の並びが崩れて正しく読めない
+        // （改行ではなくカーソルの移動で行を分けているので、1行に潰れる）
+        assert_ne!(
+            next_confirm_step(&strip_ansi(流れ), 信頼する),
+            ConfirmStep::MoveDown { selected: 0 }
+        );
     }
 }
