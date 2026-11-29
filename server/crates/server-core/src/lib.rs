@@ -144,9 +144,11 @@ pub fn guard(router: Router, auth: Arc<auth::AuthContext>) -> Router {
 
 /// 同梱した web アセットを配信する。
 ///
-/// 見つからないパスのうち、拡張子を持たないものは SPA のルーティング（`/s/<id>` など）と
-/// みなして `index.html` を返す。拡張子があるのに見つからない場合は本当に無いので 404 に
-/// する（欠けた JS の代わりに HTML を返すと、原因の分からない実行時エラーになる）。
+/// 見つからないパスのうち、画面の部品の置き場（`assets/` の下と、根の直下のファイル）に
+/// 当たるものは本当に無いので 404 にする（欠けた JS の代わりに HTML を返すと、原因の分からない
+/// 実行時エラーになる）。それ以外は SPA のルーティング（`/s/<id>` ・`/p/<host>/<符号化したパス>` など）
+/// とみなして `index.html` を返す。PJT のパスは丸ごと1つの区切りに入るので、`.claude` のように
+/// 点を含んでいても画面の道である。
 pub async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
@@ -155,11 +157,9 @@ pub async fn static_handler(uri: Uri) -> Response {
         return ([(header::CONTENT_TYPE, embed::content_type(path))], data).into_response();
     }
 
-    let looks_like_file = path
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| name.contains('.'));
-    if !looks_like_file && let Some(data) = embed::get("index.html") {
+    if !is_asset_request(path)
+        && let Some(data) = embed::get("index.html")
+    {
         return (
             [(header::CONTENT_TYPE, embed::content_type("index.html"))],
             data,
@@ -168,4 +168,56 @@ pub async fn static_handler(uri: Uri) -> Response {
     }
 
     (StatusCode::NOT_FOUND, format!("見つかりません: /{path}")).into_response()
+}
+
+fn is_asset_request(path: &str) -> bool {
+    path.starts_with("assets/") || (!path.contains('/') && path.contains('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[test]
+    fn 画面の部品の置き場だけがファイルの取り寄せになる() {
+        let 表: &[(&str, bool)] = &[
+            ("assets/index-abc.js", true),
+            ("assets/x.js", true),
+            ("assets/sub/dir/font.woff2", true),
+            ("favicon.svg", true),
+            ("index.html", true),
+            ("p/local/%2Fhome%2Fx%2F.claude", false),
+            ("p/local/%2Fhome%2Fx%2Fmy.site%2Fapp", false),
+            ("p/local/.claude", false),
+            ("harness", false),
+            ("s/abc", false),
+            ("s/a.b", false),
+            ("settings", false),
+            ("", false),
+        ];
+        for (path, expected) in 表 {
+            assert_eq!(is_asset_request(path), *expected, "path = {path:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn 点を含む画面の道は画面の本体になる() {
+        let response = static_handler("/p/local/%2Fhome%2Fx%2F.claude".parse().unwrap()).await;
+        let embedded = embed::get("index.html").is_some();
+        assert_eq!(response.status() == StatusCode::OK, embedded);
+        if embedded {
+            let content_type = response.headers().get(header::CONTENT_TYPE).unwrap();
+            assert_eq!(content_type, embed::content_type("index.html"));
+        }
+    }
+
+    #[tokio::test]
+    async fn 同梱に無い画面の部品は見つかりませんになる() {
+        let response = static_handler("/assets/no-such-file.js".parse().unwrap()).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let response = static_handler("/no-such-file.js".parse().unwrap()).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }
