@@ -481,6 +481,44 @@ fn rate_limits_display_form(limits: &RateLimits) -> Vec<(String, u8, i64)> {
         .collect()
 }
 
+/// サーバへ運ぶ窓。**前の控えから動いた窓だけ**（ログインが変わったときは全部）。
+///
+/// # 全部の窓を運ぶと、動いていない窓の古い値がサーバの値を上書きする
+///
+/// 関門（[`store_rate_limits_into`]）は**どれか1つの窓**が動けば通し、**窓が減ったときも
+/// 通す**。通した便に**そのセッションの全部の窓**を載せると、動いていない窓の古い値も
+/// 運ばれる。サーバ（`server-core` の `merge_rate_limits`）は同じ窓なら後から届いた報告を
+/// 採るので、**休んでいるセッションの古い値が、動いているセッションの新しい値を上書きする**。
+/// 起きる場面：5時間の窓が期限で消えると、claude は窓を落として `statusLine` を走らせ直す
+/// （API は呼ばない）。休んでいるセッションの7日の窓は古いまま、便に載って届く。
+///
+/// だから**ある窓がサーバの値を動かしてよいのは、報告したセッションの中でその窓自身が
+/// 動いたとき**だけにする。動いた窓が1つも無ければ運ばない（窓が消えただけの報告）。
+/// サーバは便に載っていない窓を保つので、動いていない窓が消えることは無い。
+///
+/// 前の控えが無い（そのセッションの最初の報告）なら、全部の窓が「動いた」ことになる。
+///
+/// **弱点**：サーバだけが起こし直されて保管が空になったあと（セルフホストだけ）、
+/// 動いていない窓は、次にその窓が動くまで画面に出ない。
+fn windows_to_report(
+    previous: Option<&RateLimits>,
+    now: &RateLimits,
+    login_moved: bool,
+) -> Option<RateLimits> {
+    let windows: Vec<_> = if login_moved {
+        now.windows.clone()
+    } else {
+        now.windows
+            .iter()
+            .filter(|window| {
+                !previous.is_some_and(|before| before.windows.iter().any(|old| old == *window))
+            })
+            .cloned()
+            .collect()
+    };
+    (!windows.is_empty()).then_some(RateLimits { windows })
+}
+
 /// 費用と手間の表示形（関門の鍵）。**セント単位の合計＋整数4つ**（設計「表示形」の表）。
 ///
 /// # 小数のまま鍵にしてはいけない
@@ -1780,10 +1818,25 @@ impl Session {
     /// **この関門が、後勝ちを成り立たせている。** 休んでいるセッションが同じ古い値を送り
     /// 続けても、**ここで落ちてサーバへ届かない**——届くのは「そのセッションの使用率が動いた」
     /// ときだけで、動いたということは、そのセッションが新しい API の応答を受け取っている。
-    /// **この関門を外す・緩めると、サーバの後勝ちが古い値に負ける。**
+    /// **窓が減っただけの報告も、ここは通す**ので、運ぶ窓は [`windows_to_report`] が
+    /// 「動いた窓だけ」に絞る。**この関門や絞り込みを外す・緩めると、サーバの後勝ちが
+    /// 古い値に負ける。**
     pub fn store_rate_limits(&self, limits: RateLimits) -> bool {
+        self.store_rate_limits_with_previous(limits).is_some()
+    }
+
+    /// [`Session::store_rate_limits`] と同じ関門で、動いていれば**そのセッションの前の控え**を返す。
+    ///
+    /// 外側の `None` は「動いていない（報告しない）」、内側の `None` は「前の控えが無い
+    /// （このセッションの最初の報告）」。**どの窓が動いたかをサーバへ運ぶために要る**
+    /// （[`windows_to_report`]）。
+    pub fn store_rate_limits_with_previous(
+        &self,
+        limits: RateLimits,
+    ) -> Option<Option<RateLimits>> {
         let mut meta = self.meta.lock().expect("ロックが壊れていない");
-        store_rate_limits_into(&mut meta, Some(limits))
+        let previous = meta.rate_limits.clone();
+        store_rate_limits_into(&mut meta, Some(limits)).then_some(previous)
     }
 
     /// 費用と手間を控える。**画面に出る形が動いていれば `true`。**
@@ -2651,6 +2704,9 @@ pub struct SessionManager {
     /// **これから起こすセッションのため**に持つ。すでに動いているセッションへは
     /// [`SessionManager::set_screen_settings`] がその場で配るので、両方が要る。
     screen_settings: Mutex<screen::ScreenSettings>,
+    /// 使用上限の便を最後に出したときの claude のログイン。別のログインへ変わったことを
+    /// 知るため（[`SessionManager::apply_rate_limits`]）。
+    last_rate_limits_login: Mutex<Option<protocol::ClaudeLoginFingerprint>>,
     /// いま起こし直している最中のカード（接続断のカードを復旧ボタンで戻す 設計§8-2）。
     ///
     /// **この集合が1台に1つで足りる**のが、上限を実体を持つ側に置いた理由である。
@@ -3581,6 +3637,7 @@ impl SessionManager {
             claude_settings,
             aliases,
             screen_settings: Mutex::new(screen::ScreenSettings::default()),
+            last_rate_limits_login: Mutex::new(None),
             reviving: Mutex::new(ReviveTable::default()),
             revive_slots: Arc::new(Semaphore::new(REVIVE_PARALLEL)),
             memory: Mutex::new(Arc::new(crate::resources::ProcMeminfo)),
@@ -5372,20 +5429,36 @@ impl SessionManager {
     ///
     /// 返り値は「配る必要があったか」。
     pub fn apply_rate_limits(&self, session: &Arc<Session>, limits: RateLimits) -> bool {
-        // 控えるほうへ複製を渡し、元を便へ載せる。[`Session::store_rate_limits`] は
-        // 値で受けるので、どちらかを複製しないと便に載せるものが残らない
-        let changed = session.store_rate_limits(limits.clone());
-        if changed {
-            self.events.emit(ServerMessage::RateLimits {
-                agent_id: None,
-                limits,
-                // **ここでしか読めない。** `~/.claude.json` は利用者の PC にしか
-                // 無いので、サーバは「どのログインの上限か」を知る道を持たない
-                // （[`crate::claude_login`]）。**控えを見るだけなので軽い**
-                login: crate::claude_login::fingerprint(),
-            });
-        }
-        changed
+        // 控えるほうへ複製を渡し、運ぶ窓を選ぶ材料に、そのセッションの前の控えを受け取る
+        let Some(previous) = session.store_rate_limits_with_previous(limits.clone()) else {
+            return false;
+        };
+        // **ここでしか読めない。** `~/.claude.json` は利用者の PC にしか無いので、サーバは
+        // 「どのログインの上限か」を知る道を持たない（[`crate::claude_login`]）。
+        // **控えを見るだけなので軽い**
+        let login = crate::claude_login::fingerprint();
+        // 別のログインへ変わったときは、サーバが保管を入れ替える。**窓の一部だけを運ぶと
+        // 入れ替えたあとに他の窓が空になる**ので、全部の窓を運ぶ
+        let login_moved = {
+            let mut last = self
+                .last_rate_limits_login
+                .lock()
+                .expect("ロックが壊れていない");
+            let moved = matches!((&*last, &login), (Some(before), Some(now)) if before != now);
+            if login.is_some() {
+                *last = login.clone();
+            }
+            moved
+        };
+        let Some(limits) = windows_to_report(previous.as_ref(), &limits, login_moved) else {
+            return false;
+        };
+        self.events.emit(ServerMessage::RateLimits {
+            agent_id: None,
+            limits,
+            login,
+        });
+        true
     }
 
     /// `statusLine` が知らせてきた費用と手間を取り込む。
@@ -6547,6 +6620,75 @@ mod tests {
             !display_form_moved(Some(&前), Some(&今), rate_limits_display_form),
             "同じ表示なら先へ進めないこと"
         );
+    }
+
+    /// **窓ごとに「そのセッションの中で動いたか」を見る**（`windows_to_report` の doc）。
+    ///
+    /// 休んでいるセッションの5時間の窓が期限で消えると、7日の窓は古いまま便に載ろうとする。
+    /// それをそのまま運ぶと、サーバの後勝ちが、動いているセッションの新しい 7日の値を
+    /// 古い値で上書きする。
+    #[test]
+    fn 窓が消えただけの報告は運ばない() {
+        let 前 = 上限(vec![
+            窓("five_hour", 41, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+        // 5時間の窓が期限で落ちた。7日の窓は動いていない
+        let 今 = 上限(vec![窓("seven_day", 38, 1_757_400_000)]);
+
+        assert_eq!(windows_to_report(Some(&前), &今, false), None);
+    }
+
+    #[test]
+    fn 動いた窓だけを運び_動いていない窓の古い値は運ばない() {
+        let 前 = 上限(vec![
+            窓("five_hour", 41, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+        // 5時間の窓だけが動いた。7日の窓は、このセッションでは古いまま
+        let 今 = 上限(vec![
+            窓("five_hour", 43, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+
+        assert_eq!(
+            windows_to_report(Some(&前), &今, false),
+            Some(上限(vec![窓("five_hour", 43, 1_757_000_000)]))
+        );
+    }
+
+    #[test]
+    fn 窓が切り替わったら運ぶ_使用率が同じでも() {
+        let 前 = 上限(vec![窓("five_hour", 41, 1_757_000_000)]);
+        let 今 = 上限(vec![窓("five_hour", 41, 1_757_018_000)]);
+
+        assert_eq!(windows_to_report(Some(&前), &今, false), Some(今));
+    }
+
+    #[test]
+    fn そのセッションの最初の報告は全部の窓を運ぶ() {
+        let 今 = 上限(vec![
+            窓("five_hour", 41, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+
+        assert_eq!(windows_to_report(None, &今, false), Some(今));
+    }
+
+    /// ログインが変わると、サーバは保管を入れ替える。**窓の一部だけを運ぶと、入れ替えた
+    /// あとに他の窓が空になる**。
+    #[test]
+    fn ログインが変わったときは動いていない窓も運ぶ() {
+        let 前 = 上限(vec![
+            窓("five_hour", 41, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+        let 今 = 上限(vec![
+            窓("five_hour", 43, 1_757_000_000),
+            窓("seven_day", 38, 1_757_400_000),
+        ]);
+
+        assert_eq!(windows_to_report(Some(&前), &今, true), Some(今));
     }
 
     /// **サーバの「後勝ち」を成り立たせている前提**（`merge_rate_limits` の doc）。
