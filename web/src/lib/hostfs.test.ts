@@ -154,7 +154,25 @@ describe('応答が1つも返らなかったとき', () => {
     )
     expect(error.status).toBe(0)
     expect(error.message).toContain('通信が途中で切れた')
+    expect(error.message).toContain('ターミナル')
     expect(error.message).not.toContain('Failed to fetch')
+  })
+
+  it('セッションメモの画像は、送れなくてもターミナルを案内しない', async () => {
+    // メモの画像には貼り先のターミナルが無い。入力欄の添付と同じ道（`uploadAttachment`）を
+    // 通るので、呼ぶ側が送り先 `'memo'` を渡して、断り文の案内を変える
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    const error = await 投げられたもの(() =>
+      uploadAttachment('local', 'card', new Blob([new Uint8Array(4)]), 'memo'),
+    )
+    expect(error.status).toBe(0)
+    expect(error.message).not.toContain('ターミナル')
+    expect(vi.mocked(report).mock.calls[0][2]).toContain('where=memo')
   })
 
   it('元の英語は画面へ出さず、ブラウザのログへ残す', async () => {

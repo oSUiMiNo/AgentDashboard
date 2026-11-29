@@ -83,7 +83,7 @@ export async function 画像を運ぶ(
       // 全体メモ。**PC を通らない**——記録へ直に置く
       return await uploadMemoBlob(one.bytes)
     }
-    const written = await uploadAttachment(置き場所.host, 置き場所.cardId, one.bytes)
+    const written = await uploadAttachment(置き場所.host, 置き場所.cardId, one.bytes, 'memo')
     return rawUrl(置き場所.host, written.path)
   } finally {
     releasePreview(one)

@@ -58,6 +58,7 @@ describe('メモへ貼る画像', () => {
     const [host, cardId] = uploadAttachment.mock.calls[0]!
     expect(host).toBe('local')
     expect(cardId).toBe('card-1')
+    expect(uploadAttachment.mock.calls[0]![3]).toBe('memo')
   })
 
   it('本文へ入るのは**読める URL** であって、ディスクのパスではない', async () => {

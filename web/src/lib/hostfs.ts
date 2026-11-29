@@ -14,7 +14,7 @@
  */
 
 import { formatBytes } from '@/lib/format'
-import { 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
+import { type 送り先, 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
 
 /** 一覧の1行。Rust 側の `protocol::fs::DirEntry` と同じ綴り。 */
 export interface DirEntry {
@@ -396,6 +396,8 @@ export async function uploadAttachment(
    * `TypeError: Failed to fetch` になる**。
    */
   bytes: Blob,
+  /** 送り先。入力欄の添付は既定の `'attachment'`、セッションメモの画像は `'memo'`（断り文の案内が変わる） */
+  where: 送り先 = 'attachment',
 ): Promise<WrittenBlob> {
   let response: Response
   try {
@@ -416,19 +418,19 @@ export async function uploadAttachment(
     // 通信が切れたことと次にできることを出す
     const raw = err instanceof Error ? err.message : String(err)
     送れなかったことを残す({
-      where: 'attachment',
+      where,
       status: 0,
       bytes: bytes.size,
       mediaType: bytes.type,
       raw,
       cardId,
     })
-    throw new HostFsError(0, 送れなかった文(0, bytes.size, '', 'attachment'))
+    throw new HostFsError(0, 送れなかった文(0, bytes.size, '', where))
   }
   if (!response.ok) {
     const raw = (await response.text()).trim()
     送れなかったことを残す({
-      where: 'attachment',
+      where,
       status: response.status,
       bytes: bytes.size,
       mediaType: bytes.type,
@@ -437,7 +439,7 @@ export async function uploadAttachment(
     })
     throw new HostFsError(
       response.status,
-      送れなかった文(response.status, bytes.size, raw, 'attachment'),
+      送れなかった文(response.status, bytes.size, raw, where),
     )
   }
   return (await response.json()) as WrittenBlob
