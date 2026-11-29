@@ -324,6 +324,69 @@ pub fn request_raw(
     parse_raw_response(&response)
 }
 
+/// 本文を**バイト列で**送り、バイト列で受け取る（`入力欄から2MBを超える画像を送れず、英語のエラーが出る`）。
+///
+/// 画像の口は本文が UTF-8 とは限らず、媒体型も `application/json` ではない。
+/// **送り終わる前に答えが返る**（本文の上限で断る）ことがあるので、本文は別のスレッドで
+/// 書き、こちらは答えを読む。書く側が `BrokenPipe`・`ConnectionReset` で止まっても失敗にしない。
+pub fn request_bytes(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+    headers: &[(&str, &str)],
+) -> anyhow::Result<RawResponse> {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!(
+        "Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    ));
+
+    let mut stream = std::net::TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
+    stream.write_all(head.as_bytes())?;
+
+    let mut writer = stream.try_clone()?;
+    let body = body.to_vec();
+    let sender = std::thread::spawn(move || -> std::io::Result<()> {
+        writer.write_all(&body)?;
+        writer.flush()
+    });
+
+    let mut response: Vec<u8> = Vec::new();
+    if let Err(err) = stream.read_to_end(&mut response) {
+        let cut = matches!(
+            err.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+        );
+        if !(cut && !response.is_empty()) {
+            return Err(err.into());
+        }
+    }
+
+    match sender.join() {
+        Err(_) => anyhow::bail!("本文を書くスレッドが落ちました"),
+        Ok(Err(err))
+            if !matches!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            return Err(err.into());
+        }
+        Ok(_) => {}
+    }
+    parse_raw_response(&response)
+}
+
 /// 受信の箱（`SO_RCVBUF`）を小さく決めてから繋ぎ、読み書きできる素のソケットを返す。
 ///
 /// # なぜ要るのか

@@ -751,6 +751,33 @@ impl TestServer {
         .expect("応答を読めること")
     }
 
+    /// 本文を**バイト列で**送る（画像の口・書き戻しの口の本文の上限を確かめるため）。
+    pub async fn send_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> testkit::RawResponse {
+        let (addr, method, path, content_type) = (
+            self.addr,
+            method.to_string(),
+            path.to_string(),
+            content_type.to_string(),
+        );
+        let cookie = self.cookie.clone();
+        tokio::task::spawn_blocking(move || {
+            let headers: Vec<(&str, &str)> = cookie
+                .iter()
+                .map(|value| ("Cookie", value.as_str()))
+                .collect();
+            testkit::request_bytes(addr, &method, &path, &content_type, &body, &headers)
+        })
+        .await
+        .expect("HTTPスレッドが落ちないこと")
+        .expect("応答を読めること")
+    }
+
     /// DB に入っている間隔（設計§13-3）。
     ///
     /// `/api/settings` を読むのではなく DB を直に見るのは、**設定の持ち主

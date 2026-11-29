@@ -326,14 +326,22 @@ fn note_refused(err: &HostAskError, limit: u64, host: &str, account_id: uuid::Uu
 /// `..` を畳んだ**字句**で確かめ、PC 側が `canonicalize` した**実体**でもう一度確かめる
 /// （設計§3-1）。**規則は1つ（[`protocol::path::is_writable`]）で、確かめる場所が2つ**
 /// あるだけである。**判定をここへ直接書かないこと。**
+///
+/// # 本文の上限
+///
+/// 本文の上限は [`crate::body_limit::WRITE_BODY_LIMIT`]（4 MiB）。超えたものは関数に入る前に
+/// axum が断るので、その断りを日本語の文へ言い換えて返す（`text` を `Result` で受けるのはそのため）。
 pub async fn api_write_file(
     State(state): State<AppState>,
     axum::Extension(identity): axum::Extension<Identity>,
     Path(host): Path<String>,
     Query(query): Query<WriteQuery>,
-    text: String,
+    text: Result<String, axum::extract::rejection::StringRejection>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     let target = parse_host(&host)?;
+    let text = text.map_err(|rejection| {
+        crate::body_limit::書き戻しの断り(&rejection, identity.account_id)
+    })?;
 
     let roots = writable_roots_for(&state, &identity, &host).await?;
     入口を通すか(&query.stamp, &query.path, &roots)
@@ -508,13 +516,16 @@ fn fold_parents(path: &str) -> String {
 ///
 /// 媒体型は `Content-Type` から取る。表に無いものは **415**、大きすぎるものは **413**、
 /// 他人のカードは **403**——[`status_of`] の写し表に従う。
+///
+/// 本文の上限（[`crate::body_limit::IMAGE_BODY_LIMIT`]）を超えたものは、関数に入る前に axum が
+/// 断るので、その断りを日本語の文へ言い換えて返す（`body` を `Result` で受けるのはそのため）。
 pub async fn api_attachment(
     State(state): State<AppState>,
     axum::Extension(identity): axum::Extension<Identity>,
     Path(host): Path<String>,
     Query(query): Query<CardQuery>,
     headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     let target = parse_host(&host)?;
     let ask = HostAskRequest {
@@ -527,6 +538,10 @@ pub async fn api_attachment(
             "card はカードIDである必要があります".to_string(),
         ))
     })?);
+
+    let body = body.map_err(|rejection| {
+        crate::body_limit::画像の断り(&rejection, "attachments", identity.account_id, true)
+    })?;
 
     // **媒体型はヘッダから取る。** 中身から推測すると、外したときに嘘の拡張子で置くことになる
     let media_type = headers

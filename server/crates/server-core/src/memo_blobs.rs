@@ -43,8 +43,11 @@ pub async fn api_put(
     State(state): State<AppState>,
     axum::Extension(identity): axum::Extension<Identity>,
     headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Json<Written>, (StatusCode, String)> {
+    let body = body.map_err(|rejection| {
+        crate::body_limit::画像の断り(&rejection, "memo_blobs", identity.account_id, false)
+    })?;
     let media_type = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

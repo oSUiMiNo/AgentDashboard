@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn 運ぶ上限は生ファイルの口と同じ() {
         // 揃えないと、置けたのに履歴で読めない画像が生まれる（設計§8-1）
-        assert_eq!(MAX_ATTACHMENT_BYTES, 8_388_608);
+        assert_eq!(MAX_ATTACHMENT_BYTES, 10_485_760);
         assert_eq!(MAX_ATTACHMENT_BYTES, protocol::fs::MAX_BLOB_BYTES);
     }
 

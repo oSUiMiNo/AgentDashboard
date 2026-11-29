@@ -1,0 +1,127 @@
+//! 受け口ごとの本文の上限（`入力欄から2MBを超える画像を送れず、英語のエラーが出る`）。
+//!
+//! axum は上限を書かないと本文を 2 MiB で切り、英語の 413 を返す。画像の口と書き戻しの口は
+//! それより大きい本文を受けるので、**口ごとに**上限を書く。全体（ルータの層）には書かない
+//! ——ほかの口まで大きい本文を受けるようになるため。
+//!
+//! 上限を超えた本文は、axum が英語で断る前に**日本語の文へ言い換える**。画面だけでなく
+//! CLI にも同じ文が届くように、言い換えはサーバで行う。英語の原文はログへ1行残す。
+
+use axum::{
+    extract::rejection::{BytesRejection, StringRejection},
+    http::StatusCode,
+};
+
+/// 画像の口（添付・メモの画像）の本文の上限。**画像1枚の上限そのもの**。
+///
+/// 本文は画像のバイト列そのもので包みが無いので、余白は足さない。
+pub const IMAGE_BODY_LIMIT: usize = protocol::fs::MAX_BLOB_BYTES as usize;
+
+/// 書き戻しの口の本文の上限。一括で読める大きさ（3 MiB）＋ 1 MiB。
+///
+/// 画面の編集は一括で読めたファイル（3 MiB まで）だけを開き、PC 側は**今あるファイル**の
+/// 大きさしか見ない。編集で増えるぶんに 1 MiB を見込む。線の上では JSON の字の包みで
+/// 最悪でも約2倍（8 MiB）になり、WebSocket の1フレーム（16 MiB）の内側に収まる。
+pub const WRITE_BODY_LIMIT: usize = (protocol::fs::WHOLE_TEXT_BYTES + 1024 * 1024) as usize;
+
+/// 画像の本文を受け取れなかったときの断り。
+///
+/// `route` は `attachments` か `memo_blobs`。`ターミナルへの案内` は、ターミナルに貼る道が
+/// ある入力欄の添付なら true、全体メモ・セッションメモの画像なら false。
+pub fn 画像の断り(
+    rejection: &BytesRejection,
+    route: &'static str,
+    account_id: uuid::Uuid,
+    ターミナルへの案内: bool,
+) -> (StatusCode, String) {
+    let status = rejection.status();
+    tracing::warn!(
+        kind = "upload_refused",
+        route,
+        account_id = %account_id,
+        status = status.as_u16(),
+        limit = IMAGE_BODY_LIMIT,
+        reason = %rejection.body_text(),
+        "画像の本文を受け取る前に断った"
+    );
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        let limit = protocol::fs::limit_label(protocol::fs::MAX_BLOB_BYTES);
+        let 案内 = if ターミナルへの案内 {
+            "画像を縮めてから送り直すか、claude のターミナルに直接貼ってください"
+        } else {
+            "画像を縮めてから貼り直してください"
+        };
+        (
+            status,
+            format!("画像が大きすぎて受け取れませんでした（送れるのは1枚 {limit} まで）。{案内}"),
+        )
+    } else {
+        (
+            status,
+            "画像を最後まで受け取れませんでした（通信が途中で切れたとみられます）。もう一度送ってください"
+                .to_string(),
+        )
+    }
+}
+
+/// 書き戻しの本文を受け取れなかったときの断り。
+pub fn 書き戻しの断り(
+    rejection: &StringRejection,
+    account_id: uuid::Uuid,
+) -> (StatusCode, String) {
+    let status = rejection.status();
+    tracing::warn!(
+        kind = "write_refused",
+        account_id = %account_id,
+        status = status.as_u16(),
+        limit = WRITE_BODY_LIMIT,
+        reason = %rejection.body_text(),
+        "書き戻しの本文を受け取る前に断った"
+    );
+    match status {
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            let limit = protocol::fs::limit_label(WRITE_BODY_LIMIT as u64);
+            (
+                status,
+                format!(
+                    "保存する中身が大きすぎて受け取れませんでした（1回に保存できるのは {limit} まで）"
+                ),
+            )
+        }
+        StatusCode::BAD_REQUEST => (
+            status,
+            "保存する中身を文字として読めませんでした（UTF-8 ではありません）".to_string(),
+        ),
+        _ => (
+            status,
+            "保存する中身を最後まで受け取れませんでした（通信が途中で切れたとみられます）。もう一度保存してください"
+                .to_string(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 画像の口の上限は十メビバイト() {
+        // **数を字で書く。** 定数から期待値を組み立てると、壊し方を当てたときに
+        // テストも一緒に動いて通ってしまう
+        assert_eq!(IMAGE_BODY_LIMIT, 10_485_760);
+    }
+
+    #[test]
+    fn 書き戻しの口の上限は四メビバイト() {
+        assert_eq!(WRITE_BODY_LIMIT, 4_194_304);
+    }
+
+    #[test]
+    fn 断り文に入れる大きさの言い方() {
+        assert_eq!(
+            protocol::fs::limit_label(protocol::fs::MAX_BLOB_BYTES),
+            "10 MB"
+        );
+        assert_eq!(protocol::fs::limit_label(WRITE_BODY_LIMIT as u64), "4 MB");
+    }
+}

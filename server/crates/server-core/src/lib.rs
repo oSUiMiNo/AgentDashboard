@@ -12,6 +12,7 @@
 
 pub mod account;
 pub mod auth;
+pub mod body_limit;
 pub mod branch;
 pub mod bus;
 pub mod client_logs;
@@ -34,6 +35,7 @@ pub mod ws;
 
 use axum::{
     Router,
+    extract::DefaultBodyLimit,
     http::{StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -76,18 +78,29 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
         )
         // 利用者の PC のフォルダとファイル（イシューグループ_2026_0805_0514 設計§10）。
         // **鍵の内側**に置く——中身のある口なので、素通しにしてよい理由が無い
-        .route("/api/memo-blobs", post(memo_blobs::api_put))
+        // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
+        .route(
+            "/api/memo-blobs",
+            post(memo_blobs::api_put).layer(DefaultBodyLimit::max(body_limit::IMAGE_BODY_LIMIT)),
+        )
         .route("/api/memo-blobs/sweep", post(memo_blobs::api_sweep))
         .route("/api/memo-blobs/{id}", get(memo_blobs::api_get))
-        .route("/api/hosts/{host}/attachments", post(hosts::api_attachment))
+        // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
+        .route(
+            "/api/hosts/{host}/attachments",
+            post(hosts::api_attachment).layer(DefaultBodyLimit::max(body_limit::IMAGE_BODY_LIMIT)),
+        )
         .route(
             "/api/hosts/{host}/attachments/sweep",
             post(hosts::api_attachment_sweep),
         )
         .route("/api/hosts/{host}/dir", get(hosts::api_dir))
+        // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
         .route(
             "/api/hosts/{host}/file",
-            get(hosts::api_file).put(hosts::api_write_file),
+            get(hosts::api_file)
+                .put(hosts::api_write_file)
+                .layer(DefaultBodyLimit::max(body_limit::WRITE_BODY_LIMIT)),
         )
         .route("/api/hosts/{host}/logs", get(hosts::api_logs))
         .route("/api/hosts/{host}/resources", get(hosts::api_resources))
