@@ -631,7 +631,13 @@ pub async fn api_attachment(
     })?);
 
     let body = body.map_err(|rejection| {
-        crate::body_limit::画像の断り(&rejection, "attachments", identity.account_id, true)
+        crate::body_limit::画像の断り(
+            &rejection,
+            crate::image_upload::cap(&state.file_view),
+            "attachments",
+            identity.account_id,
+            true,
+        )
     })?;
 
     // **設定の上限と比べる。** 本文の上限は天井（100 MiB）で、設定は DB にあるのでここで見る

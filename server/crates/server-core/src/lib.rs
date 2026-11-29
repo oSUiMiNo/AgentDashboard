@@ -67,6 +67,7 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
         Arc::clone(&state.registry),
         state.client_logs.clone(),
     );
+    let image_body_limit = crate::image_upload::cap(&state.file_view) as usize;
 
     let protected = Router::new()
         .route("/ws", get(ws::ws_handler))
@@ -83,14 +84,14 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
         // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
         .route(
             "/api/memo-blobs",
-            post(memo_blobs::api_put).layer(DefaultBodyLimit::max(body_limit::IMAGE_BODY_LIMIT)),
+            post(memo_blobs::api_put).layer(DefaultBodyLimit::max(image_body_limit)),
         )
         .route("/api/memo-blobs/sweep", post(memo_blobs::api_sweep))
         .route("/api/memo-blobs/{id}", get(memo_blobs::api_get))
         // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
         .route(
             "/api/hosts/{host}/attachments",
-            post(hosts::api_attachment).layer(DefaultBodyLimit::max(body_limit::IMAGE_BODY_LIMIT)),
+            post(hosts::api_attachment).layer(DefaultBodyLimit::max(image_body_limit)),
         )
         .route(
             "/api/hosts/{host}/attachments/sweep",

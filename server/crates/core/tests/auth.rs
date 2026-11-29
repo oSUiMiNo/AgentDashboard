@@ -1290,6 +1290,40 @@ async fn サーバを介す構成では_画像の上限を上げようとする�
 }
 
 #[tokio::test]
+async fn サーバを介す構成では_天井を超える画像の本文を_線の上限の大きさで断る() {
+    let mut server = selfhost().await;
+    server.setup("あるじ", "とてもながいあいことば").await;
+    let addr = server.addr;
+    let cookie = server.cookie.clone().expect("ログイン済みであること");
+
+    let response = tokio::task::spawn_blocking(move || {
+        testkit::request_bytes(
+            addr,
+            "POST",
+            "/api/memo-blobs",
+            "image/png",
+            &vec![0u8; protocol::fs::MAX_BLOB_BYTES as usize + 1],
+            &[("Cookie", cookie.as_str())],
+        )
+    })
+    .await
+    .expect("HTTPスレッドが落ちないこと")
+    .expect("応答を読めること");
+
+    let text = String::from_utf8_lossy(&response.body).to_string();
+    assert_eq!(response.status, 413, "{text}");
+    assert!(text.contains("大きすぎ"), "{text}");
+    assert!(
+        text.contains("10 MB"),
+        "サーバを介す構成の上限（10 MB）を言うこと: {text}"
+    );
+    assert!(
+        !text.contains("100 MB"),
+        "天井（100 MB）を言ってはいけない: {text}"
+    );
+}
+
+#[tokio::test]
 async fn セルフホストでは管理者だけが上限を変えられ_変えた値は全員に効く() {
     let mut server = selfhost().await;
     server.setup("あるじ", "とてもながいあいことば").await;

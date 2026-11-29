@@ -37,6 +37,7 @@ pub const WRITE_BODY_LIMIT: usize = (protocol::fs::WHOLE_TEXT_BYTES + 1024 * 102
 /// （`web/src/lib/uploadTrouble.ts`）ので、セッションメモの画面にこの案内は出ない。
 pub fn 画像の断り(
     rejection: &BytesRejection,
+    cap: u64,
     route: &'static str,
     account_id: uuid::Uuid,
     ターミナルへの案内: bool,
@@ -47,12 +48,12 @@ pub fn 画像の断り(
         route,
         account_id = %account_id,
         status = status.as_u16(),
-        limit = IMAGE_BODY_LIMIT,
+        limit = cap,
         reason = %rejection.body_text(),
         "画像の本文を受け取る前に断った"
     );
     if status == StatusCode::PAYLOAD_TOO_LARGE {
-        let limit = protocol::fs::limit_label(protocol::fs::MAX_BLOB_BYTES);
+        let limit = protocol::fs::limit_label(cap);
         let 案内 = if ターミナルへの案内 {
             "画像を縮めてから送り直すか、claude のターミナルに直接貼ってください"
         } else {

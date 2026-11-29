@@ -46,7 +46,13 @@ pub async fn api_put(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Json<Written>, (StatusCode, String)> {
     let body = body.map_err(|rejection| {
-        crate::body_limit::画像の断り(&rejection, "memo_blobs", identity.account_id, false)
+        crate::body_limit::画像の断り(
+            &rejection,
+            crate::image_upload::cap(&state.file_view),
+            "memo_blobs",
+            identity.account_id,
+            false,
+        )
     })?;
     // **設定の上限と比べる。** 入力欄と同じ「画像を貼る」なので、同じ1つの設定に従う
     let limit = crate::image_upload::effective_limit(state.registry.db(), &state.file_view).await;
