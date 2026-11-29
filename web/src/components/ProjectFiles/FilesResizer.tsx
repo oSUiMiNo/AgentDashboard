@@ -81,6 +81,11 @@ interface Props {
   onMove: (edge: PanelEdge, width: number) => void
   /** 離した。**ここでだけ書く**（設計§5） */
   onDrop: () => void
+  /**
+   * サイドバーが取っている幅（`sidebarTaken`）。**セッションが同じ行に並ぶ画面の中身の列
+   * だけ**が渡す。引っぱる先を、当てる幅と同じ上限で止めるために使う
+   */
+  taken?: number | null
 }
 
 /** 掴んでいる指と、掴んだ時点の控え。`null` は掴んでいない。 */
@@ -101,6 +106,7 @@ export function FilesResizer({
   onGrab,
   onMove,
   onDrop,
+  taken = null,
 }: Props) {
   // **幅では判定しない**（`lib/pointer.ts` 冒頭）。タッチ対応 PC も折りたたみもある
   const coarse = useCoarsePointer()
@@ -184,7 +190,7 @@ export function FilesResizer({
         }
         held.moved = true
         // **測るのはここ。** 決めるのは `panelWidth.ts` の純関数（設計§4）
-        onMove(edge, widthFromDrag(edge, held.width, delta, globalThis.innerWidth))
+        onMove(edge, widthFromDrag(edge, held.width, delta, globalThis.innerWidth, taken))
       }}
       /*
         **契機を1つずつ別の行に書く。** まとめると、1通り壊しただけで全部落ちて、

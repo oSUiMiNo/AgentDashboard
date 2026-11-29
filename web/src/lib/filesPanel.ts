@@ -14,11 +14,12 @@
  * これが「ファイルを見ながら作業する人かどうか」という利用者の癖に属するため。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   normalizeWidth,
   PANEL_RANGE,
   resolveWidth,
+  sidebarTaken,
   type PanelEdge,
 } from '@/lib/panelWidth'
 
@@ -151,18 +152,33 @@ export interface PanelWidthHandle {
 }
 
 /**
- * いま当てる幅を、覚えている値と画面幅から出す。
+ * セッションの面が、中身の列と同じ行に並ぶ画面（セッション専用画面）での、サイドバーの開閉。
+ * **渡さなければ、セッションは並ばない**（PJT 専用画面）。
+ */
+export interface SessionBeside {
+  sidebarOpen: boolean
+}
+
+/**
+ * いま当てる幅を、覚えている値・画面幅・サイドバーの開閉から出す。
  *
  * **覚えている値そのものは書き換えない**（設計§4）。窓を狭めた状態で clamp した値を
  * 覚えると、窓を戻したときに元の幅へ戻れない。ここは読むだけで、書くのは
  * [`PanelWidthHandle.onDrop`] だけ。
+ *
+ * **中身の列は、サイドバーが取った幅を引いたあとの残りで抑える。** 先にフォルダの幅を
+ * 決め、その幅を中身の列の上限へ渡す（`panelWidth.ts` の `panelBounds`）。
  */
-function いま当てる幅(): PanelWidths {
-  const stored = readWidths()
-  const 画面幅 = globalThis.innerWidth
+function いま当てる幅(
+  覚えている: PanelWidths,
+  画面幅: number,
+  session: SessionBeside | undefined,
+): PanelWidths {
+  const folder = resolveWidth('folder', 覚えている.folder, 画面幅)
+  const taken = session === undefined ? null : sidebarTaken(session.sidebarOpen, folder)
   return {
-    folder: resolveWidth('folder', stored.folder, 画面幅),
-    file: resolveWidth('file', stored.file, 画面幅),
+    folder,
+    file: resolveWidth('file', 覚えている.file, 画面幅, taken),
   }
 }
 
@@ -186,18 +202,32 @@ function いま当てる幅(): PanelWidths {
  * 動きを消さないと、幅が毎フレーム変わるたびに tween が挟まって指から遅れる
  * （`ProjectFiles/Sidebar.tsx`）。**同じ場所で同時に更新するので、ずれようがない。**
  *
- * # 窓の大きさを実行中に変えても追随しない
+ * # 窓の大きさを実行中に変えたら追随する
  *
- * 画面幅を見るのは**マウント時と別のタブの合図のときだけ**で、`resize` は購読しない。
- * 購読して clamp すると、**その後の「離した」が clamp 後の値を書く**——設計§4 が
- * 名指しで警告している「窓を狭めた状態で clamp した値を覚える」に、いちばん近い経路を
- * 自分で作ることになる。実害があるかは実機で見る。
+ * `resize` を購読して、当てる幅を出し直す。**抑えた値は状態に入れない**（状態は覚えている
+ * 値＝利用者の希望だけ）ので、その後の「離した」が抑えた値を書くことは無い——設計§4 が
+ * 名指しで警告している「窓を狭めた状態で clamp した値を覚える」経路は、当てる幅を
+ * 描画のたびに出すことで塞いである。
+ *
+ * # サイドバーの開閉
+ *
+ * `session` を渡す画面（セッション専用画面）では、中身の列の上限に開閉が効く
+ * （サイドバーが押しのけた幅を引いた残りで、セッションの面に幅を残す）。開閉も覚えている
+ * 値には触れない。閉じれば元の幅へ戻る。PJT 専用画面は渡さない（`panelWidth.ts` の `taken`）。
  */
-export function usePanelWidths(): [PanelWidths, PanelWidthHandle, boolean] {
-  const [widths, setWidths] = useState<PanelWidths>(いま当てる幅)
+export function usePanelWidths(
+  session?: SessionBeside,
+): [PanelWidths, PanelWidthHandle, boolean] {
+  /**
+   * **覚えている値（利用者の希望）。** 画面幅で抑えた値は入れない——離したときに
+   * [`writeWidths`] へ渡るのはこれなので、抑えた値が入ると、掴んでいない側の幅まで
+   * 抑えた値で覚え直してしまう。
+   */
+  const [wanted, setWanted] = useState<PanelWidths>(readWidths)
+  const [画面幅, set画面幅] = useState(() => globalThis.innerWidth)
   /** 離した時点で書くために、いつも最新を控える */
-  const latest = useRef(widths)
-  latest.current = widths
+  const latest = useRef(wanted)
+  latest.current = wanted
   /** 掴んでいるか。`true` のあいだ `storage` を無視する */
   const 掴んでいる = useRef(false)
   /** 同じことを描画へ出すための控え。**用途が違うだけで、値は同じ** */
@@ -213,11 +243,28 @@ export function usePanelWidths(): [PanelWidths, PanelWidthHandle, boolean] {
       }
       // **`newValue` ではなく読み直す。** 表の一部だけが壊れている場合の落とし方を、
       // 読む口の1箇所に集めておく
-      setWidths(いま当てる幅())
+      setWanted(readWidths())
     }
     globalThis.addEventListener('storage', onStorage)
     return () => globalThis.removeEventListener('storage', onStorage)
   }, [])
+
+  useEffect(() => {
+    const onResize = () => set画面幅(globalThis.innerWidth)
+    globalThis.addEventListener('resize', onResize)
+    return () => globalThis.removeEventListener('resize', onResize)
+  }, [])
+
+  const sidebarOpen = session?.sidebarOpen
+  const widths = useMemo(
+    () =>
+      いま当てる幅(
+        wanted,
+        画面幅,
+        sidebarOpen === undefined ? undefined : { sidebarOpen },
+      ),
+    [wanted, 画面幅, sidebarOpen],
+  )
 
   const onGrab = useCallback(() => {
     掴んでいる.current = true
@@ -226,7 +273,7 @@ export function usePanelWidths(): [PanelWidths, PanelWidthHandle, boolean] {
 
   const onMove = useCallback((edge: PanelEdge, width: number) => {
     // **書かない。** 毎フレーム書くと `localStorage` を叩き続ける（設計§5）
-    setWidths((now) => ({ ...now, [edge]: width }))
+    setWanted((now) => ({ ...now, [edge]: width }))
   }, [])
 
   const onDrop = useCallback(() => {

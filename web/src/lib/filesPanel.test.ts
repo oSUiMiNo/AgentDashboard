@@ -250,3 +250,67 @@ describe('いつ書くか', () => {
     expect(result.current[0].folder).toBe(500)
   })
 })
+
+describe('セッションの面を潰さない幅（サイドバーが押しのけるぶん）', () => {
+  it('窓 780px でサイドバーが開くと、中身の列だけが抑えられ、閉じれば戻る', () => {
+    writeWidths({ folder: 320, file: 672 })
+    画面幅を(780)
+
+    const { result, rerender } = renderHook(
+      ({ open }) => usePanelWidths({ sidebarOpen: open }),
+      { initialProps: { open: false } },
+    )
+    // 閉じていれば窓の 50%
+    expect(result.current[0]).toEqual({ folder: 312, file: 390 })
+
+    rerender({ open: true })
+    // 780 − 48 − (312+16) − 16 − 240 = 148 で、床の 160 を割るので床で止まる
+    expect(result.current[0]).toEqual({ folder: 312, file: 160 })
+
+    rerender({ open: false })
+    expect(result.current[0].file).toBe(390)
+  })
+
+  it('PJT 専用画面（session を渡さない）では、サイドバーが開いても抑えない', () => {
+    writeWidths({ folder: 320, file: 672 })
+    画面幅を(780)
+
+    const { result } = renderHook(() => usePanelWidths())
+
+    expect(result.current[0].file).toBe(390)
+  })
+
+  it('抑えた値を覚え直さない：フォルダを引っぱって離しても、中身の列の希望は残る', () => {
+    writeWidths({ folder: 320, file: 672 })
+    画面幅を(780)
+    const { result } = renderHook(() => usePanelWidths({ sidebarOpen: true }))
+    expect(result.current[0].file).toBe(160)
+
+    act(() => result.current[1].onGrab())
+    act(() => result.current[1].onMove('folder', 280))
+    act(() => result.current[1].onDrop())
+
+    // **当てている 160 を書いていたら、広い窓へ戻しても 336 までしか広がらない**
+    expect(readWidths()).toEqual({ folder: 280, file: 672 })
+  })
+
+  it('窓の大きさが変わると、当てる幅が追随する', () => {
+    writeWidths({ folder: 320, file: 672 })
+    画面幅を(1920)
+    const { result } = renderHook(() => usePanelWidths({ sidebarOpen: true }))
+    expect(result.current[0].file).toBe(672)
+
+    act(() => {
+      画面幅を(780)
+      globalThis.dispatchEvent(new Event('resize'))
+    })
+    expect(result.current[0].file).toBe(160)
+
+    act(() => {
+      画面幅を(1920)
+      globalThis.dispatchEvent(new Event('resize'))
+    })
+    expect(result.current[0].file).toBe(672)
+    expect(readWidths().file).toBe(672)
+  })
+})

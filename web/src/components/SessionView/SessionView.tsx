@@ -155,6 +155,7 @@ export function SessionView({
     project: session?.project ?? '',
     open: filesOpen,
     onToggle: toggleFiles,
+    sessionBeside: true,
   })
   const railRef = useRef<HTMLDivElement>(null)
   useSnapToFile(railRef, 選んだ回数)

@@ -225,6 +225,39 @@ test('起こし直した PC のカードは、接続断のまま残る', async (
   }
 })
 
+test('接続断のカードを選んで操作が出ても、「接続断」の札に重ならない', async ({ page }) => {
+  // 右上の操作の群は器の直下に絶対配置されていて、①行の右寄せの札と同じ場所を取り合う。
+  // 空ける幅が固定の48pxだった頃は、ボタンが4つに増えて足りなくなり、札の上に被さった
+  await openDashboard(page)
+  const cardId = await spawnOn(page, 2)
+  await orphanAgent(page, 2)
+  const tile = tileOf(page, cardId)
+  const badge = tile.getByTestId('disconnected-badge')
+  await expect(badge).toBeVisible({ timeout: 60_000 })
+
+  const shell = page.locator(`[data-testid="tile-shell"][data-card-id="${cardId}"]`)
+  const ops = shell.getByTestId('tile-ops')
+  await expect(ops).toHaveCSS('opacity', '0')
+  await tile.click()
+  await expect(shell).toHaveAttribute('data-selected', 'true')
+  await expect(ops).toHaveCSS('opacity', '1')
+
+  // 空ける動き（120ms）が終わるのを、落ち着いた値で待つ
+  await expect
+    .poll(async () => {
+      const [札, 群] = [await badge.boundingBox(), await ops.boundingBox()]
+      return 札!.x + 札!.width <= 群!.x
+    }, { message: '札の右端が、操作の群の左端を越えないこと', timeout: 10_000 })
+    .toBe(true)
+
+  const 札 = await badge.evaluate((element) => ({
+    切れている: element.scrollWidth > element.clientWidth,
+    文字: element.textContent,
+  }))
+  expect(札.切れている, '札の文字が削られていないこと').toBe(false)
+  expect(札.文字).toBe('接続断')
+})
+
 test('小窓の復旧ボタンを押すと、そのカードが戻る', async ({ page }) => {
   await openDashboard(page)
   const cardId = await spawnOn(page, 2)

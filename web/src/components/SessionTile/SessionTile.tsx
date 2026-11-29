@@ -43,6 +43,7 @@
 
 import { modelLabel } from '@/lib/models'
 import { usePress } from '@/lib/usePress'
+import { useOpsReserve } from '@/lib/useOpsReserve'
 import { useGrip } from '@/lib/useGrip'
 import { 重ねる } from '@/lib/handlers'
 import type { Bound } from '@/lib/useReorder'
@@ -250,6 +251,8 @@ export function SessionTile({
   const agents = useSettingsStore((state) => state.settings.agents)
   const quiet = useSettingsStore((state) => state.settings.motion_quiet)
   const frameRef = useRef<HTMLDivElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
+  const opsRef = useRef<HTMLDivElement>(null)
   const revive = useWsStore((state) => state.revive)
   const kill = useWsStore((state) => state.kill)
   const archive = useWsStore((state) => state.archive)
@@ -264,6 +267,7 @@ export function SessionTile({
     同じ流儀）。ブラウザ側にも正を持つと、2箇所が食い違う。
   */
   const [draft, setDraft] = useState<string | null>(null)
+  useOpsReserve(headRef, opsRef, draft === null)
   /*
     **掴む作法は器（`tile-shell`）に付ける**（読み替え4）。
 
@@ -592,15 +596,15 @@ export function SessionTile({
           {/*
             ① 状態と最終活動を1行に収める（カード設計§10-1）。
 
-            **復旧ボタンが出ているぶんだけ、右を空けておく。** あのボタンは器の直下に
-            絶対配置されているので、①行の右端へ寄る「接続断」やサブエージェントの
-            バッジと**同じ場所を取り合う**——空けないと、繋がっていないカードで
-            「接続断」がボタンの下へ潜って読めなくなる（フェーズ6 の目視で実測）。
+            **操作の群（`.tile-ops`）が出ている間だけ、そのぶん右を空ける。** あの群は器の
+            直下に絶対配置されているので、①行の右端へ寄る「接続断」やサブエージェントの
+            バッジと**同じ場所を取り合う**——空けないと、群が札の上に被さって読めなくなる
+            （フェーズ6 の目視で実測。ボタンが4つに増えて、固定の `pr-12`＝48px では足りなく
+            なった）。**空ける幅は数字で書かず、群の実寸から出す**（`useOpsReserve`）。
           */}
           <div
-            className={`flex items-center gap-2 pb-0.5 ${
-              revivable.kind !== 'live' ? 'pr-12' : ''
-            }`}
+            ref={headRef}
+            className="tile-head flex items-center gap-2 pb-0.5"
           >
             {/*
               **最長の表記でも収まる幅を先に取る。**「たった今」と「9日前」で字数が
@@ -992,7 +996,7 @@ export function SessionTile({
           **板は作らない。** `DESIGN.md` §12.3 が一覧の行に物質を持たせないと定めており、
           §15.1 の「主要操作は1つだけ塗る」もここに効く——塗るのは電源だけである。
         */
-        <div className="tile-ops" data-testid="tile-ops" data-no-grab="">
+        <div ref={opsRef} className="tile-ops" data-testid="tile-ops" data-no-grab="">
           {/*
             **メモは先頭**（メモ設計§6-3）。並びが「取り返しの付く順」なので、
             **押しても何も変えないもの**が最も先頭に来る——既存の3つはいずれも押すと

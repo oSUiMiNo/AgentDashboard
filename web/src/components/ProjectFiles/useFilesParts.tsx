@@ -36,6 +36,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { FileColumn } from '@/components/ProjectFiles/FileColumn'
 import { Sidebar } from '@/components/ProjectFiles/Sidebar'
 import { usePanelWidths } from '@/lib/filesPanel'
+import { sidebarTaken } from '@/lib/panelWidth'
 import { moveTab } from '@/lib/fileTabs'
 import { isUnder } from '@/lib/hostfs'
 import { OPEN_FILE } from '@/lib/openFile'
@@ -114,6 +115,13 @@ interface Args {
   /** サイドバーが開いているか。**記憶は `useFilesPanel` が持つ**ので、受け取るだけ */
   open: boolean
   onToggle: () => void
+  /**
+   * セッションの面が、中身の列と同じ行に並ぶか（**セッション専用画面だけ**）。並ぶ画面では、
+   * サイドバーが押しのけた幅を引いた残りで中身の列を抑え、セッションの面に幅を残す
+   * （`panelWidth.ts` の `SESSION_MIN_PX`）。PJT 専用画面は並ばない（セッションは固定幅で
+   * 横へ送る）ので、渡さない
+   */
+  sessionBeside?: boolean
 }
 
 export interface FilesParts {
@@ -154,6 +162,7 @@ export function useFilesParts({
   project,
   open,
   onToggle,
+  sessionBeside = false,
 }: Args): FilesParts {
   /*
     いま出しているファイル。**覚える**——読み込み直すと戻る
@@ -171,7 +180,9 @@ export function useFilesParts({
   )
   // **人が押した回数**（設計§5）。復元と閉じるでは増やさない
   const [選んだ回数, set選んだ回数] = useState(0)
-  const [widths, grip, dragging] = usePanelWidths()
+  const [widths, grip, dragging] = usePanelWidths(
+    sessionBeside ? { sidebarOpen: open } : undefined,
+  )
 
   /*
     **相手が変わったら、描画中に直す。**
@@ -476,6 +487,7 @@ export function useFilesParts({
           onReorderTab={タブを並べ替える}
           onReorderTabCommit={並べ替えを確定する}
           width={widths.file}
+          taken={sessionBeside ? sidebarTaken(open, widths.folder) : null}
           onClose={列を閉じる}
           /*
             **押した1枚には渡さない。** 渡さないことがそのまま「押した人には理由を

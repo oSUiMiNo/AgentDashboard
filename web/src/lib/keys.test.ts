@@ -5,6 +5,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Terminal } from '@xterm/xterm'
+import { visibleScreen } from './screen'
 import {
   inputBoxRows,
   findKeyAction,
@@ -807,6 +809,142 @@ describe('送りの案内（実機の /rewind）', () => {
   it('普通の会話では出さない', () => {
     expect(looksSelecting(会話の画面('  33 more とは何ですか'))).toBe(false)
     expect(looksSelecting(会話の画面('  ↑ 上を見て'))).toBe(false)
+  })
+})
+
+describe('巻き戻しの方法を選ぶ画面（実機の /rewind で時点を選んだあと）', () => {
+  const 補足 = '  ⚠ Rewinding does not affect files edited manually or via bash.'
+  const 名前 = [
+    'Restore code and conversation',
+    'Restore conversation',
+    'Restore code',
+    'Summarize from here',
+    'Summarize up to here',
+  ]
+
+  /**
+   * 実物の並びを写した画面。**カーソルが何番目にあるかだけを変えられる**。
+   *
+   * 実物（`fixtures/v2.1.220/terminal/interactive.cast`）では、選択肢の下に空行と補足の
+   * 1行があるだけで、`Esc` / `Enter` の案内の行は無い。
+   */
+  function 方法の画面(カーソル: number, 末尾: string[] = ['', 補足]): string {
+    const 行 = 名前.map((name, index) => {
+      const 番号 = `${index + 1}. ${name}`
+      if (index + 1 === カーソル) {
+        return `  ❯ ${番号}`
+      }
+      return index === 名前.length - 1 ? `  ↓ ${番号}` : `    ${番号}`
+    })
+    return [
+      '  │ notes.md の TODO 行を「DONE:」に書き換えてください。',
+      '  │ (36s ago)',
+      '',
+      '  The conversation will be forked.',
+      '  The code will be restored +2 -3 in notes.md and calc.py.',
+      '',
+      ...行,
+      ...末尾,
+    ].join('\n')
+  }
+
+  function write(term: Terminal, data: string): Promise<void> {
+    return new Promise((done) => term.write(data, done))
+  }
+
+  it('実物の録画を再生すると、方法を選ぶ画面の間だけ十字ボタンが出る', async () => {
+    // **作った文字列だけで固めない**。録画の出力を製品と同じ端末（xterm）へ流し、
+    // 1回ごとの画面を判定へ渡す。方法の画面が出た瞬間から、画面が会話へ戻るまで
+    const ここ = dirname(fileURLToPath(import.meta.url))
+    const 録画 = readFileSync(
+      resolve(ここ, '../../../fixtures/v2.1.220/terminal/interactive.cast'),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+    const 頭 = JSON.parse(録画[0]) as { width: number; height: number }
+    const term = new Terminal({ cols: 頭.width, rows: 頭.height, scrollback: 1000, allowProposedApi: true })
+    const 方法の画面だった: boolean[] = []
+    let 方法の画面の後 = false
+    let 最後 = ''
+    for (const 行 of 録画.slice(1)) {
+      const [, 種類, 中身] = JSON.parse(行) as [number, string, string]
+      if (種類 !== 'o') {
+        continue
+      }
+      await write(term, 中身)
+      最後 = visibleScreen(term)
+      if (最後.includes('Summarize up to here') && 最後.includes('Restore conversation')) {
+        expect(looksSelecting(最後), '方法の画面では十字ボタンを出す').toBe(true)
+        方法の画面だった.push(true)
+        方法の画面の後 = true
+      } else if (方法の画面の後 && 最後.includes('❯ ')) {
+        expect(looksSelecting(最後), '会話へ戻ったら消す').toBe(false)
+      }
+    }
+    expect(方法の画面だった.length, '録画に方法の画面が写っている').toBeGreaterThan(0)
+    expect(looksSelecting(最後), '録画の最後は会話の画面').toBe(false)
+    term.dispose()
+  })
+
+  it('カーソルが1番目から5番目のどこにあっても、十字ボタンを出す', () => {
+    // 1番目だけが窓（下から6行）の外へ出る。ここが今回の不具合
+    for (const カーソル of [1, 2, 3, 4, 5]) {
+      expect(looksSelecting(方法の画面(カーソル)), `カーソル ${カーソル}`).toBe(true)
+    }
+  })
+
+  it('補足の行が無い版（Never mind が足された6択）でも出す', () => {
+    const 六択 = [
+      '  Rewind',
+      '',
+      '  ❯ 1. Restore code and conversation',
+      '    2. Restore conversation',
+      '    3. Restore code',
+      '    4. Summarize from here',
+      '    5. Summarize up to here',
+      '    6. Never mind',
+      '',
+      '  Nothing is changed until you choose.',
+    ].join('\n')
+    expect(looksSelecting(六択)).toBe(true)
+  })
+
+  it('狭い相手で補足が2行に割れても出す', () => {
+    const 狭い = 方法の画面(1, ['', '  ⚠ Rewinding does not affect files edited', '  manually or via bash.'])
+    expect(looksSelecting(狭い)).toBe(true)
+  })
+
+  it('選択肢の名前が1つだけなら出さない', () => {
+    const 一つだけ = ['  何かの一覧', '    1. Restore code', '    2. 別の選択肢', '', '  補足'].join('\n')
+    expect(looksSelecting(一つだけ)).toBe(false)
+  })
+
+  it('入力欄が出ている会話の中の説明には反応しない', () => {
+    // 巻き戻しの選択肢を番号つきで説明した直後の画面。**入力欄が見えているので選択待ちではない**
+    const 説明 = 会話の画面(
+      '● 巻き戻しの方法は次のとおりです。',
+      '',
+      '  1. Restore code and conversation',
+      '  2. Restore conversation',
+      '  3. Restore code',
+    )
+    expect(looksSelecting(説明)).toBe(false)
+  })
+
+  it('利用者が打った行には反応しない', () => {
+    const 打った = [
+      '  なにか作業の跡',
+      '❯ 1. Restore conversation',
+      '❯ 2. Restore code',
+    ].join('\n')
+    expect(looksSelecting(打った)).toBe(false)
+  })
+
+  it('厳しいほう（Enter の読み替え）は変えない', () => {
+    // 緩いほうだけを足した。方法の画面で Enter を確定にするかは、この変更の範囲の外
+    expect(isSelectionPrompt(方法の画面(1))).toBe(false)
+    expect(isSelectionPrompt(方法の画面(2))).toBe(true)
   })
 })
 

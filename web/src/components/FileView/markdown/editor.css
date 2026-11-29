@@ -121,6 +121,7 @@
   padding: .35em .9em;
   margin-block: .75em;
 }
+.markdown-block-editor .milkdown .ProseMirror blockquote::before { content: none; }
 .markdown-block-editor .milkdown .milkdown-list-item-block li { gap: max(10px, .6em); }
 .markdown-block-editor .milkdown .milkdown-list-item-block li .label-wrapper,
 .markdown-block-editor .milkdown .milkdown-list-item-block li .label-wrapper .label {
@@ -233,7 +234,12 @@
   width: auto;
   vertical-align: middle;
 }
-.markdown-block-editor .milkdown .milkdown-table-block :is(th, td) code { white-space: nowrap; }
+.markdown-block-editor .milkdown .milkdown-table-block :is(th, td) code {
+  display: inline;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 @supports not selector(::-webkit-scrollbar) {
   .markdown-block-editor .md-source-text {
     scrollbar-width: thin;

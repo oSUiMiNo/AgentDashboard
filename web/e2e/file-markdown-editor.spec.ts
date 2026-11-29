@@ -456,3 +456,77 @@ test('1行の長いコードは横スクロールバーを出さず、見切れ�
   ])
   expect(gutter).not.toBe(code)
 })
+
+const QUOTE_AND_TABLE_SOURCE = [
+  '> 外の引用の1行目',
+  '>',
+  '> > 入れ子の引用',
+  '',
+  '| コマンド | 注意 |',
+  '| --- | --- |',
+  '| `cd /home/osuim/Dev/AgentDashboard/web && npm run lint && npx playwright test e2e/file-markdown-editor.spec.ts` | 短い説明 |',
+  '| `a` | `c=$(/home/osuim/.claude/projects/-home-osuim-Dev-AgentDashboard/6264a03b-7cc6-42cd-8ff2-6236a0ce60f9/claude --version)` |',
+  '| `/home/osuim/Dev/AgentDashboard/web/src/components/FileView/markdown/editor.css` | 最後の列も読める |',
+  `| \`${'abcdefghij'.repeat(9)}\` | 切れ目の無い長い語 |`,
+  '',
+  `本文の途中に長い行内コード \`${'/home/osuim/Dev/AgentDashboard/'.repeat(6)}\` があっても、はみ出さない。`,
+  '',
+].join('\n')
+
+test('引用の左の飾りは1本で、入れ子でも段ごとに1本になる', async ({ page }) => {
+  fs.writeFileSync(file, QUOTE_AND_TABLE_SOURCE, 'utf8')
+  const editor = await openFile(page)
+  const quotes = editor.locator('blockquote')
+  await expect(quotes).toHaveCount(2)
+  const decorations = await quotes.evaluateAll((elements) =>
+    elements.map((element) => {
+      const bar = getComputedStyle(element, '::before')
+      return {
+        line: getComputedStyle(element).borderInlineStartWidth,
+        barContent: bar.content,
+        barWidth: bar.width,
+        barDisplay: bar.display,
+      }
+    }),
+  )
+  for (const one of decorations) {
+    expect(one.line, '左の線は3px の1本').toBe('3px')
+    expect(['none', 'normal'], `Crepe の棒を描いていない（${JSON.stringify(one)}）`).toContain(one.barContent)
+  }
+})
+
+test('表のセルの長い行内コードは、そのセルの中で折り返して全部読める', async ({ page }) => {
+  fs.writeFileSync(file, QUOTE_AND_TABLE_SOURCE, 'utf8')
+  const editor = await openFile(page)
+  await expect(page.getByTestId('project-files-panel')).toHaveCount(0)
+  await expect(editor.locator('.milkdown-table-block :is(th, td)').first()).toBeVisible()
+  const report = await editor.evaluate((root) => {
+    const cells: { text: string; cellOverflow: number; escaped: string[]; lines: number }[] = []
+    for (const code of root.querySelectorAll('.milkdown-table-block :is(th, td) code')) {
+      const cell = code.closest('td, th') as HTMLElement
+      const box = cell.getBoundingClientRect()
+      const escaped: string[] = []
+      const rects = Array.from(code.getClientRects())
+      for (const rect of rects) {
+        if (rect.left < box.left - 0.5 || rect.right > box.right + 0.5) {
+          escaped.push(`${Math.round(rect.left)}..${Math.round(rect.right)} / セル ${Math.round(box.left)}..${Math.round(box.right)}`)
+        }
+      }
+      cells.push({ text: (code.textContent ?? '').slice(0, 24), cellOverflow: cell.scrollWidth - cell.clientWidth, escaped, lines: rects.length })
+    }
+    const inline = root.querySelector(':scope > p code') as HTMLElement
+    const style = getComputedStyle(root)
+    const content = root.getBoundingClientRect()
+    const left = content.left + Number.parseFloat(style.paddingLeft)
+    const right = content.right - Number.parseFloat(style.paddingRight)
+    const paragraph = Array.from(inline.getClientRects()).filter((rect) => rect.left < left - 0.5 || rect.right > right + 0.5).map((rect) => `${Math.round(rect.left)}..${Math.round(rect.right)} / 本文 ${Math.round(left)}..${Math.round(right)}`)
+    return { cells, paragraph }
+  })
+  expect(report.cells.length, '表のコードを全部測っている').toBe(5)
+  for (const one of report.cells) {
+    expect(one.escaped, `${one.text}… がセルの外へ出ている`).toEqual([])
+    expect(one.cellOverflow, `${one.text}… がセルの幅を越えている`).toBeLessThanOrEqual(1)
+  }
+  expect(report.cells.some((one) => one.lines > 1), '長いコードはセルの中で折り返している').toBe(true)
+  expect(report.paragraph, '本文の長い行内コードが本文の幅からはみ出さない').toEqual([])
+})

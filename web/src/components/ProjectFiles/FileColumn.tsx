@@ -83,6 +83,8 @@ interface Props {
   onGrab: () => void
   onMove: (edge: PanelEdge, width: number) => void
   onDrop: () => void
+  /** サイドバーが取っている幅。縁で引っぱる先の上限に使う（`FilesResizer`） */
+  taken?: number | null
 }
 
 export function FileColumn({
@@ -102,6 +104,7 @@ export function FileColumn({
   onGrab,
   onMove,
   onDrop,
+  taken,
 }: Props) {
   return (
     <div
@@ -160,6 +163,7 @@ export function FileColumn({
         onGrab={onGrab}
         onMove={onMove}
         onDrop={onDrop}
+        taken={taken}
       />
     </div>
   )

@@ -5,6 +5,8 @@ import {
   panelBounds,
   passedThreshold,
   resolveWidth,
+  SESSION_MIN_PX,
+  sidebarTaken,
   widthFromDrag,
 } from './panelWidth'
 
@@ -150,5 +152,79 @@ describe('幅を動かし始めるしきい値', () => {
   it('しきい値ちょうどで動き出す', () => {
     expect(passedThreshold(3)).toBe(true)
     expect(passedThreshold(-3)).toBe(true)
+  })
+})
+
+describe('サイドバーが押しのけたぶんを引いた、中身の列の上限', () => {
+  /** 窓 780px で、サイドバーが 40%（312px）まで開いている。実測で潰れた窓 */
+  const 開いている = sidebarTaken(true, 312)
+
+  it('サイドバーが取る幅は、開いていれば幅と隙間、閉じていれば 0', () => {
+    expect(sidebarTaken(true, 320)).toBe(336)
+    expect(sidebarTaken(false, 320)).toBe(0)
+  })
+
+  it('窓 780px でサイドバーが開いていると、中身の列は床（160px）まで抑えられる', () => {
+    // 780 − 余白48 − サイドバー(312+隙間16) − 隙間16 − セッション240 = 148 で、床の 160 を割る。
+    // **窓の割合（50% = 390）のままなら、セッションは 0 まで潰れる**（実測）。床で止めると
+    // セッションの面は 404 − 160 − 16 = 228px 残る
+    expect(panelBounds('file', 780, 開いている).max).toBe(160)
+    expect(SESSION_MIN_PX).toBe(240)
+  })
+
+  it('窓に余裕があれば、セッションの面に 240px を残すところまで広げられる', () => {
+    // 1100 − 余白48 − サイドバー(320+隙間16) − 隙間16 − セッション240 = 460。
+    // 割合（50% = 550）のままなら、セッションは 1100−48−336−550−16 = 150 まで削られる
+    expect(panelBounds('file', 1100, sidebarTaken(true, 320)).max).toBe(460)
+  })
+
+  it('同じ窓でも、サイドバーが閉じていれば窓の割合のまま', () => {
+    expect(panelBounds('file', 780, sidebarTaken(false, 312)).max).toBe(390)
+  })
+
+  it('広い窓の振る舞いは変えない', () => {
+    // 1280 でサイドバーが 320 のとき、割合の 640 と残せる幅（640）が一致する
+    expect(panelBounds('file', LAPTOP, sidebarTaken(true, 320)).max).toBe(640)
+    expect(resolveWidth('file', 672, LAPTOP, sidebarTaken(true, 320))).toBe(640)
+    expect(resolveWidth('file', 672, WIDE, sidebarTaken(true, 320))).toBe(672)
+  })
+
+  it('セッションが並ばない画面（null）では、窓の割合だけで決める', () => {
+    expect(panelBounds('file', 780, null).max).toBe(390)
+    expect(panelBounds('file', 780).max).toBe(390)
+  })
+
+  it('md の下端でサイドバーが上限まで開いても、中身の列は床を割らない', () => {
+    // 768 − 48 − (307+16) − 16 − 240 = 141 で、床（160）を割る。床で止める
+    // （セッションの面は 768−48−323−160−16 = 221px 残る）
+    expect(panelBounds('file', MD, sidebarTaken(true, 307)).max).toBe(160)
+  })
+
+  it('それより狭くなっても、床で止まって範囲が破綻しない', () => {
+    // 残せる幅が負になる。**中身の列を読めなくしてまで守らない**
+    expect(panelBounds('file', MD, sidebarTaken(true, 600))).toEqual({ min: 160, max: 160 })
+  })
+
+  it('フォルダ（サイドバー自身）には効かない', () => {
+    expect(panelBounds('folder', 780, 開いている)).toEqual(panelBounds('folder', 780))
+  })
+
+  it('覚えている幅を、窓の都合で抑えても書き換えない', () => {
+    expect(resolveWidth('file', 672, 780, 開いている)).toBe(160)
+    expect(resolveWidth('file', 672, WIDE, 開いている)).toBe(672)
+  })
+
+  it('引っぱっても、上限より先へは行かない', () => {
+    // 窓 1000px・サイドバー 320：1000 − 48 − 336 − 16 − 240 = 360 が上限、下限は 336
+    const 取る = sidebarTaken(true, 320)
+    expect(panelBounds('file', 1000, 取る)).toEqual({ min: 336, max: 360 })
+    expect(widthFromDrag('file', 340, 9999, 1000, 取る)).toBe(360)
+    expect(widthFromDrag('file', 340, -9999, 1000, 取る)).toBe(336)
+  })
+
+  it('上限が下限を割る窓では、範囲が1点に縮み、引っぱっても動かない', () => {
+    expect(panelBounds('file', 780, 開いている)).toEqual({ min: 160, max: 160 })
+    expect(widthFromDrag('file', 160, 9999, 780, 開いている)).toBe(160)
+    expect(widthFromDrag('file', 160, -9999, 780, 開いている)).toBe(160)
   })
 })

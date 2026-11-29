@@ -239,6 +239,16 @@ const LONG = `${MARKDOWN}\n\n${Array.from(
   () => 'ながい本文。',
 ).join('\n')}`
 
+/**
+ * 行の見出しや開け閉めのボタン。**発言に足したコピーのボタン（`copy-message`）は数えない**——
+ * これらの試験が見ているのは「見出しの行が無い」ことで、ボタンが1つも無いことではない。
+ */
+function 見出しのボタン(row: HTMLElement) {
+  return within(row)
+    .queryAllByRole('button')
+    .filter((button) => button.getAttribute('data-testid') !== 'copy-message')
+}
+
 function rowByKind(kind: string) {
   const row = rowsOf(kind)[0]
   if (!row) {
@@ -355,7 +365,7 @@ describe('二重が消えて、全文が読める', () => {
     await waitForRows(1)
 
     const row = rowByKind(kind)
-    expect(within(row).queryAllByRole('button')).toHaveLength(0)
+    expect(見出しのボタン(row)).toHaveLength(0)
     expect(row.textContent).toContain('一度きりの文')
     // 本文は `row-body` の器に1つだけ
     expect(within(row).getAllByTestId('row-body')).toHaveLength(1)
@@ -493,7 +503,7 @@ describe('子の開け閉めと「続きを読む」は別の操作', () => {
     ])
     renderTree()
     await waitForRows(2)
-    expect(within(rowByKind('assistant_text')).queryAllByRole('button')).toHaveLength(0)
+    expect(見出しのボタン(rowByKind('assistant_text'))).toHaveLength(0)
   })
 
   it('利用者の本文に子がついても、本文は隠れない', async () => {
@@ -596,8 +606,8 @@ describe('見出しと記号', () => {
     await waitForRows(3)
 
     // 発言には見出しの行が無い（本文だけ）
-    expect(within(rowByKind('user_message')).queryAllByRole('button')).toHaveLength(0)
-    expect(within(rowByKind('assistant_text')).queryAllByRole('button')).toHaveLength(0)
+    expect(見出しのボタン(rowByKind('user_message'))).toHaveLength(0)
+    expect(見出しのボタン(rowByKind('assistant_text'))).toHaveLength(0)
     // まとめ行には見出しが残る
     expect(within(rowByKind('activity')).getByRole('button').textContent).toContain('編集済み')
   })
