@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileView } from '@/components/FileView/FileView'
+import { report } from '@/lib/clientLogs'
 import { editKey, putEdit, readEdit, readEditDetails, WRITE_DEBOUNCE_MS } from '@/lib/fileEdits'
 import type { FileContent } from '@/lib/hostfs'
 import { useAuthStore } from '@/stores/auth'
@@ -8,6 +9,11 @@ import { useAuthStore } from '@/stores/auth'
 const controls = vi.hoisted(() => ({
   change: null as ((value: string) => void) | null,
   save: null as (() => void) | null,
+}))
+
+vi.mock('@/lib/clientLogs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/clientLogs')>()),
+  report: vi.fn(),
 }))
 
 vi.mock('./FileEditor', () => ({
@@ -289,6 +295,7 @@ describe('FileViewの非同期保存', () => {
     pagehide()
     expect(readEdit('local', A, null)).toBe('失くせない編集')
     expect(screen.getByTestId('file-save')).not.toBeDisabled()
+    expect(vi.mocked(report)).toHaveBeenCalledWith('upload_failed', 'WARN', expect.stringContaining('回線が切れました'), undefined)
   })
 })
 
