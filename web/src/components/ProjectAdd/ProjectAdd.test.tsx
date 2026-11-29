@@ -9,9 +9,9 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectAdd } from '@/components/ProjectAdd/ProjectAdd'
-import type { ProjectView } from '@/lib/protocol'
+import type { ProjectView, SessionMeta } from '@/lib/protocol'
 import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
-import { clearSessions } from '@/stores/sessions'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import { settingsFixture } from '@/test/fixtures'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -359,3 +359,211 @@ describe('PJT を追加', () => {
     expect(labels).toContain('デスクトップ（寝ています）')
   })
 })
+
+describe('ハーネスに設定フォルダを追加', () => {
+  const HOME_DIR = '/home/me'
+  let existing: string[] = []
+  let bodies: Record<string, unknown>[] = []
+
+  function stubHost(dirs: string[], respond?: () => Response) {
+    existing = dirs
+    bodies = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          const at = asked ?? HOME_DIR
+          if (asked !== null && asked !== HOME_DIR && !existing.includes(asked)) {
+            return new Response('見つかりません', { status: 404 })
+          }
+          return new Response(JSON.stringify(listing(at, ['sub'])), { status: 200 })
+        }
+        if (url === '/api/projects' && init?.method === 'POST') {
+          bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+          return respond !== undefined
+            ? respond()
+            : new Response(
+                JSON.stringify({
+                  project: {
+                    id: 'h1',
+                    host: 'local',
+                    path: '/x',
+                    created_at: 1,
+                    position: 0,
+                    kind: 'harness',
+                  },
+                  spawned: false,
+                }),
+                { status: 200 },
+              )
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+  }
+
+  async function openHarnessSheet() {
+    render(<ProjectAdd disabled={false} kind="harness" />)
+    await userEvent.click(screen.getByTestId('project-add-open'))
+    return screen.getByTestId('project-add-sheet')
+  }
+
+  it('追加ボタンは設定フォルダと言い、シートの題名だけがハーネスと言う', async () => {
+    stubHost([])
+    render(<ProjectAdd disabled={false} kind="harness" />)
+    expect(screen.getByTestId('project-add-open')).toHaveAttribute(
+      'aria-label',
+      '設定フォルダを追加',
+    )
+
+    await userEvent.click(screen.getByTestId('project-add-open'))
+
+    const sheet = screen.getByTestId('project-add-sheet')
+    expect(sheet).toHaveAttribute('aria-label', 'ハーネスに設定フォルダを追加')
+    expect(within(sheet).getByRole('heading')).toHaveTextContent(
+      'ハーネスに設定フォルダを追加',
+    )
+  })
+
+  it('候補は、この PC で引けたものだけが表の順に並ぶ', async () => {
+    stubHost([`${HOME_DIR}/.codex`, `${HOME_DIR}/.claude`])
+    const sheet = await openHarnessSheet()
+
+    const rows = await within(sheet).findAllByTestId('harness-candidate')
+
+    expect(rows.map((row) => row.getAttribute('data-id'))).toEqual(['claude', 'codex'])
+    expect(rows[0]).toHaveTextContent('Claude Code')
+    expect(rows[0]).toHaveTextContent('~/.claude')
+  })
+
+  it('候補を押すだけで、種類つきで足せてシートが閉じる', async () => {
+    stubHost([`${HOME_DIR}/.claude`])
+    const sheet = await openHarnessSheet()
+
+    await userEvent.click((await within(sheet).findAllByTestId('harness-candidate'))[0])
+
+    await waitFor(() => expect(screen.queryByTestId('project-add-sheet')).toBeNull())
+    expect(bodies).toEqual([{ host: 'local', path: `${HOME_DIR}/.claude`, kind: 'harness' }])
+  })
+
+  it('追加済みの候補は押せず、PJT にある候補は移すと分かる', async () => {
+    stubHost([`${HOME_DIR}/.claude`, `${HOME_DIR}/.codex`])
+    applyProjectSnapshot([
+      { id: 'h', host: 'local', path: `${HOME_DIR}/.claude`, created_at: 1, position: 0, kind: 'harness' },
+      { id: 'p', host: 'local', path: `${HOME_DIR}/.codex`, created_at: 1, position: 1, kind: 'project' },
+    ])
+    const sheet = await openHarnessSheet()
+
+    const rows = await within(sheet).findAllByTestId('harness-candidate')
+
+    expect(rows[0]).toBeDisabled()
+    expect(rows[0]).toHaveAttribute('data-added', 'true')
+    expect(rows[0]).toHaveTextContent('追加済み')
+    expect(rows[1]).toBeEnabled()
+    expect(rows[1]).toHaveTextContent('PJT から移す')
+    expect(rows[1].textContent).not.toContain('ハーネス')
+    await userEvent.click(rows[1])
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ path: `${HOME_DIR}/.codex`, kind: 'harness' })
+  })
+
+  it('候補が1つも無ければ、見つからなかったと言い、打ち込みとフォルダ選びは残る', async () => {
+    stubHost([])
+    const sheet = await openHarnessSheet()
+
+    expect(await within(sheet).findByTestId('harness-candidates-empty')).toHaveTextContent(
+      '見つかりませんでした',
+    )
+    expect(within(sheet).getByTestId('project-add-path')).toBeInTheDocument()
+    expect(await within(sheet).findByTestId('folder-browser')).toBeInTheDocument()
+  })
+
+  it('最近使った場所は出さない', async () => {
+    stubHost([])
+    applyProjectSnapshot([
+      { id: 'p', host: 'local', path: '/dev/app', created_at: 1, position: 0, kind: 'project' },
+    ])
+    const sheet = await openHarnessSheet()
+
+    await within(sheet).findByTestId('harness-candidates')
+
+    expect(within(sheet).queryByTestId('project-add-recent')).toBeNull()
+  })
+
+  it('打ち込んだパスも、種類つきで足せる', async () => {
+    stubHost([])
+    const sheet = await openHarnessSheet()
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/home/me/.claude')
+    await userEvent.click(within(sheet).getByTestId('project-add-submit'))
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ host: 'local', path: '/home/me/.claude', kind: 'harness' })
+  })
+
+  it('PJT のシートの本文には、種類の欄を載せない', async () => {
+    stubHost([])
+    render(<ProjectAdd disabled={false} />)
+    await userEvent.click(screen.getByTestId('project-add-open'))
+    const sheet = screen.getByTestId('project-add-sheet')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/dev/app')
+    await userEvent.click(within(sheet).getByTestId('project-add-submit'))
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ host: 'local', path: '/dev/app' })
+    expect(within(sheet).queryByTestId('harness-candidates')).toBeNull()
+  })
+
+  it('PJT の最近使った場所に、ハーネスの枠のパスもそのカードの作業フォルダも出さない', async () => {
+    stubHost([])
+    applyProjectSnapshot([
+      { id: 'h', host: 'local', path: '/home/me/.claude', created_at: 1, position: 0, kind: 'harness' },
+      { id: 'p', host: 'local', path: '/dev/app', created_at: 1, position: 1, kind: 'project' },
+    ])
+    applySessionSnapshot([
+      sessionMeta('c1', '/home/me/.claude'),
+      sessionMeta('c2', '/dev/other'),
+    ])
+    render(<ProjectAdd disabled={false} />)
+    await userEvent.click(screen.getByTestId('project-add-open'))
+
+    const items = await screen.findAllByTestId('project-add-recent-item')
+
+    const shown = items.map((item) => item.textContent)
+    expect(shown.some((text) => text?.includes('/dev/app'))).toBe(true)
+    expect(shown.some((text) => text?.includes('/dev/other'))).toBe(true)
+    expect(shown.some((text) => text?.includes('.claude'))).toBe(false)
+  })
+})
+
+function sessionMeta(cardId: string, project: string): SessionMeta {
+  return {
+    card_id: cardId,
+    project,
+    claude_session_id: null,
+    resumed_from: null,
+    permission_mode: null,
+    model: null,
+    model_label: null,
+    model_requested: null,
+    status: { kind: 'working' },
+    subagent_active: 0,
+    last_activity_at: 1,
+    last_assistant_message: null,
+    created_at: 1,
+    hooks_seen: true,
+    agent_id: null,
+    agent_connected: true,
+    account: null,
+    toml_account: null,
+    session_title: null,
+    position: 0,
+    nickname: null,
+    branched_from: null,
+    context_usage: null,
+    rate_limits: null,
+    cost: null,
+  }
+}

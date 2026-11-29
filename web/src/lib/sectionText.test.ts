@@ -35,6 +35,7 @@ describe('枠の種類ごとの文言', () => {
     }
     expect(sectionText('harness').emptyList).toContain('設定フォルダ')
     expect(sectionText('harness').addTitle).toBe('ハーネスに設定フォルダを追加')
+    expect(sectionText('harness').addLabel).toBe('設定フォルダを追加')
   })
 
   it('どちらの文言にも内輪の語を出さない', () => {

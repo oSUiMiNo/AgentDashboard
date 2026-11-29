@@ -30,7 +30,7 @@ const PROJECT: SectionText = {
 }
 
 const HARNESS: SectionText = {
-  emptyList: '設定フォルダはまだありません。＋から追加できます',
+  emptyList: '設定フォルダはまだありません',
   emptyFiltered: (filter) => `「${filter}」の設定フォルダのセッションはありません`,
   groupLabel: (path) => `設定フォルダの枠 ${path}`,
   removeLabel: 'この設定フォルダを一覧から外す',
@@ -41,7 +41,7 @@ const HARNESS: SectionText = {
   bulkRemoveTitle: '選んだ設定フォルダの枠を外します（セッションが動いている枠は外せません）',
   moveUpTitle: '選んだ設定フォルダの枠を1つ上へ動かします（掴んで運ぶのと同じ結果になります）',
   moveDownTitle: '選んだ設定フォルダの枠を1つ下へ動かします（掴んで運ぶのと同じ結果になります）',
-  addLabel: 'ハーネスに設定フォルダを追加',
+  addLabel: '設定フォルダを追加',
   addTitle: 'ハーネスに設定フォルダを追加',
 }
 

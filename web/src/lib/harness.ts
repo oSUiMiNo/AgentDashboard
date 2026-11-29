@@ -8,6 +8,7 @@ export interface HarnessSpec {
 
 export interface HarnessCandidate extends HarnessSpec {
   path: string
+  shown: string
 }
 
 export const ハーネスの候補: readonly HarnessSpec[] = [
@@ -32,7 +33,7 @@ export async function findHarnessCandidates(
     ハーネスの候補.map(async (spec): Promise<HarnessCandidate | null> => {
       try {
         const listing = await list(host, `${home}/${spec.rel}`)
-        return { ...spec, path: listing.path }
+        return { ...spec, path: listing.path, shown: `~/${spec.rel}` }
       } catch {
         return null
       }

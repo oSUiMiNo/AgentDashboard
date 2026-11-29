@@ -42,6 +42,7 @@ describe('設定フォルダの候補', () => {
       '/home/me/.config/opencode',
     ])
     expect(found[0].label).toBe('Claude Code')
+    expect(found.map((entry) => entry.shown)).toEqual(['~/.claude', '~/.config/opencode'])
   })
 
   it('家のパスの末尾の区切りは重ねない', async () => {

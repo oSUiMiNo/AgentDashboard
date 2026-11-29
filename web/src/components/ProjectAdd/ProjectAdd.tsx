@@ -22,21 +22,26 @@
 
 import { useMemo, useState } from 'react'
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
+import { HarnessCandidates } from '@/components/ProjectAdd/HarnessCandidates'
 import { listDir } from '@/lib/hostfs'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph, PlusGlyph } from '@/components/ui/glyphs'
 import { Input } from '@/components/ui/input'
+import type { ProjectKind } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
+import { sectionText } from '@/lib/sectionText'
 import { getSessions } from '@/stores/sessions'
 import { hasProject, useProjects } from '@/stores/projects'
 import { useSettingsStore } from '@/stores/settings'
 
 interface Props {
   disabled: boolean
+  kind?: ProjectKind
 }
 
-export function ProjectAdd({ disabled }: Props) {
+export function ProjectAdd({ disabled, kind = 'project' }: Props) {
   const [open, setOpen] = useState(false)
+  const text = sectionText(kind)
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -52,14 +57,15 @@ export function ProjectAdd({ disabled }: Props) {
         data-testid="project-add-open"
         variant="ghost"
         size="icon"
-        aria-label="PJT を追加"
-        title="PJT を追加"
+        className="size-11 pointer-fine:size-8"
+        aria-label={text.addLabel}
+        title={text.addLabel}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
         <PlusGlyph />
       </Button>
-      {open && <AddSheet onClose={() => setOpen(false)} />}
+      {open && <AddSheet kind={kind} onClose={() => setOpen(false)} />}
     </div>
   )
 }
@@ -70,7 +76,9 @@ export function ProjectAdd({ disabled }: Props) {
  * 一覧は「押して開く」ための画面なので、**選んでいるあいだ小窓の並びが動かない**
  * ことが要る。差し込む形にすると、開いた拍子に下の一覧がずれる。
  */
-function AddSheet({ onClose }: { onClose: () => void }) {
+function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void }) {
+  const text = sectionText(kind)
+  const isHarness = kind === 'harness'
   const agents = useSettingsStore((state) => state.settings.agents)
   const projects = useProjects()
   const [typed, setTyped] = useState('')
@@ -116,7 +124,7 @@ function AddSheet({ onClose }: { onClose: () => void }) {
     const seen = new Set<string>()
     const out: { path: string; added: boolean }[] = []
     const push = (path: string) => {
-      if (seen.has(path)) {
+      if (seen.has(path) || hasProject(host, path, 'harness')) {
         return
       }
       seen.add(path)
@@ -136,8 +144,9 @@ function AddSheet({ onClose }: { onClose: () => void }) {
   const target_path = (typed.trim() !== '' ? typed.trim() : picked) ?? ''
   const blocked = busy || target_path === '' || (needsTarget && target === '')
 
-  const submit = async () => {
-    if (blocked) {
+  const submit = async (picked?: string) => {
+    const chosen = picked ?? target_path
+    if (picked === undefined ? blocked : busy || chosen === '') {
       return
     }
     setBusy(true)
@@ -150,11 +159,11 @@ function AddSheet({ onClose }: { onClose: () => void }) {
       //
       // 読み替えを持っているのは PC 側なので、一覧の口へ一度通して着いた先を貰う。
       // 引けなければ打ち込んだ形のまま足す——**寝ている PC の枠も足せる**必要がある（§17）
-      const path = await canonical(host, target_path)
+      const path = picked ?? (await canonical(host, chosen))
       const response = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ host, path }),
+        body: JSON.stringify(isHarness ? { host, path, kind } : { host, path }),
       })
       if (!response.ok) {
         setError((await response.text()).trim() || '追加できませんでした')
@@ -189,7 +198,7 @@ function AddSheet({ onClose }: { onClose: () => void }) {
       <div
         data-testid="project-add-sheet"
         role="dialog"
-        aria-label="PJT を追加"
+        aria-label={text.addTitle}
         /*
           **高さの決まった縦並びにする。** 以前はシート全体を `overflow-y-auto` に
           していたので、フォルダの多い場所を開くと一覧が伸び放題になり、
@@ -199,7 +208,7 @@ function AddSheet({ onClose }: { onClose: () => void }) {
         className="bg-background fixed inset-0 z-50 flex flex-col gap-3 overflow-hidden p-4 sm:inset-x-auto sm:inset-y-8 sm:left-1/2 sm:w-[min(40rem,90vw)] sm:-translate-x-1/2 sm:rounded-xl sm:border sm:shadow-xl"
       >
       <header className="flex shrink-0 items-center gap-2">
-        <h2 className="text-sm font-semibold">PJT を追加</h2>
+        <h2 className="text-sm font-semibold">{text.addTitle}</h2>
         {/* **大きさを名指しする。** 既定（`h-8`）のままだと、絵にしたときに器が
             四角のままで他の ✕ と揃わない */}
         <Button
@@ -238,6 +247,15 @@ function AddSheet({ onClose }: { onClose: () => void }) {
         </label>
       )}
 
+      {isHarness && host !== '' && !asleep && (
+        <HarnessCandidates
+          key={host}
+          host={host}
+          busy={busy}
+          onPick={(path) => void submit(path)}
+        />
+      )}
+
       <label className="flex shrink-0 flex-col gap-1 text-xs">
         <span className="text-muted-foreground">パスを打ち込む</span>
         <Input
@@ -253,7 +271,7 @@ function AddSheet({ onClose }: { onClose: () => void }) {
         />
       </label>
 
-      {recent.length > 0 && (
+      {!isHarness && recent.length > 0 && (
         <div className="flex shrink-0 flex-col gap-1">
           <span className="text-muted-foreground text-xs">最近使った場所</span>
           {/* 8件まで並ぶので、狭い画面では一覧の場所を食い潰さないよう頭を押さえる */}
