@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useRef } from 'react'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -74,6 +75,8 @@ export const TERMINAL_OPTIONS: ITerminalOptions = {
   // xterm 自身のスクロールバックはサーバのリングバッファとは別物。
   // 画面内の遡り用に控えめに確保する
   scrollback: 5000,
+  // `term.unicode`（文字幅の表の切り替え）が提案段階の API のため、立てないと触った時点で例外になる
+  allowProposedApi: true,
 }
 
 /**
@@ -114,6 +117,12 @@ export function TerminalPane({ cardId }: Props) {
 
     const store = useWsStore.getState()
     const term = new Terminal({ ...TERMINAL_OPTIONS, ...TERMINAL_GRID })
+
+    // xterm 本体の文字幅の表は Unicode 6 で、✅ などの絵文字を幅1とみなす。絵文字のフォントは
+    // 2桁ぶんの幅で描くので、次の字に被る。claude（Ink）が数える幅2と揃えるため 11 へ切り替える。
+    // レンダラ（WebGL・DOM）より前の、文字を書き込む手前で行うので、どちらの道でも効く
+    term.loadAddon(new Unicode11Addon())
+    term.unicode.activeVersion = '11'
 
     term.open(container)
 
