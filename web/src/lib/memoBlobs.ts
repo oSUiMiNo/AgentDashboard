@@ -12,6 +12,7 @@
  */
 
 import { HostFsError } from '@/lib/hostfs'
+import { 上限を読み直す } from '@/lib/imageUploadLimit'
 import { 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
 
 /** 置いた1枚の在り処。**サーバの `memo_blobs::Written` と同じ形。** */
@@ -61,6 +62,9 @@ export async function uploadMemoBlob(bytes: Blob): Promise<string> {
       mediaType: bytes.type,
       raw,
     })
+    if (response.status === 413) {
+      await 上限を読み直す()
+    }
     throw new HostFsError(
       response.status,
       送れなかった文(response.status, bytes.size, raw, 'memo'),

@@ -21,12 +21,14 @@ function 画像(name: string, type: string, size = 8): File {
 }
 
 const 元の設定 = useSettingsStore.getState().settings
+const 元の読み込み = useSettingsStore.getState().load
 
 afterEach(() => {
-  useSettingsStore.setState({ settings: 元の設定 })
+  useSettingsStore.setState({ settings: 元の設定, load: 元の読み込み })
 })
 
 beforeEach(() => {
+  useSettingsStore.setState({ load: async () => {} })
   // jsdom は `createObjectURL` を持たないので、呼ばれたことだけ数える
   vi.stubGlobal('URL', {
     ...URL,
@@ -124,6 +126,48 @@ describe('大きさ', () => {
     ])
     expect(既定に戻した後.accepted).toEqual([])
     expect(既定に戻した後.rejected[0]).toContain('大きすぎて付けられません')
+  })
+
+  it('断る前に設定を読み直し、ほかで上げてあれば受ける', async () => {
+    const MIB = 1024 * 1024
+    useSettingsStore.setState({
+      settings: settingsFixture({ image_upload: imageUploadFixture() }),
+    })
+    const 読み込み = vi.fn(async () => {
+      useSettingsStore.setState({
+        settings: settingsFixture({
+          image_upload: imageUploadFixture({
+            max_bytes: 20 * MIB,
+            configured: true,
+          }),
+        }),
+      })
+    })
+    useSettingsStore.setState({ load: 読み込み })
+    const { accepted, rejected } = await pickImages([
+      画像('mid.png', 'image/png', 15 * MIB),
+    ])
+    expect(accepted).toHaveLength(1)
+    expect(rejected).toEqual([])
+    expect(読み込み).toHaveBeenCalledTimes(1)
+  })
+
+  it('読み直しが返らなくても、2秒で打ち切って断る', async () => {
+    const MIB = 1024 * 1024
+    vi.useFakeTimers()
+    try {
+      const 読み込み = vi.fn(() => new Promise<void>(() => {}))
+      useSettingsStore.setState({ load: 読み込み })
+      const 結果 = pickImages([画像('mid.png', 'image/png', 15 * MIB)])
+      await vi.advanceTimersByTimeAsync(2_000)
+      const { accepted, rejected } = await 結果
+      expect(読み込み).toHaveBeenCalledTimes(1)
+      expect(accepted).toEqual([])
+      expect(rejected).toHaveLength(1)
+      expect(rejected[0]).toContain('大きすぎて付けられません')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('上限はサーバと同じ 10 MiB', async () => {

@@ -12,7 +12,7 @@
  * `protocol::fs` の対応表と**同じ顔ぶれ**に揃える。
  */
 
-import { いまの画像の上限 } from '@/lib/imageUploadLimit'
+import { いまの画像の上限, 上限を読み直す } from '@/lib/imageUploadLimit'
 import { 大きすぎる画像の文, type 送り先 } from '@/lib/uploadTrouble'
 
 /**
@@ -125,6 +125,7 @@ export async function pickImages(
 ): Promise<Picked> {
   const accepted: Attachment[] = []
   const rejected: string[] = []
+  let 読み直した = false
   for (const file of files) {
     if (!(ACCEPTED_MEDIA_TYPES as readonly string[]).includes(file.type)) {
       // **何が駄目だったかを言う。** 「使えません」だけでは、撮り直せばよいのか
@@ -154,6 +155,10 @@ export async function pickImages(
         `${file.name} を読めませんでした。もう一度選び直してください`,
       )
       continue
+    }
+    if (bytes.size > いまの画像の上限() && !読み直した) {
+      読み直した = true
+      await 上限を読み直す()
     }
     if (bytes.size > いまの画像の上限()) {
       rejected.push(

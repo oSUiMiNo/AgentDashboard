@@ -14,6 +14,7 @@
  */
 
 import { formatBytes } from '@/lib/format'
+import { 上限を読み直す } from '@/lib/imageUploadLimit'
 import { type 送り先, 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
 
 /** 一覧の1行。Rust 側の `protocol::fs::DirEntry` と同じ綴り。 */
@@ -441,6 +442,9 @@ export async function uploadAttachment(
       raw,
       cardId,
     })
+    if (response.status === 413) {
+      await 上限を読み直す()
+    }
     throw new HostFsError(
       response.status,
       送れなかった文(response.status, bytes.size, raw, where),

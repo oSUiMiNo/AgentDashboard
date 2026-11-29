@@ -19,3 +19,14 @@ export function 上げられる案内(bytes: number): string {
     ? `（設定画面の「入力欄から送る画像の上限」で ${formatLimit(cap_bytes)} まで上げられます）`
     : ''
 }
+
+export async function 上限を読み直す(待つ上限ミリ秒 = 2_000): Promise<void> {
+  let 時計: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    useSettingsStore.getState().load(),
+    new Promise<void>((resolve) => {
+      時計 = setTimeout(resolve, 待つ上限ミリ秒)
+    }),
+  ])
+  clearTimeout(時計)
+}

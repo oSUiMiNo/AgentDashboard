@@ -8,6 +8,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { report } from '@/lib/clientLogs'
+import { useSettingsStore } from '@/stores/settings'
+import { imageUploadFixture, settingsFixture } from '@/test/fixtures'
 import {
   type FileChunk,
   type FileContent,
@@ -123,10 +125,13 @@ describe('断り文', () => {
   })
 })
 
+const 元の設定 = useSettingsStore.getState().settings
+
 describe('応答が1つも返らなかったとき', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.mocked(report).mockClear()
+    useSettingsStore.setState({ settings: 元の設定 })
   })
 
   async function 投げられたもの(run: () => Promise<unknown>): Promise<HostFsError> {
@@ -215,6 +220,28 @@ describe('応答が1つも返らなかったとき', () => {
     expect(error.message).toContain('10 MB')
     expect(error.message).not.toContain('Failed')
     expect(vi.mocked(report).mock.calls[0][2]).toContain('length limit exceeded')
+  })
+
+  it('413 のとき、設定を読み直して、ほかで変えられた上限で文を作る', async () => {
+    const MIB = 1024 * 1024
+    const ほかで変えた設定 = settingsFixture({
+      image_upload: imageUploadFixture({ max_bytes: 20 * MIB, configured: true }),
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/settings'
+          ? new Response(JSON.stringify(ほかで変えた設定), { status: 200 })
+          : new Response('Failed to buffer the request body: length limit exceeded', {
+              status: 413,
+            }),
+      ),
+    )
+    const error = await 投げられたもの(() =>
+      uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
+    )
+    expect(error.status).toBe(413)
+    expect(error.message).toContain('20 MB')
   })
 
   it('日本語の断りは、サーバの言い分をそのまま出す', async () => {

@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useSettingsStore } from '@/stores/settings'
 import { 原寸を測る, 貼るときのブロック, 貼るときの幅, 画像を運ぶ } from './memoImage'
+
+const 元の読み込み = useSettingsStore.getState().load
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  useSettingsStore.setState({ load: 元の読み込み })
 })
 
 /*
@@ -32,6 +36,7 @@ function 画像(type: string, bytes = 10): File {
 const fetchMock = vi.fn()
 
 beforeEach(() => {
+  useSettingsStore.setState({ load: async () => {} })
   fetchMock.mockReset()
   fetchMock.mockResolvedValue({
     ok: true,
