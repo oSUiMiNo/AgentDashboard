@@ -1201,3 +1201,102 @@ describe('TerminalPane のホイール', () => {
     expect(口({ shiftKey: true, deltaX: 120, deltaY: 0 } as WheelEvent)).toBe(true)
   })
 })
+
+/**
+ * 文字幅の表（絵文字の ✅ が次の字に被る不具合）。
+ *
+ * xterm 本体の既定の表は Unicode 6 で、✅（U+2705）を**幅1**とみなす。絵文字のフォントは
+ * 2桁ぶんの幅で描くので、次の字が絵文字の上に重なる。Unicode 11 の表なら幅2になる。
+ *
+ * **幅を決めるのはバッファ側（レンダラより手前）**なので、WebGL を載せる PC と DOM レンダラの
+ * 触る端末のどちらでも、同じ表が効いていなければならない。
+ */
+describe('TerminalPane の文字幅', () => {
+  const COARSE = '(pointer: coarse) and (hover: none)'
+
+  function 触り方(coarse: boolean) {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === COARSE ? coarse : false
+      },
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }))
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** 1行目で `文字` が居るセルの桁と、そのセルの幅・次のセルの幅・2桁先の文字を返す。 */
+  function 絵文字のセル(端末: Terminal, 文字: string) {
+    const 行 = 端末.buffer.active.getLine(0) as IBufferLine
+    for (let 桁 = 0; 桁 < 端末.cols; 桁 += 1) {
+      const セル = 行.getCell(桁)
+      if (セル?.getChars() === 文字) {
+        return {
+          桁,
+          幅: セル.getWidth(),
+          次のセルの幅: 行.getCell(桁 + 1)?.getWidth(),
+          二桁先の文字: 行.getCell(桁 + 2)?.getChars(),
+        }
+      }
+    }
+    return undefined
+  }
+
+  async function 書く(端末: Terminal, 中身: string) {
+    await new Promise<void>((resolve) => 端末.write(中身, resolve))
+  }
+
+  it('PC（WebGL を載せる道）でも、文字幅の表が Unicode 11 になっていること', async () => {
+    触り方(false)
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const box = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const 端末 = await 描かれた端末(box)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('terminal-status')).toHaveAttribute('data-renderer', 'webgl'),
+    )
+    expect(端末.unicode.activeVersion).toBe('11')
+  })
+
+  it('触る端末（DOM レンダラの道）でも、文字幅の表が Unicode 11 になっていること', async () => {
+    触り方(true)
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const box = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const 端末 = await 描かれた端末(box)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('terminal-status')).toHaveAttribute('data-renderer', 'dom'),
+    )
+    expect(端末.unicode.activeVersion).toBe('11')
+  })
+
+  it('✅ は幅2のセルになり、次の字はその2桁先に置かれること', async () => {
+    触り方(false)
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const box = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const 端末 = await 描かれた端末(box)
+
+    await 書く(端末, '対象照合 ✅完了')
+
+    const セル = 絵文字のセル(端末, '✅')
+    expect(セル).toMatchObject({ 幅: 2, 次のセルの幅: 0, 二桁先の文字: '完' })
+  })
+
+  it('対照：表を切り替えない素の xterm では、✅ が幅1で次の字がすぐ隣に置かれること', async () => {
+    // **差を見られる検査かを、この対で示す。** 上の断言が「どの xterm でも通る」ものなら、
+    // 直しを外しても緑のままで、何も守っていない
+    const 素 = new TerminalClass({ cols: 40, rows: 2, scrollback: 0, allowProposedApi: true })
+    await 書く(素, '対象照合 ✅完了')
+
+    const セル = 絵文字のセル(素, '✅')
+    expect(セル).toMatchObject({ 幅: 1, 次のセルの幅: 2 })
+    expect(素.unicode.activeVersion).toBe('6')
+    素.dispose()
+  })
+})

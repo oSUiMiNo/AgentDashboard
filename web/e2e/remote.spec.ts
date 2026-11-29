@@ -23,6 +23,7 @@ import {
   typeLine,
   watchSentFrames,
   WORK_DIR,
+  絵文字のセル,
   フォルダを展開した状態にする,
 } from './helpers'
 
@@ -66,6 +67,27 @@ test('別の PC のセッションを起こして画面が出る', async ({ page
   // キー入力は逆向きに渡り、返ってきた応答は次の画面に映る
   await typeLine(page, 'リモートから')
   await expectTerminalToContain(page, '[fake-claude] received: リモートから')
+})
+
+test('別の PC のセッションでも、✅ は幅2のセルで置かれ次の字に被らない', async ({ page }) => {
+  // 画面はセッションホストの vt100 が作った全画面・差分で届く。vt100 は ✅ を幅2で数えるので、
+  // ブラウザの xterm が幅1のままだと**桁が1つずれ**、次の字が絵文字に被る。表を Unicode 11 に
+  // 切り替えると、vt100 と同じ幅で数える
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await typeLine(page, '対象照合 ✅完了')
+  await expectTerminalToContain(page, '[fake-claude] received: 対象照合 ✅完了')
+
+  await expect
+    .poll(async () => (await 絵文字のセル(page, '✅')).length, {
+      message: '画面に ✅ のセルが現れること',
+    })
+    .toBeGreaterThanOrEqual(1)
+  for (const 一つ of await 絵文字のセル(page, '✅')) {
+    expect(一つ).toMatchObject({ 幅: 2, 次のセルの幅: 0, 二桁先の文字: '完' })
+  }
 })
 
 test('更新間隔がヘッダに出る', async ({ page }) => {

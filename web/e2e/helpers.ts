@@ -48,6 +48,52 @@ export async function terminalText(page: Page): Promise<string> {
 }
 
 /**
+ * 端末のバッファの中で、`文字` が居るセルすべての「幅・次のセルの幅・2桁先の文字」を読む。
+ *
+ * 絵文字（例：✅）が**幅2のセルとして置かれ、次の字がその2桁先から始まる**なら、
+ * レンダラ（WebGL・DOM のどちらも）は次の字を絵文字に被せずに描く。幅1なら次の字は
+ * すぐ隣の桁に置かれ、2桁ぶんの幅で描かれる絵文字と重なる。
+ */
+export async function 絵文字のセル(page: Page, 文字: string) {
+  return page.evaluate((target) => {
+    const container = document.querySelector('[data-testid="terminal"]') as
+      | (HTMLDivElement & { __terminal?: Terminal })
+      | null
+    const term = container?.__terminal
+    if (!term) {
+      return []
+    }
+    const buffer = term.buffer.active
+    const found: {
+      行: number
+      桁: number
+      幅: number
+      次のセルの幅: number | undefined
+      二桁先の文字: string | undefined
+    }[] = []
+    for (let y = 0; y < buffer.length; y += 1) {
+      const line = buffer.getLine(y)
+      if (!line) {
+        continue
+      }
+      for (let x = 0; x < term.cols; x += 1) {
+        const cell = line.getCell(x)
+        if (cell?.getChars() === target) {
+          found.push({
+            行: y,
+            桁: x,
+            幅: cell.getWidth(),
+            次のセルの幅: line.getCell(x + 1)?.getWidth(),
+            二桁先の文字: line.getCell(x + 2)?.getChars(),
+          })
+        }
+      }
+    }
+    return found
+  }, 文字)
+}
+
+/**
  * 端末の遡り位置を読む。
  *
  * `viewportY` が `baseY` より小さければ、そのぶん過去へ遡っている。`length` は
