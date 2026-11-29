@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectDisplayName, splitPathTail } from './path'
+import { kindOf, projectDisplayName, splitPathTail } from './path'
 
 /**
  * 設計§3「パスの見せ方（末尾を必ず残す）」の純関数。
@@ -115,5 +115,13 @@ describe('帯に出す PJT の名前', () => {
     expect(
       projectDisplayName('/home/me/dev/app', [枠('/home/me/dev/app', 1)]),
     ).toBe('app')
+  })
+})
+
+describe('枠の種類を読む', () => {
+  it('harness だけがハーネスで、欠けていても知らない綴りでも PJT', () => {
+    expect(kindOf({ kind: 'harness' })).toBe('harness')
+    expect(kindOf({ kind: 'project' })).toBe('project')
+    expect(kindOf({})).toBe('project')
   })
 })

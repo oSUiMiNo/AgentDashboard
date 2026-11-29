@@ -25,6 +25,8 @@
  * 「短くなった」ではなく「嘘を出した」ことになる。
  */
 
+import type { ProjectKind } from '@/lib/protocol'
+
 export interface SplitPath {
   /** 親のほう。狭くなるとここだけが「…」で切れる */
   head: string
@@ -59,6 +61,10 @@ export function splitPathTail(path: string): SplitPath {
     return { head: '', tail: path }
   }
   return { head: path.slice(0, index), tail: path.slice(index) }
+}
+
+export function kindOf(project: { kind?: ProjectKind }): ProjectKind {
+  return project.kind === 'harness' ? 'harness' : 'project'
 }
 
 /** 番号を付けるかどうかを決めるのに要る、枠の最小の姿。 */

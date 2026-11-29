@@ -60,6 +60,7 @@ function project(path: string, overrides: Partial<ProjectView> = {}): ProjectVie
     path,
     created_at: NOW,
     position: 0,
+    kind: 'project',
     ...overrides,
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { backTargetFor } from './routes'
+import { backTargetFor, HARNESS, HOME, homeFor } from './routes'
 
 /**
  * 設計§7「✕（閉じる）」の判定。
@@ -35,5 +35,14 @@ describe('✕ を押したときの行き先', () => {
     const いきなり開いた = { key: 'default', historyLength: 2 }
     expect(backTargetFor(いきなり開いた.key)).toBe('home')
     expect(壊れた判定(いきなり開いた.historyLength)).toBe('back')
+  })
+})
+
+describe('枠の種類ごとの一覧の道', () => {
+  it('PJT は / に、ハーネスは /harness に戻る', () => {
+    expect(homeFor('project')).toBe('/')
+    expect(homeFor('harness')).toBe('/harness')
+    expect(homeFor('project')).toBe(HOME)
+    expect(homeFor('harness')).toBe(HARNESS)
   })
 })

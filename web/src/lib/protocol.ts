@@ -790,7 +790,10 @@ export interface ProjectView {
    * もう並びを決めない。
    */
   position: number
+  kind: ProjectKind
 }
+
+export type ProjectKind = 'project' | 'harness'
 
 /**
  * 自己修復の進み具合（設計§9）。

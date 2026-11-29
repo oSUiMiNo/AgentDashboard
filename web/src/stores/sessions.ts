@@ -30,11 +30,13 @@ import type {
   CardId,
   ContextUsage,
   ErrorKind,
+  ProjectKind,
   SessionCost,
   SessionMeta,
   SessionStatus,
 } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
+import { kindOf } from '@/lib/path'
 import { getProjects, subscribeProjects } from '@/stores/projects'
 
 /**
@@ -54,6 +56,7 @@ export interface ProjectGrouping {
    * 「×」も出さない。そちらはカードが全部無くなれば自然に消える。
    */
   projectId?: string
+  kind: ProjectKind
   /** その箱のカードID（作成順） */
   cards: CardId[]
 }
@@ -87,6 +90,7 @@ const metas = new Map<CardId, SessionMeta>()
 /** 作成順のカードID。並びは「最初に現れた順」で安定させる */
 let order: CardId[] = []
 let groups: ProjectGrouping[] = []
+let harnessGroups: ProjectGrouping[] = []
 
 /**
  * 一覧に出す名乗り（`.agent-dashboard.toml` の `account`）の並び。
@@ -226,6 +230,7 @@ const 寿命 = 5_000
  * （見えていないカードまで起こさない）。
  */
 let reviveTargets: CardId[] = []
+let harnessReviveTargets: CardId[] = []
 
 /**
  * 候補の顔ぶれと**内訳が変わったか**を見るための指紋。
@@ -234,6 +239,7 @@ let reviveTargets: CardId[] = []
  * 画面の内訳が古いまま残る。
  */
 let reviveFingerprint = ''
+let harnessReviveFingerprint = ''
 
 const cardListeners = new Map<CardId, Set<() => void>>()
 const structureListeners = new Set<() => void>()
@@ -268,23 +274,27 @@ function notifyStructure() {
  */
 function rebuildGroups() {
   const next: ProjectGrouping[] = []
+  const harnessNext: ProjectGrouping[] = []
   const names = new Set<string>()
   const keyOf = (host: string, project: string) => `${host}\u0000${project}`
-  const at = new Map<string, number>()
+  const at = new Map<string, { list: ProjectGrouping[]; index: number }>()
 
   // ① 追加した枠を先に置く。**カードが0枚でも箱は在る**——これが「セッションの有無に
-  //    関係なく PJT を追加できる」の実体（設計§13）
+  //    関係なく PJT を追加できる」の実体（設計§13）。種類（PJT／ハーネス）で置き場を分ける
   for (const project of getProjects()) {
-    at.set(keyOf(project.host, project.path), next.length)
-    next.push({
+    const kind = kindOf(project)
+    const list = kind === 'harness' ? harnessNext : next
+    at.set(keyOf(project.host, project.path), { list, index: list.length })
+    list.push({
       host: project.host,
       project: project.path,
       projectId: project.id,
+      kind,
       cards: [],
     })
   }
 
-  // ② カードを流し込む。枠に無いカードは従来どおりカードから箱を作る
+  // ② カードを流し込む。枠に無いカードは従来どおりカードから箱を作る（PJT 側）
   for (const cardId of order) {
     const meta = metas.get(cardId)
     if (!meta) {
@@ -302,10 +312,10 @@ function rebuildGroups() {
     const key = keyOf(host, meta.project)
     const found = at.get(key)
     if (found !== undefined) {
-      next[found].cards.push(cardId)
+      found.list[found.index].cards.push(cardId)
     } else {
-      at.set(key, next.length)
-      next.push({ host, project: meta.project, cards: [cardId] })
+      at.set(key, { list: next, index: next.length })
+      next.push({ host, project: meta.project, kind: 'project', cards: [cardId] })
     }
   }
 
@@ -317,10 +327,12 @@ function rebuildGroups() {
   //    以前の見え方（居る箱が上）は、列を足したときのバックフィルで**そのまま焼き
   //    付けてある**ので、入れ替えた瞬間に並びが変わることはない。
   groups = next
+  harnessGroups = harnessNext
 
   // 絞り込み中は、枠だけの箱を出さない（名乗りで絞ったのに減らないように見える）
   if (accountFilter !== null) {
     groups = next.filter((group) => group.cards.length > 0)
+    harnessGroups = harnessNext.filter((group) => group.cards.length > 0)
   }
   const sorted = [...names].sort()
   // 同じ内容なら同じ配列を返し続ける（`useSyncExternalStore` が無限に回らないため）
@@ -337,10 +349,13 @@ function rebuildGroups() {
  * ——**接続断は構造を変えない**（同じ箱に同じカードが並んだまま）ので、これが無いと
  * ホームの内訳だけが古いまま残る。
  */
-function rebuildReviveTargets(): boolean {
-  const next: CardId[] = []
+function reviveCandidatesOf(list: readonly ProjectGrouping[]): {
+  ids: CardId[]
+  fingerprint: string
+} {
+  const ids: CardId[] = []
   const marks: string[] = []
-  for (const group of groups) {
+  for (const group of list) {
     for (const cardId of group.cards) {
       const meta = metas.get(cardId)
       if (!meta) {
@@ -350,17 +365,28 @@ function rebuildReviveTargets(): boolean {
       if (meta.agent_connected && !ended) {
         continue
       }
-      next.push(cardId)
+      ids.push(cardId)
       marks.push(`${cardId}:${ended ? 'e' : 'd'}`)
     }
   }
-  const fingerprint = marks.join('|')
-  if (fingerprint === reviveFingerprint) {
-    return false
+  return { ids, fingerprint: marks.join('|') }
+}
+
+function rebuildReviveTargets(): boolean {
+  let changed = false
+  const pjt = reviveCandidatesOf(groups)
+  if (pjt.fingerprint !== reviveFingerprint) {
+    reviveFingerprint = pjt.fingerprint
+    reviveTargets = pjt.ids
+    changed = true
   }
-  reviveFingerprint = fingerprint
-  reviveTargets = next
-  return true
+  const harness = reviveCandidatesOf(harnessGroups)
+  if (harness.fingerprint !== harnessReviveFingerprint) {
+    harnessReviveFingerprint = harness.fingerprint
+    harnessReviveTargets = harness.ids
+    changed = true
+  }
+  return changed
 }
 
 /** 待ち行列を確定済みの状態へ流し込む。 */
@@ -881,11 +907,24 @@ export function useReviveTargets(): CardId[] {
   )
 }
 
+export function getHarnessReviveTargets(): CardId[] {
+  return harnessReviveTargets
+}
+
+export function useHarnessReviveTargets(): CardId[] {
+  return useSyncExternalStore(
+    subscribeStructure,
+    () => harnessReviveTargets,
+    () => harnessReviveTargets,
+  )
+}
+
 /** テストの後始末用。ストアがモジュール単位で生き残るので、明示的に畳む。 */
 export function clearSessions() {
   metas.clear()
   order = []
   groups = []
+  harnessGroups = []
   accounts = []
   accountFilter = null
   pending = []
@@ -904,6 +943,8 @@ export function clearSessions() {
   掃除の予定 = Number.POSITIVE_INFINITY
   reviveTargets = []
   reviveFingerprint = ''
+  harnessReviveTargets = []
+  harnessReviveFingerprint = ''
 }
 
 function subscribeCard(cardId: CardId, listener: () => void): () => void {
@@ -977,15 +1018,28 @@ export function useProjectGroups(): ProjectGrouping[] {
   )
 }
 
+export function getHarnessGroups(): ProjectGrouping[] {
+  return harnessGroups
+}
+
+export function useHarnessGroups(): ProjectGrouping[] {
+  return useSyncExternalStore(
+    subscribeStructure,
+    () => harnessGroups,
+    () => harnessGroups,
+  )
+}
+
 /** 1つの箱に属するカードIDを購読する。**鍵は（PC, パス）の組**（設計§13）。 */
 export function useProjectCards(host: string, project: string): CardId[] {
-  const all = useProjectGroups()
+  const pjt = useProjectGroups()
+  const harness = useHarnessGroups()
   // 同じ配列を返し続けないと useSyncExternalStore が無限ループするので、
   // 見つからないときは共有の空配列を返す
-  return (
-    all.find((group) => group.host === host && group.project === project)
-      ?.cards ?? EMPTY_CARDS
-  )
+  const found =
+    pjt.find((group) => group.host === host && group.project === project) ??
+    harness.find((group) => group.host === host && group.project === project)
+  return found?.cards ?? EMPTY_CARDS
 }
 
 /** 手元のカードを引く（購読しない読み取り。テストや一時的な参照用）。 */

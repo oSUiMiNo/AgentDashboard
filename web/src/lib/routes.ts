@@ -6,9 +6,15 @@
  * 片方だけ直したときに「リンクは作れるのに開けない」という状態になる。
  */
 
-import type { CardId } from '@/lib/protocol'
+import type { CardId, ProjectKind } from '@/lib/protocol'
 
 export const HOME = '/'
+
+export const HARNESS = '/harness'
+
+export function homeFor(kind: ProjectKind): string {
+  return kind === 'harness' ? HARNESS : HOME
+}
 
 /** 単独のセッション専用画面。 */
 export function sessionPath(cardId: CardId): string {

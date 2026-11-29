@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
-import type { SessionMeta } from '@/lib/protocol'
+import type { ProjectKind, ProjectView, SessionMeta } from '@/lib/protocol'
+import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
 import {
   applySessionSnapshot,
   clearSessions,
@@ -12,7 +13,11 @@ import {
   setCardError,
   upsertSession,
   useCardError,
+  getHarnessGroups,
+  getHarnessReviveTargets,
   getProjectGroups,
+  useHarnessGroups,
+  useHarnessReviveTargets,
   useProjectCards,
   useProjectGroups,
   useReviveTargets,
@@ -47,6 +52,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   clearSessions()
+  clearProjects()
 })
 
 function meta(cardId: string, overrides: Partial<SessionMeta> = {}): SessionMeta {
@@ -426,5 +432,137 @@ describe('断りが消える契機', () => {
     act(() => removeSession(A))
 
     expect(result.current).toBeNull()
+  })
+})
+
+
+const HARNESS_DIR = '/home/example/.claude'
+
+function frame(id: string, path: string, kind: ProjectKind, position = 0): ProjectView {
+  return { id, host: 'local', path, created_at: 1, position, kind }
+}
+
+describe('ハーネスの箱', () => {
+  it('ハーネスの枠は PJT の箱に入らず、ハーネスの箱に入る', () => {
+    applyProjectSnapshot([
+      frame('p', PROJECT, 'project'),
+      frame('h', HARNESS_DIR, 'harness'),
+    ])
+
+    expect(getProjectGroups().map((group) => group.project)).toEqual([PROJECT])
+    expect(getHarnessGroups().map((group) => group.project)).toEqual([HARNESS_DIR])
+    expect(getHarnessGroups()[0].kind).toBe('harness')
+    expect(getProjectGroups()[0].kind).toBe('project')
+  })
+
+  it('ハーネスの枠のカードは PJT の箱に入らない', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR }), meta(B)])
+
+    expect(getHarnessGroups()[0].cards).toEqual([A])
+    expect(getProjectGroups().map((group) => group.project)).toEqual([PROJECT])
+    expect(getProjectGroups()[0].cards).toEqual([B])
+  })
+
+  it('枠を持たないカードは今までどおり PJT の箱になる', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: OTHER })])
+
+    expect(getProjectGroups().map((group) => group.project)).toEqual([OTHER])
+    expect(getProjectGroups()[0].projectId).toBeUndefined()
+    expect(getHarnessGroups()[0].cards).toEqual([])
+  })
+
+  it('枠の種類が変わると、箱が反対の一覧へ移りカードもついていく', () => {
+    applyProjectSnapshot([frame('x', HARNESS_DIR, 'project')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR })])
+    expect(getProjectGroups()[0].cards).toEqual([A])
+    expect(getHarnessGroups()).toEqual([])
+
+    act(() => applyProjectSnapshot([frame('x', HARNESS_DIR, 'harness')]))
+
+    expect(getProjectGroups()).toEqual([])
+    expect(getHarnessGroups()[0].cards).toEqual([A])
+  })
+
+  it('useProjectCards はハーネスの箱のカードも返す', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR })])
+
+    const found = renderHook(() => useProjectCards('local', HARNESS_DIR))
+
+    expect(found.result.current).toEqual([A])
+  })
+
+  it('useHarnessGroups は構造が変わったときだけ別の配列を返す', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR })])
+    const { result } = renderHook(() => useHarnessGroups())
+    const before = result.current
+
+    act(() => {
+      patchSessionStatus({
+        card_id: A,
+        status: { kind: 'waiting_permission' },
+        subagent_active: 0,
+        last_activity_at: 1_700_000_001_000,
+      })
+    })
+
+    expect(result.current).toBe(before)
+  })
+
+  it('起こし直しの候補は箱の種類ごとに分かれる', () => {
+    applyProjectSnapshot([
+      frame('p', PROJECT, 'project'),
+      frame('h', HARNESS_DIR, 'harness'),
+    ])
+    applySessionSnapshot([
+      meta(A, { project: PROJECT, agent_connected: false }),
+      meta(B, { project: HARNESS_DIR, agent_connected: false }),
+    ])
+
+    expect(getReviveTargets()).toEqual([A])
+    expect(getHarnessReviveTargets()).toEqual([B])
+  })
+
+  it('ハーネスの候補だけが変わったときも、購読者へ届く', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR })])
+    const { result } = renderHook(() => useHarnessReviveTargets())
+    expect(result.current).toEqual([])
+
+    act(() => upsertSession(meta(A, { project: HARNESS_DIR, agent_connected: false })))
+
+    expect(result.current).toEqual([A])
+    expect(getReviveTargets()).toEqual([])
+  })
+
+  it('絞り込みは両方の一覧に効く', () => {
+    applyProjectSnapshot([
+      frame('p', PROJECT, 'project'),
+      frame('h', HARNESS_DIR, 'harness'),
+    ])
+    applySessionSnapshot([
+      meta(A, { project: PROJECT, toml_account: 'しごと' }),
+      meta(B, { project: HARNESS_DIR, toml_account: 'あそび' }),
+    ])
+
+    act(() => setAccountFilter('しごと'))
+
+    expect(getProjectGroups().map((group) => group.project)).toEqual([PROJECT])
+    expect(getHarnessGroups()).toEqual([])
+  })
+
+  it('後始末でハーネスの箱と候補も畳まれる', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta(A, { project: HARNESS_DIR, agent_connected: false })])
+    expect(getHarnessReviveTargets()).toEqual([A])
+
+    clearSessions()
+    clearProjects()
+
+    expect(getHarnessGroups()).toEqual([])
+    expect(getHarnessReviveTargets()).toEqual([])
   })
 })

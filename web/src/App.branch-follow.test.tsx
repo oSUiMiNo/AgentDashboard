@@ -60,7 +60,7 @@ class FakeWebSocket {
 }
 
 function project(path: string): ProjectView {
-  return { id: path, host: 'local', path, created_at: NOW, position: 0 }
+  return { id: path, host: 'local', path, created_at: NOW, position: 0, kind: 'project' }
 }
 
 function meta(overrides: Partial<SessionMeta> = {}): SessionMeta {

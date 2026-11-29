@@ -144,7 +144,7 @@ describe('PJT を追加', () => {
 
   it('最近使った場所が並び、追加済みが分かる', () => {
     const frames: ProjectView[] = [
-      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0 },
+      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0, kind: 'project' },
     ]
     applyProjectSnapshot(frames)
     render(<ProjectAdd disabled={false} />)
@@ -162,7 +162,7 @@ describe('PJT を追加', () => {
     // **回帰テスト。** 直す前は「一瞬だけ移動して元へ戻る」——辿り直す効果が
     // 変わる前の値を掴んでいたため、古い場所を引き直して上書きしていた
     applyProjectSnapshot([
-      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0 },
+      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0, kind: 'project' },
     ])
     const sheet = await openSheet()
     await screen.findByTestId('folder-browser')
@@ -190,7 +190,7 @@ describe('PJT を追加', () => {
 
   it('同じ行をもう一度押しても、そこへ戻れる', async () => {
     applyProjectSnapshot([
-      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0 },
+      { id: 'p1', host: 'local', path: '/dev/already', created_at: 1, position: 0, kind: 'project' },
     ])
     const sheet = await openSheet()
     await screen.findByTestId('folder-browser')

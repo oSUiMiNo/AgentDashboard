@@ -15,7 +15,8 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { ProjectView } from '@/lib/protocol'
+import { kindOf } from '@/lib/path'
+import type { ProjectKind, ProjectView } from '@/lib/protocol'
 
 /** 利用者が並べた順（`position`）のまま持つ（並べ替え設計§2-3）。 */
 let projects: ProjectView[] = []
@@ -110,8 +111,13 @@ export function getProjects(): ProjectView[] {
  * **追加の画面が「追加済み」を出すのに使う。** 二重に足しても記録は1行のままだが
  * （ユニーク索引）、押した手応えが無いのは不親切なので先に示す（設計§13）。
  */
-export function hasProject(host: string, path: string): boolean {
-  return projects.some((entry) => entry.host === host && entry.path === path)
+export function hasProject(host: string, path: string, kind?: ProjectKind): boolean {
+  return projects.some(
+    (entry) =>
+      entry.host === host &&
+      entry.path === path &&
+      (kind === undefined || kindOf(entry) === kind),
+  )
 }
 
 /** サーバから枠の一覧を取り直す。 */

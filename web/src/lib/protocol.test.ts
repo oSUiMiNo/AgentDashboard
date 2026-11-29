@@ -402,10 +402,11 @@ describe('サーバと同じ JSON になること', () => {
         path: '/home/example/dev/app',
         created_at: 1700000000000,
         position: 0,
+        kind: 'project',
       },
     }
     expect(JSON.stringify(upsert)).toBe(
-      `{"t":"project_upsert","project":{"id":"${id}","host":"local","path":"/home/example/dev/app","created_at":1700000000000,"position":0}}`,
+      `{"t":"project_upsert","project":{"id":"${id}","host":"local","path":"/home/example/dev/app","created_at":1700000000000,"position":0,"kind":"project"}}`,
     )
 
     const removed: ServerMessage = { t: 'project_removed', project_id: id }

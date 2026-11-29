@@ -22,7 +22,7 @@ import {
 } from '@/stores/sessions'
 
 function frame(id: string, path: string, host = 'local', position = 0): ProjectView {
-  return { id, host, path, created_at: 1, position }
+  return { id, host, path, created_at: 1, position, kind: 'project' }
 }
 
 function card(id: string, project: string, agent: string | null = null): SessionMeta {
@@ -86,6 +86,18 @@ describe('枠のストア', () => {
     expect(hasProject('local', '/same')).toBe(true)
     expect(hasProject('pc-1', '/same')).toBe(true)
     expect(hasProject('pc-2', '/same')).toBe(false)
+  })
+
+  it('種類を渡したときだけ、種類も比べる', () => {
+    applyProjectSnapshot([
+      { ...frame('a', '/dev/app'), kind: 'project' },
+      { ...frame('b', '/home/x/.claude'), kind: 'harness' },
+    ])
+    expect(hasProject('local', '/dev/app')).toBe(true)
+    expect(hasProject('local', '/dev/app', 'project')).toBe(true)
+    expect(hasProject('local', '/dev/app', 'harness')).toBe(false)
+    expect(hasProject('local', '/home/x/.claude', 'harness')).toBe(true)
+    expect(hasProject('local', '/home/x/.claude', 'project')).toBe(false)
   })
 })
 
