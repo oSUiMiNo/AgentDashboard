@@ -72,6 +72,7 @@ import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
 import { SlashCommandLine } from './SlashCommandLine'
+import { CopyMessageButton } from './CopyMessageButton'
 
 interface Props {
   cardId: CardId
@@ -623,6 +624,21 @@ function ImageBody({
   )
 }
 
+/**
+ * コピーのボタンで写す全文。**畳む前の本文**で、空なら打ったスラッシュコマンドの形、
+ * どちらも空なら出さない（写すものが無い）。
+ */
+function copyTextOf(node: Node): string | undefined {
+  const text = bodyTextOf(node)
+  if (text.trim() !== '') {
+    return text
+  }
+  if (node.kind === 'user_message' && node.command) {
+    return node.command.typed
+  }
+  return undefined
+}
+
 /** 行の中身。本文は整形して出し、ツールの中身は現状のまま出す。 */
 function RowBody({
   node,
@@ -658,6 +674,9 @@ function RowBody({
           // 別に描くので、本文へ混ぜると同じ字が2つ並ぶ。継ぐ判断は `bodyTextOf` が
           // 持つ——ここで `if` を書かない
           text={bodyTextOf(node)}
+          // **写せるのは利用者の発言とアシスタントの本文だけ**（待ちの発言は含めない）。
+          // 渡すのは畳む前の全文で、畳んでいても見えているぶんだけにならない
+          copyText={node.kind === 'queued_message' ? undefined : copyTextOf(node)}
           row={row}
           inset={false}
           shell={node.kind === 'assistant_text' ? 'panel' : 'bubble'}
@@ -723,6 +742,7 @@ function RowBody({
  */
 function MarkdownBody({
   text,
+  copyText,
   row,
   inset,
   shell,
@@ -732,6 +752,8 @@ function MarkdownBody({
   onToggleBody,
 }: {
   text: string
+  /** 写す全文。**渡したときだけ**コピーのボタンを出す（`CopyMessageButton`） */
+  copyText?: string
   /** 畳む相手なら行を渡す。畳まない種別（思考）は `null` */
   row: NodeRow | null
   /** 見出しの行がある種別だけ、見出しのぶん字下げする */
@@ -890,6 +912,11 @@ function MarkdownBody({
     // しっぽの向きと角丸も左右を入れ替える——`.speech-bubble-machine` が持つ
     return (
       <div className={machine ? 'flex justify-start pl-2' : 'flex justify-end pr-2'}>
+        {/* **吹き出しの横の空きに置く**（人は左・機械は右）。吹き出しの幅は 70%／77% までなので
+            空きが残り、行の高さは吹き出しが決める。上端は吹き出しの1行目にそろえる */}
+        {copyText !== undefined && !machine && (
+          <CopyMessageButton text={copyText} className="mt-3 mr-1 self-start" />
+        )}
         <div
           data-testid="user-bubble"
           // 読まれる前かどうかを、機械が読める形でも出す。**色だけを見て確かめると、
@@ -924,6 +951,9 @@ function MarkdownBody({
           )}
           {inner}
         </div>
+        {copyText !== undefined && machine && (
+          <CopyMessageButton text={copyText} className="mt-3 ml-1 self-start" />
+        )}
       </div>
     )
   }
@@ -937,6 +967,14 @@ function MarkdownBody({
     // 届かない**ので、器を1段だけ見えるようにする
     return (
       <div className={`body-shell row-shell mt-1${error ? ' body-shell-error' : ''}${fadeClass}`}>
+        {/* **本文の右上に浮かせる。** 流れの外なので行の高さは増えず、本文は最初の1行だけが
+            ボタンのぶん折り返す。右に空きの列を作ると、全部の本文の幅が狭くなる。
+
+            **`z-10` が要る。** フェードを敷く本文（`row-body`）はマスクで重なりの文脈を
+            作るので、浮かせただけでは本文の下に隠れて押せない（実物で、見出しが押す点を奪った） */}
+        {copyText !== undefined && (
+          <CopyMessageButton text={copyText} className="float-right z-10 mt-0.5 ml-2" />
+        )}
         {inner}
       </div>
     )

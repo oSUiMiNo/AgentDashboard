@@ -1792,3 +1792,136 @@ test('本文の中へ読み進んでから畳むと、開く前に居た位置�
     )
     .toBeLessThan(2)
 })
+
+/*
+ * 発言のコピーのボタン（`構造化ビューの発言をコピーできるようにする`）。
+ *
+ * **配置は jsdom では測れない**ので、実物のブラウザで測る。見るのは4つ：
+ * 乗せなくても出ている（指の画面には乗せる操作が無い）／行の高さを変えていない（仮想化は
+ * 実測の高さを覚えているので、動くと画面が跳ねる）／本文と吹き出しに重なっていない／
+ * 既存の操作（続きを読む）が押せる。
+ */
+async function コピーのボタンの配置(page: Parameters<typeof openDashboard>[0]) {
+  await page.mouse.move(0, 0)
+  const 行 = [
+    page.locator('[data-testid="transcript-row"][data-kind="user_message"]').first(),
+    page.locator('[data-testid="transcript-row"][data-kind="assistant_text"]').first(),
+    foldableRow(page),
+  ]
+  const 結果: { 見えている: boolean; 高さの差: number; 本文との重なり: number; 吹き出しとの重なり: number }[] = []
+  for (const row of 行) {
+    await expect(row).toBeVisible(届くまで)
+    await row.scrollIntoViewIfNeeded()
+    const ボタン = row.getByTestId('copy-message')
+    await expect(ボタン).toBeVisible()
+    結果.push(
+      await row.evaluate((element) => {
+        const button = element.querySelector('[data-testid="copy-message"]') as HTMLElement
+        const 高さ = () => element.getBoundingClientRect().height
+        const 付いたまま = 高さ()
+        const 控え = button.style.display
+        button.style.display = 'none'
+        const 外した = 高さ()
+        button.style.display = 控え
+        const 矩形 = button.getBoundingClientRect()
+        const 重なる = (a: DOMRect, b: DOMRect) =>
+          Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+          Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+        // **文字の矩形だけを集める。** 要素の `Range` は段落や見出しの箱（行いっぱいの幅）まで
+        // 返すので、浮かせたボタンと必ず重なって見える
+        const 本文 = element.querySelector('[data-testid="row-body"]')!
+        const 文字: DOMRect[] = []
+        const 歩く = document.createTreeWalker(本文, NodeFilter.SHOW_TEXT)
+        for (let 節 = 歩く.nextNode(); 節 !== null; 節 = 歩く.nextNode()) {
+          const 範囲 = document.createRange()
+          範囲.selectNodeContents(節)
+          for (const rect of Array.from(範囲.getClientRects())) {
+            if (rect.width > 0 && rect.height > 0) 文字.push(rect)
+          }
+        }
+        const 吹き出し = element.querySelector('[data-testid="user-bubble"]')
+        return {
+          見えている: 矩形.width > 0,
+          高さの差: Math.abs(付いたまま - 外した),
+          本文との重なり: Math.max(0, ...文字.map((rect) => 重なる(rect, 矩形))),
+          吹き出しとの重なり: 吹き出し ? 重なる(吹き出し.getBoundingClientRect(), 矩形) : 0,
+        }
+      }),
+    )
+  }
+  return 結果
+}
+
+test('発言のコピーのボタンは、乗せなくても出ていて、行の高さも本文も動かさない', async ({ page }) => {
+  await loadFoldLines(page)
+  for (const 一行 of await コピーのボタンの配置(page)) {
+    expect(一行.見えている, '乗せなくても出ていること').toBe(true)
+    expect(一行.高さの差, 'ボタンを外しても行の高さが変わらないこと').toBeLessThan(0.5)
+    expect(一行.本文との重なり, '本文の文字に重ならないこと').toBeLessThan(1)
+    expect(一行.吹き出しとの重なり, '吹き出しの中へ入らないこと').toBe(0)
+  }
+})
+
+test('狭い窓でも、発言のコピーのボタンは出ていて、行の高さも本文も動かさない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await loadFoldLines(page)
+  for (const 一行 of await コピーのボタンの配置(page)) {
+    expect(一行.見えている).toBe(true)
+    expect(一行.高さの差).toBeLessThan(0.5)
+    expect(一行.本文との重なり).toBeLessThan(1)
+    expect(一行.吹き出しとの重なり).toBe(0)
+  }
+})
+
+test('コピーのボタンがあっても、「続きを読む」は押せて、ボタンも押せる', async ({ page }) => {
+  await loadFoldLines(page)
+  const row = foldableRow(page)
+  await expect(row).toBeVisible(届くまで)
+  await row.scrollIntoViewIfNeeded()
+  const 当たる = async (testId: string) =>
+    row.evaluate((element, id) => {
+      const target = element.querySelector(`[data-testid="${id}"]`) as HTMLElement
+      target.scrollIntoView({ block: 'center' })
+      const rect = target.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return hit === target || target.contains(hit)
+    }, testId)
+  expect(await 当たる('copy-message'), '押す点にコピーのボタンが当たる').toBe(true)
+  expect(await 当たる('body-toggle'), '押す点に「続きを読む」が当たる').toBe(true)
+
+  await row.getByTestId('body-toggle').click()
+  await expect(row).toHaveAttribute('data-body-open', 'true')
+})
+
+test('コピーのボタンを押すと、畳まれた本文の全文がクリップボードへ入る', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await loadFoldLines(page)
+  const row = foldableRow(page)
+  await expect(row).toBeVisible(届くまで)
+  await expect(row).toHaveAttribute('data-body-open', 'false')
+  expect(await row.innerText(), '畳まれていて、末尾の行は出ていない').not.toContain('81行目')
+
+  await row.getByTestId('copy-message').click()
+
+  await expect(row.getByTestId('copy-message')).toHaveAttribute('data-state', 'done')
+  const 写し = await page.evaluate(() => navigator.clipboard.readText())
+  expect(写し, '見えているぶんではなく全文').toContain('81行目。ここは折り返さない長さに収めてある。')
+  expect(写し).toContain('## 猶予のすぐ上')
+  await expect(row).toHaveAttribute('data-body-open', 'false')
+})
+
+test('クリップボードが使えないときは、全文を選べる枠が出る', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    document.execCommand = () => false
+  })
+  await loadFoldLines(page)
+  const row = foldableRow(page)
+  await expect(row).toBeVisible(届くまで)
+
+  await row.getByTestId('copy-message').click()
+
+  const 枠 = page.getByTestId('copy-message-fallback-text')
+  await expect(枠).toBeVisible()
+  expect(await 枠.inputValue()).toContain('81行目。ここは折り返さない長さに収めてある。')
+})
