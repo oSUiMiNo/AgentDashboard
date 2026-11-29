@@ -19,6 +19,7 @@ import {
   typeLine,
   watchPrevented,
   watchSentFrames,
+  絵文字のセル,
 } from './helpers'
 
 /**
@@ -67,6 +68,25 @@ test('セッションを起動してブラウザのターミナルから操作�
       { message: 'サーバ側からもカードが消えること', timeout: 20_000 },
     )
     .toBe(false)
+})
+
+test('✅ は幅2のセルで置かれ、次の字に被らない', async ({ page }) => {
+  // xterm 本体の既定の文字幅の表（Unicode 6）は ✅ を幅1とみなす。絵文字のフォントは
+  // 2桁ぶんで描くので、すぐ隣に置かれた次の字に被っていた。表を Unicode 11 に
+  // 切り替えると幅2になり、次の字は2桁先に置かれる（**直しを外すと、ここが幅1で落ちる**）
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await typeLine(page, '対象照合 ✅完了')
+  await expectTerminalToContain(page, '[fake-claude] received: 対象照合 ✅完了')
+
+  const セル = await 絵文字のセル(page, '✅')
+  // 打った行のエコーと、擬似 claude の返事の2か所に出る
+  expect(セル.length).toBeGreaterThanOrEqual(2)
+  for (const 一つ of セル) {
+    expect(一つ).toMatchObject({ 幅: 2, 次のセルの幅: 0, 二桁先の文字: '完' })
+  }
 })
 
 test('Enter と Shift+Enter は改行し、Ctrl+Enter で送信する', async ({

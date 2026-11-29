@@ -8,6 +8,7 @@ import {
   openSession,
   spawnSession,
   typeLine,
+  絵文字のセル,
 } from './helpers'
 
 /**
@@ -201,6 +202,62 @@ test('触る端末では、DOM レンダラで描く', async ({ page }) => {
     'data-renderer',
     'dom',
   )
+})
+
+test('触る端末の DOM レンダラでも、✅ は2桁ぶんの幅で置かれ、次の字に被らない', async ({
+  page,
+}) => {
+  // 文字幅の表を Unicode 11 にする直しは、DOM レンダラの道にも効いていなければならない。
+  // **セルの幅（バッファ）だけでなく、描かれた要素の位置で測る**——次の字の左端が
+  // ✅ の左端からちょうど2セルぶん右にあれば、絵文字の上に重ならない
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+  await typeLine(page, '対象照合 ✅完了')
+  await expectTerminalToContain(page, '[fake-claude] received: 対象照合 ✅完了')
+  await settle(page)
+  await expect(page.getByTestId('terminal-status')).toHaveAttribute('data-renderer', 'dom')
+
+  for (const 一つ of await 絵文字のセル(page, '✅')) {
+    expect(一つ).toMatchObject({ 幅: 2, 次のセルの幅: 0, 二桁先の文字: '完' })
+  }
+
+  const 測り = await page.evaluate(() => {
+    const rows = document.querySelector('[data-testid="terminal"] .xterm-rows')
+    const screen = document.querySelector('[data-testid="terminal"] .xterm-screen')
+    const box = document.querySelector('[data-testid="terminal"]') as
+      | (HTMLDivElement & { __terminal?: Terminal })
+      | null
+    const cols = box?.__terminal?.cols ?? 0
+    if (!(rows instanceof HTMLElement) || !(screen instanceof HTMLElement) || cols === 0) {
+      return null
+    }
+    const 行 = Array.from(rows.children).find((row) => (row.textContent ?? '').includes('received: 対象照合 ✅完了'))
+    if (!行) {
+      return null
+    }
+    const 文字 = [] as { node: Text; index: number; char: string }[]
+    const walker = document.createTreeWalker(行, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node as Text
+      Array.from(text.data).forEach((char, index) => 文字.push({ node: text, index, char }))
+    }
+    const 絵 = 文字.findIndex((c) => c.char === '✅')
+    const 完 = 文字.findIndex((c, i) => i > 絵 && c.char === '完')
+    if (絵 < 0 || 完 < 0) {
+      return null
+    }
+    const 左 = (c: { node: Text; index: number }) => {
+      const range = document.createRange()
+      range.setStart(c.node, c.index)
+      range.setEnd(c.node, c.index + 1)
+      return range.getBoundingClientRect().left
+    }
+    return { セルの幅: screen.getBoundingClientRect().width / cols, 差: 左(文字[完]) - 左(文字[絵]) }
+  })
+
+  expect(測り).not.toBeNull()
+  expect(測り?.差 ?? 0).toBeCloseTo((測り?.セルの幅 ?? 0) * 2, 0)
 })
 
 test('端末の文字が、本物の DOM に並んでいる', async ({ page }) => {
