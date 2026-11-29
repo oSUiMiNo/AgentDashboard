@@ -83,17 +83,18 @@ describe('大きさ', () => {
   })
 
   it('上限を超えるものは運ぶ前に断る', async () => {
-    // **運ばせてから断らない。** 8 MiB を投げてから言われるのでは、待ったぶんが無駄になる
+    // **運ばせてから断らない。** 10 MiB を投げてから言われるのでは、待ったぶんが無駄になる
     const { accepted, rejected } = await pickImages([
       画像('huge.png', 'image/png', MAX_ATTACHMENT_BYTES + 1),
     ])
     expect(accepted).toEqual([])
-    expect(rejected[0]).toContain('上限')
+    expect(rejected[0]).toContain('大きすぎて付けられません')
+    expect(rejected[0]).toContain('10 MB')
   })
 
-  it('上限はサーバと同じ 8 MiB', async () => {
+  it('上限はサーバと同じ 10 MiB', async () => {
     // **数を字で書く。** 定数から組み立てると、壊し方を当てたときに一緒に動いて通る
-    expect(MAX_ATTACHMENT_BYTES).toBe(8_388_608)
+    expect(MAX_ATTACHMENT_BYTES).toBe(10_485_760)
   })
 })
 
@@ -269,7 +270,8 @@ describe('元が読めなくなっても送れる形にする', () => {
       画像('huge.png', 'image/png', MAX_ATTACHMENT_BYTES + 1),
     ])
     expect(accepted).toEqual([])
-    expect(rejected[0]).toContain('上限')
+    expect(rejected[0]).toContain('大きすぎて付けられません')
+    expect(rejected[0]).toContain('10 MB')
     expect(rejected[0]).toContain('huge.png')
   })
 })

@@ -4,7 +4,7 @@
  * # なぜ画面側でも断るのか
  *
  * サーバも同じ線で断る（415／413）ので、**ここは二重の検査である**。それでも置くのは、
- * **断るまでに画像を1枚まるごと運ばせない**ため。8 MiB を投げてから「大きすぎます」と
+ * **断るまでに画像を1枚まるごと運ばせない**ため。10 MiB を投げてから「大きすぎます」と
  * 言われるのでは、待たされたぶんが丸ごと無駄になる。
  *
  * **緩める側には倒さない。** ここが通してサーバが断る形は「押せたのに置けない」で、
@@ -12,8 +12,10 @@
  * `protocol::fs` の対応表と**同じ顔ぶれ**に揃える。
  */
 
-/** 運べる1枚の上限。**サーバの `MAX_ATTACHMENT_BYTES`（8 MiB）と同じ値**。 */
-export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+import { 大きすぎる画像の文, type 送り先 } from '@/lib/uploadTrouble'
+
+/** 運べる1枚の上限。**サーバの `protocol::fs::MAX_BLOB_BYTES`（10 MiB）と同じ値**。 */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 /**
  * 受け取る媒体型。**`image/svg+xml` は入れない**（設計§17）。
@@ -69,7 +71,7 @@ export function 鍵を採る(): string {
  * **だから付けた時点で写しを取り、送るのは写しにする。** 元がどうなろうと送れる。
  * 小窓の絵も写しから作るので、**絵が壊れることも無くなる**。
  *
- * 代金はメモリで、上限は1枚 8 MiB（`MAX_ATTACHMENT_BYTES`）×枚数。**先に運んでしまう
+ * 代金はメモリで、上限は1枚 10 MiB（`MAX_ATTACHMENT_BYTES`）×枚数。**先に運んでしまう
  * 案は採らない**——外したときや画面を移ったときに、置いたものが向こうに残る（設計§2）。
  *
  * # ただし、これは保証ではない
@@ -102,11 +104,6 @@ export interface Picked {
   rejected: string[]
 }
 
-/** 人が読める大きさ。 */
-function mib(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
-}
-
 /**
  * 落ちてきた／貼られた／選ばれたファイルを、添付にできるものだけへ絞る。
  *
@@ -114,8 +111,14 @@ function mib(bytes: number): string {
  * （設計§9）。経路ごとに書き分けると、片方だけ svg が通るような食い違いが生まれる。
  *
  * **非同期なのは、ここで中身を読んで写しを取るからである**（`Attachment` の説明）。
+ *
+ * **`送り先` は大きすぎたときの案内を決める**。既定は `memo`（ターミナルへの案内を出さない）で、
+ * ターミナルに貼る道がある入力欄（`Composer`）だけが `attachment` を渡す。
  */
-export async function pickImages(files: readonly File[]): Promise<Picked> {
+export async function pickImages(
+  files: readonly File[],
+  options: { 送り先?: 送り先 } = {},
+): Promise<Picked> {
   const accepted: Attachment[] = []
   const rejected: string[] = []
   for (const file of files) {
@@ -150,7 +153,7 @@ export async function pickImages(files: readonly File[]): Promise<Picked> {
     }
     if (bytes.size > MAX_ATTACHMENT_BYTES) {
       rejected.push(
-        `${file.name}（${mib(bytes.size)}）は上限の ${mib(MAX_ATTACHMENT_BYTES)} を超えています`,
+        大きすぎる画像の文(file.name, bytes.size, options.送り先 ?? 'memo'),
       )
       continue
     }

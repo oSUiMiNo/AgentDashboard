@@ -364,7 +364,7 @@ const FALLBACK: Settings = {
     whole_text_bytes: 3 * 1024 * 1024,
     window_bytes: 256 * 1024,
     preview_max_bytes: 3 * 1024 * 1024,
-    image_max_bytes: 8 * 1024 * 1024,
+    image_max_bytes: 10 * 1024 * 1024,
   },
 }
 

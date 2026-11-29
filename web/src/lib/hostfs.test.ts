@@ -7,6 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { report } from '@/lib/clientLogs'
 import {
   type FileChunk,
   type FileContent,
@@ -20,7 +21,10 @@ import {
   relativeOf,
   sameListing,
   uploadAttachment,
+  writeFile,
 } from '@/lib/hostfs'
+
+vi.mock('@/lib/clientLogs', () => ({ report: vi.fn() }))
 
 describe('内側かどうか', () => {
   it('自分自身と、その下は内側', () => {
@@ -122,7 +126,14 @@ describe('断り文', () => {
 describe('応答が1つも返らなかったとき', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.mocked(report).mockClear()
   })
+
+  async function 投げられたもの(run: () => Promise<unknown>): Promise<HostFsError> {
+    const error = await run().catch((err: unknown) => err)
+    expect(error).toBeInstanceOf(HostFsError)
+    return error as HostFsError
+  }
 
   /**
    * **`fetch` は、届かなかったことを `TypeError` でしか言わない。**
@@ -138,34 +149,91 @@ describe('応答が1つも返らなかったとき', () => {
         throw new TypeError('Failed to fetch')
       }),
     )
-    await expect(
+    const error = await 投げられたもの(() =>
       uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
-    ).rejects.toThrow('画像をサーバへ送れませんでした')
+    )
+    expect(error.status).toBe(0)
+    expect(error.message).toContain('通信が途中で切れた')
+    expect(error.message).not.toContain('Failed to fetch')
   })
 
-  it('元の文言は捨てない', async () => {
-    // **消してしまわない。** 原因を追う人には `Failed to fetch` が手掛かりになる
+  it('元の英語は画面へ出さず、ブラウザのログへ残す', async () => {
+    // 2026-11-29 に覆した：英語を画面の文に残していたが、利用者の指示（「英語のエラーが出る」
+    // 「素人でも理解できる説明を出して」）で画面からは外し、ログ（`upload_failed`）へ移した。
+    // 原因を追う人の手掛かりは、ログの `raw=` に残る
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
         throw new TypeError('Failed to fetch')
       }),
     )
-    await expect(
+    await 投げられたもの(() =>
       uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
-    ).rejects.toThrow('Failed to fetch')
+    )
+    expect(report).toHaveBeenCalledTimes(1)
+    const [kind, level, msg] = vi.mocked(report).mock.calls[0]
+    expect(kind).toBe('upload_failed')
+    expect(level).toBe('WARN')
+    expect(msg).toContain('Failed to fetch')
   })
 
-  it('応答が返った失敗は、これまでどおりサーバの言い分を出す', async () => {
-    // **投げられた失敗だけを包む。** ここで一緒に包むと、サーバが言い分けている
-    // 理由（権限・大きすぎ・種別違い）が全部同じ文になる
+  it('413 は大きさと次にできることの文になる', async () => {
+    // サーバの断りは本文の上限の英語（`Failed to buffer the request body: length limit exceeded`）
+    // のこともあるので、画面の側で日本語の文にする。英語は画面に出さずログへ残す
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('画像が大きすぎます', { status: 413 })),
+      vi.fn(
+        async () =>
+          new Response('Failed to buffer the request body: length limit exceeded', {
+            status: 413,
+          }),
+      ),
     )
-    await expect(
+    const error = await 投げられたもの(() =>
       uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
-    ).rejects.toThrow('画像が大きすぎます')
+    )
+    expect(error.status).toBe(413)
+    expect(error.message).toContain('大きすぎて送れません')
+    expect(error.message).toContain('10 MB')
+    expect(error.message).not.toContain('Failed')
+    expect(vi.mocked(report).mock.calls[0][2]).toContain('length limit exceeded')
+  })
+
+  it('日本語の断りは、サーバの言い分をそのまま出す', async () => {
+    // **投げられた失敗だけを包む。** ここで一緒に包むと、サーバが言い分けている
+    // 理由（権限・種別違い）が全部同じ文になる
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('image/svg+xml は添付として受け取れる種別ではありません', {
+            status: 415,
+          }),
+      ),
+    )
+    const error = await 投げられたもの(() =>
+      uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
+    )
+    expect(error.status).toBe(415)
+    expect(error.message).toBe(
+      'image/svg+xml は添付として受け取れる種別ではありません',
+    )
+  })
+
+  it('保存の応答が無いときは、英語を出さず、保存できたか分からないことを言う', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    const error = await 投げられたもの(() =>
+      writeFile('local', '/tmp/a.md', '本文', 'stamp'),
+    )
+    expect(error.status).toBe(0)
+    expect(error.message).toContain('保存できたかどうか分かりません')
+    expect(error.message).not.toContain('Failed to fetch')
+    expect(vi.mocked(report).mock.calls[0][2]).toContain('Failed to fetch')
   })
 })
 

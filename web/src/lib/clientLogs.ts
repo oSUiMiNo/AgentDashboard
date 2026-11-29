@@ -85,6 +85,17 @@ export type ClientLogKind =
    * 閉じた列挙なので、食い違うとそのバッチが丸ごと 400 で拒まれる**
    */
   | 'slash_candidates'
+  /**
+   * 画像の送り出し・ファイルの保存が失敗したとき。
+   *
+   * 画面には日本語の文だけを出し、**英語の原文・答えの番号・大きさ・種別はここに残す**
+   * （レベルは `WARN`）。サーバの口が本文の上限で断った行（`upload_refused`）と並べて読むと、
+   * いつ・何バイトで・どこで止まったかを辿れる。
+   *
+   * 綴りは `crates/protocol` の `ClientLogKind` と揃っていること——**あちらは
+   * 閉じた列挙なので、食い違うとそのバッチが丸ごと 400 で拒まれる**
+   */
+  | 'upload_failed'
 
 export interface ClientLogEntry {
   ts: string

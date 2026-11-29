@@ -405,7 +405,9 @@ export function Composer({ cardId, status, host, className = '' }: Props) {
     }
     // **待つのは、中身の写しを取るからである**（`pickImages` の説明）。
     // 呼ぶ側（落とす・貼る・選ぶ）はどれも待たない——待たせても画面ですることが無い
-    const { accepted, rejected } = await pickImages(files)
+    const { accepted, rejected } = await pickImages(files, {
+      送り先: 'attachment',
+    })
     setAttachments((now) => [...now, ...accepted])
     setTrouble(rejected.map((text) => ({ id: 鍵を採る(), text })))
   }

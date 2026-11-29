@@ -248,6 +248,13 @@ pub enum ClientLogKind {
     /// **1ファイルごとには出さない**（設計§11）。実測でこの機械には106件あるので、
     /// 1件ずつ出すと打鍵のたびに三桁の行が積まれる。**集め終わりに1行だけ。**
     SlashCandidates,
+    /// 画像の送り出し・ファイルの保存が失敗したとき（`入力欄から2MBを超える画像を送れず、
+    /// 英語のエラーが出る`）。
+    ///
+    /// 画面には日本語の文だけを出し、英語の原文・答えの番号・大きさ・種別はここに残す
+    /// （レベルは `WARN`）。サーバの口が本文の上限で断った行（`upload_refused`）と並べて読むと、
+    /// いつ・何バイトで・どこで止まったかを辿れる。
+    UploadFailed,
 }
 
 impl ClientLogKind {
@@ -263,6 +270,7 @@ impl ClientLogKind {
             ClientLogKind::VersionReload => "version_reload",
             ClientLogKind::TranscriptTail => "transcript_tail",
             ClientLogKind::SlashCandidates => "slash_candidates",
+            ClientLogKind::UploadFailed => "upload_failed",
         }
     }
 }
@@ -322,8 +330,13 @@ mod tests {
             serde_json::to_string(&ClientLogKind::SlashCandidates).unwrap(),
             r#""slash_candidates""#
         );
+        assert_eq!(
+            serde_json::to_string(&ClientLogKind::UploadFailed).unwrap(),
+            r#""upload_failed""#
+        );
         assert_eq!(ClientLogKind::VersionReload.as_str(), "version_reload");
         assert_eq!(ClientLogKind::SlashCandidates.as_str(), "slash_candidates");
+        assert_eq!(ClientLogKind::UploadFailed.as_str(), "upload_failed");
     }
 
     #[test]

@@ -12,6 +12,7 @@
  */
 
 import { HostFsError } from '@/lib/hostfs'
+import { 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
 
 /** 置いた1枚の在り処。**サーバの `memo_blobs::Written` と同じ形。** */
 export interface WrittenMemoBlob {
@@ -26,9 +27,9 @@ export interface WrittenMemoBlob {
  *
  * # 断り方は既存の添付と同じ
  *
- * 415（種別が違う）と 413（大きすぎ）をサーバが言い分けているので、**本文をそのまま
- * 持ち上げる**。ここでまとめて「置けません」にすると、利用者が直せるもの（別の形式で
- * 撮り直す）まで直せなくなる。
+ * 413 は本文の上限で断られた場合も含むので、画面の側で「大きすぎ・どこまで送れるか・次に
+ * できること」の文にする。ほかの断りは、サーバが日本語で言い分けたもの（種別が違う・
+ * 権限など）ならそのまま出す。英語の原文はブラウザのログ（`upload_failed`）へ残す。
  */
 export async function uploadMemoBlob(bytes: Blob): Promise<string> {
   let response: Response
@@ -41,15 +42,28 @@ export async function uploadMemoBlob(bytes: Blob): Promise<string> {
     })
   } catch (err) {
     // **応答が1つも返らなかった。** `fetch` は理由を持たない `TypeError` しか投げない
-    throw new HostFsError(
-      0,
-      `画像をサーバへ送れませんでした（${err instanceof Error ? err.message : '理由は返りませんでした'}）`,
-    )
+    const raw = err instanceof Error ? err.message : String(err)
+    送れなかったことを残す({
+      where: 'memo',
+      status: 0,
+      bytes: bytes.size,
+      mediaType: bytes.type,
+      raw,
+    })
+    throw new HostFsError(0, 送れなかった文(0, bytes.size, '', 'memo'))
   }
   if (!response.ok) {
+    const raw = (await response.text().catch(() => '')).trim()
+    送れなかったことを残す({
+      where: 'memo',
+      status: response.status,
+      bytes: bytes.size,
+      mediaType: bytes.type,
+      raw,
+    })
     throw new HostFsError(
       response.status,
-      await response.text().catch(() => '画像を置けませんでした'),
+      送れなかった文(response.status, bytes.size, raw, 'memo'),
     )
   }
   const written = (await response.json()) as WrittenMemoBlob

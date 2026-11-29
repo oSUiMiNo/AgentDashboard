@@ -283,7 +283,7 @@ describe('FileViewの非同期保存', () => {
     type('失くせない編集')
     save()
     await act(async () => { api.writes[0].result.reject(new Error('回線が切れました')) })
-    expect(screen.getByTestId('file-save-error')).toHaveTextContent('回線が切れました')
+    expect(screen.getByTestId('file-save-error')).toHaveTextContent('通信が途中で切れた')
     expect(screen.queryByTestId('file-conflict-choice')).toBeNull()
     expect(screen.getByTestId('file-editor')).toHaveValue('失くせない編集')
     pagehide()

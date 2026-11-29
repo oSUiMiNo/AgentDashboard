@@ -107,7 +107,7 @@ describe('メモへ貼る画像', () => {
   })
 
   it('大きすぎるものは運ぶ前に断る（運んでから断ると待たされたぶんが無駄になる）', async () => {
-    const 大きい = new File([new Uint8Array(9 * 1024 * 1024)], 'x.png', {
+    const 大きい = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'x.png', {
       type: 'image/png',
     })
 

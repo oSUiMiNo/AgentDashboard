@@ -14,6 +14,7 @@
  */
 
 import { formatBytes } from '@/lib/format'
+import { 送れなかった文, 送れなかったことを残す } from '@/lib/uploadTrouble'
 
 /** 一覧の1行。Rust 側の `protocol::fs::DirEntry` と同じ綴り。 */
 export interface DirEntry {
@@ -339,8 +340,20 @@ export async function writeFile(
       },
     )
   } catch (err) {
-    // **応答が1つも返らなかった。** `uploadAttachment` と同じ形で、状態コード 0 として扱う
-    throw new HostFsError(0, err instanceof Error ? err.message : String(err))
+    // **応答が1つも返らなかった。** `uploadAttachment` と同じ形で、状態コード 0 として扱う。
+    // 英語の原文（`Failed to fetch`）は画面に出さずブラウザのログへ残す。保存できたかどうかは
+    // 分からないので、そのことを言い、読み直して確かめるよう案内する
+    送れなかったことを残す({
+      where: 'file_write',
+      status: 0,
+      bytes: text.length,
+      mediaType: 'text/plain',
+      raw: err instanceof Error ? err.message : String(err),
+    })
+    throw new HostFsError(
+      0,
+      'サーバとの通信が途中で切れたため、保存できたかどうか分かりません。ファイルを読み直して確かめてから、もう一度保存してください',
+    )
   }
   if (!response.ok) {
     throw new HostFsError(response.status, await response.text())
@@ -365,11 +378,12 @@ export interface WrittenFile {
  * 取り消せる」ことを求めているので、**押すまではブラウザの中にしか無い**形にする
  * （設計§2）。運ぶのは押したあと、本文を組み立てるより前。
  *
- * # 断り方は [`readBlob`] と同じ
+ * # 断り方
  *
- * 415（種別が違う）と 413（大きすぎ）をサーバが言い分けているので、
- * **本文をそのまま持ち上げる**。ここでまとめて「置けません」にすると、
- * 利用者が直せるもの（別の形式で撮り直す）まで直せなくなる。
+ * 413 は本文の上限で断られた場合も含むので、画面の側で「大きすぎ・どこまで送れるか・次に
+ * できること」の文にする。ほかの断りは、サーバが日本語で言い分けたもの（種別が違う・権限
+ * など）ならそのまま出す。**英語（axum の部品の文・`Failed to fetch`）は画面に出さず**、
+ * ブラウザのログ（`upload_failed`）へ残す。
  */
 export async function uploadAttachment(
   host: string,
@@ -398,16 +412,32 @@ export async function uploadAttachment(
     // **応答が1つも返らなかった。** `fetch` は理由を持たない `TypeError` しか投げず、
     // その `message` は `Failed to fetch` という英語の1行である。素通しすると、
     // 日本語の画面に読めない字が出るだけで、押した人には何もできない
-    // （実際にスマホの画面へそのまま出た。2026-09-03）
-    throw new HostFsError(
-      0,
-      `画像をサーバへ送れませんでした（${err instanceof Error ? err.message : '理由は返りませんでした'}）`,
-    )
+    // （実際にスマホの画面へそのまま出た。2026-09-03）。原文はログへ残し、画面には
+    // 通信が切れたことと次にできることを出す
+    const raw = err instanceof Error ? err.message : String(err)
+    送れなかったことを残す({
+      where: 'attachment',
+      status: 0,
+      bytes: bytes.size,
+      mediaType: bytes.type,
+      raw,
+      cardId,
+    })
+    throw new HostFsError(0, 送れなかった文(0, bytes.size, '', 'attachment'))
   }
   if (!response.ok) {
+    const raw = (await response.text()).trim()
+    送れなかったことを残す({
+      where: 'attachment',
+      status: response.status,
+      bytes: bytes.size,
+      mediaType: bytes.type,
+      raw,
+      cardId,
+    })
     throw new HostFsError(
       response.status,
-      await reason(response, '画像を置けませんでした'),
+      送れなかった文(response.status, bytes.size, raw, 'attachment'),
     )
   }
   return (await response.json()) as WrittenBlob
