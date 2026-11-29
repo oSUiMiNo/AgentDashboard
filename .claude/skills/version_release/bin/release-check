@@ -82,7 +82,7 @@ while :; do
     if [ -z "$run_json" ] || [ "$run_json" = "[]" ]; then
       echo "Release の作業（$tag）がまだ見つからない。タグを押した直後なら数十秒で出る"
     else
-      printf '%s' "$run_json" | python3 -c 'import sys,json; r=json.load(sys.stdin)[0]; print(f"Release の作業 {r[\"databaseId\"]}（試み {r[\"attempt\"]}）：{r[\"status\"]}  {r[\"url\"]}")'
+      printf '%s' "$run_json" | python3 -c 'import sys,json; r=json.load(sys.stdin)[0]; i,a,s,u=r["databaseId"],r["attempt"],r["status"],r["url"]; print(f"Release の作業 {i}（試み {a}）：{s}  {u}")'
     fi
     exit 75
   fi
