@@ -211,6 +211,23 @@ describe('ハーネスの一覧', () => {
     expect(getSelection().ids).toEqual([])
   })
 
+  it('別の画面から一覧へ戻っただけでは、選択を消さない', async () => {
+    開く('/')
+    await screen.findByTestId('section-switch')
+    act(() => toggleSelect('card', CARD))
+
+    act(() => {
+      window.history.pushState({}, '', `/p/local/${encodeURIComponent(WORK_DIR)}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(await screen.findByTestId('group-view')).toBeInTheDocument()
+    act(() => window.history.back())
+
+    await screen.findByTestId('section-switch')
+    expect(window.location.pathname).toBe('/')
+    expect(getSelection().ids).toEqual([CARD])
+  })
+
   it('追加ボタンの名前も、一覧の種類に合わせて入れ替わる', async () => {
     開く('/')
     expect(await screen.findByTestId('project-add-open')).toHaveAttribute('aria-label', 'PJT を追加')

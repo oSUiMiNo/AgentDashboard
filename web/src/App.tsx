@@ -524,7 +524,12 @@ function ServerChangedBanner() {
 function HomePage({ section }: { section: ProjectKind }) {
   const status = useWsStore((state) => state.status)
   const scrollBox = useRef<HTMLDivElement>(null)
+  const shownSection = useRef(section)
   useEffect(() => {
+    if (shownSection.current === section) {
+      return
+    }
+    shownSection.current = section
     clearSelection()
     if (scrollBox.current !== null) {
       scrollBox.current.scrollTop = 0
