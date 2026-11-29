@@ -505,6 +505,29 @@
 }
 
 /*
+  **①行の右を、操作の群が出ている間だけ空ける。**
+
+  群は器の直下に絶対配置されていて、①行の右寄せの札（「接続断」・サブエージェント）と
+  同じ場所を取り合う。空ける幅は群の実寸から出した変数（`useOpsReserve`）で、
+  **出す3つの条件は上の `.tile-ops` と同じものを使う**——群が見えているのに空いていない、
+  空いているのに群が見えない、の両方を作らないため。変数が無い（測れていない）ときは空けない。
+*/
+.tile-head {
+  transition: padding-right 120ms ease-out;
+}
+
+.tile-shell[data-selected='true'] .tile-head,
+.tile-shell:has(.tile-ops:focus-within) .tile-head {
+  padding-right: var(--tile-ops-reserve, 0px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tile-shell:where(:hover) .tile-head {
+    padding-right: var(--tile-ops-reserve, 0px);
+  }
+}
+
+/*
   当たり判定を 44px まで広げる（鉛筆・復旧ボタンと同じ作り）。
 
   電源の実寸は 28×28px なので `-8px` で 44×44px ちょうど。**見た目は変えずに
