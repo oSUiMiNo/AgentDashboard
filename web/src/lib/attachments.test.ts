@@ -255,7 +255,7 @@ describe('元が読めなくなっても送れる形にする', () => {
 
   it('種別で断るものは読まない', async () => {
     // **種別は `size` と違って触っても控えを焼き付けない**ので、こちらは先に見てよい。
-    // 8 MiB を読んでから「png ではありません」と言う必要は無い
+    // 10 MiB を読んでから「png ではありません」と言う必要は無い
     const 種別違い = 画像('e.svg', 'image/svg+xml')
     const 読む = vi.fn(() => Promise.resolve(new ArrayBuffer(0)))
     種別違い.arrayBuffer = 読む

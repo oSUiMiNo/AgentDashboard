@@ -21,7 +21,7 @@
 //!
 //! # 大きさの見当
 //!
-//! 1枚 8 MiB（`protocol::fs::MAX_BLOB_BYTES`）、合計は `memo_max_bytes`（既定 1 GiB）。
+//! 1枚 10 MiB（`protocol::fs::MAX_BLOB_BYTES`）、合計は `memo_max_bytes`（既定 1 GiB）。
 //! **行数ではなくバイト数で抑える**ので、索引は「アカウント＋古い順」の1本でよい
 //! ——掃除が古い順に消すため（要件10）。
 //!

@@ -21,13 +21,18 @@ pub const IMAGE_BODY_LIMIT: usize = protocol::fs::MAX_BLOB_BYTES as usize;
 ///
 /// 画面の編集は一括で読めたファイル（3 MiB まで）だけを開き、PC 側は**今あるファイル**の
 /// 大きさしか見ない。編集で増えるぶんに 1 MiB を見込む。線の上では JSON の字の包みで
-/// 最悪でも約2倍（8 MiB）になり、WebSocket の1フレーム（16 MiB）の内側に収まる。
+/// 膨らむ（改行・引用符は2字、ESC などの制御文字は `\u00XX` の6字）。普通の文章なら2倍の
+/// 8 MiB に届かず、WebSocket の1フレーム（16 MiB）の内側に収まる。制御文字ばかりの中身だと
+/// 超えうるが、読む向き（PC → サーバ。一括で読む 3 MiB）も同じ弱さを持っており、ここでは
+/// 直さない。
 pub const WRITE_BODY_LIMIT: usize = (protocol::fs::WHOLE_TEXT_BYTES + 1024 * 1024) as usize;
 
 /// 画像の本文を受け取れなかったときの断り。
 ///
 /// `route` は `attachments` か `memo_blobs`。`ターミナルへの案内` は、ターミナルに貼る道が
-/// ある入力欄の添付なら true、全体メモ・セッションメモの画像なら false。
+/// ある添付の口（入力欄・CLI の `session attach`）なら true、全体メモの画像の口なら false。
+/// セッションメモの画像も添付の口を通るので true になるが、画面は 413 の文を自分で作り直す
+/// （`web/src/lib/uploadTrouble.ts`）ので、セッションメモの画面にこの案内は出ない。
 pub fn 画像の断り(
     rejection: &BytesRejection,
     route: &'static str,

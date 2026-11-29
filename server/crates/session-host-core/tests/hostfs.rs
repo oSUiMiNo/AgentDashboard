@@ -568,7 +568,7 @@ fn テキストの上限は動かしていない() {
     let err = hostfs::read_file(&sandbox.path().join("長い.md")).expect_err("今までどおり断ること");
 
     assert_eq!(err.reason, HostFailure::TooLarge);
-    // 画像の上限（8 MiB）で判定していたら、この大きさは通ってしまう。
+    // 画像の上限（10 MiB）で判定していたら、この大きさは通ってしまう。
     // **定数どうしの比較は const block へ**（clippy）——ここは実行時ではなく
     // 「2つの上限が別物である」という約束そのものを固定している
     const { assert!(WHOLE_TEXT_BYTES < MAX_BLOB_BYTES) };
