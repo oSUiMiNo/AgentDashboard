@@ -4,7 +4,9 @@
  * ここで見るのは**3経路が同じ形の添付を作ること**と、**運ぶ前に断ること**である。
  * どちらも `pickImages` の1関数に閉じてあるので、React を起こさずに固定できる。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSettingsStore } from '@/stores/settings'
+import { imageUploadFixture, settingsFixture } from '@/test/fixtures'
 import {
   ACCEPTED_MEDIA_TYPES,
   ACCEPT_ATTRIBUTE,
@@ -17,6 +19,12 @@ import {
 function 画像(name: string, type: string, size = 8): File {
   return new File([new Uint8Array(size)], name, { type })
 }
+
+const 元の設定 = useSettingsStore.getState().settings
+
+afterEach(() => {
+  useSettingsStore.setState({ settings: 元の設定 })
+})
 
 beforeEach(() => {
   // jsdom は `createObjectURL` を持たないので、呼ばれたことだけ数える
@@ -90,6 +98,32 @@ describe('大きさ', () => {
     expect(accepted).toEqual([])
     expect(rejected[0]).toContain('大きすぎて付けられません')
     expect(rejected[0]).toContain('10 MB')
+  })
+
+  it('ふるいは、設定のいまの上限を使う（20 MiB にすると 15 MiB が通り、既定に戻すと断る）', async () => {
+    const MIB = 1024 * 1024
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        image_upload: imageUploadFixture({
+          max_bytes: 20 * MIB,
+          configured: true,
+        }),
+      }),
+    })
+    const 上げた後 = await pickImages([
+      画像('mid.png', 'image/png', 15 * MIB),
+    ])
+    expect(上げた後.accepted).toHaveLength(1)
+    expect(上げた後.rejected).toEqual([])
+
+    useSettingsStore.setState({
+      settings: settingsFixture({ image_upload: imageUploadFixture() }),
+    })
+    const 既定に戻した後 = await pickImages([
+      画像('mid.png', 'image/png', 15 * MIB),
+    ])
+    expect(既定に戻した後.accepted).toEqual([])
+    expect(既定に戻した後.rejected[0]).toContain('大きすぎて付けられません')
   })
 
   it('上限はサーバと同じ 10 MiB', async () => {

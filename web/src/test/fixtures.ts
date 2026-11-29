@@ -12,7 +12,12 @@
  */
 
 import type { ModelAliasSeen, ModelCatalogEntry } from '@/lib/models'
-import type { AgentInfo, FileViewSettings, Settings } from '@/stores/settings'
+import type {
+  AgentInfo,
+  FileViewSettings,
+  ImageUploadSettings,
+  Settings,
+} from '@/stores/settings'
 
 /** ローカルモードの設定（実機と同じ形）。 */
 export function settingsFixture(overrides: Partial<Settings> = {}): Settings {
@@ -37,6 +42,7 @@ export function settingsFixture(overrides: Partial<Settings> = {}): Settings {
     // 確かめられなくなる（要件③の「設定無しの拡張子はエディタ」がそれ）
     file_modes: {},
     file_view: fileViewFixture(),
+    image_upload: imageUploadFixture(),
     ...overrides,
   }
 }
@@ -71,6 +77,29 @@ export function fileViewFixture(
     window_bytes: 256 * 1024,
     preview_max_bytes: 32 * MIB,
     image_max_bytes: 10 * MIB,
+    ...overrides,
+  }
+}
+
+/**
+ * 入力欄から送る画像の上限の一式（追加要件）。既定は**ローカルの姿**（選択肢5つ・天井
+ * 100 MiB・変えてよい人）。選択肢の名前はサーバの `limit_label` が作るものと同じ綴り。
+ */
+export function imageUploadFixture(
+  overrides: Partial<ImageUploadSettings> = {},
+): ImageUploadSettings {
+  return {
+    max_bytes: 10 * MIB,
+    configured: false,
+    default_bytes: 10 * MIB,
+    choices: [10, 20, 30, 50, 100].map((n) => ({
+      bytes: n * MIB,
+      label: `${n} MB`,
+    })),
+    cap_bytes: 100 * MIB,
+    via_server: false,
+    editable: true,
+    max_pixels: 16383 * 16383,
     ...overrides,
   }
 }

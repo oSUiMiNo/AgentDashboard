@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { report } from '@/lib/clientLogs'
+import { useSettingsStore } from '@/stores/settings'
+import { imageUploadFixture, settingsFixture } from '@/test/fixtures'
 import {
   大きすぎる画像の文,
   送れなかった文,
@@ -18,9 +20,28 @@ vi.mock('@/lib/clientLogs', () => ({ report: vi.fn() }))
 
 const MIB = 1024 * 1024
 
+const 元の設定 = useSettingsStore.getState().settings
+
 beforeEach(() => {
   vi.mocked(report).mockClear()
 })
+
+afterEach(() => {
+  useSettingsStore.setState({ settings: 元の設定 })
+})
+
+/** 設定の上限を、変えてよい人・既定の 10 MiB・天井 100 MiB にする（editable は引数） */
+function 設定を置く(editable: boolean) {
+  useSettingsStore.setState({
+    settings: settingsFixture({
+      image_upload: imageUploadFixture({
+        editable,
+        max_bytes: 10 * MIB,
+        cap_bytes: 100 * MIB,
+      }),
+    }),
+  })
+}
 
 describe('送れなかった文', () => {
   it('413 は大きさと上限と次にできることを言う', () => {
@@ -36,6 +57,32 @@ describe('送れなかった文', () => {
     expect(text).toContain('大きすぎて送れません')
     expect(text).toContain('10 MB')
     expect(text).not.toContain('ターミナル')
+  })
+
+  it('413 は、変えてよい人には設定画面で上げられると案内し、そうでない人には案内しない', () => {
+    設定を置く(true)
+    const 案内あり = 送れなかった文(413, 12 * MIB, '', 'attachment')
+    expect(案内あり).toContain('設定画面')
+    expect(案内あり).toContain('100 MB まで上げられます')
+
+    設定を置く(false)
+    const 案内なし = 送れなかった文(413, 12 * MIB, '', 'attachment')
+    expect(案内なし).toContain('大きすぎて送れません')
+    expect(案内なし).not.toContain('設定画面')
+  })
+
+  it('413 の上限は、設定のいまの値を言う', () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        image_upload: imageUploadFixture({
+          max_bytes: 20 * MIB,
+          configured: true,
+          editable: false,
+        }),
+      }),
+    })
+    const text = 送れなかった文(413, 25 * MIB, '', 'attachment')
+    expect(text).toContain('20 MB まで')
   })
 
   it('0（応答が無い）は通信が切れたと言い、英語の1行を出さない', () => {
@@ -68,6 +115,15 @@ describe('送れなかった文', () => {
 })
 
 describe('大きすぎる画像の文', () => {
+  it('変えてよい人には設定で上げられると案内し、そうでない人には案内しない', () => {
+    設定を置く(true)
+    expect(大きすぎる画像の文('a.png', 12 * MIB, 'memo')).toContain('設定画面')
+    設定を置く(false)
+    expect(大きすぎる画像の文('a.png', 12 * MIB, 'memo')).not.toContain(
+      '設定画面',
+    )
+  })
+
   it('名前・大きさ・上限・ターミナルの案内を含む', () => {
     const text = 大きすぎる画像の文('a.png', 12 * MIB, 'attachment')
     expect(text).toContain('a.png')

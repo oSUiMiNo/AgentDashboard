@@ -169,6 +169,12 @@ export interface Settings {
    */
   file_view: FileViewSettings
   /**
+   * 入力欄から送る画像の上限の一式（追加要件）。**画面は定数の写しを持たない**——選択肢・
+   * 既定・天井・画素数の上限は全部ここから受け取る。古いサーバは返さないので、
+   * `欠けを埋める` が `FALLBACK` で埋める（選択肢が空＝この版のサーバは変えられない）。
+   */
+  image_upload: ImageUploadSettings
+  /**
    * **この機械**の使用上限（status設計）。まだ1本も届いていなければ無い。
    *
    * # `agents[].rate_limits` とは出し分けで、同時には出ない
@@ -235,6 +241,26 @@ export interface FileViewSettings {
   image_max_bytes: number
 }
 
+/** 入力欄から送る画像の上限の一式（追加要件）。全部サーバから受け取る */
+export interface ImageUploadSettings {
+  /** いま効いている上限 */
+  max_bytes: number
+  /** 値を入れてあるか（false＝既定のまま） */
+  configured: boolean
+  /** 既定（10 MiB） */
+  default_bytes: number
+  /** 選べる値（構成の天井以下）。**空なら、この版のサーバは上限を変えられない** */
+  choices: FileViewChoice[]
+  /** 構成の天井（ローカル 100 MiB ／ サーバを介すとき 10 MiB） */
+  cap_bytes: number
+  /** サーバモードか */
+  via_server: boolean
+  /** この人が変えてよいか。**画面は出し分けにだけ使い、弾くのはサーバ** */
+  editable: boolean
+  /** claude が読める画素数の上限（説明文に使う） */
+  max_pixels: number
+}
+
 /** 触った項目だけを送る（他のタブの変更を巻き戻さないため）。 */
 export type SettingsPatch = Partial<{
   always_bypass_permissions: boolean
@@ -278,6 +304,11 @@ export type SettingsPatch = Partial<{
    * **`null` で戻す形にしない**——触っていない（送らない）のと区別できない。
    */
   file_view_max_bytes: number | 'default'
+  /**
+   * 入力欄から送る画像の上限（追加要件）。選択肢のどれか。`'default'` は既定（10 MiB）へ戻す。
+   * `file_view_max_bytes` と同じく、`null` で戻す形にしない。
+   */
+  image_upload_max_bytes: number | 'default'
 }>
 
 interface SettingsState {
@@ -366,6 +397,18 @@ const FALLBACK: Settings = {
     preview_max_bytes: 3 * 1024 * 1024,
     image_max_bytes: 10 * 1024 * 1024,
   },
+  // **古いサーバでも壊れない値**。選択肢を空にして「変えられない」を出す。上限は既定と
+  // 同じにして、嘘を言わない
+  image_upload: {
+    max_bytes: 10 * 1024 * 1024,
+    configured: false,
+    default_bytes: 10 * 1024 * 1024,
+    choices: [],
+    cap_bytes: 10 * 1024 * 1024,
+    via_server: false,
+    editable: false,
+    max_pixels: 16383 * 16383,
+  },
 }
 
 /**
@@ -393,6 +436,8 @@ function fillMissing(settings: Settings): Settings {
   settings.file_modes ??= FALLBACK.file_modes
   // **ファイル閲覧の上限も旧版は返さない。** 無いまま持つと、設定のカードが落ちる
   settings.file_view ??= FALLBACK.file_view
+  // 画像の上限も旧版は返さない（無いまま持つと、入力欄のふるいが落ちる）
+  settings.image_upload ??= FALLBACK.image_upload
   return settings
 }
 

@@ -9,15 +9,15 @@
  * 食い違いが生まれる。利用者の言葉は「英語のエラーが出る」「素人でも理解できる説明を
  * 出して」だった。
  *
- * **このファイルから import してよいのは `attachments`・`format`・`fileView`・`clientLogs`
- * だけ。** `hostfs` を import すると、`hostfs` がこのファイルを使っているので輪になる。
- * `attachments` とは互いに import し合うので、`MAX_ATTACHMENT_BYTES` は関数の**中**で読む
- * （ファイルの一番上で値を写さない）。
+ * **このファイルから import してよいのは `imageUploadLimit`・`format`・`fileView`・
+ * `clientLogs` だけ。** `hostfs` を import すると、`hostfs` がこのファイルを使っているので
+ * 輪になる。いまの上限（`いまの画像の上限()`）は設定が変わるたびに動くので、関数の**中**で
+ * 読む（ファイルの一番上で値を写さない）。
  */
 
-import { MAX_ATTACHMENT_BYTES } from '@/lib/attachments'
 import { report } from '@/lib/clientLogs'
 import { formatLimit } from '@/lib/fileView'
+import { いまの画像の上限, 上げられる案内 } from '@/lib/imageUploadLimit'
 import { formatBytes } from '@/lib/format'
 
 /** どこへ送ろうとしたか。断り文の案内とログの欄に使う */
@@ -46,7 +46,7 @@ export function 大きすぎる画像の文(
   bytes: number,
   where: 送り先,
 ): string {
-  return `${name}（${formatBytes(bytes)}）は大きすぎて付けられません（送れるのは1枚 ${formatLimit(MAX_ATTACHMENT_BYTES)} まで）。${案内(where)}`
+  return `${name}（${formatBytes(bytes)}）は大きすぎて付けられません（送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内()}`
 }
 
 /**
@@ -74,7 +74,7 @@ export function 送れなかった文(
   where: 送り先,
 ): string {
   if (status === 413) {
-    return `画像が大きすぎて送れませんでした（この画像は ${formatBytes(bytes)}。送れるのは1枚 ${formatLimit(MAX_ATTACHMENT_BYTES)} まで）。${案内(where)}`
+    return `画像が大きすぎて送れませんでした（この画像は ${formatBytes(bytes)}。送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内()}`
   }
   if (status === 0) {
     return `サーバとの通信が途中で切れたため、画像を送れませんでした。つながりを確かめて、もう一度送ってください。何度やっても送れないときは、${案内(where)}`

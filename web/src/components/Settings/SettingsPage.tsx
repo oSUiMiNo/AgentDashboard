@@ -36,6 +36,7 @@ import { RateLimitWindows } from '@/components/RateLimits/RateLimitWindows'
 import { AboutCard } from '@/components/Settings/AboutCard'
 import { FileModesCard } from '@/components/Settings/FileModesCard'
 import { FileViewLimitCard } from '@/components/Settings/FileViewLimitCard'
+import { ImageUploadLimitCard } from '@/components/Settings/ImageUploadLimitCard'
 import { MachineCard } from '@/components/Settings/MachineCard'
 import { PortableSettingsCard } from '@/components/Settings/PortableSettingsCard'
 import { WritableRootsCard } from '@/components/Settings/WritableRootsCard'
@@ -299,6 +300,9 @@ export function SettingsPage() {
         設計§9）。メモの容量の隣に置く——バイト数の選択肢の前例。
       */}
       <FileViewLimitCard />
+
+      {/* 入力欄から送る画像の上限（追加要件）。ファイル閲覧の上限の隣に置く——バイト数の選択肢の前例 */}
+      <ImageUploadLimitCard />
 
       {/*
         一覧の動き（カード設計§9-5-2）。

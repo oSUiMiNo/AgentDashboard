@@ -4,7 +4,7 @@
  * # なぜ画面側でも断るのか
  *
  * サーバも同じ線で断る（415／413）ので、**ここは二重の検査である**。それでも置くのは、
- * **断るまでに画像を1枚まるごと運ばせない**ため。10 MiB を投げてから「大きすぎます」と
+ * **断るまでに画像を1枚まるごと運ばせない**ため。上限いっぱいの画像を投げてから「大きすぎます」と
  * 言われるのでは、待たされたぶんが丸ごと無駄になる。
  *
  * **緩める側には倒さない。** ここが通してサーバが断る形は「押せたのに置けない」で、
@@ -12,9 +12,13 @@
  * `protocol::fs` の対応表と**同じ顔ぶれ**に揃える。
  */
 
+import { いまの画像の上限 } from '@/lib/imageUploadLimit'
 import { 大きすぎる画像の文, type 送り先 } from '@/lib/uploadTrouble'
 
-/** 運べる1枚の上限。**サーバの `protocol::fs::MAX_BLOB_BYTES`（10 MiB）と同じ値**。 */
+/**
+ * 設定が読めるまでの既定の上限（10 MiB）。**いま効いている上限は `いまの画像の上限()`**
+ * （サーバの設定から読む）。
+ */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 /**
@@ -151,7 +155,7 @@ export async function pickImages(
       )
       continue
     }
-    if (bytes.size > MAX_ATTACHMENT_BYTES) {
+    if (bytes.size > いまの画像の上限()) {
       rejected.push(
         大きすぎる画像の文(file.name, bytes.size, options.送り先 ?? 'memo'),
       )
