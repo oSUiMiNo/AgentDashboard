@@ -1735,8 +1735,13 @@ pub async fn project_add(
     target: &Target,
     host: &str,
     path: &str,
+    kind: protocol::ws::ProjectKind,
 ) -> Result<(server_core::projects::AddResponse, String), ClientError> {
-    let body = serde_json::json!({ "host": host, "path": path }).to_string();
+    let mut body = serde_json::json!({ "host": host, "path": path });
+    if kind == protocol::ws::ProjectKind::Harness {
+        body["kind"] = serde_json::json!(kind.as_str());
+    }
+    let body = body.to_string();
     let raw = write_ok(
         target,
         "POST",

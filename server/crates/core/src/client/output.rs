@@ -284,11 +284,15 @@ pub fn render_projects(projects: &[protocol::ws::ProjectView], home: Option<&str
         return "PJT 枠はありません".to_string();
     }
     let mut out = String::new();
-    out.push_str(&format!("{:<9} {:<7} {}\n", "ID", "PC", "パス"));
+    out.push_str(&format!("{:<9} {:<7} 種類     {}\n", "ID", "PC", "パス"));
     for view in projects {
         let id = view.id.to_string();
+        let kind = match view.kind {
+            protocol::ws::ProjectKind::Project => "PJT     ",
+            protocol::ws::ProjectKind::Harness => "ハーネス",
+        };
         out.push_str(&format!(
-            "{:<9} {:<7} {}\n",
+            "{:<9} {:<7} {kind} {}\n",
             short_id(&id),
             view.host,
             fold_home(&view.path, home),
@@ -731,6 +735,36 @@ fn first_line(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 枠の表に種類の列が出てハーネスと見分けられる() {
+        let view = |path: &str, kind| protocol::ws::ProjectView {
+            id: uuid::Uuid::from_u128(1),
+            host: "local".to_string(),
+            path: path.to_string(),
+            created_at: 0,
+            position: 0,
+            kind,
+        };
+        let table = render_projects(
+            &[
+                view("/dev/app", protocol::ws::ProjectKind::Project),
+                view("/home/x/.claude", protocol::ws::ProjectKind::Harness),
+            ],
+            None,
+        );
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(lines.len(), 3, "{table}");
+        assert!(lines[0].contains("種類"), "{table}");
+        assert!(
+            lines[1].contains("PJT") && lines[1].ends_with("/dev/app"),
+            "{table}"
+        );
+        assert!(
+            lines[2].contains("ハーネス") && lines[2].ends_with("/home/x/.claude"),
+            "{table}"
+        );
+    }
 
     // --- 状態のラベル（帯の設計§6・テスト計画フェーズ2） ---
 

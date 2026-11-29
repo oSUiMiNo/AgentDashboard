@@ -168,6 +168,75 @@ async fn 履歴を引けて遡りも効く() {
 }
 
 #[tokio::test]
+async fn ハーネスとして足した枠は一覧で種類が分かり省略すればpjtになる() {
+    let dir = work_dir("harness-add");
+    let harness_dir = dir.join(".codex-sample");
+    std::fs::create_dir_all(&harness_dir).expect("フォルダを作れること");
+    let server = TestServer::start().await;
+    let target = target_of(&server);
+
+    let (harness, raw) = client::project_add(
+        &target,
+        "local",
+        &harness_dir.to_string_lossy(),
+        protocol::ws::ProjectKind::Harness,
+    )
+    .await
+    .expect("ハーネスとして足せること");
+    assert_eq!(harness.project.kind, protocol::ws::ProjectKind::Harness);
+    assert!(!harness.spawned, "ハーネスの追加ではセッションを起こさない");
+    let added: serde_json::Value = serde_json::from_str(&raw).expect("JSON であること");
+    assert_eq!(added["project"]["kind"], "harness", "{raw}");
+
+    let (plain, _) = client::project_add(
+        &target,
+        "local",
+        &dir.to_string_lossy(),
+        protocol::ws::ProjectKind::Project,
+    )
+    .await
+    .expect("PJT として足せること");
+    assert_eq!(plain.project.kind, protocol::ws::ProjectKind::Project);
+
+    let (projects, raw) = client::projects(&target).await.expect("枠を引けること");
+    let listed: serde_json::Value = serde_json::from_str(&raw).expect("JSON であること");
+    let kinds: std::collections::BTreeMap<String, String> = listed
+        .as_array()
+        .expect("配列であること")
+        .iter()
+        .map(|row| {
+            (
+                row["path"].as_str().expect("path").to_string(),
+                row["kind"].as_str().expect("kind").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        std::collections::BTreeMap::from([
+            (
+                harness_dir.to_string_lossy().into_owned(),
+                "harness".to_string()
+            ),
+            (dir.to_string_lossy().into_owned(), "project".to_string()),
+        ]),
+        "`--json` は kind をそのまま含む"
+    );
+
+    let table = client::output::render_projects(&projects, None);
+    let harness_line = table
+        .lines()
+        .find(|line| line.ends_with(".codex-sample"))
+        .expect("ハーネスの行があること");
+    assert!(harness_line.contains("ハーネス"), "{table}");
+    let plain_line = table
+        .lines()
+        .find(|line| line.ends_with(dir.to_string_lossy().as_ref()))
+        .expect("PJT の行があること");
+    assert!(plain_line.contains("PJT"), "{table}");
+}
+
+#[tokio::test]
 async fn 枠とフォルダとファイルと設定と版がそれぞれ引ける() {
     let dir = work_dir("read-all");
     // `settings show` も見るので、設定の持ち主（SettingsStore）ごと立てる

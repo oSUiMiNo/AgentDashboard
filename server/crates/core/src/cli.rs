@@ -583,12 +583,15 @@ enum ProjectCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
-    /// PJT 枠を足す（設定が ON ならセッションも1本起きる）
+    /// PJT 枠を足す（設定が ON ならセッションも1本起きる。`--harness` ならセッションは起きない）
     Add {
         /// どの PC か。この機械なら `local`、繋いだ PC はその ID
         host: String,
         /// 作業ディレクトリのパス
         path: String,
+        /// ハーネス（設定フォルダのくくり）の枠として足す。PJT の一覧には出ず、セッションも起こさない
+        #[arg(long)]
+        harness: bool,
         #[command(flatten)]
         out: OutputArgs,
     },
@@ -1541,10 +1544,25 @@ async fn client_project(
             let human = output::render_projects(&projects, home().as_deref());
             println!("{}", output::pick(out.json, &raw, &human));
         }
-        ProjectCmd::Add { host, path, out } => {
-            let (response, raw) = client::project_add(target, &host, &path).await?;
+        ProjectCmd::Add {
+            host,
+            path,
+            harness,
+            out,
+        } => {
+            let kind = if harness {
+                protocol::ws::ProjectKind::Harness
+            } else {
+                protocol::ws::ProjectKind::Project
+            };
+            let (response, raw) = client::project_add(target, &host, &path, kind).await?;
+            let noun = if harness {
+                "設定フォルダの枠"
+            } else {
+                "PJT 枠"
+            };
             let mut human = format!(
-                "PJT 枠を足しました：{}（{}）",
+                "{noun}を足しました：{}（{}）",
                 output::fold_home(&response.project.path, home().as_deref()),
                 output::short_id(&response.project.id.to_string())
             );
@@ -2027,6 +2045,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn 枠を足す口はharnessの印を受ける() {
+        let parsed = |extra: &[&str]| {
+            let mut args = vec![
+                "agentdashboard",
+                "project",
+                "add",
+                "local",
+                "/home/x/.codex",
+            ];
+            args.extend_from_slice(extra);
+            Cli::try_parse_from(args)
+        };
+        assert!(parsed(&[]).is_ok());
+        assert!(parsed(&["--harness"]).is_ok());
+        assert!(parsed(&["--harness", "--json"]).is_ok());
+        assert!(parsed(&["--harnes"]).is_err());
+    }
 
     #[test]
     fn ログを引く口はホスト群に作っていない() {
