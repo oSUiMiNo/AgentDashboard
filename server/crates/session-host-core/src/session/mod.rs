@@ -231,6 +231,18 @@ const ATTACHMENT_STEP: Duration = Duration::from_millis(200);
 /// フッタ側を厚くしないのは、あちらが**毎秒回る見張り**で、しかも末尾しか要らないため。
 const ATTACHMENT_TAIL: usize = 256 * 1024;
 
+/// 添付の印を待つ上限（追加要件）。設定の値に、添付の合計 1 MiB あたり 100 ミリ秒を足す
+/// （足す分は最大 60 秒）。
+///
+/// claude は貼られた画像をディスクから読んで縮めるので、大きいほど印が出るのが遅い
+/// （i7-11700 の実測で 9.5 MB が 1.9 秒、105 MB が 2.6 秒、315 MB が 3.5 秒）。100 MiB なら
+/// 15 秒になり、遅い機械で約6倍まで待てる。1 MiB 未満は切り捨てる——小さい画像の試験の
+/// 待ち（300 ミリ秒の設定）を変えないため。
+pub(crate) fn 印を待つ上限(基本: Duration, 合計バイト: u64) -> Duration {
+    let 足す = Duration::from_millis((合計バイト / (1024 * 1024)).saturating_mul(100));
+    基本 + 足す.min(Duration::from_secs(60))
+}
+
 /// 停滞したカードの画面を描き直すときに読む、スクロールバックの末尾の長さ（バイト）。
 ///
 /// **[`FOOTER_TAIL`] と比べてはいけない。** 数字が近いのは偶然で、根拠が別である——
@@ -1203,6 +1215,8 @@ pub struct Session {
     /// **設定から取る**（`attachment_mark_wait_ms`）。定数のままにすると、
     /// 「印が出ないこと」を確かめるテストが必ず既定の5秒を待ち切り、**その間ずっと
     /// 枠を握って時間に敏感な別のテストを落とす**（実際に落ちた）。
+    ///
+    /// 実際に待つのは、これに画像の大きさのぶんを足した長さ（[`印を待つ上限`]）。
     attachment_mark_wait: Duration,
     /// いま効いていると分かっている**別名**。分からなければ `None`（設計§5）。
     ///
@@ -1907,13 +1921,26 @@ impl Session {
         // 送信で出た印に当たって「もう出ている」と誤って進む（`answer_switch_confirmation`
         // が同じ理由で目印を使っている）。添付が無いなら覗きもしない
         let since = (!attachments.is_empty()).then(|| self.scrollback_mark());
+        // 印を待つ上限は、添付の合計の大きさで伸ばす（大きい画像は claude が読み終えるのが遅い）
+        let 合計: u64 = attachments
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
         if !body.is_empty() {
             self.write_input(&body)?;
             match since {
                 // 貼り付けを受け取り終えてから確定を渡す。ここを詰めると、
                 // 2つの書き込みが1回の読み取りにまとまって元の破綻へ戻る
                 None => tokio::time::sleep(INSTRUCTION_SETTLE).await,
-                Some(since) => self.await_image_marks(since, attachments.len()).await?,
+                Some(since) => {
+                    self.await_image_marks(
+                        since,
+                        attachments.len(),
+                        印を待つ上限(self.attachment_mark_wait, 合計),
+                    )
+                    .await?
+                }
             }
         }
         self.write_input(&submit)
@@ -2044,9 +2071,14 @@ impl Session {
     /// 添付を付けたうえで本文に `[Image #N]` と打つ場合にしか起きないので、いまは
     /// **直さずに残してある**。直すなら、数えるのではなく**いま画面に出ているものだけを
     /// 見る**（＝端末エミュレータを通す）ことになるが、ローカルモードにはそれが無い。
-    async fn await_image_marks(&self, since: u64, want: usize) -> anyhow::Result<()> {
+    async fn await_image_marks(
+        &self,
+        since: u64,
+        want: usize,
+        wait: Duration,
+    ) -> anyhow::Result<()> {
         let started = tokio::time::Instant::now();
-        let deadline = started + self.attachment_mark_wait;
+        let deadline = started + wait;
         let mut got = 0;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(ATTACHMENT_STEP).await;
@@ -2078,7 +2110,8 @@ impl Session {
         // 運ぶ。**「画像を添付できませんでした」で終わらせない**——もう一度押せばよいのか、
         // 大きすぎて諦めるべきなのかを、利用者が読んで判断できる形にする（設計§7-2）
         let 状況 = format!(
-            "画像の印が {want} 枚ぶん出ませんでした（出たのは {got} 枚）。確定は送っていません"
+            "画像の印が {want} 枚ぶん出ませんでした（出たのは {got} 枚。待ったのは {:.1} 秒）。確定は送っていません",
+            started.elapsed().as_secs_f64()
         );
         Err(anyhow::anyhow!(if folded {
             format!("{状況}。入力欄は畳んであるので、そのままもう一度送れます")
@@ -5797,6 +5830,24 @@ mod tests {
     #![allow(non_snake_case)]
 
     use super::*;
+
+    /// 添付の印を待つ上限は、設定の値に画像の合計の大きさのぶんを足す（追加要件）。
+    ///
+    /// 合計 1 MiB あたり 100 ミリ秒で、足す分は最大 60 秒。1 MiB 未満は足さない
+    /// （小さい画像の試験の待ち 300 ミリ秒の設定を変えないため）。
+    #[test]
+    fn 印を待つ上限は画像の大きさに応じて伸びる() {
+        const MIB: u64 = 1024 * 1024;
+        let 五秒 = Duration::from_secs(5);
+        assert_eq!(印を待つ上限(五秒, 0), Duration::from_secs(5));
+        assert_eq!(印を待つ上限(五秒, 10 * MIB), Duration::from_secs(6));
+        assert_eq!(印を待つ上限(五秒, 100 * MIB), Duration::from_secs(15));
+        assert_eq!(印を待つ上限(五秒, 1024 * MIB), Duration::from_secs(65));
+        assert_eq!(
+            印を待つ上限(Duration::from_millis(300), 500 * 1024),
+            Duration::from_millis(300)
+        );
+    }
 
     /// 断りの文に**連続した半角スペースが無い**こと（コードレビュー対応5）。
     ///
