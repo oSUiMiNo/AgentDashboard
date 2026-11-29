@@ -1458,6 +1458,121 @@ test("広い窓では、サイドバーが被さらずに右のものを押し�
   ).toBeLessThanOrEqual((await 左端(column)) + 1);
 });
 
+/**
+ * セッション専用画面で、サイドバーを開いたまま中身の列を開く。**セッションの面の幅を返す。**
+ *
+ * `サイドバーを押しのけるとセッションの面が潰れる`：中身の列の上限が窓の幅に対して
+ * 掛かっていて、サイドバーが押しのけたぶんを見ていなかった（窓 780px で 0px）。
+ */
+async function セッション専用画面でファイルを開く(page: Page) {
+  await openDashboard(page);
+  const tile = await spawnSession(page, PROJECT_DIR);
+  const id = await tile.getAttribute("data-card-id");
+  expect(id).toBeTruthy();
+  await page.goto(`/s/${id}`);
+  await expect(page.getByTestId("session-view")).toBeVisible();
+
+  await page.getByTestId("project-files-toggle").click();
+  const panel = page.getByTestId("project-files-panel");
+  await expect(panel).toBeVisible();
+  await フォルダを展開した状態にする(panel, "MyDocs");
+  await panel.getByTestId("folder-entry").filter({ hasText: LONG }).click();
+  await expect(page.getByTestId("file-column")).toBeVisible();
+}
+
+/**
+ * レールの中の、セッションの面（`isolate` を持つ列）の幅。**滑り終わった値で返す。**
+ *
+ * 待ちはブラウザの中で済ませる（機械が混んでいると、1回ごとの往復が数秒かかり、外から
+ * 繰り返すと待ちの上限を越える）。
+ */
+async function セッションの面の幅(page: Page): Promise<number> {
+  return page.getByTestId("session-rail").evaluate(async (el) => {
+    const 測る = () => {
+      const セッション = [...el.children].find((c) =>
+        c.className.toString().includes("isolate"),
+      );
+      return Math.round(セッション?.getBoundingClientRect().width ?? 0);
+    };
+    let 前 = -1;
+    let 同じ回数 = 0;
+    for (let n = 0; n < 40 && 同じ回数 < 3; n += 1) {
+      await new Promise((done) => setTimeout(done, 80));
+      const 今 = 測る();
+      同じ回数 = 今 === 前 ? 同じ回数 + 1 : 0;
+      前 = 今;
+    }
+    return 前;
+  });
+}
+
+test("窓 780px でサイドバーを開いても、セッションの面が押せる大きさを保つ", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 780, height: 780 });
+  await セッション専用画面でファイルを開く(page);
+
+  // 直す前は 0px（窓の 50% の 390px を中身の列が取り、サイドバーが取った残りを食い尽くした）。
+  // 床（中身の列 160px）で止まるので、いまは 228px 残る
+  expect(
+    await セッションの面の幅(page),
+    "セッションの面が押せる大きさ（200px）を割らないこと",
+  ).toBeGreaterThanOrEqual(200);
+
+  // サイドバーを閉じれば、中身の列は覚えている幅（窓の 50%）へ戻る
+  const 列 = page.getByTestId("file-column");
+  const 開いているとき = await 幅(列);
+  await page.getByTestId("project-files-toggle").click();
+  await expect(page.getByTestId("project-files-panel")).toBeHidden();
+  await expect
+    .poll(async () => Math.round(await 幅(列)), {
+      message: "サイドバーを閉じたら、中身の列が元の幅へ戻ること",
+    })
+    .toBeGreaterThan(Math.round(開いているとき) + 100);
+});
+
+test("縁を右へ引き切っても、セッションの面が押せる大きさを割らない", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 780 });
+  await セッション専用画面でファイルを開く(page);
+  await expect
+    .poll(async () => セッションの面の幅(page))
+    .toBeGreaterThanOrEqual(200);
+
+  await 縁を引く(page, "file", 2000);
+
+  // 窓 1000px・サイドバー 320：中身の列の上限は 1000 − 48 − 336 − 16 − 240 = 360（窓の 50% なら 500）
+  expect(
+    await セッションの面の幅(page),
+    "引き切ってもセッションの面が 240px を割らないこと",
+  ).toBeGreaterThanOrEqual(236);
+  expect(
+    Math.round(await 幅(page.getByTestId("file-column"))),
+    "中身の列の上限は、窓の割合ではなく、サイドバーの残りに対して掛かること",
+  ).toBeLessThanOrEqual(360);
+
+  // 覚えるのは希望の幅。上限で止まった値（384）まで、希望として書き込まない
+  const 覚え = await page.evaluate(() =>
+    globalThis.localStorage.getItem("agentdashboard.project-files-width"),
+  );
+  expect(JSON.parse(覚え ?? "{}").folder, "フォルダの幅は変わっていない").toBe(320);
+});
+
+test("広い窓では、サイドバーを開いても中身の列の上限は今までどおり", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 780 });
+  await セッション専用画面でファイルを開く(page);
+
+  await 縁を引く(page, "file", 2000);
+
+  expect(
+    Math.round(await 幅(page.getByTestId("file-column"))),
+    "窓の 50%（640px）で止まること",
+  ).toBe(640);
+});
+
 test("下限より狭くも、上限より広くもできない", async ({ page }) => {
   await openDashboard(page);
   await openLongFile(page);

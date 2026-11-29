@@ -50,6 +50,32 @@ export const PANEL_RANGE: Record<PanelEdge, PanelRange> = {
 }
 
 /**
+ * セッションの面に残す幅（px）。**セッション専用画面では、中身の列の上限はこれが残るところまで**。
+ *
+ * サイドバーは広い窓では右のものを押しのける（`ProjectFiles/Sidebar.tsx`）ので、窓の
+ * 割合だけで中身の列の上限を決めると、サイドバーが取った幅をセッションの面が全部
+ * 引き受けて 0px まで潰れる（`DESIGN.md` §25.4）。指示を送る口が消えないために、
+ * 押せる大きさをここで持つ。**エージェントの仮置き（利用者未承認）**。
+ */
+export const SESSION_MIN_PX = 240
+
+/** 区画と区画の隙間（`gap-4`）。サイドバーと中身の列の間も、中身の列とセッションの間もこれ。 */
+export const PANEL_GAP_PX = 16
+
+/** アプリの地の左右の余白の合計（`App.tsx` の `main` の `md:p-6` の左右ぶん）。 */
+const PAGE_PADDING_PX = 48
+
+/**
+ * サイドバーが、右のものから取り上げている幅。**閉じていれば 0**。
+ *
+ * 中身の列の上限（[`panelBounds`] の第3引数）へ渡す。開閉も、いま当たっている
+ * サイドバーの幅も呼び元だけが知っている（ここは `window` も状態も読まない）。
+ */
+export function sidebarTaken(open: boolean, folderWidth: number): number {
+  return open ? folderWidth + PANEL_GAP_PX : 0
+}
+
+/**
  * 幅を動かし始めるのに要る移動量（px）。
  *
  * **握るかどうかの判断には使わない**（設計§4）。握るのは1回目の `pointermove` で
@@ -62,19 +88,40 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /**
+ * 中身の列を、これより狭くはしない（px）。セッションの面を守るために中身の列を
+ * 縮めるとき、**縮めた先で読めなくならない**ための床。窓が窮屈で（`md` の下端〜800px 前後で
+ * サイドバーが開いているとき）この床が効く間は、セッションの面は [`SESSION_MIN_PX`] より
+ * 少し狭くなる（220px 台。0 まで潰れることは無い）。
+ */
+const FILE_FLOOR_PX = 160
+
+/**
  * その画面幅で許される範囲。
  *
  * ```text
  * 上限 = min(絶対値の上限, 画面幅 × 割合)
+ *        中身の列はさらに min(…, 画面幅 − 余白 − サイドバーが取った幅 − 隙間 − セッションの最小幅)
  * 下限 = min(絶対値の下限, 上限)     ← 下限が上限を超えないことを、式で保証する
  * ```
  *
  * 2行目があるのは、極端に狭い窓でも範囲が破綻しないようにするため。
  * **「起きないはず」を式の外に置かない**（設計§4）。
+ *
+ * # 中身の列だけ、サイドバーが取った幅を見る
+ *
+ * `taken` は**サイドバーが右へ押しのけた幅**（[`sidebarTaken`]。閉じていれば 0）。窓の
+ * 割合だけでは、押しのけたぶんを見ないまま上限を決めてしまい、**セッションの面が潰れる**。
+ * 窓が広くて割合のほうが狭いうちは、この項は効かない（広い窓の振る舞いは変えない）。
+ * フォルダ（サイドバー自身）には効かせない。
+ *
+ * **`null` は「セッションが同じ行に並ばない」**（PJT 専用画面。セッションは 672px 固定で、
+ * 並びの中で横へ送る）。この項を外し、窓の割合だけで決める——潰れる相手が居ないので、
+ * 中身の列を縮める理由が無い。
  */
 export function panelBounds(
   edge: PanelEdge,
   viewportWidth: number,
+  taken: number | null = null,
 ): { min: number; max: number } {
   const range = PANEL_RANGE[edge]
   // **画面幅が読めないことと、画面が狭いことを混ぜない。** 0 や NaN を掛けると幅が
@@ -83,8 +130,14 @@ export function panelBounds(
     Number.isFinite(viewportWidth) && viewportWidth > 0
       ? viewportWidth
       : Number.POSITIVE_INFINITY
+  let limit = Math.min(range.max, usable * range.maxRatio)
+  if (edge === 'file' && taken !== null && Number.isFinite(usable)) {
+    const 残せる =
+      usable - PAGE_PADDING_PX - Math.max(0, taken) - PANEL_GAP_PX - SESSION_MIN_PX
+    limit = Math.min(limit, Math.max(残せる, FILE_FLOOR_PX))
+  }
   // 切り捨てる。**割合を1pxでも超えない側へ倒す**
-  const max = Math.floor(Math.min(range.max, usable * range.maxRatio))
+  const max = Math.floor(limit)
   const min = Math.min(range.min, max)
   return { min, max }
 }
@@ -113,9 +166,10 @@ export function resolveWidth(
   edge: PanelEdge,
   wanted: number,
   viewportWidth: number,
+  taken: number | null = null,
 ): number {
   const range = PANEL_RANGE[edge]
-  const { min, max } = panelBounds(edge, viewportWidth)
+  const { min, max } = panelBounds(edge, viewportWidth, taken)
   if (!Number.isFinite(wanted)) {
     return Math.round(clamp(range.default, min, max))
   }
@@ -136,8 +190,9 @@ export function widthFromDrag(
   startWidth: number,
   deltaX: number,
   viewportWidth: number,
+  taken: number | null = null,
 ): number {
-  return resolveWidth(edge, startWidth + deltaX, viewportWidth)
+  return resolveWidth(edge, startWidth + deltaX, viewportWidth, taken)
 }
 
 /**
