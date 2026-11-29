@@ -10,7 +10,7 @@
 
 ## Phase 1：触ったファイル一覧を引く
 
-Agent ツールで `subagent_type: "general-purpose"`、`model: "sonnet"` を指定してワーカへ委譲する（省くとエラー無しで上位モデルが動き、費用だけ増える）。
+Agent ツールで `subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` を指定してワーカへ委譲する（省くとエラー無しで上位モデルが動き、費用だけ増える）。
 
 ```bash
 .claude/skills/shared-tree_commit/bin/touched-files --session "$CLAUDE_SESSION_ID" --project-dir "$(pwd)" --porcelain
@@ -79,7 +79,7 @@ Phase 1 で「触った」と判定したファイルを、自分以外の名前
 
 ## Phase 4：ハンク単位でステージングする
 
-作業単位ごとに、列挙はワーカ、判定はメインが行う。ワーカへ委譲するときは `subagent_type: "general-purpose"`、`model: "sonnet"` を必ず指定する。
+作業単位ごとに、列挙はワーカ、判定はメインが行う。ワーカへ委譲するときは `subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` を必ず指定する。
 
 ```bash
 git add <ファイル>
@@ -98,7 +98,7 @@ git diff --cached
 
 ## Phase 5：コミットする
 
-ワーカへ委譲する。`subagent_type: "general-purpose"`、`model: "sonnet"` を必ず指定する。
+ワーカへ委譲する。`subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` を必ず指定する。
 
 ```bash
 git log --oneline -20

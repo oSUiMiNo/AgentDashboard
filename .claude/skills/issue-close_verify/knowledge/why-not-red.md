@@ -56,4 +56,4 @@
 
 ### revert-check の非 dry-run 実行は、委譲の強制ができない
 
-`revert-check` は `--dry-run` を外すと `make build-web build-debug` を含む重い操作を実行する。`mainflow.md §9-3` の規約上、呼び出し側は Agent ツールで `subagent_type: "general-purpose", model: "sonnet"` を明示してワーカーへ委譲した上でこのスクリプトを実行することになっている。**しかしスクリプト自身はこの委譲を強制できない**——直接呼び出しても止まらずに実行してしまうので、規律は呼び出し側に委ねられている。
+`revert-check` は `--dry-run` を外すと `make build-web build-debug` を含む重い操作を実行する。`mainflow.md §9-3` の規約上、呼び出し側は Agent ツールで `subagent_type: "general-purpose", model: "haiku"`・`effort: "xhigh"` を明示してワーカーへ委譲した上でこのスクリプトを実行することになっている。**しかしスクリプト自身はこの委譲を強制できない**——直接呼び出しても止まらずに実行してしまうので、規律は呼び出し側に委ねられている。

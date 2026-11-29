@@ -14,7 +14,7 @@
 - `knowledge/paths.md` の経路表（`proc`／`target`／`kind` の対応）が実物のログと食い違っていた（新しい `target` が出た、既存の分類が経路を取り違える、など）
 - `--sanitize` の伏せ字範囲が変わり、`bin/report-draft` が生の値を「該当行」欄へ漏らした、または逆に必要な情報まで消してしまった
 - 段0〜段4の「止まる条件」が実際の調査では発火しなかった、または発火すべきでない場面で発火した
-- 段2の並行ワーカー分担（`subagent_type: "general-purpose"`／`model: "sonnet"`）まわりの起動・統合の挙動が、想定と違った
+- 段2の並行ワーカー分担（`subagent_type: "general-purpose"`／`model: "haiku"`・`effort: "xhigh"`）まわりの起動・統合の挙動が、想定と違った
 
 ---
 <br/>

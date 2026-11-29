@@ -25,7 +25,7 @@
 <br/>
 
 ## 段3：追記（worker）
-段2で決めた提案ごとに、`subagent_type: "general-purpose"`、`model: "sonnet"` の worker を1体立てて `bin/append-proposal` を実行させる。
+段2で決めた提案ごとに、`subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` の worker を1体立てて `bin/append-proposal` を実行させる。
 
 worker への指示に含めるもの：
 - 追記先の絶対パス（段2で決めたもの）
@@ -34,7 +34,7 @@ worker への指示に含めるもの：
 - 「実行結果を検分してから、成功なら『完了』とだけ返せ。失敗したら理由を含めて返せ」
 
 worker 側が守ること：
-- **`subagent_type: "general-purpose"`、`model: "sonnet"` はこの段の実行そのものにも適用される**——上位モデルへ勝手に格上げしない
+- **`subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` はこの段の実行そのものにも適用される**——上位モデルへ勝手に格上げしない
 - `append-proposal` の終了コードを確かめてから完了を報告する（0以外なら握りつぶさず理由ごと返す）。**`claim` が取れないときは少し待って再挑戦し、それでも取れなければ排他なしで終了する——「握られていて進めない」と「自分の引数エラー」は別の終了コードで返る**
 - `append-proposal` は排他を取った後も、書く直前に宛先ファイルの存在を読み直す（他所が直前に作った／書いたかもしれないため）。worker 側で二重に確認する必要はない
 - 変更ログ欄には一切書かない（そこは `proposal_maintain` と各スキルの自己進化ルーチンの領分）

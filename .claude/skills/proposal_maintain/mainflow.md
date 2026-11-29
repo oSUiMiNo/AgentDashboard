@@ -29,7 +29,8 @@
 
 ```
 subagent_type: "general-purpose"
-model: "sonnet"
+model: "haiku"
+effort: "xhigh"
 ```
 
 `bin/list-proposals --json` を実行させ、全 `PROPOSAL.md`（`.claude/skills/PROPOSAL.md` と `.claude/skills/*/PROPOSAL.md`）の全行を集めさせる。ワーカには行ごとに次の3点を整理して返させる。
@@ -71,7 +72,8 @@ model: "sonnet"
 
 ```
 subagent_type: "general-purpose"
-model: "sonnet"
+model: "haiku"
+effort: "xhigh"
 ```
 
 段2で作った decisions JSON をワーカへ渡し、`bin/apply-decisions <決定JSON>` を実行させる。`apply-decisions` は行を絶対に削除せず、`merge`／`close` は完了ステータスを `[x]` にして特記事項へ理由を足すだけ、`edit` は提案本文を差し替えるだけで、要約文を新しく書き起こすことはしない（渡した `text`／`note` の文字列がそのまま転記される）。対象ファイル1つにつき、変更ログへ新規行がちょうど1行だけ追記される。
@@ -89,7 +91,8 @@ model: "sonnet"
 
 ```
 subagent_type: "general-purpose"
-model: "sonnet"
+model: "haiku"
+effort: "xhigh"
 ```
 
 `bin/map-check --fix` を実行させ、見取り図（`_イシューの見取り図.json`／`.html`）の**機械的に決まる差分だけ**を直させる（実フォルダの列挙は既定で `--issues-dir` が指す `MyDocs/イシュー` を基準にする）。

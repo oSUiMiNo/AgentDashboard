@@ -35,7 +35,7 @@ argument-hint: "[何を提案するか]"
 
 1. 段1：fork で軽く振り返り、他に見落としている改善の種が無いか確認する（無ければ「無し」で終わる。これが多数派の結果でよい）
 2. 段2：書き先を決める（既存スキルの話か、PJT 横断の話か）
-3. 段3：`bin/append-proposal` を worker（`subagent_type: "general-purpose"`、`model: "sonnet"`）に実行させ、追記する
+3. 段3：`bin/append-proposal` を worker（`subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"`）に実行させ、追記する
 
 ---
 <br/>

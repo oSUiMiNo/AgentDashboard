@@ -1,6 +1,6 @@
 # mainflow — ui_verify の本体
 
-設計.md §11-2 の8段をそのまま手順にしたもの。各段に「誰が」「何を」「止まる条件」を書く。ワーカへ渡す段は、そのたびに `subagent_type: "general-purpose"` と `model: "sonnet"` を明記する（設計.md §4-2。ドクトリンに書いてあっても、段ごとに重ねて書く。取りこぼしても誰も気づけない種類の指示だから）。
+設計.md §11-2 の8段をそのまま手順にしたもの。各段に「誰が」「何を」「止まる条件」を書く。ワーカへ渡す段は、そのたびに `subagent_type: "general-purpose"` と `model: "haiku"`・`effort: "xhigh"` を明記する（設計.md §4-2。ドクトリンに書いてあっても、段ごとに重ねて書く。取りこぼしても誰も気づけない種類の指示だから）。
 
 ---
 <br/>
@@ -16,7 +16,7 @@
 
 **Playwright MCP で撮らない。** headless Linux Chromium は Windows Chrome とフォント・字幅・行送りが違うため、はみ出しや折り返しの検証結果が当てにならない（設計.md §11-3）。撮影は必ず `browser_operate` スキルに委譲する。`browser_operate` は対象プロファイルを判定して専任サブエージェント（`browser-a-operator` / `browser-b-operator`）へ委譲する——**このスキル・このスキルのワーカのどちらも、`browser-a-operator` / `browser-b-operator` を名指しで直接起動してはならない。** 必ず `browser_operate` を経由する。
 
-**ワーカへ渡すときの必須事項。** 段2・3・4・6（探す側）・7・8でワーカへ作業を渡すときは、依頼のたびに `subagent_type: "general-purpose"` と `model: "sonnet"` を明記する。省くとエラー無しで上位モデルが使われ、費用だけ増える。
+**ワーカへ渡すときの必須事項。** 段2・3・4・6（探す側）・7・8でワーカへ作業を渡すときは、依頼のたびに `subagent_type: "general-purpose"` と `model: "haiku"`・`effort: "xhigh"` を明記する。省くとエラー無しで上位モデルが使われ、費用だけ増える。
 
 ---
 <br/>
@@ -24,7 +24,7 @@
 
 ## 段1：DESIGN.md を読む
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）。
 
 **何を**：`bin/design-sections <触ったファイルのパス>...` を実行し、出力された節番号・行番号（§0.2→§4→§6→§8→§34、アイコンを触ったら+§16・§22、配置を触ったら+§39）の箇所を実際に読み、各節の要点を返す。§0.2 と §4 は飛ばさない（§0.4 が名指ししている）。判断は不要——読んで要点を返すだけ。
 
@@ -36,7 +36,7 @@
 
 ## 段2：ビルドする
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）。
 
 **何を**：`make build-web build-debug` を実行する。両方を回す理由は設計.md §9-3 と同じ（web の焼き込みと debug バイナリの両方が新しくないと、見ている画面と検収の対象がずれる）。
 
@@ -48,7 +48,7 @@
 
 ## 段3：残骸ゼロを確認してサンドボックスを立てる
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）。
 
 **何を**：`our-servers count` を実行し、`0` であることを確認してから `sandbox-dashboard up` を実行する。`up` は成功すると `http://127.0.0.1:<port>/` を1行で返す。
 
@@ -60,7 +60,7 @@
 
 ## 段4：撮る（`browser_operate` へ委譲）
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）が、作法どおり `browser_operate` スキルを呼ぶ。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）が、作法どおり `browser_operate` スキルを呼ぶ。
 
 **何を**：`bin/capture-plan <サンドボックスのURL> ...` が出す4枚の計画（PJT専用画面 `/p/…` とセッション専用画面 `/s/…` の**両方**、PC幅と約400pxの**両方**＝合計4枚）に従い、`browser_operate` 経由で撮る。状態表示を含む画面を撮る場合のみ `knowledge/eight-states.md` を読み、撮る直前に対象の状態を作り直す。
 
@@ -84,7 +84,7 @@
 
 ## 段6：記録された違反を確かめる
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）が探し、メインが数える。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）が探し、メインが数える。
 
 **何を**：ワーカが `bin/violations-recorded` を実行し、コード側（`web/src/**/*.test.ts*` のテスト名）と DESIGN.md 本文側の両方で「記録された違反」（設計.md §35.1）を洗い出す。メインはその結果を見て、今回触った範囲に「記録の無い違反」が新たに増えていないかを数える。
 
@@ -96,7 +96,7 @@
 
 ## 段7：検収ドキュメントを置く
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）。
 
 **何を**：撮った絵と段5・段6で数えた結果を、呼び出し元イシューの `参考/YYYY-MM-DD_<フェーズ>_<画面>_<幅>.png` と `参考/検収_YYYY-MM-DD.md` へ置く。**未達も書く**——「数えていない」（撮れなかった等で測定不能）と「数えて未達」（測定はできたが基準未満）を区別して書く。
 
@@ -110,7 +110,7 @@
 
 ## 段8：サンドボックスを畳む
 
-**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "sonnet"`）。
+**誰が**：ワーカ（`subagent_type: "general-purpose"`, `model: "haiku"`・`effort: "xhigh"`）。
 
 **何を**：`sandbox-dashboard down` を実行する。続けて `our-servers count` を実行し `0` であることを確認する。
 

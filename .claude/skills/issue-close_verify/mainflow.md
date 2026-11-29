@@ -73,7 +73,7 @@
   --tests <file:name> [<file:name>...]
 ```
 
-**実際に検査を回す（`--dry-run` を外す）ときは、Agent ツールで `subagent_type: "general-purpose"`、`model: "sonnet"` を明示してワーカーへ委譲する。** 理由：`make build-web build-debug` を伴うため数分単位で時間がかかり、メインのコンテキストと時間を消費させないため。委譲を省くと、エラーは出ないまま上位モデルがメインで直接重いビルドを回すことになり、費用だけ増える。
+**実際に検査を回す（`--dry-run` を外す）ときは、Agent ツールで `subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` を明示してワーカーへ委譲する。** 理由：`make build-web build-debug` を伴うため数分単位で時間がかかり、メインのコンテキストと時間を消費させないため。委譲を省くと、エラーは出ないまま上位モデルがメインで直接重いビルドを回すことになり、費用だけ増える。
 
 ```bash
 .claude/skills/issue-close_verify/bin/revert-check \
