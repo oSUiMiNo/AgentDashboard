@@ -59,7 +59,7 @@
 #
 # ## 
 
-min_entries = 238
+min_entries = 246
 
 [[entry]]
 issue       = "イシューグループ_2026-0821-1953/セッションごとにも全体にも自分用のメモを残せるようにする"
@@ -267,6 +267,96 @@ tests = [
 ]
 breaks_when = "包みから終了コードの退避を外す（実行レポート フェーズ5 で5本が落ちた）"
 verified = true
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "PJT とハーネスを切り替えたときだけ一覧の選択を解き、枠やセッションの画面から一覧へ戻っただけのときは選択を残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/App.harness.test.tsx", name = "切り替えたら、見えなくなった枠やカードの選択は持ち越さない" },
+  { file = "web/src/App.harness.test.tsx", name = "別の画面から一覧へ戻っただけでは、選択を消さない" },
+]
+breaks_when = "web/src/App.tsx の HomePage の効果で、切り替えのとき clearSelection() を呼ばない形にすると「切り替えたら…選択は持ち越さない」だけが、前に出した種類との比べ（shownSection.current === section なら何もしない）を外して最初の描画でも解く形にすると「別の画面から一覧へ戻っただけでは…」だけが、それぞれ1本ずつ落ちる。作業ツリーの外に web/src を複製し、土台が緑なことを確かめてから複製の側だけを壊して実測した"
+verified    = true
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "ハーネスとして枠を足したときは、設定「PJT を追加したらセッションを起こす」が ON でもセッションを自動で起こさない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/projects.rs", name = "ハーネスの枠は設定がonでもセッションを起こさない" },
+]
+breaks_when = "server-core の projects.rs の api_add で、自動起動の判定が枠の種類を見ずに設定だけを見る形へ戻すと、名指しの1本が落ちる（フェーズ1の実装時に当てて、このイシューの実行レポートに記録してある）。この行を載せた時点では当て直していない（他のセッションの cargo が同じ作業ツリーを建てている最中で、壊した版を読ませないため）。閉じるときに当て直して verified を true にすること"
+verified    = false
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "ハーネスの枠と、その枠の中で起こしたセッションのカードがあるときでも、PJT の一覧の箱には入らず、ハーネスの箱にだけ入る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/sessions.test.ts", name = "ハーネスの枠は PJT の箱に入らず、ハーネスの箱に入る" },
+  { file = "web/src/stores/sessions.test.ts", name = "ハーネスの枠のカードは PJT の箱に入らない" },
+]
+breaks_when = "web/src/stores/sessions.ts の rebuildGroups で、種類によらず枠を PJT の置き場へ入れる（const list = kind === 'harness' ? harnessNext : next を const list = next にする）と、名指しの2本が落ちる（同じ壊し方で他の10本も落ちた）。web の変更が他の係と並行していたので、作業ツリーの外に web/src を複製し、土台が緑なことを確かめてから複製の側だけを壊して実測した。壊す前後の差は作業ツリーに残していない"
+verified    = true
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "ハーネスの枠の専用画面や、そのカードのセッション専用画面で、戻る先が無いときに ✕ を押すと、PJT の一覧ではなくハーネスの一覧へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/App.harness.test.tsx", name = "ハーネスの枠の画面を読み込み直しても開き、✕ はハーネスの一覧へ戻る" },
+  { file = "web/src/App.harness.test.tsx", name = "ハーネスのカードのセッション専用画面の ✕ も、ハーネスの一覧へ戻る" },
+  { file = "web/src/components/GroupView/GroupView.test.tsx", name = "ハーネスの枠の画面で、戻る先が無いときの ✕ は、ハーネスの一覧へ行く" },
+]
+breaks_when = "GroupView.tsx の ✕ の戻り先を navigate(homeFor(kind)) から navigate('/') にすると GroupView.test.tsx の1本と App.harness.test.tsx の「枠の画面を読み込み直しても開き…」が、SessionView.tsx の home を homeFor('project') にすると「ハーネスのカードのセッション専用画面の ✕ も…」が落ちる。作業ツリーの外に web/src を複製し、土台が緑なことを確かめてから複製の側だけを壊して実測した"
+verified    = true
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "ハーネスの枠の配下にある名前が .credentials.json か auth.json のファイルは、フォルダの一覧に出さず、読む・書くを 403 で断る（同じフォルダを PJT として足したときは今までどおり出て読み書きできる）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/hosts.rs", name = "鍵のファイルは根の内側の名前の完全一致だけが当たる" },
+  { file = "server/crates/server-core/src/hosts.rs", name = "ハーネスの枠が無ければ鍵のファイルは何も止めない" },
+  { file = "server/crates/server-core/src/hosts.rs", name = "一覧から鍵のファイルだけが消えフォルダは残る" },
+  { file = "server/crates/server-core/src/hosts.rs", name = "ハーネスの根は種類と宛先で絞る" },
+  { file = "server/crates/core/tests/projects.rs", name = "ハーネスの枠の配下の鍵のファイルは一覧に出ず開けず書けない" },
+]
+breaks_when = "hosts.rs の鍵のファイル名の一覧を空にする・名前の照合を完全一致から ends_with にする・パスを畳まずに照合する・一覧からフォルダまで消す、のどれでも単体試験が落ち、api_dir が鍵を伏せない・api_file が止めない・api_write_file が止めない（3か所それぞれ）と core/tests/projects.rs の統合試験が落ちる（フェーズ2の実装時に当てて、このイシューの実行レポートに記録してある）。この行を載せた時点では当て直していない（他のセッションの cargo が同じ作業ツリーを建てている最中で、壊した版を読ませないため）。閉じるときに当て直して verified を true にすること"
+verified    = false
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "マイグレーションが走ったとき、パスの末尾が /.claude・/.codex・/.config/opencode の枠だけを種類 harness へ移し、移したアカウントごとに知らせを1件だけ積む（対象の無いアカウントには積まず、繋ぎ直しても増やさない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/tests/db.rs", name = "マイグレーションは末尾の一致した枠だけをハーネスへ移し知らせを積む" },
+]
+breaks_when = "移す末尾の一覧から /.codex を外す・末尾一致を contains にする・知らせを積まない、のどれでも名指しの1本が落ちる（フェーズ1の実装時に当てて、このイシューの実行レポートに記録してある）。この行を載せた時点では当て直していない（他のセッションの cargo が同じ作業ツリーを建てている最中で、壊した版を読ませないため）。閉じるときに当て直して verified を true にすること"
+verified    = false
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "点を含むパス（.claude など）の枠の専用画面を、ブラウザで読み込み直したときでも、見つかりませんにならず専用画面が開く"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/dotted-path.spec.ts", name = "点を含むパスの専用画面は、読み込み直しても開く" },
+]
+breaks_when = "lib.rs の is_asset_request を旧式（最後の区切りに点があれば404）へ戻して make build-web build-debug し直したサーバでは、この E2E が落ちる（フェーズ0で実測し、このイシューの実行レポートに記録した）。この行を載せた時点では当て直していない（建て直しに長い時間が要り、他のセッションの E2E と同じ機械を取り合うため）。閉じるときに当て直して verified を true にすること"
+verified    = false
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "点を含む名前（.claude など）の画面の道をブラウザで読み込み直したときでも、画面の本体（index.html）を返し、見つかりませんにするのは assets の下と根の直下の点つきの名前だけにする"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/lib.rs", name = "画面の部品の置き場だけがファイルの取り寄せになる" },
+  { file = "server/crates/server-core/src/lib.rs", name = "点を含む画面の道は画面の本体になる" },
+  { file = "server/crates/server-core/src/lib.rs", name = "同梱に無い画面の部品は見つかりませんになる" },
+]
+breaks_when = "server-core の lib.rs の is_asset_request を、最後の区切りに点があればファイルの取り寄せ（404）とする旧式へ戻すと、表の試験（点を含む画面の道が false の行）と、実行ファイルに画面が同梱されているときの画面の道の試験が落ちる。フェーズ0の実装時に旧式へ戻して2本が赤になり、戻して緑に戻ったことを、このイシューの実行レポートに記録してある。この行を載せた時点では当て直していない（他のセッションの cargo が同じ作業ツリーを建てている最中で、壊した版を読ませないため）。閉じるときに当て直して verified を true にすること"
+verified    = false
 
 [[entry]]
 issue       = "クローズ/CICD"
