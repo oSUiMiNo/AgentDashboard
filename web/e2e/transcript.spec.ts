@@ -1925,3 +1925,17 @@ test('クリップボードが使えないときは、全文を選べる枠が�
   await expect(枠).toBeVisible()
   expect(await 枠.inputValue()).toContain('81行目。ここは折り返さない長さに収めてある。')
 })
+
+test('PJT 専用画面の横並びの区画にも、発言のコピーのボタンが出る', async ({ page }) => {
+  // 置き場は `SessionView` の下の `TranscriptRow` なので、どちらの画面にも出るはず。
+  // 片方だけで確かめて「入れた」と言わない
+  await loadFoldLines(page)
+  await page.goto('/')
+  await page.locator('[data-testid="project-group"]').first().dblclick({ position: { x: 5, y: 5 } })
+  await expect(page.getByTestId('group-view')).toBeVisible()
+  const 区画 = page.getByTestId('session-view').first()
+  await setTerminalView(区画, false)
+  await expect(区画.locator('[data-testid="transcript-row"][data-kind="user_message"]').first()).toBeVisible(届くまで)
+  await expect(区画.locator('[data-testid="transcript-row"][data-kind="user_message"] [data-testid="copy-message"]').first()).toBeVisible()
+  await expect(区画.locator('[data-testid="transcript-row"][data-kind="assistant_text"] [data-testid="copy-message"]').first()).toBeVisible()
+})
