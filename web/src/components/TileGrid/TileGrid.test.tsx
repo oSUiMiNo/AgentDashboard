@@ -7,7 +7,8 @@ import {
   WAITING_SHOW_DELAY_MS,
   移動の文言,
 } from './TileGrid'
-import type { SessionMeta } from '@/lib/protocol'
+import type { ProjectKind, ProjectView, SessionMeta } from '@/lib/protocol'
+import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
 import { ASK_LIMIT_MS, RECHECK_LIMIT_MS, type HostResources } from '@/lib/reviveBudget'
 import {
   applySessionSnapshot,
@@ -100,6 +101,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   clearSessions()
+  clearProjects()
 })
 
 describe('名乗りによる絞り込み', () => {
@@ -1864,5 +1866,120 @@ describe('移動の文言', () => {
   it('先頭と末尾は名指しで言う', () => {
     expect(移動の文言('A', ['A', 'B'], 0)).toBe('「A」を先頭へ移動しました（「B」の前）')
     expect(移動の文言('B', ['A', 'B'], 1)).toBe('「B」を末尾へ移動しました（「A」の後ろ）')
+  })
+})
+
+
+describe('ハーネスの一覧', () => {
+  const HARNESS_DIR = '/home/me/.claude'
+
+  function frame(id: string, path: string, kind: ProjectKind): ProjectView {
+    return { id, host: 'local', path, created_at: 1, position: 0, kind }
+  }
+
+  beforeEach(() => {
+    clearSelection()
+    useSettingsStore.setState({ settings: settingsFixture(), loading: false })
+    useWsStore.setState({ revive: vi.fn() })
+  })
+
+  function renderSection(section: ProjectKind) {
+    return render(
+      <MemoryRouter>
+        <TileGrid section={section} />
+      </MemoryRouter>,
+    )
+  }
+
+  it('ハーネスの一覧には、ハーネスの箱だけが並ぶ', () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project'), frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta('a', { project: '/dev/app' }), meta('b', { project: HARNESS_DIR })])
+
+    renderSection('harness')
+
+    const groups = screen.getAllByTestId('project-group')
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toHaveAttribute('data-project', HARNESS_DIR)
+  })
+
+  it('PJT の一覧には、ハーネスの枠もそのカードも出ない', () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project'), frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([meta('a', { project: '/dev/app' }), meta('b', { project: HARNESS_DIR })])
+
+    renderSection('project')
+
+    const groups = screen.getAllByTestId('project-group')
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toHaveAttribute('data-project', '/dev/app')
+    expect(screen.queryByText('.claude')).toBeNull()
+  })
+
+  it('ハーネスが空のときは、設定フォルダと言って、PJT と言わない', () => {
+    renderSection('harness')
+
+    const empty = screen.getByText(/設定フォルダはまだありません/)
+    expect(empty).toBeInTheDocument()
+    expect(empty.textContent).not.toContain('PJT')
+  })
+
+  it('ハーネスの箱の外すボタンと読み上げは、設定フォルダと言う', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+
+    renderSection('harness')
+
+    expect(screen.getByTestId('project-group')).toHaveAttribute(
+      'aria-label',
+      `設定フォルダの枠 ${HARNESS_DIR}`,
+    )
+    expect(screen.getByTestId('project-remove')).toHaveAttribute(
+      'aria-label',
+      'この設定フォルダを一覧から外す',
+    )
+  })
+
+  it('選んだ枠のまとめて外すも、設定フォルダと言う', () => {
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    renderSection('harness')
+
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'h')
+    })
+
+    expect(screen.getByTestId('bulk-remove')).toHaveAttribute(
+      'title',
+      expect.stringContaining('設定フォルダの枠'),
+    )
+    expect(screen.getByTestId('bulk-remove').getAttribute('title')).not.toContain('PJT')
+  })
+
+  it('ハーネスの一覧で選んだカードの電源は、ハーネスの箱の止まったカードだけを数える', () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project'), frame('h', HARNESS_DIR, 'harness')])
+    applySessionSnapshot([
+      meta('a', { project: '/dev/app', agent_connected: false, claude_session_id: '2222a' }),
+      meta('b', { project: HARNESS_DIR, agent_connected: false, claude_session_id: '2222b' }),
+    ])
+    renderSection('harness')
+
+    act(() => {
+      clearSelection()
+      toggleSelect('card', 'a')
+      toggleSelect('card', 'b')
+    })
+
+    expect(screen.getByTestId('bulk-revive')).toHaveAttribute(
+      'aria-label',
+      '選んだうち、止まっている 1枚を起こす',
+    )
+  })
+
+  it('絞り込みの空も、設定フォルダの側の文言になる', async () => {
+    applySessionSnapshot([meta('a', { toml_account: 'しごと' })])
+    applyProjectSnapshot([frame('h', HARNESS_DIR, 'harness')])
+    renderSection('harness')
+
+    await userEvent.selectOptions(screen.getByTestId('account-filter'), 'しごと')
+
+    expect(screen.getByText('「しごと」の設定フォルダのセッションはありません')).toBeInTheDocument()
   })
 })

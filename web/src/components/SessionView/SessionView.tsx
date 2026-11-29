@@ -56,8 +56,8 @@ import {
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { useFilesPanel } from '@/lib/filesPanel'
-import { projectDisplayName } from '@/lib/path'
-import { backTargetFor, HOME, projectPath, sessionPath } from '@/lib/routes'
+import { kindOf, projectDisplayName } from '@/lib/path'
+import { backTargetFor, homeFor, projectPath, sessionPath } from '@/lib/routes'
 import { hostOf } from '@/lib/reviveBudget'
 import type { CardId, ContextUsage, SessionCost, SessionMeta } from '@/lib/protocol'
 import { useNow } from '@/lib/sessions'
@@ -146,6 +146,11 @@ export function SessionView({
   // ファイルのパネルと、PJT 専用画面へのリンクの**両方**で使う。同じ意味の式を
   // 2通りの綴りで置くと、片方だけ直す余地が残る
   const host = hostOf(session?.agent_id)
+  const home = homeFor(
+    kindOf(
+      projects.find((entry) => entry.host === host && entry.path === session?.project) ?? {},
+    ),
+  )
   const { sidebar, column, 選んだ回数 } = useFilesParts({
     host,
     project: session?.project ?? '',
@@ -259,7 +264,7 @@ export function SessionView({
                 navigate(-1)
                 return
               }
-              navigate(HOME)
+              navigate(home)
             }}
           >
             <CloseGlyph />
@@ -615,7 +620,7 @@ export function SessionView({
                     archive(session.card_id)
                     // カードが無くなるので、その画面に留まる意味が無い
                     if (!compact) {
-                      navigate(HOME)
+                      navigate(home)
                     }
                   }}
                 >

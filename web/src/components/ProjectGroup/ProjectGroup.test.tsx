@@ -87,7 +87,11 @@ function ShowLocation() {
   return <p data-testid="current-path">{location.pathname}</p>
 }
 
-function renderGroup(sessions: SessionMeta[], projectId?: string) {
+function renderGroup(
+  sessions: SessionMeta[],
+  projectId?: string,
+  kind?: 'project' | 'harness',
+) {
   applySessionSnapshot(sessions)
   return render(
     <MemoryRouter initialEntries={['/']}>
@@ -100,6 +104,7 @@ function renderGroup(sessions: SessionMeta[], projectId?: string) {
               host="local"
               project={PROJECT}
               projectId={projectId}
+              kind={kind}
               cards={sessions.map((session) => session.card_id)}
             />
           }
@@ -173,6 +178,32 @@ describe('ProjectGroup', () => {
     const remove = screen.getByTestId('project-remove')
     expect(remove).toBeDisabled()
     expect(remove).toHaveAttribute('title', expect.stringContaining('セッションが動いている'))
+  })
+
+  it('ハーネスの枠は、外すボタンも読み上げも設定フォルダと言う', () => {
+    renderGroup([meta('a')], 'p1', 'harness')
+
+    const remove = screen.getByTestId('project-remove')
+    expect(remove).toHaveAttribute('aria-label', 'この設定フォルダを一覧から外す')
+    expect(remove).toHaveAttribute('title', expect.stringContaining('セッションが動いている'))
+    expect(screen.getByTestId('project-group')).toHaveAttribute(
+      'aria-label',
+      `設定フォルダの枠 ${PROJECT}`,
+    )
+    expect(remove.getAttribute('aria-label')).not.toContain('PJT')
+  })
+
+  it('種類を渡さなければ今までどおり PJT と言う', () => {
+    renderGroup([meta('a')], 'p1')
+
+    expect(screen.getByTestId('project-remove')).toHaveAttribute(
+      'aria-label',
+      'この PJT を一覧から外す',
+    )
+    expect(screen.getByTestId('project-group')).toHaveAttribute(
+      'aria-label',
+      `PJT 枠 ${PROJECT}`,
+    )
   })
 
   it('カードにも枠にも、掴み手は出さない', () => {

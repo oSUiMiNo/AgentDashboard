@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button'
 import { ChevronGlyph, PowerGlyph, TrashGlyph } from '@/components/ui/glyphs'
 import { moveItem } from '@/lib/reorder'
 import { nicknameOf } from '@/lib/protocol'
+import type { ProjectKind } from '@/lib/protocol'
 import { reviveState } from '@/lib/protocol'
+import { sectionText } from '@/lib/sectionText'
 import {
   deadlineIn,
   hostOf,
@@ -40,6 +42,8 @@ import {
   saveCardOrder,
   setAccountFilter,
   useAccountFilter,
+  useHarnessGroups,
+  useHarnessReviveTargets,
   useProjectGroups,
   useReviveTargets,
   useTomlAccounts,
@@ -98,11 +102,16 @@ export function 移動の文言(名前: string, 並び: readonly string[], 添�
   return `「${名前}」を移動しました`
 }
 
-export function TileGrid() {
-  const groups = useProjectGroups()
+export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
+  const projectGroups = useProjectGroups()
+  const harnessGroups = useHarnessGroups()
+  const groups = section === 'harness' ? harnessGroups : projectGroups
+  const text = sectionText(section)
   const accounts = useTomlAccounts()
   const filter = useAccountFilter()
-  const candidates = useReviveTargets()
+  const projectCandidates = useReviveTargets()
+  const harnessCandidates = useHarnessReviveTargets()
+  const candidates = section === 'harness' ? harnessCandidates : projectCandidates
   const agents = useSettingsStore((state) => state.settings.agents)
   const revive = useWsStore((state) => state.revive)
   const archive = useWsStore((state) => state.archive)
@@ -806,7 +815,7 @@ export function TileGrid() {
                   title={
                     選択.kind === 'card'
                       ? '選んだカードを1つ前へ動かします（掴んで運ぶのと同じ結果になります）'
-                      : '選んだ PJT 枠を1つ上へ動かします（掴んで運ぶのと同じ結果になります）'
+                      : text.moveUpTitle
                   }
                   onClick={() => {
                     void 隣へ(-1)
@@ -825,7 +834,7 @@ export function TileGrid() {
                   title={
                     選択.kind === 'card'
                       ? '選んだカードを1つ後ろへ動かします（掴んで運ぶのと同じ結果になります）'
-                      : '選んだ PJT 枠を1つ下へ動かします（掴んで運ぶのと同じ結果になります）'
+                      : text.moveDownTitle
                   }
                   onClick={() => {
                     void 隣へ(1)
@@ -865,7 +874,7 @@ export function TileGrid() {
               title={
                 選択.kind === 'card'
                   ? '選んだカードを一覧から外します（履歴は残ります）'
-                  : '選んだ PJT 枠を外します（セッションが動いている枠は外せません）'
+                  : text.bulkRemoveTitle
               }
               onClick={() => {
                 void まとめて外す()
@@ -884,9 +893,7 @@ export function TileGrid() {
 
       {groups.length === 0 ? (
         <p className="text-muted-foreground text-sm">
-          {filter === null
-            ? 'セッションはまだありません'
-            : `「${filter}」のセッションはありません`}
+          {filter === null ? text.emptyList : text.emptyFiltered(filter)}
         </p>
       ) : (
         <div data-testid="tile-grid" className="flex flex-col gap-4">
@@ -897,6 +904,7 @@ export function TileGrid() {
               host={group.host}
               project={group.project}
               projectId={group.projectId}
+              kind={section}
               cards={group.cards}
               /*
                 **掴めるのは、記録を持つ枠だけ。** カードから逆算した箱は DB に

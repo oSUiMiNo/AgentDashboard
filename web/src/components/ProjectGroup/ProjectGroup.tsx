@@ -39,8 +39,9 @@ import { projectDisplayName } from '@/lib/path'
 import { useProjects } from '@/stores/projects'
 import { SessionTile } from '@/components/SessionTile/SessionTile'
 import { Button } from '@/components/ui/button'
-import type { CardId } from '@/lib/protocol'
+import type { CardId, ProjectKind } from '@/lib/protocol'
 import { projectPath } from '@/lib/routes'
+import { sectionText } from '@/lib/sectionText'
 
 interface Props {
   /** `agent_id` かローカルを表す `'local'` */
@@ -48,6 +49,7 @@ interface Props {
   project: string
   /** 追加した枠の ID。カードから逆算した箱では省略される */
   projectId?: string
+  kind?: ProjectKind
   /** この箱に入るカードID。中身は小窓が自分で購読する（設計§10） */
   cards: CardId[]
   /**
@@ -78,6 +80,7 @@ export function ProjectGroup({
   host,
   project,
   projectId,
+  kind = 'project',
   cards,
   grab,
   rootRef,
@@ -86,6 +89,7 @@ export function ProjectGroup({
   scroller,
 }: Props) {
   const navigate = useNavigate()
+  const text = sectionText(kind)
   /*
     **PJT 専用画面と同じ関数で名前を出す**（細かい修正 設計§4-3）。同じ規則で同じ番号が
     付くことが「揃える」の中身である
@@ -206,7 +210,7 @@ export function ProjectGroup({
         Space で選び、Enter で開く。
       */
       tabIndex={0}
-      aria-label={`PJT 枠 ${project}`}
+      aria-label={text.groupLabel(project)}
       onKeyDown={押し方.onKeyDown}
       /*
         **押し分けと掴みを重ねる**（`lib/handlers.ts`）。順番は「先に押し分け、次に掴み」
@@ -314,12 +318,8 @@ export function ProjectGroup({
             data-testid="project-remove"
             data-no-grab=""
             disabled={busy}
-            aria-label="この PJT を一覧から外す"
-            title={
-              busy
-                ? 'セッションが動いているので外せません（先にセッションを終了してください）'
-                : 'この PJT を一覧から外す（履歴は残ります）'
-            }
+            aria-label={text.removeLabel}
+            title={text.removeTitle(busy)}
             className="shrink-0 px-2 py-0.5 text-xs"
             onClick={(event) => {
               // 余白のクリック（＝画面を開く）と取り違えない

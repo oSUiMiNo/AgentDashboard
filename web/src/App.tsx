@@ -39,6 +39,7 @@ import { SessionView } from '@/components/SessionView/SessionView'
 import { SettingsPage } from '@/components/Settings/SettingsPage'
 import { TileGrid } from '@/components/TileGrid/TileGrid'
 import { ProjectAdd } from '@/components/ProjectAdd/ProjectAdd'
+import { SectionSwitch } from '@/components/SectionSwitch/SectionSwitch'
 import { RoamLayer } from '@/components/RoamLayer/RoamLayer'
 import { report } from '@/lib/clientLogs'
 import { composerBusyCount } from '@/lib/composerBusy'
@@ -46,11 +47,12 @@ import { ScreenRootProvider } from '@/lib/screenRoot'
 import { useDocumentTitle } from '@/lib/documentTitle'
 import { projectDisplayName } from '@/lib/path'
 import { connectionDot } from '@/lib/protocol'
-import type { SessionMeta } from '@/lib/protocol'
-import { ACCOUNT, HOME, LOCAL_HOST, SETTINGS, sessionPath } from '@/lib/routes'
+import type { ProjectKind, SessionMeta } from '@/lib/protocol'
+import { ACCOUNT, HARNESS, HOME, LOCAL_HOST, SETTINGS, sessionPath } from '@/lib/routes'
 import { canEnter, useAuthStore } from '@/stores/auth'
 import { useLanAddressStore } from '@/stores/lanAddress'
 import { useProjects } from '@/stores/projects'
+import { clearSelection } from '@/stores/selection'
 import { getSessions, useSessionCard } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -389,7 +391,8 @@ function Shell() {
         */
         <ScreenRootProvider value={mainRef}>
           <Routes>
-            <Route path="/" element={<HomePage />} />
+            <Route path="/" element={<HomePage section="project" />} />
+            <Route path={HARNESS} element={<HomePage section="harness" />} />
             <Route path="/p/:host/:projectId" element={<GroupPage />} />
             <Route path="/s/:cardId" element={<SessionPage />} />
             <Route path="/settings" element={<SettingsPage />} />
@@ -518,8 +521,15 @@ function ServerChangedBanner() {
   )
 }
 
-function HomePage() {
+function HomePage({ section }: { section: ProjectKind }) {
   const status = useWsStore((state) => state.status)
+  const scrollBox = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    clearSelection()
+    if (scrollBox.current !== null) {
+      scrollBox.current.scrollTop = 0
+    }
+  }, [section])
 
   return (
     /*
@@ -529,6 +539,7 @@ function HomePage() {
       され、次に測る矩形がずれる**——直った直後にまた狂う輪になる。
     */
     <div
+      ref={scrollBox}
       // **並べ替えの端で送る箱**（並べ替え設計§15-12）。`overflow-anchor: none` は、並びが
       // 変わるとスクロール固定が位置を動かして指の位置の計算と干渉するため
       data-scroll-box="home"
@@ -547,8 +558,13 @@ function HomePage() {
         **パディングボックス**に対して解決される＝層の高さが可視1画面ぶんになる。
       */}
       <div data-roam-field className="relative flex flex-col gap-4">
-        <ProjectAdd disabled={status !== 'open'} />
-        <TileGrid />
+        <div className="flex items-center gap-2">
+          <SectionSwitch />
+          <div className="ml-auto">
+            <ProjectAdd key={section} kind={section} disabled={status !== 'open'} />
+          </div>
+        </div>
+        <TileGrid key={section} section={section} />
         {/*
           画面を回遊する効果線（カード設計§9-7）。**カードの中から出すと切られる**
           ので、場の直下に1枚だけ置く——カードの切る枠には `overflow` が掛かっている。

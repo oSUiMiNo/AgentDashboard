@@ -241,6 +241,51 @@ describe('GroupView のヘッダは、セッション専用画面と揃ってい
     expect(screen.getByText('一覧に居ます')).toBeInTheDocument()
   })
 
+  it('ハーネスの枠の画面で、戻る先が無いときの ✕ は、ハーネスの一覧へ行く', async () => {
+    applyProjectSnapshot([
+      { id: 'h', host: HOST, path: PROJECT, created_at: 1, position: 0, kind: 'harness' },
+    ])
+    render(
+      <MemoryRouter initialEntries={[`/p/${HOST}/x`]}>
+        <Routes>
+          <Route path="/" element={<p>PJT の一覧に居ます</p>} />
+          <Route path="/harness" element={<p>ハーネスの一覧に居ます</p>} />
+          <Route
+            path="/p/:host/:project"
+            element={<GroupView host={HOST} project={PROJECT} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByTestId('close-group'))
+
+    expect(screen.getByText('ハーネスの一覧に居ます')).toBeInTheDocument()
+    expect(screen.queryByText('PJT の一覧に居ます')).toBeNull()
+  })
+
+  it('PJT の枠の画面で、戻る先が無いときの ✕ は、PJT の一覧へ行く', async () => {
+    applyProjectSnapshot([
+      { id: 'p', host: HOST, path: PROJECT, created_at: 1, position: 0, kind: 'project' },
+    ])
+    render(
+      <MemoryRouter initialEntries={[`/p/${HOST}/x`]}>
+        <Routes>
+          <Route path="/" element={<p>PJT の一覧に居ます</p>} />
+          <Route path="/harness" element={<p>ハーネスの一覧に居ます</p>} />
+          <Route
+            path="/p/:host/:project"
+            element={<GroupView host={HOST} project={PROJECT} />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByTestId('close-group'))
+
+    expect(screen.getByText('PJT の一覧に居ます')).toBeInTheDocument()
+  })
+
   it('同じ名前の PJT が複数あると、セッション専用画面と同じ番号が付く', () => {
     /*
       **ここが「揃った」ことの証明である。**
