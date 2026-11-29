@@ -93,6 +93,17 @@
     color-scheme: dark;
 
     /*
+      **`--radius-sm`〜`--radius-4xl`（上の `@theme inline`）が掛け算で読む土台。**
+      これが無いと `calc(var(--radius) * N)` が無効になり、`rounded-sm`〜`rounded-4xl` が
+      全部 `border-radius: 0` に落ちる（2026-07-29 に削除されて以後、画面全体が角張っていた）。
+
+      `0.625rem`（10px）は `DESIGN.md` §10.3 の目安に収まる値——sm 6px（Small 4〜6）・
+      md 8px・lg 10px（Standard 8〜10）・xl 14px（Panel 10〜14）。**エージェントの仮置き
+      （利用者未承認）**。戻すときはこの1行を消す（消すと元の角張った見た目へ戻る）。
+    */
+    --radius: 0.625rem;
+
+    /*
       **Primary Accent を面で出すための1組**（`DESIGN.md` §8 の床・§11.2）。
 
       §11.2 は Primary Accent を Cyan `#3DD9E6` に固定し、「**細い線と小さなバッジだけでは

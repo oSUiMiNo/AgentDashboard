@@ -149,6 +149,28 @@ test('カードの操作は、マウスを乗せたときに4つ出る', async (
   }
 })
 
+test('rounded-* の角丸が効いている（土台の --radius が在る）', async ({ page }) => {
+  // `index.css` の `--radius-*` は `calc(var(--radius) * N)` で土台を読む。土台が無いと
+  // **値が無効になり、全部が角丸 0 へ落ちる**（実機で、画面全体が角張っていた）
+  await openDashboard(page)
+  const 角 = await page.evaluate(() =>
+    ['rounded-sm', 'rounded-md', 'rounded-lg', 'rounded-xl'].map((name) => {
+      const probe = document.createElement('div')
+      probe.className = name
+      document.body.append(probe)
+      const radius = getComputedStyle(probe).borderTopLeftRadius
+      probe.remove()
+      return radius
+    }),
+  )
+  expect(角, 'sm 6px・md 8px・lg 10px・xl 14px（DESIGN.md §10.3 の目安）').toEqual([
+    '6px',
+    '8px',
+    '10px',
+    '14px',
+  ])
+})
+
 test('「全て復旧」は無くなり、まとめて起こすのは帯の電源だけになった', async ({
   page,
 }) => {
