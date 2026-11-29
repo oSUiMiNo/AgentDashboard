@@ -138,8 +138,9 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
-  // 単独で開いたときは履歴が主役。横並びのときは一望して即操作したいのでターミナル
-  const [view, setView] = useState<View>(compact ? 'terminal' : 'transcript')
+  // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
+  // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
+  const [view, setView] = useState<View>('transcript')
   // PJT 専用画面と**同じ部品・同じ経路**（設計§28）。開閉の記憶も共有する
   const [filesOpen, toggleFiles] = useFilesPanel()
   // ✕ の行き先（設計§7）。**履歴の件数では判定しない**——判断そのものは
@@ -684,8 +685,7 @@ export function SessionView({
               **タブをやめてトグルにした**（設計§14-3）。2つの器が並ぶより1つの
               スイッチのほうが簡単で、**行を1つ丸ごと減らせる**。
 
-              **既定は切れている＝構造化ビュー。** 別イシューで予定している
-              「既定を構造化ビューにする」と噛み合う（横並びだけは入った状態で始まる）。
+              **既定は切れている＝構造化ビュー。** 単独画面も横並びも同じ。
 
               **更新間隔もこの行へ。** ターミナルの話なので、トグルの隣が意味のまとまりに合う。
             */}

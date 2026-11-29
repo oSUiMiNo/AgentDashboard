@@ -6,6 +6,7 @@ import {
   archiveAll,
   keyPayload,
   openDashboard,
+  setTerminalView,
   spawnSession,
   takeSentFrames,
   watchSentFrames,
@@ -76,6 +77,11 @@ async function 三本並べて開く(page: Page): Promise<Locator> {
   await group.dblclick({ position: { x: 5, y: 5 } })
   await expect(page.getByTestId('group-view')).toBeVisible()
   await expect(page.getByTestId('session-view')).toHaveCount(札の数)
+  // 横並びも構造化ビューで始まる。ここで見るのは端末の上の操作なので、
+  // 全部の区画をターミナルへ切り替えておく
+  for (let i = 0; i < 札の数; i += 1) {
+    await setTerminalView(page.getByTestId('session-view').nth(i), true)
+  }
 
   const rail = page.getByTestId('group-rail')
   const 溢れ = await rail.evaluate((el) => el.scrollWidth - el.clientWidth)
@@ -83,6 +89,10 @@ async function 三本並べて開く(page: Page): Promise<Locator> {
     溢れ,
     'レールが実際に溢れていること（溢れていないと、動かないのが正しいに化ける）',
   ).toBeGreaterThan(200)
+  // 切り替えのクリックが区画を可視域へ運ぶので、レールは端まで動いている。先頭へ戻す
+  await rail.evaluate((el) => {
+    el.scrollLeft = 0
+  })
   return rail
 }
 

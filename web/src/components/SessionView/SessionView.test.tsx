@@ -119,11 +119,14 @@ afterEach(() => {
 })
 
 describe('SessionView の更新間隔表示', () => {
-  it('別の PC のターミナルを開いていると出る', () => {
+  it('別の PC のターミナルを開いていると出る', async () => {
     settings(20_000)
     applySessionSnapshot([meta({ agent_id: 'agent-1' })])
 
     renderView({ compact: true })
+    // 横並びも構造化ビューで始まるので、ターミナルへ切り替えてから見る
+    expect(screen.queryByTestId('screen-interval')).toBeNull()
+    await userEvent.click(screen.getByTestId('terminal-toggle'))
 
     expect(screen.getByTestId('screen-interval')).toHaveTextContent('更新間隔 20秒')
   })
@@ -870,7 +873,6 @@ describe('SessionView のターミナルのトグル', () => {
   })
 
   it('単独画面は切れた状態（構造化ビュー）で始まる', () => {
-    // **別イシューで予定している「既定を構造化ビューにする」と噛み合う**（設計§14-3）
     show()
     expect(screen.getByTestId('terminal-toggle')).toHaveAttribute(
       'aria-checked',
@@ -882,11 +884,29 @@ describe('SessionView のターミナルのトグル', () => {
     )
   })
 
-  it('横並びは入った状態（ターミナル）で始まる', () => {
+  it('横並びも切れた状態（構造化ビュー）で始まる', () => {
+    // 「PJT専用画面の既定を構造化ビューにする」。単独画面と同じ既定にそろえた
     show(true)
     expect(screen.getByTestId('terminal-toggle')).toHaveAttribute(
       'aria-checked',
+      'false',
+    )
+    expect(screen.getByTestId('session-view')).toHaveAttribute(
+      'data-view',
+      'transcript',
+    )
+  })
+
+  it('横並びでも、押すとターミナルへ切り替わる', async () => {
+    show(true)
+    await userEvent.click(screen.getByTestId('terminal-toggle'))
+    expect(screen.getByTestId('terminal-toggle')).toHaveAttribute(
+      'aria-checked',
       'true',
+    )
+    expect(screen.getByTestId('session-view')).toHaveAttribute(
+      'data-view',
+      'terminal',
     )
   })
 
