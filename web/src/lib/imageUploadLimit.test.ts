@@ -35,26 +35,32 @@ describe('いまの画像の上限', () => {
 describe('上げられる案内', () => {
   it('変えてよい人で、上限が天井より小さいときだけ、設定画面と天井の大きさを案内する', () => {
     置く({ editable: true, max_bytes: 10 * MIB, cap_bytes: 100 * MIB })
-    const text = 上げられる案内()
+    const text = 上げられる案内(15 * MIB)
     expect(text).toContain('設定画面')
     expect(text).toContain('入力欄から送る画像の上限')
     expect(text).toContain('100 MB まで上げられます')
   })
 
+  it('天井より大きい画像には、上げても送れないので案内しない', () => {
+    置く({ editable: true, max_bytes: 10 * MIB, cap_bytes: 100 * MIB })
+    expect(上げられる案内(150 * MIB)).toBe('')
+    expect(上げられる案内(100 * MIB)).toContain('100 MB まで上げられます')
+  })
+
   it('変えてはいけない人には案内しない', () => {
     置く({ editable: false, max_bytes: 10 * MIB, cap_bytes: 100 * MIB })
-    expect(上げられる案内()).toBe('')
+    expect(上げられる案内(15 * MIB)).toBe('')
   })
 
   it('もう天井に達しているときは案内しない', () => {
     置く({ editable: true, max_bytes: 100 * MIB, cap_bytes: 100 * MIB })
-    expect(上げられる案内()).toBe('')
+    expect(上げられる案内(15 * MIB)).toBe('')
     置く({
       editable: true,
       via_server: true,
       max_bytes: 10 * MIB,
       cap_bytes: 10 * MIB,
     })
-    expect(上げられる案内()).toBe('')
+    expect(上げられる案内(15 * MIB)).toBe('')
   })
 })

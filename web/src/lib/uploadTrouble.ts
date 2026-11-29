@@ -46,7 +46,7 @@ export function 大きすぎる画像の文(
   bytes: number,
   where: 送り先,
 ): string {
-  return `${name}（${formatBytes(bytes)}）は大きすぎて付けられません（送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内()}`
+  return `${name}（${formatBytes(bytes)}）は大きすぎて付けられません（送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内(bytes)}`
 }
 
 /**
@@ -74,7 +74,7 @@ export function 送れなかった文(
   where: 送り先,
 ): string {
   if (status === 413) {
-    return `画像が大きすぎて送れませんでした（この画像は ${formatBytes(bytes)}。送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内()}`
+    return `画像が大きすぎて送れませんでした（この画像は ${formatBytes(bytes)}。送れるのは1枚 ${formatLimit(いまの画像の上限())} まで）。${案内(where)}${上げられる案内(bytes)}`
   }
   if (status === 0) {
     return `サーバとの通信が途中で切れたため、画像を送れませんでした。つながりを確かめて、もう一度送ってください。何度やっても送れないときは、${案内(where)}`

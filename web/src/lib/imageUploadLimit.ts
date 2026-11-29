@@ -12,10 +12,10 @@ export function いまの画像の上限(): number {
 }
 
 /** 断り文の後ろに足す、設定で上げられるという案内。変えられない人・天井に達しているときは空 */
-export function 上げられる案内(): string {
+export function 上げられる案内(bytes: number): string {
   const { editable, max_bytes, cap_bytes } =
     useSettingsStore.getState().settings.image_upload
-  return editable && max_bytes < cap_bytes
+  return editable && max_bytes < cap_bytes && bytes <= cap_bytes
     ? `（設定画面の「入力欄から送る画像の上限」で ${formatLimit(cap_bytes)} まで上げられます）`
     : ''
 }

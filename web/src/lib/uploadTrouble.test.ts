@@ -71,6 +71,13 @@ describe('送れなかった文', () => {
     expect(案内なし).not.toContain('設定画面')
   })
 
+  it('413 でも、天井より大きい画像には設定画面を案内しない', () => {
+    設定を置く(true)
+    const text = 送れなかった文(413, 150 * MIB, '', 'attachment')
+    expect(text).toContain('大きすぎて送れません')
+    expect(text).not.toContain('設定画面')
+  })
+
   it('413 の上限は、設定のいまの値を言う', () => {
     useSettingsStore.setState({
       settings: settingsFixture({
@@ -122,6 +129,13 @@ describe('大きすぎる画像の文', () => {
     expect(大きすぎる画像の文('a.png', 12 * MIB, 'memo')).not.toContain(
       '設定画面',
     )
+  })
+
+  it('天井より大きい画像には、上げても送れないので設定画面を案内しない', () => {
+    設定を置く(true)
+    const text = 大きすぎる画像の文('huge.png', 150 * MIB, 'attachment')
+    expect(text).toContain('大きすぎて付けられません')
+    expect(text).not.toContain('設定画面')
   })
 
   it('名前・大きさ・上限・ターミナルの案内を含む', () => {
