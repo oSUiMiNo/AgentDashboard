@@ -12,3 +12,5 @@ agentdashboard-core::cli_term
 束が満ちた後の枝分かれ
 # web の FileTabs（帯の手触り > Backspace でも閉じ、✕ に焦点があっても閉じる）。2026-11 に複数回、単独で緑
 FileView/FileTabs\.test\.tsx
+# web でなく Rust の cli_client（show と list を別の時刻に取って比べる。モデル名と使用量が間に入る時間差）。2026-11-30 に全体の流しで1回、単独で3回とも緑
+前方一致の短いIDで一件に絞れる
