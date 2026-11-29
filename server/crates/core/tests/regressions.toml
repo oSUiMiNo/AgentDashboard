@@ -59,7 +59,7 @@
 #
 # ## 
 
-min_entries = 230
+min_entries = 238
 
 [[entry]]
 issue       = "イシューグループ_2026-0821-1953/セッションごとにも全体にも自分用のメモを残せるようにする"
@@ -1340,6 +1340,108 @@ tests       = [
   { file = "server/crates/core/tests/selfheal.rs", name = "パーサが居なくなってもターミナルと状態表示は無傷" },
 ]
 breaks_when = "修復の入口からセッションを起こす呼び出しを足す（※壊し方の記録が無く、実装から書いた）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "パーサの実行ファイルの入口が別のパッケージへ移ったあとでも、修復はその実行ファイルを持つパッケージから建てる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/selfheal/ops.rs", name = "パーサの実行ファイルを持つパッケージから作っている" },
+]
+breaks_when = "建てる指定を -p transcript-parser へ戻す（lib しか持たないので、実行ファイルができないまま成功で返る。2026-08-19 の実行レポート フェーズ6 で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "ポインタ経由で起きたパーサが本体と違う版を名乗ったとき、ポインタを外して立て直す（出どころがポインタのときだけ）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/selfheal.rs", name = "版の違うパーサを名乗られたらポインタが外れる" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "実行ファイルの出どころを名乗る" },
+]
+breaks_when = "版の照合を info! に戻す／出どころを見ずに戻す（2026-08-19 の実行レポート フェーズ2〜5 で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "修復の作業場所を使い回すときでも、毎回本体の HEAD へ付け替え、取り込まれていない先端は退避の枝に残す（同じ先端を二度退避しても失敗しない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/selfheal/ops.rs", name = "作業場所は毎回本体のヘッドに追いつく" },
+  { file = "server/crates/session-host-core/src/selfheal/ops.rs", name = "取り込まれていない先端は付け替えても辿れる" },
+  { file = "server/crates/session-host-core/src/selfheal/ops.rs", name = "作業場所を消しても未取り込みの先端は辿れる" },
+  { file = "server/crates/session-host-core/src/selfheal/ops.rs", name = "同じ先端を二度退避しても失敗しない" },
+]
+breaks_when = "付け替えをやめて使い回しに戻す／退避をやめる／作る側の退避を外す／枝名を時刻へ戻す（2026-08-19〜20 の実行レポート フェーズ2〜5 とレビュー対応で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "差し替えたパーサが暴走したとき、間を置いて戻し、戻す側が居なければその場で縮退にする（畳んだあとでも差し替えは効く）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/selfheal.rs", name = "暴走したら間を置いて同梱へ戻す" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "戻す側が居なければ縮退にする" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "畳んだあとでも差し替えは効く" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "戻す先が無ければポインタを触らない" },
+]
+breaks_when = "畳んだときに世話役ごと終わらせる形（run() の return）へ戻す／戻り値を捨てる形へ戻す／知らせから pid を落とす（2026-08-20 の実行レポート レビュー対応で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "差し替えたパーサが窓の中で3回落ちたとき（起こせなかった回も含めて）、同じ壊れた版で起こし直さずにポインタを外す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/parser.rs", name = "三回落ちたら見切る" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "窓の外へ出たものは数えない" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "見切ったら数え直す" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "実行ファイルが変わったら数え直す" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "落ち続けたらポインタが外れる" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "起動できない個体でもポインタが外れる" },
+]
+breaks_when = "数え直しを消す／起こせなかったときの枝（Err）から数え方を外す（2026-08-19〜20 の実行レポート フェーズ2〜5 とレビュー対応で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "差し替えたパーサの read の回数とメモリの増え方が、両方とも線を越える窓が6回続いたときだけ暴走とみなす（片方だけのときや、5回で途切れたときは鳴らさない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/parser.rs", name = "両方が線を越えて6回続いたときだけ暴走とみなす" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "片方だけでは鳴らない" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "五回で止まったら鳴らず六回目で鳴る" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "途切れたら数え直す" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "累計が減ったら別の個体として数え直す" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "測れなかった標本を0として扱わない" },
+]
+breaks_when = "続いた回数を1回にする／片方の線だけを見る（2026-08-19 の実行レポート フェーズ2〜5 で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "自己修復の作業場所が本体に追いついていないときは、修復にも別名表の見直しにも入らずに断る（周回の途中で本体が進んだだけなら断らない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/selfheal.rs", name = "修復に入る前に断る" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "断ったあとは間を置く" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "周回の途中で本体が進んでも断らない" },
+  { file = "server/crates/core/tests/selfheal.rs", name = "古い土台では別名表の見直しも進まない" },
+]
+breaks_when = "門を素通しにする／別名表の門を外す／判定のたびに本体の HEAD を読み直す形へ戻す（2026-08-19〜20 の実行レポート フェーズ2〜5 とレビュー対応で当てて落ちた記録を写した。今のコードには当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/差し替えたパーサで履歴が届かない輪が再発した"
+behavior    = "見張りの窓が周期より極端に短いときでも判定せずに時間を持ち越し、一度鳴らしたあとも見張りを続ける"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/parser.rs", name = "短い窓では判定せず時間を持ち越す" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "極端に短い窓で比率が跳ね上がらない" },
+  { file = "server/crates/session-host-core/src/parser.rs", name = "一度鳴らしたあとも見張りは続く" },
+]
+breaks_when = "窓の下限を外す／見張りを1度で終わらせる（2026-08-19〜20 の実行レポート フェーズ2〜5 とレビュー対応で当てて落ちた記録を写した。今のコードには当てていない）"
 verified    = false
 
 [[entry]]
