@@ -506,6 +506,10 @@ async function openSocket(set: SetState) {
     // **繋がった相手の版を聞き直す**（CICD設計§11）。版を切り替えるとサーバごと
     // 入れ替わるので、繋ぎ直した瞬間が「画面のほうが古い」と気づける唯一の機会になる
     void useAuthStore.getState().load()
+    // **PC の在席も取り直す。** 切れている間に PC が繋がった・切れた知らせ
+    // （`agent_presence`）は届かないので、開いた時点の写しを取らないと、復旧ボタンが
+    // 古い在否のまま残る。先に取るスナップショット（`loadSnapshot`）には PC の一覧が無い
+    void useSettingsStore.getState().load()
   }
 
   next.onclose = (event) => {
@@ -738,6 +742,12 @@ function handleJson(raw: string, set: SetState) {
     // `ws.test.ts` の「便が届いたらストアの中身が変わる」検査だけ**である。
     case 'session_cost':
       patchSessionCost(message.card_id, message.cost)
+      break
+    case 'agent_presence':
+      // **宛先はアカウント内の全ブラウザ**（`rate_limits` と同じ）。PC の一覧は
+      // 入場時に1回取るだけだったので、PC を落として起こし直しても「繋がっていません」の
+      // まま残っていた。ここが唯一の更新点になる
+      useSettingsStore.getState().applyAgentPresence(message.agent_id, message.connected)
       break
     case 'transcript_append':
       appendNodes(message.card_id, message.nodes)
