@@ -1097,6 +1097,9 @@ pub struct Session {
     /// **サーバ側へは移さない**（設計§2-2 からの読み替え）。これは PC 上のファイルの
     /// 場所で、サーバに JSONL は存在しない（§3-3）ため、向こうへ置いても使えない。
     transcript_path: Mutex<Option<String>>,
+    /// 離れたファイルの追記を捨てたと、最後に1行残した出どころ。**同じ出どころの2回目以降は
+    /// 行を出さない**（報告は1バッチごとに届く。ガイドライン「ログを残すとき」3）。
+    stale_source_noted: Mutex<Option<String>>,
     /// **利用者がダッシュボードから終わらせた**ことの印。立てるのは [`Session::kill`] だけで、
     /// 一度立つと下りない。
     ///
@@ -2276,6 +2279,19 @@ impl Session {
             .lock()
             .expect("ロックが壊れていない")
             .clone()
+    }
+
+    /// 離れたファイルの追記を捨てたことを、同じ出どころにつき最初の1回だけ `true` で返す。
+    fn note_stale_source(&self, source: &str) -> bool {
+        let mut noted = self
+            .stale_source_noted
+            .lock()
+            .expect("ロックが壊れていない");
+        if noted.as_deref() == Some(source) {
+            return false;
+        }
+        *noted = Some(source.to_string());
+        true
     }
 
     /// 届いたフック1件を状態機械へ通す（設計§5）。
@@ -4005,6 +4021,7 @@ impl SessionManager {
             pause_requests: Mutex::new(HashSet::new()),
             settings,
             transcript_path: Mutex::new(None),
+            stale_source_noted: Mutex::new(None),
             expected_exit: AtomicBool::new(false),
             end_waiters: Arc::default(),
             end_report: EndReportCell::default(),
@@ -5153,6 +5170,20 @@ impl SessionManager {
     ///
     /// 「進めてよい位置」を一緒に運ぶのは、**位置を進めるのが運び手の仕事**になったため
     /// （§6-1）。読んだ側には、記録に入ったかどうかを知る術が無い。
+    ///
+    /// # 離れたファイルの追記は、ここで捨てる
+    ///
+    /// [`SessionManager::handle_hook`] は乗り換えを見つけると、木を捨ててからパーサへ新しい
+    /// ファイルを頼む。頼みは非同期なので、**その間もパーサは古いファイルを読み続けており**、
+    /// 古いファイルのノードが捨てた後の木へ積まれうる。
+    ///
+    /// 見るのは引数の `transcript_path` ではなく **`source`（ノードが読まれたファイル）**。
+    /// 前者は取りまとめ役が「監視を頼んだ先」を控えた値で、頼みを出した時点で新しいパスに
+    /// 変わる——パーサがまだ古いファイルを読んでいても、新しいパスの名札で届く。
+    /// 通すのはカードがいま名乗っているファイルと、その `<名前>/subagents/` の下だけ。
+    /// まだ何も名乗っていないカードは判断材料が無いので通す。
+    ///
+    /// 捨てた記録は、出どころごとに最初の1回だけ残す。
     pub fn report_transcript(
         &self,
         card_id: CardId,
@@ -5161,7 +5192,24 @@ impl SessionManager {
         next_offset: u64,
         nodes: &[ParsedNode],
     ) {
-        if nodes.is_empty() || self.get(card_id).is_none() {
+        if nodes.is_empty() {
+            return;
+        }
+        let Some(session) = self.get(card_id) else {
+            return;
+        };
+        if let Some(current) = session.transcript_path()
+            && !transcript_source_belongs_to(&current, source)
+        {
+            if session.note_stale_source(source) {
+                tracing::info!(
+                    %card_id,
+                    %source,
+                    current = %current,
+                    nodes = nodes.len(),
+                    "いま見ているファイルではない出どころの追記を捨てました"
+                );
+            }
             return;
         }
         self.events.report_transcript(TranscriptReport {
@@ -5177,7 +5225,8 @@ impl SessionManager {
     ///
     /// # 門をここ1枚にしている理由
     ///
-    /// ノードの報告は門を2枚持っている（受け口の `watched` と、ここの `get`）が、
+    /// ノードの報告は門を3枚持っている（受け口の `watched` と、[`Self::report_transcript`] の
+    /// `get` と出どころの照合）が、
     /// **名前は「どこまで読んだか」の持ち主に依存しない**ので1枚で足りる。
     /// [`Self::report_transcript_reset`] と同じ形にしてある。
     ///
@@ -5680,6 +5729,26 @@ impl SessionManager {
             session: Box::new(session.meta()),
         });
     }
+}
+
+/// ノードが読まれたファイル（`source`）が、カードがいま名乗っているトランスクリプト
+/// （`current`）の持ち物か。
+///
+/// 持ち物は2つ。**本体そのもの**（`<dir>/<名前>.jsonl`。サブエージェントの名乗りの
+/// ノードも本体の名前で届く）と、**`<dir>/<名前>/subagents/` の直下**のファイル。後者の
+/// 組み立て方はパーサ（`transcript-parser` の `subagents_dir`）と同じで、こちらは
+/// パーサの crate を引けないので写してある——食い違うとサブエージェントの履歴が全部
+/// 落ちるため、単体テストで同じ例を固定している。
+fn transcript_source_belongs_to(current: &str, source: &str) -> bool {
+    let current = Path::new(current);
+    let source = Path::new(source);
+    if source == current {
+        return true;
+    }
+    let (Some(dir), Some(stem)) = (current.parent(), current.file_stem()) else {
+        return false;
+    };
+    source.parent() == Some(dir.join(stem).join("subagents").as_path())
 }
 
 /// 起動引数から `--model <値>` の値を取り出す。
@@ -6730,6 +6799,34 @@ mod tests {
         assert!(
             !display_form_moved(Some(&同じ), Some(&実数だけ動いた), context_display_form),
             "パーセントと分母が同じなら、実数が動いても落ちること"
+        );
+    }
+
+    /// 出どころの照合は、パーサが本体とサブエージェントのファイルに付ける名前と同じ組み立て
+    /// （`transcript-parser` の `session_dir`・`subagents_dir` の単体テストと同じ例）。
+    #[test]
+    fn 出どころの照合は本体とサブエージェントの下だけを通す() {
+        let 本体 = "/p/9115e772.jsonl";
+        assert!(transcript_source_belongs_to(本体, 本体), "本体そのもの");
+        assert!(
+            transcript_source_belongs_to(本体, "/p/9115e772/subagents/agent-a7b850ae4.jsonl"),
+            "サブエージェントのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/aaaaaaaa.jsonl"),
+            "別のセッションのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/aaaaaaaa/subagents/agent-a7b850ae4.jsonl"),
+            "別のセッションのサブエージェントのファイル"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/p/9115e772/subagents/deeper/agent-a.jsonl"),
+            "subagents の下の更に下は持ち物ではない"
+        );
+        assert!(
+            !transcript_source_belongs_to(本体, "/q/9115e772/subagents/agent-a7b850ae4.jsonl"),
+            "別のフォルダの同名のセッション"
         );
     }
 }
