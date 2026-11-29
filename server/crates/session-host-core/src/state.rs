@@ -131,6 +131,27 @@ impl HookInput {
         self.text("notification_type")
     }
 
+    pub fn notification_message(&self) -> Option<&str> {
+        self.text("message")
+    }
+
+    pub fn notification_title(&self) -> Option<&str> {
+        self.text("title")
+    }
+
+    pub fn payload_keys(&self) -> String {
+        self.payload
+            .as_object()
+            .map(|fields| {
+                fields
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default()
+    }
+
     /// Stop フックが運んでくる直前の応答。小窓の要約表示に使う。
     pub fn last_assistant_message(&self) -> Option<&str> {
         self.text("last_assistant_message")
@@ -1726,5 +1747,32 @@ mod tests {
         let mut meta = meta_with(SessionStatus::WaitingInput);
         apply_owned(&mut meta, &hook(HookEvent::PreToolUse), NOW, true);
         assert_eq!(meta.status, SessionStatus::Working);
+    }
+
+    #[test]
+    fn 通知の文面と欄の名前を読める() {
+        let input = HookInput::new(
+            HookEvent::Notification,
+            json!({
+                "notification_type": "permission_prompt",
+                "message": "Claude needs your permission",
+                "title": "Claude Code",
+                "session_id": "x"
+            }),
+        );
+        assert_eq!(input.notification_type(), Some(PERMISSION_PROMPT));
+        assert_eq!(
+            input.notification_message(),
+            Some("Claude needs your permission")
+        );
+        assert_eq!(input.notification_title(), Some("Claude Code"));
+        assert_eq!(
+            input.payload_keys(),
+            "message,notification_type,session_id,title"
+        );
+        let empty = hook(HookEvent::Notification);
+        assert_eq!(empty.notification_message(), None);
+        assert_eq!(empty.notification_title(), None);
+        assert_eq!(empty.payload_keys(), "");
     }
 }

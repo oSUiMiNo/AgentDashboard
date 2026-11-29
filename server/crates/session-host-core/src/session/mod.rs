@@ -20,6 +20,7 @@ pub mod account_toml;
 pub mod activity;
 pub mod asking;
 pub mod cwd;
+pub mod hook_log;
 pub mod hooks_settings;
 pub mod input;
 pub mod lifecycle;
@@ -2305,6 +2306,7 @@ impl Session {
         let now = now_ms();
         let changed = state::apply_owned(&mut meta, input, now, self.asking.owns());
         self.asking.after_hook(input);
+        self.log_notification(input, before, meta.status);
 
         // **ターンが動き出したら、画面読みの間引きを解く**（設計§14 読み替え）。
         //
