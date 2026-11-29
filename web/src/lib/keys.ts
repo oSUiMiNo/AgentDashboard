@@ -120,6 +120,30 @@ const HINT_WINDOW = 3
 const CURSOR_WINDOW = 6
 
 /**
+ * 巻き戻しの方法を選ぶ画面の選択肢の名前。**v2.1.220 から v2.1.332 まで変わっていない。**
+ *
+ * この画面は案内の行を持たず、選択肢が5つ以上並ぶ。カーソルが先頭にあると
+ * [`CURSOR_WINDOW`] の外へ出るので、選択肢の名前そのもので見分ける。
+ */
+const REWIND_METHOD_LABELS = [
+  'Restore code and conversation',
+  'Restore conversation',
+  'Restore code',
+  'Summarize from here',
+  'Summarize up to here',
+  'Never mind',
+]
+
+/** 選択肢の1行。字下げ1以上で、先頭に `❯` `↓` `↑` と `N.` が付くことがある。 */
+const REWIND_METHOD_ROW = new RegExp(
+  `^\\s+(?:[❯↓↑]\\s*)?(?:\\d+\\.\\s+)?(${REWIND_METHOD_LABELS.join('|')})\\s*$`,
+  'i',
+)
+
+/** 巻き戻しの方法の選択肢を探す窓。選択肢6つと、その下の補足の行までを入れる。 */
+const REWIND_METHOD_WINDOW = 12
+
+/**
  * キーの案内の形。`Esc to cancel` / `Esc cancel` / `Enter/↓ to select` のどれも拾う。
  *
  * **`to` は任意。** 自動生成のフッタは `Esc cancel · ↑/↓ navigate` の形になり、
@@ -268,8 +292,50 @@ export function looksSelecting(screen: string): boolean {
     return false
   }
   return (
-    hintNearEnd(lines) || menuChoices(lines).length > 0 || hasScrollHint(lines)
+    hintNearEnd(lines) ||
+    menuChoices(lines).length > 0 ||
+    hasScrollHint(lines) ||
+    hasRewindMethodList(lines)
   )
+}
+
+/**
+ * 巻き戻しの方法を選ぶ画面か。
+ *
+ * # なぜ要るのか（実機・`/rewind` で時点を選んだあと）
+ *
+ * 選択肢の下に空行と補足の行があるだけで、`Esc` / `Enter` の案内の行が無い。
+ * カーソルが既定の「1.」にあると下から7行目になり、[`menuChoices`] の窓（6行）の外へ出て
+ * **十字ボタンが消える**。カーソルを下げると窓へ入って出る。
+ *
+ * # 見るのは選択肢の名前。補足の文は見ない
+ *
+ * 旧い版には「⚠ Rewinding does not affect files…」の補足があったが、v2.1.332 の
+ * 実行ファイルには無い。**文の目印は版が上がると外れる**ので、選択肢の名前を2つ以上
+ * 並べて見る。
+ *
+ * # 入力欄が出ていれば、会話の中の文
+ *
+ * この画面は入力欄の代わりに出る。**入力欄が見えているなら、選択肢の名前は会話の
+ * 本文が引いているだけ**（巻き戻しの説明など）で、選択待ちではない。
+ *
+ * 緩いほうにだけ足す。厳しいほう（Enter の読み替え）は変えない。
+ */
+function hasRewindMethodList(lines: string[]): boolean {
+  if (findInputBox(lines) !== null) {
+    return false
+  }
+  const found = new Set<string>()
+  for (const line of lines.slice(Math.max(0, lines.length - REWIND_METHOD_WINDOW))) {
+    if (isTypedLine(line)) {
+      continue
+    }
+    const hit = REWIND_METHOD_ROW.exec(line)
+    if (hit) {
+      found.add(hit[1].toLowerCase())
+    }
+  }
+  return found.size >= 2
 }
 
 /**
@@ -363,6 +429,18 @@ export function inputBoxRows(rows: string[], cursorRow: number): RowRange | null
   if (last < 0) {
     return null
   }
+  const box = findInputBox(rows, last)
+  if (box !== null) {
+    return box
+  }
+  if (cursorRow < 0 || cursorRow >= rows.length) {
+    return null
+  }
+  return { top: cursorRow, bottom: cursorRow }
+}
+
+/** 罫線に挟まれた入力欄の枠を、末尾の窓の中から探す。`last` は末尾の空行を除いた最終行。 */
+function findInputBox(rows: string[], last = rows.length - 1): RowRange | null {
   for (let i = Math.max(0, last + 1 - INPUT_BOX_WINDOW); i + 2 <= last; i += 1) {
     if (!RULE_LINE.test(rows[i].trimEnd()) || !isTypedLine(rows[i + 1])) {
       continue
@@ -383,10 +461,7 @@ export function inputBoxRows(rows: string[], cursorRow: number): RowRange | null
       }
     }
   }
-  if (cursorRow < 0 || cursorRow >= rows.length) {
-    return null
-  }
-  return { top: cursorRow, bottom: cursorRow }
+  return null
 }
 
 /**
