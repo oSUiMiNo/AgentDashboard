@@ -8,7 +8,9 @@
 
 mod common;
 
-use protocol::{AgentId, CardId, Node, NodeId, SessionStatus, ToolStatus, TreeNode};
+use protocol::{
+    AgentId, CardId, Node, NodeId, SessionStatus, ToolStatus, TreeNode, ws::ProjectKind,
+};
 use sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait as _};
 use server_core::db::{self, entity, settings, transcript};
 
@@ -888,11 +890,18 @@ async fn 枠の表を巻き戻す(db: &sea_orm::DatabaseConnection) {
         .find(|name| name.contains("position"))
         .expect("並び順のマイグレーションが一覧に居ること");
 
+    // **種類の列も同じ理由で巻き戻す。** 表ごと作り直すので、列を足した1本は適用済みの
+    // ままだと再実行されず、作り直した表に `kind` が無いまま残る
+    let kind = names
+        .iter()
+        .find(|name| name.contains("project_kind"))
+        .expect("種類のマイグレーションが一覧に居ること");
+
     db.execute_unprepared("DROP TABLE projects")
         .await
         .expect("枠の表を落とせること");
     db.execute_unprepared(&format!(
-        "DELETE FROM seaql_migrations WHERE version IN ('{projects}', '{position}')"
+        "DELETE FROM seaql_migrations WHERE version IN ('{projects}', '{position}', '{kind}')"
     ))
     .await
     .expect("適用済みの記録を消せること");
@@ -1138,6 +1147,317 @@ async fn 枠は持ち主で絞って読み書きされる() {
             "[{}] 自分の枠は消せること",
             backend.name
         );
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 枠は種類を持ち既定はpjtである() {
+    for backend in common::backends("proj-kind").await {
+        let plain = db::projects::add(&backend.db, db::LOCAL_ACCOUNT_ID, None, "/dev/app", 1)
+            .await
+            .expect("足せること");
+        let harness = db::projects::add_with_kind(
+            &backend.db,
+            db::LOCAL_ACCOUNT_ID,
+            None,
+            "/home/example/.claude",
+            ProjectKind::Harness,
+            2,
+        )
+        .await
+        .expect("足せること");
+
+        assert_eq!(
+            plain.kind, "project",
+            "[{}] 既定が pjt でない",
+            backend.name
+        );
+        assert_eq!(harness.kind, "harness", "[{}]", backend.name);
+
+        let rows = db::projects::list(&backend.db, db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読めること");
+        let kinds: Vec<(&str, ProjectKind)> = rows
+            .iter()
+            .map(|row| (row.path.as_str(), ProjectKind::from_column(&row.kind)))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("/home/example/.claude", ProjectKind::Harness),
+                ("/dev/app", ProjectKind::Project),
+            ],
+            "[{}] 読み戻した種類が違う",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 種類を変えて足し直すと同じ行が移る() {
+    for backend in common::backends("proj-kind-switch").await {
+        let path = "/home/example/.codex";
+        let first = db::projects::add(&backend.db, db::LOCAL_ACCOUNT_ID, None, path, 10)
+            .await
+            .expect("足せること");
+        db::projects::add(&backend.db, db::LOCAL_ACCOUNT_ID, None, "/dev/other", 11)
+            .await
+            .expect("足せること");
+        let before = db::projects::list(&backend.db, db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読めること");
+
+        for kind in [ProjectKind::Harness, ProjectKind::Project] {
+            let again = db::projects::add_with_kind(
+                &backend.db,
+                db::LOCAL_ACCOUNT_ID,
+                None,
+                path,
+                kind,
+                99,
+            )
+            .await
+            .expect("足し直せること");
+            assert_eq!(first.id, again.id, "[{}] 別の行ができた", backend.name);
+            assert_eq!(first.created_at, again.created_at);
+            assert_eq!(first.position, again.position);
+            assert_eq!(
+                ProjectKind::from_column(&again.kind),
+                kind,
+                "[{}] 返った行の種類が付け替わっていない",
+                backend.name
+            );
+
+            let rows = db::projects::list(&backend.db, db::LOCAL_ACCOUNT_ID)
+                .await
+                .expect("読めること");
+            assert_eq!(rows.len(), before.len(), "[{}] 行が増えた", backend.name);
+            let stored = rows
+                .iter()
+                .find(|row| row.id == first.id)
+                .expect("同じ行が残っていること");
+            assert_eq!(
+                ProjectKind::from_column(&stored.kind),
+                kind,
+                "[{}] 記録の種類が付け替わっていない",
+                backend.name
+            );
+            assert_eq!(
+                rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                before.iter().map(|row| row.id).collect::<Vec<_>>(),
+                "[{}] 並びが動いた",
+                backend.name
+            );
+        }
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn ハーネスの枠を足しても別の種類の相対順は崩れない() {
+    for backend in common::backends("proj-kind-order").await {
+        let mut ids = std::collections::HashMap::new();
+        for (name, path, kind) in [
+            ("p1", "/dev/p1", ProjectKind::Project),
+            ("h1", "/home/example/.claude", ProjectKind::Harness),
+            ("p2", "/dev/p2", ProjectKind::Project),
+            ("h2", "/home/example/.codex", ProjectKind::Harness),
+            ("p3", "/dev/p3", ProjectKind::Project),
+        ] {
+            let row =
+                db::projects::add_with_kind(&backend.db, db::LOCAL_ACCOUNT_ID, None, path, kind, 1)
+                    .await
+                    .expect("足せること");
+            ids.insert(name, row.id);
+        }
+
+        async fn order_of(
+            backend: &common::Backend,
+            kind: ProjectKind,
+            names: &std::collections::HashMap<uuid::Uuid, &'static str>,
+        ) -> Vec<&'static str> {
+            db::projects::list(&backend.db, db::LOCAL_ACCOUNT_ID)
+                .await
+                .expect("読めること")
+                .iter()
+                .filter(|row| ProjectKind::from_column(&row.kind) == kind)
+                .map(|row| names[&row.id])
+                .collect()
+        }
+        let names: std::collections::HashMap<uuid::Uuid, &'static str> =
+            ids.iter().map(|(name, id)| (*id, *name)).collect();
+
+        assert_eq!(
+            order_of(&backend, ProjectKind::Harness, &names).await,
+            vec!["h2", "h1"],
+            "[{}] 足した順に先頭へ並ぶこと",
+            backend.name
+        );
+
+        db::projects::reorder(
+            &backend.db,
+            db::LOCAL_ACCOUNT_ID,
+            &[ids["p1"], ids["p3"], ids["p2"]],
+        )
+        .await
+        .expect("並べ替えられること")
+        .expect("断られないこと");
+        assert_eq!(
+            order_of(&backend, ProjectKind::Project, &names).await,
+            vec!["p1", "p3", "p2"],
+            "[{}] PJT だけを送った並べ替えが効いていない",
+            backend.name
+        );
+        assert_eq!(
+            order_of(&backend, ProjectKind::Harness, &names).await,
+            vec!["h2", "h1"],
+            "[{}] PJT の並べ替えでハーネスの相対順が崩れた",
+            backend.name
+        );
+
+        db::projects::reorder(&backend.db, db::LOCAL_ACCOUNT_ID, &[ids["h1"], ids["h2"]])
+            .await
+            .expect("並べ替えられること")
+            .expect("断られないこと");
+        assert_eq!(
+            order_of(&backend, ProjectKind::Harness, &names).await,
+            vec!["h1", "h2"],
+            "[{}] ハーネスだけを送った並べ替えが効いていない",
+            backend.name
+        );
+        assert_eq!(
+            order_of(&backend, ProjectKind::Project, &names).await,
+            vec!["p1", "p3", "p2"],
+            "[{}] ハーネスの並べ替えで PJT の相対順が崩れた",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}
+
+/// 種類の列だけをもう一度足し直す（その1本を適用していない状態へ戻す）。
+async fn 種類の列を巻き戻す(db: &sea_orm::DatabaseConnection) {
+    use sea_orm::ConnectionTrait as _;
+
+    let version = db::migration_names()
+        .into_iter()
+        .find(|name| name.contains("project_kind"))
+        .expect("種類のマイグレーションが一覧に居ること");
+    db.execute_unprepared("ALTER TABLE projects DROP COLUMN kind")
+        .await
+        .expect("種類の列を落とせること");
+    db.execute_unprepared(&format!(
+        "DELETE FROM seaql_migrations WHERE version = '{version}'"
+    ))
+    .await
+    .expect("適用済みの記録を消せること");
+}
+
+#[tokio::test]
+async fn マイグレーションは末尾の一致した枠だけをハーネスへ移し知らせを積む() {
+    for backend in common::backends("proj-kind-migrate").await {
+        let accounts = [
+            (db::LOCAL_ACCOUNT_ID, "ローカル"),
+            (uuid::Uuid::new_v4(), "ふたりめ"),
+            (uuid::Uuid::new_v4(), "ひとりも対象が無い"),
+        ];
+        for (id, name) in &accounts[1..] {
+            entity::accounts::Entity::insert(entity::accounts::ActiveModel {
+                id: Set(*id),
+                name: Set(name.to_string()),
+                password_hash: Set(None),
+                is_admin: Set(false),
+                created_at: Set(1),
+            })
+            .exec(&backend.db)
+            .await
+            .expect("アカウントを作れること");
+        }
+
+        let agent = Some(AgentId(uuid::Uuid::new_v4()));
+        let planted: [(uuid::Uuid, Option<AgentId>, &str); 9] = [
+            (accounts[0].0, None, "/home/x/.claude"),
+            (accounts[0].0, agent, "/home/x/.codex"),
+            (accounts[0].0, None, "/home/x/.config/opencode"),
+            (accounts[0].0, None, "/dev/app"),
+            (accounts[0].0, None, "/dev/app.claude"),
+            (accounts[0].0, None, "/home/x/.claude/skills"),
+            (accounts[1].0, None, "/home/y/.claude"),
+            (accounts[1].0, None, "/dev/my.codex"),
+            (accounts[2].0, None, "/dev/app"),
+        ];
+        for (at, (account, host, path)) in planted.iter().enumerate() {
+            db::projects::add(&backend.db, *account, *host, path, at as i64)
+                .await
+                .expect("足せること");
+        }
+
+        種類の列を巻き戻す(&backend.db).await;
+        let again = db::connect(&backend.url)
+            .await
+            .unwrap_or_else(|err| panic!("[{}] 繋ぎ直せない: {err}", backend.name));
+
+        let mut moved = Vec::new();
+        for (account, _) in &accounts {
+            for row in db::projects::list(&again, *account)
+                .await
+                .expect("読めること")
+            {
+                if ProjectKind::from_column(&row.kind) == ProjectKind::Harness {
+                    moved.push(row.path);
+                }
+            }
+        }
+        moved.sort();
+        assert_eq!(
+            moved,
+            vec![
+                "/home/x/.claude",
+                "/home/x/.codex",
+                "/home/x/.config/opencode",
+                "/home/y/.claude",
+            ],
+            "[{}] 末尾の一致した枠だけが移ること",
+            backend.name
+        );
+
+        for (account, expected) in [(accounts[0].0, 1), (accounts[1].0, 1), (accounts[2].0, 0)] {
+            let (notices, _) = db::notices::list_page(&again, account, None, 50)
+                .await
+                .expect("読めること");
+            let harness: Vec<_> = notices.iter().filter(|n| n.source == "harness").collect();
+            assert_eq!(
+                harness.len(),
+                expected,
+                "[{}] 知らせはアカウントごとに移したときだけ1件",
+                backend.name
+            );
+            if let Some(notice) = harness.first() {
+                assert!(
+                    notice.read_at.is_none(),
+                    "[{}] 未読で積むこと",
+                    backend.name
+                );
+                assert!(notice.card_id.is_none());
+            }
+        }
+
+        db::connect(&backend.url)
+            .await
+            .unwrap_or_else(|err| panic!("[{}] 二度目の接続: {err}", backend.name));
+        let (notices, _) = db::notices::list_page(&again, accounts[0].0, None, 50)
+            .await
+            .expect("読めること");
+        assert_eq!(
+            notices.iter().filter(|n| n.source == "harness").count(),
+            1,
+            "[{}] 繋ぎ直しで知らせが増えた",
+            backend.name
+        );
+
+        let _ = sea_orm::DatabaseConnection::close(again).await;
         backend.finish().await;
     }
 }

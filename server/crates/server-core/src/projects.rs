@@ -31,7 +31,10 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use protocol::{AgentId, PermissionMode, ws::ProjectView, ws::ServerMessage};
+use protocol::{
+    AgentId, PermissionMode,
+    ws::{ProjectKind, ProjectView, ServerMessage},
+};
 use sea_orm::{ColumnTrait as _, DatabaseConnection, EntityTrait as _, QueryFilter as _};
 use uuid::Uuid;
 
@@ -288,6 +291,7 @@ fn to_view(row: &entity::projects::Model) -> ProjectView {
         path: row.path.clone(),
         created_at: row.created_at,
         position: row.position,
+        kind: ProjectKind::from_column(&row.kind),
     }
 }
 
@@ -319,6 +323,7 @@ mod tests {
             path: "/home/example/dev/app".to_string(),
             created_at: 1,
             position: 0,
+            kind: ProjectKind::Project.as_str().to_string(),
         };
         assert_eq!(to_view(&remote).host, agent.to_string());
 

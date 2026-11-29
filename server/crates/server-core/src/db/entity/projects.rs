@@ -35,6 +35,7 @@ pub struct Model {
     /// **並びの正はこの列**であって `created_at` ではない。`created_at` は値としては
     /// 守り続けるが、もう並びを決めない（設計§10）。
     pub position: i32,
+    pub kind: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

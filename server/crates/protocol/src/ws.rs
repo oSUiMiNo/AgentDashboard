@@ -398,6 +398,30 @@ pub enum ClientMessage {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectKind {
+    #[default]
+    Project,
+    Harness,
+}
+
+impl ProjectKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProjectKind::Project => "project",
+            ProjectKind::Harness => "harness",
+        }
+    }
+
+    pub fn from_column(value: &str) -> ProjectKind {
+        match value {
+            "harness" => ProjectKind::Harness,
+            _ => ProjectKind::Project,
+        }
+    }
+}
+
 /// 追加した PJT 枠1枚（イシューグループ_2026_0805_0514 設計§11）。
 ///
 /// # なぜ「セッションが何本居るか」を持たないのか
@@ -427,6 +451,14 @@ pub struct ProjectView {
     /// 上げない**ので、欠けた名乗りが来る道が残る。
     #[serde(default)]
     pub position: i32,
+    /// 枠の種類（PJT かハーネスか）。
+    ///
+    /// # なぜ `#[serde(default)]` を書くのか
+    ///
+    /// 欄を持たない古い名乗りを `project` として受けるため。**版（`PROTOCOL_VERSION`）は
+    /// 上げない**ので、欠けた名乗りが来る道が残る（`position` と同じ作法）。
+    #[serde(default)]
+    pub kind: ProjectKind,
 }
 
 /// サーバ → ブラウザ。
@@ -1261,6 +1293,7 @@ mod tests {
                     path: "/home/example/dev/app".to_string(),
                     created_at: 1_700_000_000_000,
                     position: 0,
+                    kind: ProjectKind::Harness,
                 },
             },
             ServerMessage::ProjectRemoved {
@@ -1311,13 +1344,32 @@ mod tests {
                 path: "/home/example/dev/app".to_string(),
                 created_at: 1_700_000_000_000,
                 position: 0,
+                kind: ProjectKind::Project,
             },
         })
         .unwrap();
         assert_eq!(
             text,
             format!(
-                r#"{{"t":"project_upsert","project":{{"id":"{id}","host":"local","path":"/home/example/dev/app","created_at":1700000000000,"position":0}}}}"#
+                r#"{{"t":"project_upsert","project":{{"id":"{id}","host":"local","path":"/home/example/dev/app","created_at":1700000000000,"position":0,"kind":"project"}}}}"#
+            )
+        );
+
+        let text = serde_json::to_string(&ServerMessage::ProjectUpsert {
+            project: ProjectView {
+                id,
+                host: "local".to_string(),
+                path: "/home/example/.claude".to_string(),
+                created_at: 1_700_000_000_000,
+                position: 0,
+                kind: ProjectKind::Harness,
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"project_upsert","project":{{"id":"{id}","host":"local","path":"/home/example/.claude","created_at":1700000000000,"position":0,"kind":"harness"}}}}"#
             )
         );
 
@@ -1327,6 +1379,26 @@ mod tests {
             text,
             format!(r#"{{"t":"project_removed","project_id":"{id}"}}"#)
         );
+    }
+
+    /// `kind` を持たない古い名乗りは `project` として読まれ、知らない種類の綴りは記録の
+    /// 列からは `project` に倒れること。
+    #[test]
+    fn 種類を持たない枠の名乗りはpjtとして読まれる() {
+        let id = uuid::Uuid::nil();
+        let old = format!(
+            r#"{{"t":"project_upsert","project":{{"id":"{id}","host":"local","path":"/a","created_at":1,"position":2}}}}"#
+        );
+        let ServerMessage::ProjectUpsert { project } = serde_json::from_str(&old).unwrap() else {
+            panic!("枠の増減として読めること");
+        };
+        assert_eq!(project.kind, ProjectKind::Project);
+        assert_eq!(project.position, 2);
+
+        for kind in [ProjectKind::Project, ProjectKind::Harness] {
+            assert_eq!(ProjectKind::from_column(kind.as_str()), kind);
+        }
+        assert_eq!(ProjectKind::from_column("将来の種類"), ProjectKind::Project);
     }
 
     /// コンテキスト残量の便が、TypeScript 側と同じ JSON になること。

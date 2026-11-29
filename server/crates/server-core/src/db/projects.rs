@@ -17,7 +17,7 @@
 //! 書くと必ずどこかで忘れる。[`to_column`] と [`from_column`] だけを使うこと。
 
 use super::entity::projects;
-use protocol::AgentId;
+use protocol::{AgentId, ws::ProjectKind};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
 };
@@ -93,10 +93,24 @@ pub async fn add(
     path: &str,
     now: i64,
 ) -> Result<projects::Model, DbErr> {
+    add_with_kind(db, account_id, agent, path, ProjectKind::Project, now).await
+}
+
+/// 種類を指定して枠を足す。**同じ枠があって種類が違えば、行を増やさず種類だけを付け替えて返す。**
+///
+/// 付け替えても `id`・`position`・`created_at` は動かない（画面は同じ `id` で消しにくる）。
+pub async fn add_with_kind(
+    db: &DatabaseConnection,
+    account_id: Uuid,
+    agent: Option<AgentId>,
+    path: &str,
+    kind: ProjectKind,
+    now: i64,
+) -> Result<projects::Model, DbErr> {
     let agent_column = to_column(agent);
 
     if let Some(found) = find_same(db, account_id, agent_column, path).await? {
-        return Ok(found);
+        return switch_kind(db, account_id, found, kind).await;
     }
 
     let row = projects::ActiveModel {
@@ -106,6 +120,7 @@ pub async fn add(
         path: Set(path.to_string()),
         created_at: Set(now),
         position: Set(next_position(db, account_id).await?),
+        kind: Set(kind.as_str().to_string()),
     };
     projects::Entity::insert(row)
         .on_conflict_do_nothing()
@@ -114,9 +129,31 @@ pub async fn add(
 
     // `on_conflict_do_nothing` は「入らなかった」ことを成功として返すので、
     // 入れた行そのものは取り直す。競合していた場合はここで相手の行が取れる
-    find_same(db, account_id, agent_column, path)
+    let found = find_same(db, account_id, agent_column, path)
         .await?
-        .ok_or_else(|| DbErr::Custom("枠を足したのに読み戻せません".to_string()))
+        .ok_or_else(|| DbErr::Custom("枠を足したのに読み戻せません".to_string()))?;
+    switch_kind(db, account_id, found, kind).await
+}
+
+async fn switch_kind(
+    db: &DatabaseConnection,
+    account_id: Uuid,
+    found: projects::Model,
+    kind: ProjectKind,
+) -> Result<projects::Model, DbErr> {
+    if ProjectKind::from_column(&found.kind) == kind {
+        return Ok(found);
+    }
+    projects::Entity::update_many()
+        .col_expr(projects::Column::Kind, kind.as_str().into())
+        .filter(projects::Column::Id.eq(found.id))
+        .filter(projects::Column::AccountId.eq(account_id))
+        .exec(db)
+        .await?;
+    Ok(projects::Model {
+        kind: kind.as_str().to_string(),
+        ..found
+    })
 }
 
 /// そのアカウントの枠に振る、次の並び順（並べ替え設計§2-4）。**先頭へ足す。**
