@@ -122,6 +122,33 @@ By proceeding, you accept all responsibility for actions taken without permissio
 /// 責任の受諾の選択肢。**既定は「いいえ」の側**（本物の説明に合わせてある）。
 pub const BYPASS_OPTIONS: &[&str] = &["1. No, exit", "2. Yes, I accept"];
 
+/// 作業ディレクトリにこのファイルがあると、起動直後にフォルダ信頼の確認を出す。
+/// 中身が `yes-first` なら「信頼する」が先頭の古い並び、それ以外は「終了」が先頭の新しい並び。
+pub const TRUST_MARKER_FILE: &str = ".fake-claude-trust";
+
+/// フォルダ信頼の確認の見出し（`fixtures/synthetic/screens/trust-no-first.txt` の上の部分）。
+pub const TRUST_NOTICE: &str = "\
+Accessing workspace:
+
+/home/dashboard-user/work/sample
+
+Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source
+project, or work from your team). If not, take a moment to review what's in this folder first.
+
+Claude Code'll be able to read, edit, and execute files here.
+
+Security guide
+";
+
+/// 信頼の確認の選択肢。**番号は無く、「終了」が先頭でカーソルもそこ**（2.1.263 以降）。
+pub const TRUST_OPTIONS_NO_FIRST: &[&str] = &["No, exit", "Yes, I trust this folder"];
+
+/// 信頼の確認の選択肢。「信頼する」が先頭の古い並び（番号は付けない）。
+pub const TRUST_OPTIONS_YES_FIRST: &[&str] = &["Yes, I trust this folder", "No, exit"];
+
+/// 信頼の確認で「信頼する」を確定したことを示すマーカー。
+pub const TRUST_ACCEPTED_MARKER: &str = "[fake-claude] trust-accepted";
+
 /// 選択ダイアログの末尾に本物が出す案内。
 ///
 /// **3種すべてがこれを出す**ことを実測した（v2.1.228。`fixtures/v2.1.228/screens/`）。

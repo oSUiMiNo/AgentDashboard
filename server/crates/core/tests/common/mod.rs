@@ -12,7 +12,7 @@
 mod session;
 pub use session::*;
 
-use agentdashboard_core::{LocalServer, config::Config, local};
+use agentdashboard_core::{LocalServer, client, config::Config, local};
 use protocol::ws::ServerMessage;
 use server_core::registry::{NoticeLimits, SessionRegistry};
 use session_host_core::{
@@ -20,7 +20,12 @@ use session_host_core::{
     model_aliases::ModelAliases,
     offsets::OffsetStore,
     parser::ParserSupervisor,
-    session::{Session, SessionManager},
+    session::{
+        Session, SessionManager,
+        permission::{
+            ConfirmStep, KEY_DOWN, KEY_ENTER, KEY_UP, next_confirm_step, read_confirm_menu,
+        },
+    },
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
@@ -98,6 +103,115 @@ pub async fn wait_for_model(session: &Arc<Session>, expected: &str) {
             "{TIMEOUT:?} 以内にモデルが {expected} になりませんでした。実際: {model:?}"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// 描き終えた画面に、フォルダ信頼の確認が出ているか。裸の `trust` は What's new にも当たる。
+pub fn shows_trust_prompt(screen: &str) -> bool {
+    let lower = screen.to_lowercase();
+    ["trust this folder", "one you trust"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+/// 次に送るキー名（`down`・`up`・`enter`）。読めなければ `None`。
+///
+/// `enter` は、カーソルが「信頼する」の上にあると読めたときだけ。決め打ちは「終了」を確定する。
+pub fn trust_next_key(screen: &str) -> Option<&'static str> {
+    match next_confirm_step(screen, &["yes, i trust"]) {
+        ConfirmStep::Confirm { .. } => Some("enter"),
+        ConfirmStep::MoveDown { .. } => Some("down"),
+        ConfirmStep::MoveUp { .. } => Some("up"),
+        ConfirmStep::Unreadable(_) => None,
+    }
+}
+
+/// [`trust_next_key`] のキー名を、端末へ直接書く生のバイト列にする。
+pub fn trust_key_bytes(key: &str) -> &'static [u8] {
+    match key {
+        "down" => KEY_DOWN,
+        "up" => KEY_UP,
+        "enter" => KEY_ENTER,
+        other => panic!("信頼の確認で使わないキー名です: {other}"),
+    }
+}
+
+/// [`TrustAnswer::next`] の答え。
+#[derive(Debug, PartialEq, Eq)]
+pub enum TrustTask {
+    /// 何も送らない（描き直しを待つ・もう確定した）
+    Wait,
+    /// このキーを1つ送る
+    Press(&'static str),
+}
+
+/// 信頼の確認への答え方の進み具合。1回読んで1手だけ進める。
+///
+/// 動かしたあとは描き直しを待つ。読めない状態が続いたときと、動かす回数が上限に達したときは落とす。
+#[derive(Debug, Default)]
+pub struct TrustAnswer {
+    answered: bool,
+    moves: usize,
+    unreadable: usize,
+    last_move: Option<(usize, Instant)>,
+}
+
+impl TrustAnswer {
+    const MAX_MOVES: usize = 6;
+    /// 描き直しの途中の画面で読めないことがあるので、続けて読めなかった回数がこれを超えたら落とす
+    const MAX_UNREADABLE: usize = 5;
+    const SETTLE: Duration = Duration::from_secs(2);
+
+    pub fn next(&mut self, screen: &str) -> TrustTask {
+        if self.answered {
+            return TrustTask::Wait;
+        }
+        let Some(key) = trust_next_key(screen) else {
+            let reason = match next_confirm_step(screen, &["yes, i trust"]) {
+                ConfirmStep::Unreadable(reason) => reason,
+                _ => "不明",
+            };
+            self.unreadable += 1;
+            assert!(
+                self.unreadable <= Self::MAX_UNREADABLE,
+                "信頼の確認の画面を読めません（{reason}）。画面:\n{screen}"
+            );
+            return TrustTask::Wait;
+        };
+        self.unreadable = 0;
+        if key == "enter" {
+            self.answered = true;
+            return TrustTask::Press(key);
+        }
+        let selected = read_confirm_menu(screen).map_or(0, |menu| menu.selected);
+        if let Some((before, at)) = self.last_move
+            && before == selected
+            && at.elapsed() < Self::SETTLE
+        {
+            return TrustTask::Wait;
+        }
+        assert!(
+            self.moves < Self::MAX_MOVES,
+            "カーソルを{}回動かしても「信頼する」に届きません。画面:\n{screen}",
+            self.moves
+        );
+        self.moves += 1;
+        self.last_move = Some((selected, Instant::now()));
+        TrustTask::Press(key)
+    }
+}
+
+/// 画面から次の1手を決め、`session key` と同じ口（`client::send_keys`）でキー名を送る。
+pub async fn answer_trust_by_keys(
+    target: &client::Target,
+    prefix: &str,
+    screen: &str,
+    answer: &mut TrustAnswer,
+) {
+    if let TrustTask::Press(key) = answer.next(screen) {
+        client::send_keys(target, prefix, &[key.to_string()])
+            .await
+            .expect("キーを送れること");
     }
 }
 
