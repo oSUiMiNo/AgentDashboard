@@ -63,6 +63,7 @@ export function AccountPage() {
   const serverVersion = useAuthStore((state) => state.auth.version ?? '')
   const logout = useAuthStore((state) => state.logout)
   const reloadSettings = useSettingsStore((state) => state.load)
+  const presenceSource = useSettingsStore((state) => state.settings.agents)
 
   const [tokens, setTokens] = useState<TokenView[]>([])
   const [agents, setAgents] = useState<AgentRow[]>([])
@@ -88,9 +89,12 @@ export function AccountPage() {
     }
   }, [])
 
+  // **この一覧も PC の「繋がっている」を持つ。** 設定の PC の一覧が取り直されたら
+  // （PC が繋がった・切れた知らせで取り直される）、こちらも取り直す。開いたままだと
+  // 入場時の写しのまま「未接続」と言い続ける
   useEffect(() => {
     void reload()
-  }, [reload])
+  }, [reload, presenceSource])
 
   const issue = async (event: React.FormEvent) => {
     event.preventDefault()

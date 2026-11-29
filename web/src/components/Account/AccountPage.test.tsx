@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -132,5 +132,33 @@ describe('PC の一覧に出す使用上限（status テスト計画フェーズ
     await waitFor(() => expect(screen.getAllByTestId('agent-row')).toHaveLength(1))
     // **省略（サーバが古い）と 0% を同じに描かない。** 部品が `data-known` で分ける
     expect(screen.getByTestId('rate-limits')).toHaveAttribute('data-known', 'false')
+  })
+})
+
+describe('PC の在席が変わったとき', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('設定の PC の一覧が取り直されたら、この一覧も取り直す', async () => {
+    // 開いたままだと、入場時の写しのまま「未接続」と言い続ける
+    vi.spyOn(useSettingsStore.getState(), 'load').mockResolvedValue(undefined)
+    const calls = show([], [])
+    await waitFor(() =>
+      expect(calls.filter((call) => call.url.startsWith('/api/account/agents'))).toHaveLength(1),
+    )
+
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        settings: { ...state.settings, agents: [...state.settings.agents] },
+      }))
+    })
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.url.startsWith('/api/account/agents')).length,
+      ).toBeGreaterThanOrEqual(2),
+    )
   })
 })

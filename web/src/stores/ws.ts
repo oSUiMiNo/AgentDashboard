@@ -43,6 +43,7 @@ import { report } from '@/lib/clientLogs'
 import { targetKey } from '@/lib/annotationTarget'
 import { assertNever } from '@/lib/never'
 import { KIND_PTY_INPUT, decodeFrame, encodeFrame } from '@/lib/frame'
+import { isEnded } from '@/lib/protocol'
 import type {
   AnnotationTarget,
   CardId,
@@ -59,6 +60,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import {
   applySessionSnapshot,
+  getSession,
   markBranching,
   markReviving,
   patchSessionContextUsage,
@@ -279,6 +281,20 @@ const memoTargets = new Map<string, AnnotationTarget>()
  * 状態を見て自分で気づくしかないのはこのためで、ここが唯一の合図になる。
  */
 const alive = new Map<CardId, boolean>()
+
+/**
+ * 端末の購読を断られたカードが、もともと実体を持たない（眠っている・終わっている）か。
+ *
+ * 手元の記録に居て、実体が無いと分かっているときだけ真。**記録に居ないカードや、生きている
+ * はずのカードは偽**——そちらの断りは本当に知らせる価値がある。
+ */
+function 端末を開けないのは当然(cardId: CardId, kind: ErrorKind | undefined): boolean {
+  if (kind !== 'sub_pty') {
+    return false
+  }
+  const meta = getSession(cardId)
+  return meta !== undefined && (!meta.agent_connected || isEnded(meta.status))
+}
 
 /**
  * 購読を**断られた**カードと、残りの再試行回数。
@@ -506,6 +522,10 @@ async function openSocket(set: SetState) {
     // **繋がった相手の版を聞き直す**（CICD設計§11）。版を切り替えるとサーバごと
     // 入れ替わるので、繋ぎ直した瞬間が「画面のほうが古い」と気づける唯一の機会になる
     void useAuthStore.getState().load()
+    // **PC の在席も取り直す。** 切れている間に PC が繋がった・切れた知らせ
+    // （`agent_presence`）は届かないので、開いた時点の写しを取らないと、復旧ボタンが
+    // 古い在否のまま残る。先に取るスナップショット（`loadSnapshot`）には PC の一覧が無い
+    void useSettingsStore.getState().load()
   }
 
   next.onclose = (event) => {
@@ -739,6 +759,12 @@ function handleJson(raw: string, set: SetState) {
     case 'session_cost':
       patchSessionCost(message.card_id, message.cost)
       break
+    case 'agent_presence':
+      // **宛先はアカウント内の全ブラウザ**（`rate_limits` と同じ）。PC の一覧は
+      // 入場時に1回取るだけだったので、PC を落として起こし直しても「繋がっていません」の
+      // まま残っていた。ここが唯一の更新点になる
+      useSettingsStore.getState().applyAgentPresence(message.agent_id, message.connected)
+      break
     case 'transcript_append':
       appendNodes(message.card_id, message.nodes)
       break
@@ -789,7 +815,13 @@ function handleJson(raw: string, set: SetState) {
       } else {
         // **種別は運ばれてこないことがある**（欄を持たない古いサーバ）。既定は `other` で、
         // 5秒で消える側に落ちる（細かい修正 設計§7-2）
-        setCardError(message.card_id, message.message, message.kind ?? 'other')
+        //
+        // **眠っているカードへの端末の購読の断りは、出さない。** 利用者が押したのではなく、
+        // 区画が開くたびに画面が自分で送るもので、カードは「眠っている」と既に自分で言って
+        // いる。出すと、PJT 専用画面を開くだけで眠っているカードの数だけ断りが並ぶ
+        if (!端末を開けないのは当然(message.card_id, message.kind)) {
+          setCardError(message.card_id, message.message, message.kind ?? 'other')
+        }
         noteRefusal(message.card_id, message.kind)
       }
       break

@@ -2551,6 +2551,38 @@ async fn セッションホストが送ってきたメモの便は捨てる() {
     }
 }
 
+#[tokio::test]
+async fn セッションホストが名乗ってきた在否の便は捨てる() {
+    for backend in common::backends("presence_apply_drop").await {
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        let mut events = registry.subscribe_events();
+
+        registry
+            .apply(
+                &local(),
+                ServerMessage::AgentPresence {
+                    agent_id: protocol::AgentId::new(),
+                    connected: false,
+                },
+            )
+            .await;
+
+        let leaked =
+            tokio::time::timeout(std::time::Duration::from_millis(200), events.recv()).await;
+        assert!(
+            leaked.is_err(),
+            "[{}] セッションホストが名乗った在否の便が配られている（他の PC の在否を偽れる）: {:?}",
+            backend.name,
+            leaked.map(|event| event.map(|e| e.message))
+        );
+
+        backend.finish().await;
+    }
+}
+
 /// **PC ごとに1つの欄へ入ること**（status設計「保管」）。
 ///
 /// # 1セッションぶんだけ流すと、鍵が何であっても通る

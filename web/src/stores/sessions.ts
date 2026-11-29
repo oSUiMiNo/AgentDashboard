@@ -241,6 +241,16 @@ let harnessReviveTargets: CardId[] = []
 let reviveFingerprint = ''
 let harnessReviveFingerprint = ''
 
+/**
+ * 一覧の最初の写し（`GET /api/sessions`）を受け取ったか。
+ *
+ * **これが偽の間は、手元にカードが無いのは「無い」のではなく「まだ届いていない」。**
+ * URL を直接開いたとき・読み込み直したときの専用画面は、この印で「探している最中」と
+ * 「本当に無い」を言い分ける。時間では決めない——遅い回線では、届く前に「無い」と
+ * 言ってしまう。
+ */
+let snapshotArrived = false
+
 const cardListeners = new Map<CardId, Set<() => void>>()
 const structureListeners = new Set<() => void>()
 
@@ -407,6 +417,7 @@ function flush() {
         }
         metas.clear()
         order = []
+        snapshotArrived = true
         // 並びの正は `position`（並べ替え設計§2-3）。カードの `position` は**枠の中で
         // 閉じている**ので、ここで平らに並べても、枠ごとにまとめ直したときの枠内の
         // 相対順が正しくなる。同着は時刻で崩す
@@ -907,6 +918,18 @@ export function useReviveTargets(): CardId[] {
   )
 }
 
+/**
+ * 一覧の最初の写しが届いたか（購読する）。偽の間にカードが見つからなくても、
+ * 「無い」と言わない（[`snapshotArrived`]）。
+ */
+export function useSessionSnapshotArrived(): boolean {
+  return useSyncExternalStore(
+    subscribeStructure,
+    () => snapshotArrived,
+    () => snapshotArrived,
+  )
+}
+
 export function getHarnessReviveTargets(): CardId[] {
   return harnessReviveTargets
 }
@@ -923,6 +946,7 @@ export function useHarnessReviveTargets(): CardId[] {
 export function clearSessions() {
   metas.clear()
   order = []
+  snapshotArrived = false
   groups = []
   harnessGroups = []
   accounts = []

@@ -348,6 +348,15 @@ interface SettingsState {
    * 次の `load()` で行ごと届く。
    */
   applyRateLimits: (agentId: string | null, limits: RateLimits) => void
+  /**
+   * PC が繋がった・切れた知らせを受けて、その行の `connected` を直し、設定を取り直す。
+   *
+   * **行を直すだけでは足りない。** 知らせが届く前から居なかった行（画面を開いたあとで
+   * ペアリングした PC）や、繋ぎ直して版が変わった PC の `supports_revive` は、手元の写しに
+   * 無い・古い。取り直せば、復旧ボタンの判定（`reviveState`）が使う材料がそろって直る。
+   * 行を先に直すのは、取り直しが返るまでの間も画面を嘘のままにしないため。
+   */
+  applyAgentPresence: (agentId: string, connected: boolean) => void
 }
 
 /**
@@ -447,6 +456,15 @@ export const LOCAL_TABLE_KEY = 'local'
 /** 一度取り直しを試した model の ID。無限に聞きに行かないための歯止め */
 const asked = new Set<string>()
 
+/**
+ * `load` を始めた通し番号。**最後に始めたものの答えだけを使う。**
+ *
+ * `load` は入場時・WebSocket が開くたび・PC の在席が変わるたび・知らないモデルを見た
+ * ときに、重なって走る。先に始めた古い答えが後から返ると、新しい答え（たとえば PC が
+ * 繋がった直後の取り直し）を古い値で上書きして、直したはずの画面がまた嘘をつく。
+ */
+let loadSeq = 0
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: FALLBACK,
   loading: true,
@@ -462,6 +480,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       )
       return { settings: { ...state.settings, agents } }
     })
+  },
+
+  applyAgentPresence: (agentId, connected) => {
+    set((state) => {
+      const agents = state.settings.agents.map((agent) =>
+        agent.id === agentId ? { ...agent, connected } : agent,
+      )
+      return { settings: { ...state.settings, agents } }
+    })
+    void get().load()
   },
 
   noteModelSeen: (model) => {
@@ -481,8 +509,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   load: async () => {
+    const mine = ++loadSeq
     try {
       const response = await fetch('/api/settings')
+      if (mine !== loadSeq) {
+        return
+      }
       if (response.status === 401) {
         useAuthStore.getState().markSignedOut()
         set({ loading: false })
@@ -493,10 +525,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         return
       }
       const settings = fillMissing((await response.json()) as Settings)
+      if (mine !== loadSeq) {
+        return
+      }
       set({ settings, loading: false })
     } catch {
       // 読めなくても画面は出す。既定値のまま（＝スキップしない側）で動く
-      set({ loading: false })
+      if (mine === loadSeq) {
+        set({ loading: false })
+      }
     }
   },
 

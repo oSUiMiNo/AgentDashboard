@@ -219,3 +219,69 @@ describe('設定ストア', () => {
     )
   })
 })
+
+/**
+ * PC の在席（PCが戻っても画面は繋がっていないと言い続ける）。
+ *
+ * `load` は入場時・WebSocket が開くたび・PC の在席が変わるたびに重なって走る。
+ * **先に始めた古い答えが後から返っても、新しい答えを上書きしてはいけない。**
+ */
+describe('PC の在席と取り直し', () => {
+  const PC = 'bbbbbbbb-0000-0000-0000-000000000002'
+
+  function 行(connected: boolean) {
+    return { id: PC, name: 'PC', last_seen_at: 1, connected, supports_revive: true }
+  }
+
+  function 答え(connected: boolean) {
+    return new Response(JSON.stringify({ ...INITIAL, agents: [行(connected)] }), {
+      status: 200,
+    })
+  }
+
+  it('在席の便で、その行がすぐ直り、取り直しも走る', async () => {
+    useSettingsStore.setState({
+      settings: { ...INITIAL, agents: [行(false)] },
+      loading: false,
+    })
+    const fetchMock = vi.fn(async () => 答え(true))
+    vi.stubGlobal('fetch', fetchMock)
+
+    useSettingsStore.getState().applyAgentPresence(PC, true)
+
+    // 取り直しの答えを待たずに、手元の行が先に直っている
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/settings')
+  })
+
+  it('一覧に無い PC の便でも、取り直しで行が現れる', async () => {
+    useSettingsStore.setState({ settings: INITIAL, loading: false })
+    vi.stubGlobal('fetch', vi.fn(async () => 答え(true)))
+
+    useSettingsStore.getState().applyAgentPresence(PC, true)
+    await vi.waitFor(() => {
+      expect(useSettingsStore.getState().settings.agents).toHaveLength(1)
+    })
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
+  })
+
+  it('先に始めた古い答えが後から返っても、新しい答えを上書きしない', async () => {
+    const 待ち: Array<(value: Response) => void> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Promise<Response>((resolve) => 待ち.push(resolve))),
+    )
+
+    const 古い = useSettingsStore.getState().load()
+    const 新しい = useSettingsStore.getState().load()
+
+    // 新しい取り直し（PC が繋がった後）が先に返り、古いもの（切れていた頃）が後から返る
+    待ち[1]?.(答え(true))
+    await 新しい
+    待ち[0]?.(答え(false))
+    await 古い
+
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
+    expect(useSettingsStore.getState().loading).toBe(false)
+  })
+})

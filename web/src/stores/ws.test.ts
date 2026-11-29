@@ -1,11 +1,13 @@
+import { act, renderHook } from '@testing-library/react'
 import { GLOBAL_TARGET } from '@/lib/annotationTarget'
+import { reviveState } from '@/lib/protocol'
 import type { ClientMessage, ServerMessage, SessionMeta, SessionStatus } from '@/lib/protocol'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
-import { clearSessions, getSession, getSessions, isReviving } from './sessions'
+import { clearSessions, getSession, getSessions, isReviving, useCardError } from './sessions'
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
-import { useSettingsStore } from './settings'
+import { agentOf, useSettingsStore, type Settings } from './settings'
 import { remoteAgent, settingsFixture } from '@/test/fixtures'
 
 /**
@@ -17,6 +19,7 @@ import { remoteAgent, settingsFixture } from '@/test/fixtures'
  */
 
 const CARD = 'aaaaaaaa-0000-0000-0000-000000000001'
+const PC = 'bbbbbbbb-0000-0000-0000-000000000002'
 
 /** 開閉をテストから操れる WebSocket。 */
 class FakeSocket {
@@ -101,6 +104,13 @@ function snapshots(): number {
  */
 let 写し: SessionMeta[] = []
 
+/**
+ * `GET /api/settings` が返す設定。**既定は手元のストアと同じ**（サーバと手元が食い違って
+ * いない状態）。PC が繋がった・切れたあとの取り直しで**手元に無かった行が現れる**ことを
+ * 確かめるテストだけが、差し替える。
+ */
+let 設定の答え: Settings | null = null
+
 beforeEach(() => {
   clearSessions()
   clearAppNotices()
@@ -113,9 +123,14 @@ beforeEach(() => {
     return 0
   })
   写し = []
+  設定の答え = null
   vi.stubGlobal('fetch', async (url: string) => {
     fetched.push(String(url))
-    const body = String(url).includes('/api/sessions') ? 写し : []
+    const body = String(url).includes('/api/sessions')
+      ? 写し
+      : String(url).includes('/api/settings')
+        ? (設定の答え ?? useSettingsStore.getState().settings)
+        : []
     return { ok: true, json: async () => body } as unknown as Response
   })
 })
@@ -1003,6 +1018,210 @@ describe('使用上限の便', () => {
     // 落ちも増えもしない。次の `load()` で行ごと届く
     expect(useSettingsStore.getState().settings.agents).toHaveLength(0)
     expect(useSettingsStore.getState().settings.machine_rate_limits).toBeUndefined()
+  })
+})
+
+/**
+ * PC の在席の便（PCが戻っても画面は繋がっていないと言い続ける）。
+ *
+ * **腕が空でも型検査は通る**（`assertNever` は腕の有無しか見ない）ので、ここが砦になる。
+ * 「呼ばれたこと」ではなく、**復旧ボタンの判定（`reviveState`）が変わること**まで見る。
+ */
+describe('端末の購読を断られたとき', () => {
+  function カード(agentConnected: boolean): SessionMeta {
+    return {
+      card_id: CARD,
+      project: '/dev/app',
+      claude_session_id: '22222222-2222-2222-2222-222222222222',
+      resumed_from: null,
+      permission_mode: null,
+      model: null,
+      model_label: null,
+      model_requested: null,
+      status: { kind: 'working' },
+      subagent_active: 0,
+      last_activity_at: 0,
+      last_assistant_message: null,
+      created_at: 0,
+      hooks_seen: true,
+      agent_id: null,
+      agent_connected: agentConnected,
+      account: null,
+      toml_account: null,
+      session_title: null,
+      position: 0,
+      nickname: null,
+      branched_from: null,
+      context_usage: null,
+      rate_limits: null,
+      cost: null,
+    } as SessionMeta
+  }
+
+  async function 繋いでカードを置く(agentConnected: boolean) {
+    await useWsStore.getState().connect()
+    latest().accept()
+    latest().deliver({ t: 'session_upsert', session: カード(agentConnected) })
+  }
+
+  function 断り(kind: 'sub_pty' | 'send_input', message = '断りの文言') {
+    act(() => latest().deliver({ t: 'error', card_id: CARD, message, kind }))
+  }
+
+  it('眠っているカードの端末の購読の断りは、カードに出さない', async () => {
+    // 区画が開くたびに画面が自分で送るもので、利用者が押したものではない。
+    // 出すと、PJT 専用画面を開くだけで眠っているカードの数だけ断りが並ぶ
+    await 繋いでカードを置く(false)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('sub_pty')
+
+    expect(断り表示.result.current).toBeNull()
+  })
+
+  it('生きているはずのカードの端末の購読の断りは、カードに出す', async () => {
+    await 繋いでカードを置く(true)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('sub_pty', '端末を開けませんでした')
+
+    expect(断り表示.result.current).toBe('端末を開けませんでした')
+  })
+
+  it('眠っているカードへ利用者が送った指示の断りは、出す', async () => {
+    await 繋いでカードを置く(false)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('send_input', 'このセッションは眠っています。『復旧』で起こしてから送ってください')
+
+    expect(断り表示.result.current).toBe(
+      'このセッションは眠っています。『復旧』で起こしてから送ってください',
+    )
+  })
+})
+
+describe('PC の在席の便', () => {
+  const 戻す先 = {
+    card_id: CARD,
+    project: '/dev/app',
+    claude_session_id: '22222222-2222-2222-2222-222222222222',
+    resumed_from: null,
+    permission_mode: null,
+    model: null,
+    model_label: null,
+    model_requested: null,
+    status: { kind: 'working' },
+    subagent_active: 0,
+    last_activity_at: 0,
+    last_assistant_message: null,
+    created_at: 0,
+    hooks_seen: true,
+    agent_id: PC,
+    agent_connected: false,
+    account: null,
+    toml_account: null,
+    session_title: null,
+    position: 0,
+    nickname: null,
+    branched_from: null,
+    context_usage: null,
+    rate_limits: null,
+    cost: null,
+  } as SessionMeta
+
+  function 復旧の状態() {
+    const { agents } = useSettingsStore.getState().settings
+    return reviveState(戻す先, agentOf(agents, PC)).kind
+  }
+
+  async function 繋ぐ() {
+    await useWsStore.getState().connect()
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('PC が戻った便で、押せなかった復旧が押せる状態になる', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture(remoteAgent(PC, 'PC', {}, { connected: false })),
+      loading: false,
+    })
+    await 繋ぐ()
+    expect(復旧の状態()).toBe('pc-offline')
+
+    latest().deliver({ t: 'agent_presence', agent_id: PC, connected: true })
+
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
+    expect(復旧の状態()).toBe('ready')
+  })
+
+  it('PC が切れた便で、押せていた復旧が押せなくなる（戻る側だけでなく切れる側も）', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture(remoteAgent(PC, 'PC')),
+      loading: false,
+    })
+    await 繋ぐ()
+    expect(復旧の状態()).toBe('ready')
+
+    latest().deliver({ t: 'agent_presence', agent_id: PC, connected: false })
+
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(false)
+    expect(復旧の状態()).toBe('pc-offline')
+  })
+
+  it('他の PC の行は巻き添えにならない', async () => {
+    const 別の = 'bbbbbbbb-0000-0000-0000-000000000009'
+    const 二台 = settingsFixture({
+      agents: [
+        ...remoteAgent(PC, 'PC').agents!,
+        ...remoteAgent(別の, '別の PC').agents!,
+      ],
+    })
+    useSettingsStore.setState({ settings: 二台, loading: false })
+    await 繋ぐ()
+
+    latest().deliver({ t: 'agent_presence', agent_id: PC, connected: false })
+
+    const rows = useSettingsStore.getState().settings.agents
+    expect(rows.find((row) => row.id === PC)?.connected).toBe(false)
+    expect(rows.find((row) => row.id === 別の)?.connected).toBe(true)
+  })
+
+  it('便のあとに設定を取り直し、手元に無かった行も現れる', async () => {
+    // 画面を開いたあとでペアリングした PC。**行が無いので、`connected` を直すだけでは
+    // 復旧が `pc-offline` のまま**になる
+    useSettingsStore.setState({ settings: settingsFixture(), loading: false })
+    await 繋ぐ()
+    const 前 = fetched.filter((url) => url.includes('/api/settings')).length
+    設定の答え = settingsFixture(remoteAgent(PC, '新しい PC'))
+
+    latest().deliver({ t: 'agent_presence', agent_id: PC, connected: true })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fetched.filter((url) => url.includes('/api/settings'))).toHaveLength(前 + 1)
+    expect(useSettingsStore.getState().settings.agents[0]?.name).toBe('新しい PC')
+    expect(復旧の状態()).toBe('ready')
+  })
+
+  it('繋がるたびに PC の一覧も取り直す（切れていた間の知らせは届かない）', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture(remoteAgent(PC, 'PC', {}, { connected: false })),
+      loading: false,
+    })
+    await useWsStore.getState().connect()
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+    const 初回 = fetched.filter((url) => url.includes('/api/settings')).length
+    expect(初回).toBeGreaterThanOrEqual(1)
+
+    // 切れている間に PC が戻った。サーバが答える一覧は、戻った後の姿
+    latest().drop()
+    設定の答え = settingsFixture(remoteAgent(PC, 'PC'))
+    await vi.advanceTimersByTimeAsync(500)
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fetched.filter((url) => url.includes('/api/settings')).length).toBeGreaterThan(初回)
+    expect(復旧の状態()).toBe('ready')
   })
 })
 

@@ -159,6 +159,22 @@ describe('サーバと同じ JSON になること', () => {
     }
   })
 
+  it('PC の在席の便が Rust と同じ綴りで届く', () => {
+    // Rust 側 `接続の在否の便は決まった綴りで線に乗る` と対になる。台帳（cli_surface）は
+    // `ClientMessage` しか見ていないので、綴りが食い違っても気づけない
+    const raw = '{"t":"agent_presence","agent_id":"' + SESSION_ID + '","connected":true}'
+    const message = JSON.parse(raw) as ServerMessage
+    expect(message.t).toBe('agent_presence')
+    if (message.t === 'agent_presence') {
+      expect(message.agent_id).toBe(SESSION_ID)
+      expect(message.connected).toBe(true)
+    }
+    const 切れた = JSON.parse(raw.replace('true', 'false')) as ServerMessage
+    if (切れた.t === 'agent_presence') {
+      expect(切れた.connected).toBe(false)
+    }
+  })
+
   it('局所モードの使用上限は agent_id が null で届く', () => {
     // **「どの PC か分からない」ではなく「この機械自身のもの」。** 欄ごと消える形に
     // すると、受け取る側でこの2つが混ざる

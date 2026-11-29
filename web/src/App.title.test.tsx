@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { BASE_TITLE } from '@/lib/documentTitle'
@@ -182,13 +182,59 @@ describe('タブの名前', () => {
     )
   })
 
+  /** 一覧の最初の写し（`GET /api/sessions`）の返事を、テストの手で返す。 */
+  function 写しの返事を止める() {
+    let 返す: (response: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/me') {
+          return new Response(OPEN_MODE, { status: 200 })
+        }
+        if (url === '/api/sessions') {
+          return new Promise<Response>((resolve) => {
+            返す = resolve
+          })
+        }
+        if (url === '/api/settings') {
+          return new Response(JSON.stringify(settingsFixture()), { status: 200 })
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    return (cards: SessionMeta[]) => 返す(new Response(JSON.stringify(cards), { status: 200 }))
+  }
+
   it('カードが届く前は、既定のまま待つ', async () => {
     // URL に入っているのはカードの ID だけなので、届くまで PJT は分からない。
     // **空にはしない**——空にするとブラウザが URL を代わりに出し、ID がタブに並ぶ
+    写しの返事を止める()
+    開く(`/s/${CARD}`)
+
+    expect(await screen.findByTestId('session-waiting')).toBeInTheDocument()
+    expect(screen.queryByTestId('not-found')).toBeNull()
+    expect(document.title).toBe(BASE_TITLE)
+  })
+
+  it('一覧の写しが届いたのに無いカードは、見つかりませんと言う', async () => {
+    applySessionSnapshot([])
+
     開く(`/s/${CARD}`)
 
     expect(await screen.findByTestId('not-found')).toBeInTheDocument()
-    expect(document.title).toBe(BASE_TITLE)
+    expect(screen.queryByTestId('session-waiting')).toBeNull()
+  })
+
+  it('届くまでの間は「見つかりません」を出さず、届いたらカードを出す', async () => {
+    const 返す = 写しの返事を止める()
+    開く(`/s/${CARD}`)
+    expect(await screen.findByTestId('session-waiting')).toBeInTheDocument()
+
+    await act(async () => 返す([meta()]))
+
+    await waitFor(() => expect(screen.queryByTestId('session-waiting')).toBeNull())
+    expect(screen.queryByTestId('not-found')).toBeNull()
+    await waitFor(() => expect(document.title).toBe(`家計簿 | ${BASE_TITLE}`))
   })
 
   it('一覧では既定のまま', async () => {

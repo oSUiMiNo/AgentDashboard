@@ -1567,7 +1567,8 @@ fn screen_request_label(message: &ServerToAgent) -> &'static str {
 }
 
 /// そのカードを持つ PC が居ないときの説明。
-const NOT_CONNECTED: &str = "セッションが見つかりません（PC が繋がっていません）";
+const NOT_CONNECTED: &str =
+    "このセッションへは届けられません（眠っているか、PC が繋がっていません）";
 
 /// 知らないカードを指されたときの説明。**他人のカードにも同じ言葉**（設計§18）。
 const NOT_FOUND: &str = "セッションが見つかりません";
@@ -2732,6 +2733,8 @@ async fn agent_loop(
     // 見張りの1周（10秒）を待たずに記すのは、**繋いだ直後に起動できない時間**を
     // 作らないため
     hub.touch_presence().await;
+    hub.registry
+        .announce_agent_presence(account_id, agent_id, true);
     if let Some(bus) = hub.registry.bus() {
         // この PC 宛ての指示を受け取る（§9-2）。ブラウザは別のインスタンスに
         // 繋がっていてよい
@@ -2807,6 +2810,8 @@ async fn agent_loop(
         // 置き換えられた古い接続は掃除しない（新しい接続が生きているため）
         hub.registry.set_agent_live(agent_id, false);
         hub.release_presence(agent_id).await;
+        hub.registry
+            .announce_agent_presence(account_id, agent_id, false);
         if let Some(bus) = hub.registry.bus() {
             bus.unsubscribe(&bus::agent_cmd(agent_id));
         }

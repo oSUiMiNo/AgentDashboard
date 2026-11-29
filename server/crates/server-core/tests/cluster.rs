@@ -117,19 +117,83 @@ impl std::ops::Deref for Instance {
     }
 }
 
+struct 印の記し消しが遅い連絡係(Arc<dyn Bus>);
+
+#[async_trait::async_trait]
+impl Bus for 印の記し消しが遅い連絡係 {
+    fn publish(&self, channel: &str, payload: bytes::Bytes) {
+        self.0.publish(channel, payload)
+    }
+
+    fn subscribe(&self, channel: &str) {
+        self.0.subscribe(channel)
+    }
+
+    fn unsubscribe(&self, channel: &str) {
+        self.0.unsubscribe(channel)
+    }
+
+    async fn lease_touch(
+        &self,
+        key: &str,
+        member: &str,
+        at_ms: i64,
+    ) -> Result<(), server_core::bus::BusError> {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        self.0.lease_touch(key, member, at_ms).await
+    }
+
+    async fn lease_release(
+        &self,
+        key: &str,
+        member: &str,
+    ) -> Result<(), server_core::bus::BusError> {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        self.0.lease_release(key, member).await
+    }
+
+    async fn lease_members(
+        &self,
+        key: &str,
+        newer_than_ms: i64,
+    ) -> Result<Vec<String>, server_core::bus::BusError> {
+        self.0.lease_members(key, newer_than_ms).await
+    }
+
+    async fn lease_sweep(
+        &self,
+        key: &str,
+        older_than_ms: i64,
+    ) -> Result<u64, server_core::bus::BusError> {
+        self.0.lease_sweep(key, older_than_ms).await
+    }
+
+    fn state(&self) -> tokio::sync::watch::Receiver<server_core::bus::BusState> {
+        self.0.state()
+    }
+}
+
 /// インスタンスを1台立てて、連絡係へ繋ぐ。
 async fn instance(db: &sea_orm::DatabaseConnection, broker: &Arc<MemoryBroker>) -> Instance {
+    instance_over(db, broker, false).await
+}
+
+async fn instance_over(
+    db: &sea_orm::DatabaseConnection,
+    broker: &Arc<MemoryBroker>,
+    slow_leases: bool,
+) -> Instance {
     let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
-    let bus = broker.connect(incoming_tx);
+    let bus: Arc<dyn Bus> = broker.connect(incoming_tx);
+    let bus: Arc<dyn Bus> = if slow_leases {
+        Arc::new(印の記し消しが遅い連絡係(bus))
+    } else {
+        bus
+    };
     let state = bus.state();
-    let registry = SessionRegistry::load(
-        db.clone(),
-        WINDOW,
-        Some(bus as Arc<dyn Bus>),
-        NoticeLimits::default(),
-    )
-    .await
-    .expect("記録層を立てられること");
+    let registry = SessionRegistry::load(db.clone(), WINDOW, Some(bus), NoticeLimits::default())
+        .await
+        .expect("記録層を立てられること");
     let hub = SessionHostHub::new(db.clone(), Arc::clone(&registry));
 
     // セッションホストの受け口も本当に開ける。**繋ぐ先を選べる**ようにしないと、
@@ -505,6 +569,87 @@ async fn split(
     wait_card(&a.registry, card_id).await;
 
     (a, b, agent, card_id, account_id)
+}
+
+async fn 在否の便がもう来ないことを確かめる(
+    events: &mut broadcast::Receiver<AccountEvent>,
+    agent_id: protocol::AgentId,
+    what: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(left, events.recv()).await {
+            Ok(Ok(event)) => {
+                if matches!(
+                    event.message,
+                    ServerMessage::AgentPresence { agent_id: who, .. } if who == agent_id
+                ) {
+                    panic!("{what}：同じ便がもう1通届きました（跳ね返りが輪になっている）");
+                }
+            }
+            Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(_)) | Err(_) => return,
+        }
+    }
+}
+
+#[tokio::test]
+async fn 別のインスタンスに繋がったPCの在否の便はブラウザの居るインスタンスにも届く() {
+    for backend in common::backends("cluster-presence").await {
+        let broker = MemoryBroker::new();
+        let (token, account_id) = issue(&backend.db).await;
+        let a = instance(&backend.db, &broker).await;
+        let b = instance_over(&backend.db, &broker, true).await;
+        a.attach_browser(account_id).await;
+        b.attach_browser(account_id).await;
+        let mut events = a.subscribe_events();
+
+        let mut agent = connect_agent(b.addr, &token, "PC-B").await;
+        let protocol::a2s::ServerToAgent::Hello { agent_id, .. } = agent
+            .wait_for("名乗りの応答", |message| {
+                matches!(message, protocol::a2s::ServerToAgent::Hello { .. })
+            })
+            .await
+        else {
+            unreachable!()
+        };
+
+        wait_event(&mut events, "跨ぎの繋がった便", |message| {
+            matches!(
+                message,
+                ServerMessage::AgentPresence { agent_id: who, connected: true } if *who == agent_id
+            )
+        })
+        .await;
+        assert!(
+            a.hub.online_of(account_id).await.contains(&agent_id),
+            "[{}] 繋がった便が、在席の印を記す前に配られている（A の画面が REST で古い答えを取る）",
+            backend.name
+        );
+        在否の便がもう来ないことを確かめる(&mut events, agent_id, "繋がった便").await;
+
+        drop(agent);
+
+        wait_event(&mut events, "跨ぎの切れた便", |message| {
+            matches!(
+                message,
+                ServerMessage::AgentPresence { agent_id: who, connected: false } if *who == agent_id
+            )
+        })
+        .await;
+        assert!(
+            !a.hub.online_of(account_id).await.contains(&agent_id),
+            "[{}] 切れた便が、在席の印を消す前に配られている（A の画面が REST で古い答えを取る）",
+            backend.name
+        );
+        在否の便がもう来ないことを確かめる(&mut events, agent_id, "切れた便").await;
+
+        backend.finish().await;
+    }
 }
 
 #[tokio::test]

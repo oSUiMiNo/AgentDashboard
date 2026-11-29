@@ -687,6 +687,15 @@ export type ServerMessage =
    */
   | { t: 'rate_limits'; agent_id: string | null; limits: RateLimits }
   /**
+   * PC がサーバへ繋がった・切れたことの知らせ。
+   *
+   * `rate_limits` と同じく**カード宛ではなく、アカウント内の全ブラウザ宛**。ローカルモード
+   * には PC の行が無いので一度も届かない。**受け取ったら、その行の `connected` を直したうえで
+   * 設定を取り直す**（`stores/settings.ts` の `applyAgentPresence`）——`connected` だけでは
+   * 足りず、繋ぎ直した PC の版や使える機能（`supports_revive`）も変わりうるため。
+   */
+  | { t: 'agent_presence'; agent_id: string; connected: boolean }
+  /**
    * そのセッションの費用と手間だけの差分更新（status 設計「便」）。
    *
    * 上の `rate_limits` と**同じ payload から届くが、属する相手が違う**ので別の便に

@@ -366,24 +366,33 @@ test('PC が繋がっていないカードでは押せず、理由が出る', as
   // **壊す系はいちばん後ろに置く。** 共有の土台なので、戻し損ねると後続が全部かぶる
   await openDashboard(page)
   const cardId = await spawnOn(page, 3)
+  let 起こし直した = false
 
   try {
     killAgent(3)
     await waitForAgent(page, 3, false)
-    // **繋がっている PC の一覧は、画面に入った時点でしか取り直さない。** 落ちたことを
-    // 画面へ反映させるには読み込み直しが要る（読み込み直さなければボタンは押せるままで、
-    // 押すとサーバが断る——設計§3-3 が「ずれても危険側には倒れない」と言っている側）
-    await openDashboard(page)
 
+    // **読み込み直さない。** PC が切れたことは、サーバが画面へ配る（`agent_presence`）。
+    // かつては入場時の一覧が固定で、ここで読み込み直さないとボタンは押せるままだった
     const button = reviveButtonOf(page, cardId)
     await expect(button).toBeVisible({ timeout: 60_000 })
     // **出さないのではなく、出したうえで押せなくする**（設計§3-2）。出さないと
     // 「なぜこのカードにだけ無いのか」を利用者が推測することになる
-    await expect(button).toBeDisabled()
+    await expect(button).toBeDisabled({ timeout: 60_000 })
     await expect(button).toHaveAttribute('data-state', 'pc-offline')
     await expect(button).toHaveAttribute('title', 'この PC が繋がっていません')
-  } finally {
+
+    // **戻ったら、読み込み直さなくても押せるようになる**（戻る側だけでなく、切れる側も追随する）
     startAgent(3)
+    起こし直した = true
+    await waitForAgent(page, 3, true)
+    await expect(button).toBeEnabled({ timeout: 60_000 })
+    await expect(button).toHaveAttribute('data-state', 'ready')
+  } finally {
+    // 2本目を起こさない（同じトークンで繋ぐと古いほうが置き換わり、残った1本の後始末が漏れる）
+    if (!起こし直した) {
+      startAgent(3)
+    }
     await waitForAgent(page, 3, true)
   }
 })
