@@ -346,7 +346,7 @@ export async function writeFile(
     送れなかったことを残す({
       where: 'file_write',
       status: 0,
-      bytes: text.length,
+      bytes: new Blob([text]).size,
       mediaType: 'text/plain',
       raw: err instanceof Error ? err.message : String(err),
     })
@@ -356,7 +356,11 @@ export async function writeFile(
     )
   }
   if (!response.ok) {
-    throw new HostFsError(response.status, await response.text())
+    const 断り = await response.text().catch(() => '')
+    throw new HostFsError(
+      response.status,
+      断り.trim() !== '' ? 断り : `保存できませんでした（サーバの答えの番号：${response.status}）。もう一度保存してください`,
+    )
   }
   return (await response.json()) as WrittenFile
 }
@@ -428,7 +432,7 @@ export async function uploadAttachment(
     throw new HostFsError(0, 送れなかった文(0, bytes.size, '', where))
   }
   if (!response.ok) {
-    const raw = (await response.text()).trim()
+    const raw = (await response.text().catch(() => '')).trim()
     送れなかったことを残す({
       where,
       status: response.status,

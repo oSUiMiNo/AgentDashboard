@@ -56,7 +56,7 @@ export function 大きすぎる画像の文(
  * 見分けるのに使う。英語の文は画面に出さない。
  */
 export function 日本語を含むか(text: string): boolean {
-  return /[぀-ヿ㐀-鿿]/.test(text)
+  return /[\u3040-\u30ff\u3400-\u9fff]/.test(text)
 }
 
 /**

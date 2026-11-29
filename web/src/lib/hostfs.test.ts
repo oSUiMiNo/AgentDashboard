@@ -252,6 +252,37 @@ describe('応答が1つも返らなかったとき', () => {
     expect(error.message).toContain('保存できたかどうか分かりません')
     expect(error.message).not.toContain('Failed to fetch')
     expect(vi.mocked(report).mock.calls[0][2]).toContain('Failed to fetch')
+    // ログの大きさは文字数ではなく UTF-8 のバイト数（`本文` は2字・6バイト）
+    expect(vi.mocked(report).mock.calls[0][2]).toContain('bytes=6')
+  })
+
+  /** 断りは返ったが、本文を読む途中で切れた（`response.text()` が失敗する）応答 */
+  function 本文を読めない断り(): Response {
+    return {
+      ok: false,
+      status: 503,
+      text: () => Promise.reject(new TypeError('network error')),
+    } as unknown as Response
+  }
+
+  it('断りの本文を読めなかったときも、英語を出さず、番号を言う（画像）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => 本文を読めない断り()))
+    const error = await 投げられたもの(() =>
+      uploadAttachment('local', 'card', new Blob([new Uint8Array(4)])),
+    )
+    expect(error.status).toBe(503)
+    expect(error.message).toContain('答えの番号：503')
+    expect(error.message).not.toContain('network error')
+  })
+
+  it('断りの本文を読めなかったときも、英語を出さず、番号を言う（保存）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => 本文を読めない断り()))
+    const error = await 投げられたもの(() =>
+      writeFile('local', '/tmp/a.md', '本文', 'stamp'),
+    )
+    expect(error.status).toBe(503)
+    expect(error.message).toContain('答えの番号：503')
+    expect(error.message).not.toContain('network error')
   })
 })
 
