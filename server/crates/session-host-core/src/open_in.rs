@@ -128,9 +128,12 @@ impl TargetKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathClass {
     /// `/mnt/<ドライブ>` の下。Windows の VSCode でそのまま開く
-    WindowsDrive { letter: char },
+    WindowsDrive {
+        letter: char,
+    },
     /// WSL の中。Remote-WSL の窓で開く
     Wsl,
+    Native,
 }
 
 impl PathClass {
@@ -139,6 +142,7 @@ impl PathClass {
         match self {
             Self::WindowsDrive { .. } => "windows_drive",
             Self::Wsl => "wsl",
+            Self::Native => "native",
         }
     }
 }
@@ -264,6 +268,19 @@ pub fn classify(path: &Path) -> PathClass {
         },
         _ => PathClass::Wsl,
     }
+}
+
+pub fn classify_on(path: &Path, wsl: bool) -> PathClass {
+    if wsl {
+        classify(path)
+    } else {
+        PathClass::Native
+    }
+}
+
+pub fn classify_here(path: &Path) -> PathClass {
+    static ON_WSL: OnceLock<bool> = OnceLock::new();
+    classify_on(path, *ON_WSL.get_or_init(|| is_wsl(&WslSense::read())))
 }
 
 /// エクスプローラへ渡す引数。
@@ -913,7 +930,7 @@ impl OpenLauncher for RealLauncher {
         let code =
             find_code().ok_or_else(|| OpenError::Unavailable(NO_VSCODE_REASON.to_string()))?;
         let child = match target.class {
-            PathClass::Wsl => self.spawn_wsl_code(&code, target, wait)?,
+            PathClass::Wsl | PathClass::Native => self.spawn_wsl_code(&code, target, wait)?,
             PathClass::WindowsDrive { .. } => match drive_tools(&code) {
                 Ok(tools) => self.spawn_drive_code(&tools, target, wait)?,
                 Err(reason) => {
@@ -933,6 +950,429 @@ impl OpenLauncher for RealLauncher {
             reap(child, App::Vscode, target.path.clone());
             Ok(None)
         }
+    }
+}
+
+const DESKTOP_ENV_TIMEOUT: Duration = Duration::from_secs(5);
+const FILE_MANAGER_TIMEOUT: Duration = Duration::from_secs(12);
+const FILE_MANAGER_NAME: &str = "org.freedesktop.FileManager1";
+const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
+const DROPPED_ENV_PREFIX: &[&str] = &["AGENTDASHBOARD_", "CLAUDE", "ANTHROPIC_", "VSCODE_"];
+const SCOPE_DESCRIPTION: &str = "AgentDashboard：VSCode で開く";
+const NO_SESSION_ENV_REASON: &str = "画面（デスクトップ）の環境を読めません";
+const NO_DISPLAY_REASON: &str =
+    "画面（デスクトップ）のセッションが見つかりません（WAYLAND_DISPLAY も DISPLAY もありません）";
+const NO_FILE_MANAGER_REASON: &str =
+    "ファイルマネージャが見つかりません（org.freedesktop.FileManager1 に応えるものがありません）";
+const NO_LINUX_VSCODE_REASON: &str = "VSCode が見つかりません（PATH を探しました）";
+const NO_SYSTEMD_RUN_REASON: &str =
+    "systemd-run が見つかりません（VSCode をダッシュボードと切り離して起こすのに要ります）";
+
+pub fn path_candidates(path_var: Option<&str>, name: &str) -> Vec<PathBuf> {
+    path_var
+        .unwrap_or_default()
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join(name))
+        .collect()
+}
+
+fn is_executable_path(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|meta| is_executable_file(&meta))
+        .unwrap_or(false)
+}
+
+fn find_in_path(path_var: Option<&str>, name: &str) -> Option<PathBuf> {
+    path_candidates(path_var, name)
+        .into_iter()
+        .find(|candidate| is_executable_path(candidate))
+}
+
+pub fn looks_like_linux_vscode_script(script: &str) -> bool {
+    let electron: Vec<&str> = script
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("ELECTRON="))
+        .collect();
+    script.contains("VSCODE_PATH=")
+        && !electron.is_empty()
+        && electron.iter().all(|line| !line.ends_with(".exe\""))
+}
+
+pub fn parse_manager_env(output: &str) -> Option<Vec<(String, String)>> {
+    output.lines().find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+        let data = value.get("data")?.as_array()?;
+        Some(
+            data.iter()
+                .filter_map(|item| {
+                    let (name, value) = item.as_str()?.split_once('=')?;
+                    (!name.is_empty()).then(|| (name.to_string(), value.to_string()))
+                })
+                .collect(),
+        )
+    })
+}
+
+pub fn desktop_env<I>(manager: I, runtime_dir: Option<&str>) -> Vec<(String, String)>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let mut env: BTreeMap<String, String> = manager
+        .into_iter()
+        .filter(|(name, _)| {
+            !DROPPED_ENV_PREFIX
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
+        .collect();
+    if let Some(dir) = runtime_dir.filter(|dir| !dir.is_empty()) {
+        if env.get("XDG_RUNTIME_DIR").is_none_or(String::is_empty) {
+            env.insert("XDG_RUNTIME_DIR".to_string(), dir.to_string());
+        }
+    }
+    if env.get("PATH").is_none_or(String::is_empty) {
+        env.insert("PATH".to_string(), DEFAULT_PATH.to_string());
+    }
+    env.into_iter().collect()
+}
+
+pub fn has_display(env: &[(String, String)]) -> bool {
+    env.iter()
+        .any(|(name, value)| (name == "WAYLAND_DISPLAY" || name == "DISPLAY") && !value.is_empty())
+}
+
+pub fn file_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+pub fn file_manager_args(kind: TargetKind, path: &Path) -> Vec<String> {
+    let method = match kind {
+        TargetKind::Dir => "ShowFolders",
+        TargetKind::File => "ShowItems",
+    };
+    vec![
+        "call".to_string(),
+        "--session".to_string(),
+        "--timeout".to_string(),
+        "10".to_string(),
+        "--dest".to_string(),
+        FILE_MANAGER_NAME.to_string(),
+        "--object-path".to_string(),
+        FILE_MANAGER_PATH.to_string(),
+        "--method".to_string(),
+        format!("{FILE_MANAGER_NAME}.{method}"),
+        format!("['{}']", file_uri(path)),
+        String::new(),
+    ]
+}
+
+pub fn bus_names_include(output: &str, name: &str) -> bool {
+    output.contains(&format!("'{name}'"))
+}
+
+pub fn scope_args(program: &Path, args: Vec<OsString>) -> Vec<OsString> {
+    let mut all: Vec<OsString> = ["--user", "--scope", "--quiet", "--collect"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    all.push(OsString::from(format!("--description={SCOPE_DESCRIPTION}")));
+    all.push(OsString::from("--"));
+    all.push(program.as_os_str().to_os_string());
+    all.extend(args);
+    all
+}
+
+pub fn desktop_tools(
+    env: Result<&[(String, String)], &str>,
+    file_manager: bool,
+    code: bool,
+    systemd_run: bool,
+) -> Tools {
+    let env = match env {
+        Ok(env) => env,
+        Err(reason) => {
+            return Tools::both(ToolState::unavailable(format!(
+                "{NO_SESSION_ENV_REASON}（{reason}）"
+            )));
+        }
+    };
+    if !has_display(env) {
+        return Tools::both(ToolState::unavailable(NO_DISPLAY_REASON));
+    }
+    Tools {
+        explorer: if file_manager {
+            ToolState::ok()
+        } else {
+            ToolState::unavailable(NO_FILE_MANAGER_REASON)
+        },
+        vscode: if !code {
+            ToolState::unavailable(NO_LINUX_VSCODE_REASON)
+        } else if !systemd_run {
+            ToolState::unavailable(NO_SYSTEMD_RUN_REASON)
+        } else {
+            ToolState::ok()
+        },
+    }
+}
+
+fn own_uid() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata("/proc/self").ok().map(|meta| meta.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn home_of(env: &[(String, String)]) -> PathBuf {
+    env.iter()
+        .find(|(name, _)| name == "HOME")
+        .map(|(_, value)| PathBuf::from(value))
+        .filter(|home| home.is_dir())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().trim().to_string()
+}
+
+#[derive(Debug)]
+pub struct DesktopLauncher {
+    lookup_path: Option<String>,
+    own_env: Vec<(String, String)>,
+    tools_cache: Mutex<Option<(Instant, Tools)>>,
+}
+
+impl DesktopLauncher {
+    pub fn new(lookup_path: Option<String>, own_env: Vec<(String, String)>) -> Self {
+        Self {
+            lookup_path,
+            own_env,
+            tools_cache: Mutex::new(None),
+        }
+    }
+
+    pub fn from_process() -> Self {
+        Self::new(std::env::var("PATH").ok(), parent_env())
+    }
+
+    fn find(&self, name: &str) -> Option<PathBuf> {
+        find_in_path(self.lookup_path.as_deref(), name)
+    }
+
+    fn find_code(&self) -> Option<PathBuf> {
+        path_candidates(self.lookup_path.as_deref(), "code")
+            .into_iter()
+            .find(|candidate| {
+                is_executable_path(candidate)
+                    && std::fs::read_to_string(candidate)
+                        .map(|script| looks_like_linux_vscode_script(&script))
+                        .unwrap_or(false)
+            })
+    }
+
+    fn own_value(&self, name: &str) -> Option<&str> {
+        self.own_env
+            .iter()
+            .find(|(own, _)| own == name)
+            .map(|(_, value)| value.as_str())
+            .filter(|value| !value.is_empty())
+    }
+
+    fn runtime_dir(&self) -> Option<String> {
+        self.own_value("XDG_RUNTIME_DIR")
+            .map(str::to_string)
+            .or_else(|| own_uid().map(|uid| format!("/run/user/{uid}")))
+    }
+
+    fn session_env(&self) -> Result<Vec<(String, String)>, String> {
+        let busctl = self
+            .find("busctl")
+            .ok_or_else(|| "busctl が見つかりません".to_string())?;
+        let runtime_dir = self.runtime_dir();
+        let mut command = std::process::Command::new(busctl);
+        command
+            .args([
+                "--user",
+                "--json=short",
+                "get-property",
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+                "Environment",
+            ])
+            .env_clear()
+            .env(
+                "PATH",
+                self.lookup_path
+                    .as_deref()
+                    .filter(|path| !path.is_empty())
+                    .unwrap_or(DEFAULT_PATH),
+            );
+        for name in ["HOME", "DBUS_SESSION_BUS_ADDRESS"] {
+            if let Some(value) = self.own_value(name) {
+                command.env(name, value);
+            }
+        }
+        if let Some(dir) = &runtime_dir {
+            command.env("XDG_RUNTIME_DIR", dir);
+        }
+        let outcome = crate::proc::run(&mut command, DESKTOP_ENV_TIMEOUT);
+        if !outcome.success {
+            return Err(format!("busctl：{}", first_line(&outcome.output)));
+        }
+        let manager = parse_manager_env(&outcome.output)
+            .ok_or_else(|| "busctl の答えを読めません".to_string())?;
+        Ok(desktop_env(manager, runtime_dir.as_deref()))
+    }
+
+    fn usable_env(&self) -> Result<Vec<(String, String)>, OpenError> {
+        let env = self.session_env().map_err(|reason| {
+            OpenError::Unavailable(format!("{NO_SESSION_ENV_REASON}（{reason}）"))
+        })?;
+        if !has_display(&env) {
+            return Err(OpenError::Unavailable(NO_DISPLAY_REASON.to_string()));
+        }
+        Ok(env)
+    }
+
+    fn file_manager_ready(&self, env: &[(String, String)]) -> bool {
+        let Some(gdbus) = self.find("gdbus") else {
+            return false;
+        };
+        ["ListActivatableNames", "ListNames"].iter().any(|method| {
+            let mut command = std::process::Command::new(&gdbus);
+            command
+                .args([
+                    "call",
+                    "--session",
+                    "--timeout",
+                    "5",
+                    "--dest",
+                    "org.freedesktop.DBus",
+                    "--object-path",
+                    "/org/freedesktop/DBus",
+                    "--method",
+                ])
+                .arg(format!("org.freedesktop.DBus.{method}"))
+                .env_clear()
+                .envs(env.iter().map(|(name, value)| (name, value)))
+                .current_dir(home_of(env));
+            let outcome = crate::proc::run(&mut command, DESKTOP_ENV_TIMEOUT);
+            outcome.success && bus_names_include(&outcome.output, FILE_MANAGER_NAME)
+        })
+    }
+}
+
+impl OpenLauncher for DesktopLauncher {
+    fn tools(&self) -> Tools {
+        let mut cache = self
+            .tools_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((at, tools)) = cache.as_ref() {
+            if at.elapsed() < TOOLS_TTL {
+                return tools.clone();
+            }
+        }
+        let env = self.session_env();
+        let file_manager = match &env {
+            Ok(env) if has_display(env) => self.file_manager_ready(env),
+            _ => false,
+        };
+        let tools = desktop_tools(
+            env.as_deref().map_err(String::as_str),
+            file_manager,
+            self.find_code().is_some(),
+            self.find("systemd-run").is_some(),
+        );
+        *cache = Some((Instant::now(), tools.clone()));
+        tools
+    }
+
+    fn explorer(&self, target: &Target) -> Result<(), OpenError> {
+        let env = self.usable_env()?;
+        let gdbus = self
+            .find("gdbus")
+            .ok_or_else(|| OpenError::Unavailable(NO_FILE_MANAGER_REASON.to_string()))?;
+        let mut command = std::process::Command::new(gdbus);
+        command
+            .args(file_manager_args(target.kind, &target.path))
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .current_dir(home_of(&env));
+        let outcome = crate::proc::run(&mut command, FILE_MANAGER_TIMEOUT);
+        if outcome.success {
+            Ok(())
+        } else {
+            Err(OpenError::Spawn(format!(
+                "ファイルマネージャが開けませんでした：{}",
+                outcome.output.trim()
+            )))
+        }
+    }
+
+    fn vscode(&self, target: &Target, wait: bool) -> Result<Option<Waiter>, OpenError> {
+        in_runtime()?;
+        let env = self.usable_env()?;
+        let code = self
+            .find_code()
+            .ok_or_else(|| OpenError::Unavailable(NO_LINUX_VSCODE_REASON.to_string()))?;
+        let systemd_run = self
+            .find("systemd-run")
+            .ok_or_else(|| OpenError::Unavailable(NO_SYSTEMD_RUN_REASON.to_string()))?;
+        let child = tokio::process::Command::new(systemd_run)
+            .args(scope_args(&code, vscode_args_wsl(&target.path, wait)))
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .current_dir(home_of(&env))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(stderr_for(wait))
+            .kill_on_drop(false)
+            .spawn()
+            .map_err(|err| OpenError::Spawn(err.to_string()))?;
+        if wait {
+            Ok(Some(waiter_of(child)))
+        } else {
+            reap(child, App::Vscode, target.path.clone());
+            Ok(None)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RealKind {
+    Wsl,
+    Desktop,
+    Unsupported,
+}
+
+pub fn real_kind(linux: bool, wsl: bool) -> RealKind {
+    match (linux, wsl) {
+        (_, true) => RealKind::Wsl,
+        (true, false) => RealKind::Desktop,
+        (false, false) => RealKind::Unsupported,
+    }
+}
+
+fn real_launcher() -> Arc<dyn OpenLauncher> {
+    match real_kind(cfg!(target_os = "linux"), is_wsl(&WslSense::read())) {
+        RealKind::Desktop => Arc::new(DesktopLauncher::from_process()),
+        RealKind::Wsl | RealKind::Unsupported => Arc::new(RealLauncher::default()),
     }
 }
 
@@ -960,7 +1400,7 @@ pub fn choose_launcher(value: Option<&str>) -> LauncherChoice {
 /// 値から起こし口を作る。記録のフォルダを作れないとき・分からない値のときは塞ぐ側へ倒して WARN。
 pub fn launcher_from_value(value: Option<&str>) -> Arc<dyn OpenLauncher> {
     match choose_launcher(value) {
-        LauncherChoice::Real => Arc::new(RealLauncher::default()),
+        LauncherChoice::Real => real_launcher(),
         LauncherChoice::Blocked => Arc::new(BlockedLauncher),
         LauncherChoice::Record(dir) => match RecordLauncher::new(dir.clone()) {
             Ok(launcher) => Arc::new(launcher),
@@ -2258,6 +2698,522 @@ ELECTRON="$VSCODE_PATH/$NAME.exe"
         assert_eq!(
             値(&command.env, "WSLENV").as_deref(),
             Some("OPEN_IN_TARGET/w:ELECTRON_RUN_AS_NODE/w")
+        );
+    }
+
+    #[test]
+    fn 素のlinuxではパスの種類はnativeでwslでは今までどおり() {
+        assert_eq!(classify_on(Path::new("/mnt/c/x"), false), PathClass::Native);
+        assert_eq!(
+            classify_on(Path::new("/home/u/p"), false),
+            PathClass::Native
+        );
+        assert_eq!(
+            classify_on(Path::new("/mnt/c/x"), true),
+            PathClass::WindowsDrive { letter: 'c' }
+        );
+        assert_eq!(classify_on(Path::new("/home/u/p"), true), PathClass::Wsl);
+        assert_eq!(PathClass::Native.label(), "native");
+    }
+
+    #[test]
+    fn 本物の起こし口は機械の種類で分かれwslは今までの起こし口のまま() {
+        assert_eq!(real_kind(true, true), RealKind::Wsl);
+        assert_eq!(real_kind(false, true), RealKind::Wsl);
+        assert_eq!(real_kind(true, false), RealKind::Desktop);
+        assert_eq!(real_kind(false, false), RealKind::Unsupported);
+    }
+
+    #[test]
+    fn ファイルのuriは英数字と一部の記号のほかを全部百分率で書く() {
+        let uri = file_uri(Path::new("/tmp/a b,c'd%e\"f\\g/日本\n.txt"));
+        assert_eq!(
+            uri,
+            "file:///tmp/a%20b%2Cc%27d%25e%22f%5Cg/%E6%97%A5%E6%9C%AC%0A.txt"
+        );
+        for bad in [' ', ',', '\'', '"', '\\', '\n'] {
+            assert!(!uri.contains(bad), "{bad:?} が残っている：{uri}");
+        }
+    }
+
+    #[test]
+    fn ファイルはshowitemsでフォルダはshowfoldersで渡る() {
+        let path = Path::new("/home/u/a b/x,y.txt");
+        let file = file_manager_args(TargetKind::File, path);
+        assert!(
+            file.contains(&"org.freedesktop.FileManager1.ShowItems".to_string()),
+            "ファイルは親フォルダで選ぶ形で渡すこと（既定のアプリで開かせない）：{file:?}"
+        );
+        assert!(
+            !file.iter().any(|arg| arg.contains("ShowFolders")),
+            "{file:?}"
+        );
+        let folder = file_manager_args(TargetKind::Dir, path);
+        assert!(
+            folder.contains(&"org.freedesktop.FileManager1.ShowFolders".to_string()),
+            "{folder:?}"
+        );
+        for args in [&file, &folder] {
+            assert!(
+                args.contains(&"['file:///home/u/a%20b/x%2Cy.txt']".to_string()),
+                "{args:?}"
+            );
+            assert!(
+                !args.iter().any(|arg| arg.contains("a b")),
+                "生のパスを渡さない：{args:?}"
+            );
+            assert_eq!(args.first().map(String::as_str), Some("call"), "{args:?}");
+        }
+    }
+
+    fn 名前の一覧(env: &[(String, String)]) -> Vec<&str> {
+        env.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    fn userマネージャの環境() -> Vec<(String, String)> {
+        [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/u"),
+            ("DISPLAY", ":0"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+            ("XAUTHORITY", "/run/user/1000/.mutter-Xwaylandauth.ABC"),
+            ("XMODIFIERS", "@im=ibus"),
+            ("SSH_AUTH_SOCK", "/run/user/1000/keyring/ssh"),
+            ("AGENTDASHBOARD_OPEN_IN", "real"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CONFIG_DIR", "/x"),
+            ("ANTHROPIC_API_KEY", "sk-x"),
+            ("VSCODE_IPC_HOOK_CLI", "/run/user/1000/vscode-ipc.sock"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+    }
+
+    #[test]
+    fn デスクトップの子の環境はダッシュボードとclaudeとvscodeの変数を落とす() {
+        let env = desktop_env(userマネージャの環境(), Some("/run/user/1000"));
+        let names = 名前の一覧(&env);
+        for dropped in [
+            "AGENTDASHBOARD_OPEN_IN",
+            "CLAUDECODE",
+            "CLAUDE_CONFIG_DIR",
+            "ANTHROPIC_API_KEY",
+            "VSCODE_IPC_HOOK_CLI",
+        ] {
+            assert!(
+                !names.contains(&dropped),
+                "{dropped} が残っている：{names:?}"
+            );
+        }
+        for kept in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+            "XMODIFIERS",
+            "SSH_AUTH_SOCK",
+            "HOME",
+        ] {
+            assert!(names.contains(&kept), "{kept} が無い：{names:?}");
+        }
+        assert!(has_display(&env));
+    }
+
+    #[test]
+    fn デスクトップの子の環境はxdg_runtime_dirとpathを補う() {
+        let env = desktop_env(Vec::new(), Some("/run/user/1000"));
+        assert_eq!(
+            値(&env, "XDG_RUNTIME_DIR").as_deref(),
+            Some("/run/user/1000")
+        );
+        assert_eq!(値(&env, "PATH").as_deref(), Some(DEFAULT_PATH));
+        assert!(!has_display(&env));
+
+        let mut manager = userマネージャの環境();
+        manager.push(("XDG_RUNTIME_DIR".to_string(), "/run/user/7".to_string()));
+        let env = desktop_env(manager, Some("/run/user/1000"));
+        assert_eq!(値(&env, "XDG_RUNTIME_DIR").as_deref(), Some("/run/user/7"));
+        assert_eq!(値(&env, "PATH").as_deref(), Some("/usr/bin:/bin"));
+    }
+
+    #[test]
+    fn userマネージャの環境のjsonを読む() {
+        let output = "{\"type\":\"as\",\"data\":[\"HOME=/home/u\",\"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\",\"QT_IM_MODULES=wayland;ibus\",\"=x\",\"NOEQUAL\"]}\nwarning: x\n";
+        let env = parse_manager_env(output).expect("読めること");
+        assert_eq!(
+            env,
+            vec![
+                ("HOME".to_string(), "/home/u".to_string()),
+                (
+                    "DBUS_SESSION_BUS_ADDRESS".to_string(),
+                    "unix:path=/run/user/1000/bus".to_string()
+                ),
+                ("QT_IM_MODULES".to_string(), "wayland;ibus".to_string()),
+            ]
+        );
+        assert_eq!(parse_manager_env("Failed to connect to bus"), None);
+        assert_eq!(parse_manager_env("{\"type\":\"as\"}"), None);
+    }
+
+    #[test]
+    fn linux版のvscodeのscriptを見分ける() {
+        assert!(looks_like_linux_vscode_script(LINUX_SCRIPT));
+        assert!(!looks_like_linux_vscode_script(SCRIPT_HEAD));
+        assert!(!looks_like_linux_vscode_script(OLD_SCRIPT));
+        assert!(!looks_like_linux_vscode_script("#!/bin/sh\necho code\n"));
+        assert!(!looks_like_linux_vscode_script("VSCODE_PATH=\"/x\"\n"));
+    }
+
+    #[test]
+    fn bus名の一覧から名前を引用符ごと探す() {
+        let output = "(['org.freedesktop.DBus', 'org.freedesktop.FileManager1'],)";
+        assert!(bus_names_include(output, "org.freedesktop.FileManager1"));
+        assert!(!bus_names_include(
+            "(['org.freedesktop.FileManager1x'],)",
+            "org.freedesktop.FileManager1"
+        ));
+    }
+
+    #[test]
+    fn vscodeは別の枠に入れて起こす() {
+        let args = scope_args(
+            Path::new("/usr/bin/code"),
+            vscode_args_wsl(Path::new("/home/u/p"), true),
+        );
+        let args: Vec<String> = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--description=AgentDashboard：VSCode で開く",
+                "--",
+                "/usr/bin/code",
+                "--wait",
+                "/home/u/p",
+            ]
+        );
+    }
+
+    #[test]
+    fn デスクトップの道具の有無の表() {
+        let env = desktop_env(userマネージャの環境(), None);
+        assert_eq!(
+            desktop_tools(Ok(&env), true, true, true),
+            Tools::both(ToolState::ok())
+        );
+        let tools = desktop_tools(Err("busctl が見つかりません"), true, true, true);
+        assert_eq!(tools.explorer, tools.vscode);
+        assert_eq!(
+            tools.explorer.reason.as_deref(),
+            Some("画面（デスクトップ）の環境を読めません（busctl が見つかりません）")
+        );
+        let tools = desktop_tools(Ok(&desktop_env(Vec::new(), None)), true, true, true);
+        assert_eq!(
+            tools,
+            Tools::both(ToolState::unavailable(NO_DISPLAY_REASON))
+        );
+        let tools = desktop_tools(Ok(&env), false, false, true);
+        assert_eq!(
+            tools.explorer,
+            ToolState::unavailable(NO_FILE_MANAGER_REASON)
+        );
+        assert_eq!(tools.vscode, ToolState::unavailable(NO_LINUX_VSCODE_REASON));
+        let tools = desktop_tools(Ok(&env), true, true, false);
+        assert_eq!(tools.explorer, ToolState::ok());
+        assert_eq!(tools.vscode, ToolState::unavailable(NO_SYSTEMD_RUN_REASON));
+    }
+
+    #[cfg(target_os = "linux")]
+    struct 偽の道具 {
+        _dir: 捨てるフォルダ,
+        bin: PathBuf,
+        log: PathBuf,
+        home: PathBuf,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl 偽の道具 {
+        fn 作る(names: &[&str], display: bool) -> Self {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir = 捨てるフォルダ::作る();
+            let bin = dir.path().join("bin");
+            let log = dir.path().join("log");
+            let home = dir.path().join("home");
+            for path in [&bin, &log, &home] {
+                std::fs::create_dir_all(path).unwrap();
+            }
+            let (bin_s, log_s, home_s) = (bin.display(), log.display(), home.display());
+            let display_vars = if display {
+                ",\"DISPLAY=:0\",\"WAYLAND_DISPLAY=wayland-0\""
+            } else {
+                ""
+            };
+            let scripts = [
+                (
+                    "busctl",
+                    format!(
+                        "#!/bin/sh\nprintf 'XDG_RUNTIME_DIR=%s\\nDBUS_SESSION_BUS_ADDRESS=%s\\n' \"$XDG_RUNTIME_DIR\" \"$DBUS_SESSION_BUS_ADDRESS\" > \"{log_s}/busctl.env\"\necho '{{\"type\":\"as\",\"data\":[\"PATH={bin_s}:/usr/bin:/bin\",\"HOME={home_s}\",\"XMODIFIERS=@im=ibus\",\"AGENTDASHBOARD_LEAK=1\",\"CLAUDECODE=1\",\"ANTHROPIC_API_KEY=x\",\"VSCODE_IPC_HOOK_CLI=/x\"{display_vars}]}}'\n"
+                    ),
+                ),
+                (
+                    "gdbus",
+                    format!(
+                        "#!/bin/sh\ncase \"$*\" in\n  *org.freedesktop.DBus.ListActivatableNames*) echo \"(['org.freedesktop.DBus', 'org.freedesktop.FileManager1'],)\"; exit 0;;\n  *org.freedesktop.DBus.ListNames*) echo \"(['org.freedesktop.DBus'],)\"; exit 0;;\nesac\nprintf '%s\\n' \"$@\" > \"{log_s}/gdbus.args\"\nenv > \"{log_s}/gdbus.env\"\necho '()'\n"
+                    ),
+                ),
+                (
+                    "systemd-run",
+                    format!(
+                        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{log_s}/systemd-run.args\"\nwhile [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n"
+                    ),
+                ),
+                (
+                    "code",
+                    format!(
+                        "#!/bin/sh\nVSCODE_PATH=\"/x\"\nELECTRON=\"$VSCODE_PATH/code\"\nenv > \"{log_s}/code.env\"\nprintf '%s\\n' \"$@\" > \"{log_s}/code.args\"\nif [ \"$1\" = \"--wait\" ]; then\n  while [ ! -e \"{log_s}/close\" ]; do sleep 0.05; done\nfi\nexit 0\n"
+                    ),
+                ),
+            ];
+            for (name, body) in scripts {
+                if !names.contains(&name) {
+                    continue;
+                }
+                let path = bin.join(name);
+                std::fs::write(&path, body).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            Self {
+                _dir: dir,
+                bin,
+                log,
+                home,
+            }
+        }
+
+        fn 起こし口(&self) -> DesktopLauncher {
+            DesktopLauncher::new(
+                Some(self.bin.display().to_string()),
+                vec![
+                    ("HOME".to_string(), self.home.display().to_string()),
+                    (
+                        "XDG_RUNTIME_DIR".to_string(),
+                        self.home.display().to_string(),
+                    ),
+                ],
+            )
+        }
+
+        fn 読む(&self, name: &str) -> String {
+            std::fs::read_to_string(self.log.join(name)).unwrap_or_default()
+        }
+
+        fn 行(&self, name: &str) -> Vec<String> {
+            self.読む(name).lines().map(str::to_string).collect()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    const 全部の道具: &[&str] = &["busctl", "gdbus", "systemd-run", "code"];
+
+    #[cfg(target_os = "linux")]
+    fn 環境の名前(text: &str) -> Vec<String> {
+        text.lines()
+            .filter_map(|line| line.split_once('=').map(|(name, _)| name.to_string()))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn 偽の道具がそろえばデスクトップの道具は2つとも使える() {
+        let fake = 偽の道具::作る(全部の道具, true);
+        assert_eq!(fake.起こし口().tools(), Tools::both(ToolState::ok()));
+        assert!(
+            fake.行("busctl.env")
+                .contains(&format!("XDG_RUNTIME_DIR={}", fake.home.display())),
+            "{:?}",
+            fake.読む("busctl.env")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ファイルマネージャへはファイルを選ぶ形で渡り環境から落とす変数が届かない() {
+        let fake = 偽の道具::作る(全部の道具, true);
+        let launcher = fake.起こし口();
+        let file = fake.home.join("a b,c.txt");
+        std::fs::write(&file, "x").unwrap();
+        launcher
+            .explorer(&Target {
+                path: file.clone(),
+                kind: TargetKind::File,
+                class: PathClass::Native,
+            })
+            .expect("起こせること");
+        assert_eq!(
+            fake.行("gdbus.args"),
+            file_manager_args(TargetKind::File, &file)
+        );
+        let names = 環境の名前(&fake.読む("gdbus.env"));
+        for dropped in [
+            "AGENTDASHBOARD_LEAK",
+            "CLAUDECODE",
+            "ANTHROPIC_API_KEY",
+            "VSCODE_IPC_HOOK_CLI",
+        ] {
+            assert!(
+                !names.contains(&dropped.to_string()),
+                "{dropped}：{names:?}"
+            );
+        }
+        assert!(names.contains(&"DISPLAY".to_string()), "{names:?}");
+
+        launcher
+            .explorer(&Target {
+                path: fake.home.clone(),
+                kind: TargetKind::Dir,
+                class: PathClass::Native,
+            })
+            .expect("起こせること");
+        assert!(
+            fake.行("gdbus.args")
+                .contains(&"org.freedesktop.FileManager1.ShowFolders".to_string())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn vscodeは別の枠で待ちつきで起き閉じる合図で待ちが終わる() {
+        let fake = 偽の道具::作る(全部の道具, true);
+        let launcher = fake.起こし口();
+        let target = Target {
+            path: fake.home.clone(),
+            kind: TargetKind::Dir,
+            class: PathClass::Native,
+        };
+        let mut waiter = launcher
+            .vscode(&target, true)
+            .expect("起こせること")
+            .expect("待ちが返ること");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fake.読む("code.args").is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("偽の code が呼ばれること");
+
+        let code = fake.bin.join("code");
+        let expected: Vec<String> = scope_args(&code, vscode_args_wsl(&fake.home, true))
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(fake.行("systemd-run.args"), expected);
+        assert_eq!(
+            fake.行("code.args"),
+            vec!["--wait".to_string(), fake.home.display().to_string()]
+        );
+        let names = 環境の名前(&fake.読む("code.env"));
+        for dropped in [
+            "AGENTDASHBOARD_LEAK",
+            "CLAUDECODE",
+            "ANTHROPIC_API_KEY",
+            "VSCODE_IPC_HOOK_CLI",
+        ] {
+            assert!(
+                !names.contains(&dropped.to_string()),
+                "{dropped}：{names:?}"
+            );
+        }
+        for kept in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XMODIFIERS",
+            "XDG_RUNTIME_DIR",
+        ] {
+            assert!(names.contains(&kept.to_string()), "{kept}：{names:?}");
+        }
+
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut waiter).await;
+        assert!(early.is_err(), "閉じる合図の前は待ちが終わらない");
+        std::fs::write(fake.log.join("close"), "").unwrap();
+        let end = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("閉じる合図で待ちが終わる");
+        assert_eq!(end, Ok(()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn 偽の道具が無ければ使えず押しても断り本物には届かない() {
+        let fake = 偽の道具::作る(&[], true);
+        let launcher = fake.起こし口();
+        let tools = launcher.tools();
+        assert!(
+            !tools.explorer.available && !tools.vscode.available,
+            "{tools:?}"
+        );
+        assert_eq!(
+            tools.explorer.reason.as_deref(),
+            Some("画面（デスクトップ）の環境を読めません（busctl が見つかりません）")
+        );
+        let target = Target {
+            path: fake.home.clone(),
+            kind: TargetKind::Dir,
+            class: PathClass::Native,
+        };
+        assert!(matches!(
+            launcher.explorer(&target),
+            Err(OpenError::Unavailable(_))
+        ));
+        assert!(matches!(
+            launcher.vscode(&target, true),
+            Err(OpenError::Unavailable(_))
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn 画面のセッションと道具が欠けたら理由を添えて断る() {
+        let fake = 偽の道具::作る(&["busctl"], false);
+        let tools = fake.起こし口().tools();
+        assert_eq!(
+            tools,
+            Tools::both(ToolState::unavailable(NO_DISPLAY_REASON))
+        );
+
+        let fake = 偽の道具::作る(&["busctl"], true);
+        let launcher = fake.起こし口();
+        let tools = launcher.tools();
+        assert_eq!(
+            tools.explorer,
+            ToolState::unavailable(NO_FILE_MANAGER_REASON)
+        );
+        assert_eq!(tools.vscode, ToolState::unavailable(NO_LINUX_VSCODE_REASON));
+        let target = Target {
+            path: fake.home.clone(),
+            kind: TargetKind::Dir,
+            class: PathClass::Native,
+        };
+        assert_eq!(
+            launcher.vscode(&target, true).err(),
+            Some(OpenError::Unavailable(NO_LINUX_VSCODE_REASON.to_string()))
+        );
+
+        let fake = 偽の道具::作る(&["busctl", "gdbus", "code"], true);
+        let launcher = fake.起こし口();
+        assert_eq!(
+            launcher.tools().vscode,
+            ToolState::unavailable(NO_SYSTEMD_RUN_REASON)
+        );
+        assert_eq!(
+            launcher.vscode(&target, true).err(),
+            Some(OpenError::Unavailable(NO_SYSTEMD_RUN_REASON.to_string()))
         );
     }
 }
