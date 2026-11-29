@@ -15,13 +15,14 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { CloseGlyph } from '@/components/ui/glyphs'
 import { Input } from '@/components/ui/input'
 import { connectionDot } from '@/lib/protocol'
 import { formatElapsed } from '@/lib/time'
 import { HOME } from '@/lib/routes'
 import { useNow } from '@/lib/sessions'
+import { useCloseScreen } from '@/lib/useCloseScreen'
 import { useAuthStore } from '@/stores/auth'
 import { RateLimitWindows } from '@/components/RateLimits/RateLimitWindows'
 import type { RateLimits } from '@/lib/protocol'
@@ -58,6 +59,7 @@ interface AgentRow {
 }
 
 export function AccountPage() {
+  const close = useCloseScreen(HOME)
   const account = useAuthStore((state) => state.auth.account)
   // 危ない組み合わせの判定に要る（CICD設計§16）。名乗っていなければ比べない
   const serverVersion = useAuthStore((state) => state.auth.version ?? '')
@@ -154,9 +156,18 @@ export function AccountPage() {
         >
           ログアウト
         </Button>
-        <Link to={HOME} className="text-primary text-xs underline">
-          一覧へ戻る
-        </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          data-testid="close-account"
+          aria-label="閉じる"
+          title="閉じる"
+          className="shrink-0"
+          onClick={close}
+        >
+          <CloseGlyph />
+        </Button>
       </header>
 
       {error && (
