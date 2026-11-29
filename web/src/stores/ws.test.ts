@@ -1,8 +1,9 @@
+import { act, renderHook } from '@testing-library/react'
 import { GLOBAL_TARGET } from '@/lib/annotationTarget'
 import { reviveState } from '@/lib/protocol'
 import type { ClientMessage, ServerMessage, SessionMeta, SessionStatus } from '@/lib/protocol'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
-import { clearSessions, getSession, getSessions, isReviving } from './sessions'
+import { clearSessions, getSession, getSessions, isReviving, useCardError } from './sessions'
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
@@ -1026,6 +1027,79 @@ describe('使用上限の便', () => {
  * **腕が空でも型検査は通る**（`assertNever` は腕の有無しか見ない）ので、ここが砦になる。
  * 「呼ばれたこと」ではなく、**復旧ボタンの判定（`reviveState`）が変わること**まで見る。
  */
+describe('端末の購読を断られたとき', () => {
+  function カード(agentConnected: boolean): SessionMeta {
+    return {
+      card_id: CARD,
+      project: '/dev/app',
+      claude_session_id: '22222222-2222-2222-2222-222222222222',
+      resumed_from: null,
+      permission_mode: null,
+      model: null,
+      model_label: null,
+      model_requested: null,
+      status: { kind: 'working' },
+      subagent_active: 0,
+      last_activity_at: 0,
+      last_assistant_message: null,
+      created_at: 0,
+      hooks_seen: true,
+      agent_id: null,
+      agent_connected: agentConnected,
+      account: null,
+      toml_account: null,
+      session_title: null,
+      position: 0,
+      nickname: null,
+      branched_from: null,
+      context_usage: null,
+      rate_limits: null,
+      cost: null,
+    } as SessionMeta
+  }
+
+  async function 繋いでカードを置く(agentConnected: boolean) {
+    await useWsStore.getState().connect()
+    latest().accept()
+    latest().deliver({ t: 'session_upsert', session: カード(agentConnected) })
+  }
+
+  function 断り(kind: 'sub_pty' | 'send_input', message = '断りの文言') {
+    act(() => latest().deliver({ t: 'error', card_id: CARD, message, kind }))
+  }
+
+  it('眠っているカードの端末の購読の断りは、カードに出さない', async () => {
+    // 区画が開くたびに画面が自分で送るもので、利用者が押したものではない。
+    // 出すと、PJT 専用画面を開くだけで眠っているカードの数だけ断りが並ぶ
+    await 繋いでカードを置く(false)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('sub_pty')
+
+    expect(断り表示.result.current).toBeNull()
+  })
+
+  it('生きているはずのカードの端末の購読の断りは、カードに出す', async () => {
+    await 繋いでカードを置く(true)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('sub_pty', '端末を開けませんでした')
+
+    expect(断り表示.result.current).toBe('端末を開けませんでした')
+  })
+
+  it('眠っているカードへ利用者が送った指示の断りは、出す', async () => {
+    await 繋いでカードを置く(false)
+    const 断り表示 = renderHook(() => useCardError(CARD))
+
+    断り('send_input', 'このセッションは眠っています。『復旧』で起こしてから送ってください')
+
+    expect(断り表示.result.current).toBe(
+      'このセッションは眠っています。『復旧』で起こしてから送ってください',
+    )
+  })
+})
+
 describe('PC の在席の便', () => {
   const 戻す先 = {
     card_id: CARD,

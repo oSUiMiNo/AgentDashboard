@@ -53,7 +53,7 @@ import { canEnter, useAuthStore } from '@/stores/auth'
 import { useLanAddressStore } from '@/stores/lanAddress'
 import { useProjects } from '@/stores/projects'
 import { clearSelection } from '@/stores/selection'
-import { getSessions, useSessionCard } from '@/stores/sessions'
+import { getSessions, useSessionCard, useSessionSnapshotArrived } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 
@@ -609,11 +609,27 @@ function SessionPage() {
   useDocumentTitle(session && projectDisplayName(session.project, projects))
   // **早期 return より前**（フックの規則）。見つからない間は何もしない
   const 追跡 = useFollowConversation(session)
+  const 写しが届いた = useSessionSnapshotArrived()
+  const 接続 = useWsStore((state) => state.status)
 
   if (!session) {
-    return (
-      <NotFound message="このセッションは見つかりません（削除されたか、まだ届いていません）" />
-    )
+    /*
+      **「無い」と言うのは、一覧の最初の写しが届いたあとだけ。** URL を直接開いた・読み込み
+      直したとき、手元のカードは空から始まる。写しが届く前に「見つかりません」と出すと、
+      在るものを無いものに見せる（時間で決めると、遅い回線で同じことが起きる）
+    */
+    if (!写しが届いた) {
+      return (
+        <Waiting
+          message={
+            接続 === 'closed'
+              ? 'サーバへ繋がるのを待っています'
+              : 'セッションを探しています'
+          }
+        />
+      )
+    }
+    return <NotFound message="このセッションは見つかりません（削除されたか、最初からありません）" />
   }
   return (
     <>
@@ -774,6 +790,21 @@ function ConversationMovedBanner({ state }: { state: 追跡の状況 }) {
 
 function NotFoundPage() {
   return <NotFound message="そのURLの画面はありません" />
+}
+
+function Waiting({ message }: { message: string }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3">
+      <p
+        data-testid="session-waiting"
+        role="status"
+        aria-live="polite"
+        className="text-muted-foreground text-sm"
+      >
+        {message}…
+      </p>
+    </div>
+  )
 }
 
 function NotFound({ message }: { message: string }) {
