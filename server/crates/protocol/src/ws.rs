@@ -1381,8 +1381,6 @@ mod tests {
         );
     }
 
-    /// `kind` を持たない古い名乗りは `project` として読まれ、知らない種類の綴りは記録の
-    /// 列からは `project` に倒れること。
     #[test]
     fn 種類を持たない枠の名乗りはpjtとして読まれる() {
         let id = uuid::Uuid::nil();

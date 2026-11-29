@@ -3,16 +3,6 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { addProject, openDashboard, WORK_DIR } from './helpers'
 
-/**
- * 点を含むパスの PJT 専用画面を、読み込み直しても開けること。
- *
- * PJT 専用画面の URL は `/p/<host>/<符号化したパス>` で、パスは丸ごと1つの区切りに入る。
- * サーバが「最後の区切りに点があればファイルの取り寄せ」と判定していたころは、
- * `.claude` のようなフォルダの画面だけ、サーバへ URL を聞き直した瞬間（読み込み直し・
- * ブックマーク・版が変わったときの自動の読み直し）に「見つかりません」になった。
- * 一覧から押して開く道はブラウザの中の切り替えで済むので、**読み込み直しでしか踏めない**。
- */
-
 const DOTTED_DIR = path.join(WORK_DIR, 'adash-e2e-dotted', '.sample.d')
 
 test.beforeAll(() => {

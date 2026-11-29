@@ -890,8 +890,6 @@ async fn 枠の表を巻き戻す(db: &sea_orm::DatabaseConnection) {
         .find(|name| name.contains("position"))
         .expect("並び順のマイグレーションが一覧に居ること");
 
-    // **種類の列も同じ理由で巻き戻す。** 表ごと作り直すので、列を足した1本は適用済みの
-    // ままだと再実行されず、作り直した表に `kind` が無いまま残る
     let kind = names
         .iter()
         .find(|name| name.contains("project_kind"))
@@ -1337,7 +1335,6 @@ async fn ハーネスの枠を足しても別の種類の相対順は崩れな�
     }
 }
 
-/// 種類の列だけをもう一度足し直す（その1本を適用していない状態へ戻す）。
 async fn 種類の列を巻き戻す(db: &sea_orm::DatabaseConnection) {
     use sea_orm::ConnectionTrait as _;
 

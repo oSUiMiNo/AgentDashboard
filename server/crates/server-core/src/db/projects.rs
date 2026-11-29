@@ -96,9 +96,6 @@ pub async fn add(
     add_with_kind(db, account_id, agent, path, ProjectKind::Project, now).await
 }
 
-/// 種類を指定して枠を足す。**同じ枠があって種類が違えば、行を増やさず種類だけを付け替えて返す。**
-///
-/// 付け替えても `id`・`position`・`created_at` は動かない（画面は同じ `id` で消しにくる）。
 pub async fn add_with_kind(
     db: &DatabaseConnection,
     account_id: Uuid,
