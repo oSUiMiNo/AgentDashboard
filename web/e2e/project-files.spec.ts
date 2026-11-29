@@ -1189,16 +1189,16 @@ test("上限を超える画像は、理由と大きさが出る", async ({ page 
   // **開く前に置く。** 一覧はパネルを開いたときに1回読むだけなので、
   // 開いたあとに置いたファイルは行として現れない（押す相手が永久に出てこない）
   const huge = path.join(PROJECT_DIR, "MyDocs", HUGE);
-  fs.writeFileSync(huge, Buffer.alloc(8 * 1024 * 1024 + 1));
+  fs.writeFileSync(huge, Buffer.alloc(10 * 1024 * 1024 + 1));
   try {
     await 開いて選ぶ(page, HUGE);
     const error = page.getByTestId("file-error");
     await expect(error).toBeVisible();
-    await expect(error, "大きさが読めること").toContainText("8388609");
+    await expect(error, "大きさが読めること").toContainText("10485761");
     // 描こうとしていないこと（断られた側の道を通っている）
     await expect(page.getByTestId("file-image")).toHaveCount(0);
   } finally {
-    // **その場で消す。** 8 MiB を置きっぱなしにしない
+    // **その場で消す。** 10 MiB を置きっぱなしにしない
     fs.rmSync(huge, { force: true });
   }
 });

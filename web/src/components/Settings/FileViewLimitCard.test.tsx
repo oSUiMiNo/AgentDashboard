@@ -87,8 +87,6 @@ describe('カードの中身', () => {
   })
 
   it('説明文は一括で読む線・プレビューの天井・画像の上限を、サーバの値で言う', () => {
-    // 画像の上限は共有の見本（`fileViewFixture`）の既定ではなく、サーバの今の値（10 MiB）を渡す
-    置く({ image_max_bytes: 10 * MIB })
     描く()
     const card = screen.getByTestId('file-view-limit')
     expect(card.textContent).toContain('3 MB を超えるファイルは、生テキストで少しずつ読みます')

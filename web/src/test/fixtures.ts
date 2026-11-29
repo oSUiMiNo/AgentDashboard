@@ -70,7 +70,7 @@ export function fileViewFixture(
     whole_text_bytes: 3 * MIB,
     window_bytes: 256 * 1024,
     preview_max_bytes: 32 * MIB,
-    image_max_bytes: 8 * MIB,
+    image_max_bytes: 10 * MIB,
     ...overrides,
   }
 }
