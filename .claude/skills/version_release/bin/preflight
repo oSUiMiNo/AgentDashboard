@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  preflight [--fix]
+
+  段0。版上げに要る道具と場所がこの PC にそろっているかを1つずつ見る。読むだけで、何も書き換えない。
+  --fix を付けると、直してよいと決めてある2つだけを直す（どちらも走っているものを落とさない）：
+    ・Rust の道具の Docker イメージが無い → make setup-rust（数分）
+    ・web の依存（node_modules）が無い → そのツリーの web で npm ci
+  それ以外の NG は直さない。出力の NG の行と「どうする」を、そのまま親へ返して止まる。
+
+終了コード：0 全部 OK ／ 1 NG が残っている ／ 64 引数が不正
+USAGE
+}
+
+fix=0
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  --fix) fix=1 ;;
+  "") ;;
+  *) echo "preflight: unknown argument: $1" >&2; exit 64 ;;
+esac
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$script_dir/../../../.." && pwd)"
+live_tree="$HOME/AgentDashboard"
+ng=0
+
+ok() { echo "OK  $1"; }
+bad() { echo "NG  $1"; echo "    どうする：$2"; ng=1; }
+
+echo "PC：$(hostname)  $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-不明}")"
+echo "開発ツリー：$repo"
+
+if "$repo/scripts/require-docker" >/dev/null 2>&1; then
+  ok "docker に届く"
+else
+  bad "docker に届かない" "止まる（docker の常駐が動いているかは人が見る）"
+fi
+
+image_tag="$(grep -m1 '^IMAGE_TAG=' "$repo/scripts/cargo" | sed -E 's/^IMAGE_TAG="([^"]+)".*/\1/')"
+if docker image inspect "$image_tag" >/dev/null 2>&1; then
+  ok "Rust の道具のイメージ $image_tag がある"
+elif [ "$fix" -eq 1 ]; then
+  echo "..  Rust の道具のイメージ $image_tag が無いので make setup-rust を流す"
+  fix_log="$(mktemp --suffix=-setup-rust.log)"
+  if make -C "$repo" setup-rust >"$fix_log" 2>&1 && docker image inspect "$image_tag" >/dev/null 2>&1; then
+    ok "Rust の道具のイメージ $image_tag を作った"
+    rm -f "$fix_log"
+  else
+    bad "make setup-rust が失敗した" "止まる（出力の末尾を親へ返す。全文：$fix_log）"
+    tail -n 20 "$fix_log" | sed 's/^/    | /'
+  fi
+else
+  bad "Rust の道具のイメージ $image_tag が無い" "preflight --fix を流す（make setup-rust）"
+fi
+
+check_node_modules() {
+  local tree="$1" label="$2"
+  if [ -d "$tree/web/node_modules" ]; then
+    ok "$label の web/node_modules がある"
+  elif [ "$fix" -eq 1 ]; then
+    echo "..  $label の web/node_modules が無いので npm ci を流す"
+    local npm_log
+    npm_log="$(mktemp --suffix=-npm-ci.log)"
+    if (cd "$tree/web" && npm ci --no-audit --no-fund >"$npm_log" 2>&1); then
+      ok "$label の web/node_modules を入れた"
+      rm -f "$npm_log"
+    else
+      bad "$label の npm ci が失敗した" "止まる（出力の末尾を親へ返す。全文：$npm_log）"
+      tail -n 20 "$npm_log" | sed 's/^/    | /'
+    fi
+  else
+    bad "$label の web/node_modules が無い" "preflight --fix を流す（npm ci）"
+  fi
+}
+check_node_modules "$repo" "開発ツリー"
+
+if [ -d "$live_tree/.git" ]; then
+  lb="$(git -C "$live_tree" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  ld="$(git -C "$live_tree" status --porcelain --untracked-files=no 2>/dev/null)"
+  if [ "$lb" = "main" ] && [ -z "$ld" ]; then
+    ok "実機ツリー $live_tree は main で書きかけなし"
+  else
+    bad "実機ツリー $live_tree が main でない（$lb）か書きかけがある" "止まる（実機ツリーは人のもの。触らない）"
+  fi
+  if [ -d "$live_tree/web/node_modules" ]; then
+    ok "実機ツリー の web/node_modules がある"
+  else
+    bad "実機ツリー の web/node_modules が無い（make build が web を建てられない）" "止まる（実機ツリーは人のもの。直すかは呼び出し側が決める：cd $live_tree/web && npm ci）"
+  fi
+else
+  bad "実機ツリー $live_tree が無い" "止まる"
+fi
+
+shopt -s nullglob
+coord=("$HOME"/.claude/coord/*/measure-run)
+shopt -u nullglob
+if [ "${#coord[@]}" -eq 1 ]; then
+  ok "measure-run がある（${coord[0]}）"
+  mtree="$(dirname "${coord[0]}")/measure"
+  if [ -d "$mtree/.git" ] || [ -f "$mtree/.git" ]; then
+    check_node_modules "$mtree" "測る用ツリー"
+  else
+    bad "測る用ツリー $mtree が無い" "止まる"
+  fi
+else
+  bad "measure-run が1つに決まらない（${#coord[@]} 件）" "止まる"
+fi
+
+if "$repo/.claude/skills/_shared/bin/claim" --where >/dev/null 2>&1; then
+  ok "札の仕組み（claim）がある"
+else
+  bad "札の仕組み（claim）が無い・複数ある" "止まる"
+fi
+
+if gh auth status >/dev/null 2>&1; then
+  ok "gh にログインしている"
+else
+  bad "gh にログインしていない" "止まる（ログインは人がする）"
+fi
+
+if git -C "$repo" push --dry-run origin main >/dev/null 2>&1; then
+  ok "origin へ押せる（push --dry-run）"
+else
+  bad "origin へ押せない（push --dry-run が失敗）" "止まる（通信か認証。git -C $repo push --dry-run origin main の出力を親へ返す）"
+fi
+
+avail_gb="$(df -BG --output=avail "$repo" | tail -n 1 | tr -dc '0-9')"
+avail_live_gb="$(df -BG --output=avail "$live_tree" 2>/dev/null | tail -n 1 | tr -dc '0-9')"
+if [ "${avail_gb:-0}" -ge 20 ] && [ "${avail_live_gb:-0}" -ge 20 ]; then
+  ok "ディスクの空き ${avail_gb}GB（実機ツリーの側 ${avail_live_gb}GB）"
+else
+  bad "ディスクの空きが 20GB を切っている（${avail_gb:-?}GB／実機ツリーの側 ${avail_live_gb:-?}GB）" "止まる"
+fi
+
+exit "$ng"

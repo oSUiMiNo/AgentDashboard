@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  record-red --phase <段> --version <版> --head <ハッシュ> --red "<何がどう赤だったか1行>"
+  record-red --shipped --version <版> --head <ハッシュ>
+  record-red --done --version <版> --head <ハッシュ>
+
+  状態ファイル .claude/skills/_shared/state/version_release.json（git の外）へ、今回の結末を書く。
+  止まるときは必ず --red で書いてから報告する。ship が済んだら --shipped（途中で切れても段4から続けられる）、
+  配り終えたら --done で書く。
+  手で JSON を書かない（形が崩れると、次の回のクラッシュ復帰が読めない）。
+
+終了コード：0 書いた／64 引数が不正
+USAGE
+}
+
+phase=""
+version=""
+head=""
+red=""
+done_flag=0
+shipped_flag=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --phase) phase="${2:-}"; shift 2 ;;
+    --version) version="${2:-}"; shift 2 ;;
+    --head) head="${2:-}"; shift 2 ;;
+    --red) red="${2:-}"; shift 2 ;;
+    --done) done_flag=1; shift ;;
+    --shipped) shipped_flag=1; shift ;;
+    *) echo "record-red: unknown argument: $1" >&2; exit 64 ;;
+  esac
+done
+if [ "$done_flag" -eq 0 ] && [ "$shipped_flag" -eq 0 ] && { [ -z "$phase" ] || [ -z "$red" ]; }; then
+  echo "record-red: --phase と --red を渡す（ship が済んだなら --shipped、配り終えたなら --done）" >&2
+  exit 64
+fi
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+state_dir="$(cd "$script_dir/../../_shared" && pwd)/state"
+mkdir -p "$state_dir"
+out="$state_dir/version_release.json"
+
+RR_PHASE="$phase" RR_VERSION="$version" RR_HEAD="$head" RR_RED="$red" RR_DONE="$done_flag" RR_SHIPPED="$shipped_flag" RR_OUT="$out" \
+RR_AT="$(date -Iseconds)" python3 - <<'PY'
+import json, os
+done = os.environ["RR_DONE"] == "1"
+shipped = os.environ["RR_SHIPPED"] == "1"
+data = {
+    "phase": "done" if done else ("shipped" if shipped else os.environ["RR_PHASE"]),
+    "version": os.environ["RR_VERSION"],
+    "head": os.environ["RR_HEAD"],
+    "red": "" if (done or shipped) else os.environ["RR_RED"],
+    "at": os.environ["RR_AT"],
+}
+with open(os.environ["RR_OUT"], "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+print(f"書いた：{os.environ['RR_OUT']}")
+print(json.dumps(data, ensure_ascii=False))
+PY

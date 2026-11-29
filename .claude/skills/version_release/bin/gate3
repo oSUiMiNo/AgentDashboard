@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  gate3 <配るコミットのハッシュ>
+
+  門3（サニタイズ）。配るコミットの fixtures/ を一時の場所へ取り出し、scripts/sanitize-fixtures.py に
+  通して、機微情報（ホームのパス・ユーザ名・ホスト名・環境の一覧など）が残っていないかを見る。
+  共有ツリーの fixtures/ は書き換えない（sanitize-fixtures.py は見つけた物を書き換える道具なので、
+  共有ツリーで流すと他のセッションの足元が変わる）。
+  緑の条件：sanitize-fixtures.py が 0 で終わり、しかも1ファイルも書き換えなかった
+  （書き換えたなら、配るコミットに機微情報が入っている）。
+
+終了コード：0 緑／1 赤（残っている・書き換えが起きた。出力の「赤」の行を読む）／2 取り出しに失敗／64 引数が不正
+USAGE
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  "") usage; exit 64 ;;
+esac
+commit="$1"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$script_dir/../../../.." && pwd)"
+if ! git -C "$repo" rev-parse --verify --quiet "${commit}^{commit}" >/dev/null; then
+  echo "gate3: コミットが見つからない：$commit" >&2
+  exit 64
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/a" "$work/b"
+if ! git -C "$repo" archive "$commit" fixtures scripts/sanitize-fixtures.py | tar -x -C "$work/a"; then
+  echo "gate3: fixtures を取り出せない" >&2
+  exit 2
+fi
+cp -a "$work/a/fixtures" "$work/b/fixtures"
+
+out="$(python3 "$work/a/scripts/sanitize-fixtures.py" "$work/b/fixtures" 2>&1)"
+rc=$?
+printf '%s\n' "$out" | grep -v -E '^  .* -> ' | tail -n 20
+
+changed="$(diff -rq "$work/a/fixtures" "$work/b/fixtures" 2>&1 | sed "s#$work/[ab]/##g")"
+if [ "$rc" -ne 0 ]; then
+  echo "赤：sanitize-fixtures.py が $rc で終わった（機微情報が残っている）"
+  exit 1
+fi
+if [ -n "$changed" ]; then
+  echo "赤：配るコミットの fixtures に、sanitize-fixtures.py が書き換える物が入っている："
+  printf '%s\n' "$changed" | head -n 20
+  exit 1
+fi
+echo "緑：機微情報の残存なし・書き換え 0 件（コミット ${commit:0:12}）"
+exit 0

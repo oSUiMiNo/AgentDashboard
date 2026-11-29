@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  bg start <名前> -- <命令> [引数...]   命令を切り離して走らせ、すぐ戻る
+  bg wait  <名前> [--max <秒>]          終わるまで待つ（既定 150 秒で一旦戻る。Claude Code の Bash は3分を超えると勝手に裏へ回すので、それより短くしてある）
+  bg status <名前>                      いまの様子を出すだけ（待たない）
+  bg log   <名前> [--tail <行数>]       記録の末尾を出す（既定 60 行）
+
+  長い命令（make ci・実機のビルド・Release の待ち）は、Bash の1回の上限（10分）を超える。
+  start で切り離して走らせ、wait を「status: running」が出なくなるまで繰り返す。
+  記録は .claude/skills/_shared/state/version_release/runs/<名前>/ に残る（git の外）。
+
+wait と status の出力の1行目と終了コード：
+  status: done rc=<数>   終了 0（rc が 0）／1（rc が 0 以外。rc の数は1行目で読む）
+  status: running        終了 75（まだ走っている。もう一度 wait を流す）
+  status: died           終了 2（rc を残さずに消えた。記録の末尾を読んで止まる）
+  status: none           終了 3（その名前で start していない）
+start の終了コード：0 走らせた／3 同じ名前がまだ走っている／64 引数が不正
+USAGE
+}
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+state_root="$(cd "$script_dir/../../_shared" && pwd)/state/version_release/runs"
+
+cmd="${1:-}"
+case "$cmd" in
+  --help|-h|"")
+    usage
+    [ -z "$cmd" ] && exit 64
+    exit 0
+    ;;
+esac
+shift
+name="${1:-}"
+if [ -z "$name" ] || ! printf '%s' "$name" | grep -qE '^[A-Za-z0-9._-]+$'; then
+  echo "bg: 名前は英数字と . _ - だけで渡す" >&2
+  exit 64
+fi
+shift
+dir="$state_root/$name"
+
+alive() {
+  local pid
+  [ -f "$dir/pid" ] || return 1
+  pid="$(cat "$dir/pid" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+report() {
+  local tail_n="$1"
+  if [ ! -d "$dir" ]; then
+    echo "status: none"
+    return 3
+  fi
+  if [ -f "$dir/rc" ]; then
+    local rc
+    rc="$(cat "$dir/rc")"
+    echo "status: done rc=$rc"
+    echo "cmd: $(cat "$dir/cmd" 2>/dev/null)"
+    echo "started: $(cat "$dir/started" 2>/dev/null)  finished: $(cat "$dir/finished" 2>/dev/null)"
+    echo "log: $dir/log"
+    echo "--- 記録の末尾 ---"
+    tail -n "$tail_n" "$dir/log" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+    [ "$rc" = "0" ] && return 0
+    return 1
+  fi
+  if alive; then
+    local started now
+    started="$(cat "$dir/started_epoch" 2>/dev/null || echo 0)"
+    now="$(date +%s)"
+    echo "status: running"
+    echo "cmd: $(cat "$dir/cmd" 2>/dev/null)"
+    echo "elapsed: $(( (now - started) / 60 ))分  log: $dir/log"
+    echo "--- 記録の末尾 ---"
+    tail -n 5 "$dir/log" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+    return 75
+  fi
+  echo "status: died"
+  echo "log: $dir/log"
+  echo "--- 記録の末尾 ---"
+  tail -n "$tail_n" "$dir/log" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+  return 2
+}
+
+case "$cmd" in
+  start)
+    if [ "${1:-}" != "--" ]; then
+      echo "bg: start <名前> -- <命令> の形で渡す" >&2
+      exit 64
+    fi
+    shift
+    if [ $# -eq 0 ]; then
+      echo "bg: 走らせる命令が無い" >&2
+      exit 64
+    fi
+    if [ -d "$dir" ] && [ ! -f "$dir/rc" ] && alive; then
+      echo "bg: $name はまだ走っている（pid $(cat "$dir/pid")）。走っている命令：$(cat "$dir/cmd" 2>/dev/null)" >&2
+      exit 3
+    fi
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    printf '%q ' "$@" >"$dir/cmd"
+    date '+%Y-%m-%d %H:%M:%S' >"$dir/started"
+    date +%s >"$dir/started_epoch"
+    setsid bash -c '
+      d="$1"; shift
+      echo $$ > "$d/pid"
+      "$@" > "$d/log" 2>&1 < /dev/null
+      rc=$?
+      date "+%Y-%m-%d %H:%M:%S" > "$d/finished"
+      echo "$rc" > "$d/rc.tmp" && mv "$d/rc.tmp" "$d/rc"
+    ' bg-runner "$dir" "$@" >/dev/null 2>&1 < /dev/null &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      [ -s "$dir/pid" ] && break
+      sleep 0.2
+    done
+    echo "started: $name  pid $(cat "$dir/pid" 2>/dev/null)  log: $dir/log"
+    exit 0
+    ;;
+  wait)
+    max=150
+    if [ "${1:-}" = "--max" ]; then
+      max="${2:-150}"
+    fi
+    if ! printf '%s' "$max" | grep -qE '^[0-9]+$'; then
+      echo "bg: --max は秒の数で渡す" >&2
+      exit 64
+    fi
+    if [ ! -d "$dir" ]; then
+      report 60
+      exit $?
+    fi
+    begin="$(date +%s)"
+    while [ ! -f "$dir/rc" ] && alive; do
+      if [ $(( $(date +%s) - begin )) -ge "$max" ]; then
+        break
+      fi
+      sleep 10
+    done
+    report 60
+    exit $?
+    ;;
+  status)
+    report 60
+    exit $?
+    ;;
+  log)
+    n=60
+    if [ "${1:-}" = "--tail" ]; then
+      n="${2:-60}"
+    fi
+    if [ ! -f "$dir/log" ]; then
+      echo "status: none"
+      exit 3
+    fi
+    tail -n "$n" "$dir/log" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+    exit 0
+    ;;
+  *)
+    echo "bg: 知らないサブコマンド：$cmd" >&2
+    usage
+    exit 64
+    ;;
+esac

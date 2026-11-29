@@ -10,7 +10,7 @@ usage() {
   --dry-run    実際には書き換えず、差分だけを表示する
   --force      他セッションが触っている可能性があっても続行する
   --repo       対象リポジトリのパス（省略時はこのスクリプトから辿った既定の場所）
-終了コード：0 正常 / 1 対象ファイルが見つからない等 / 2 引数なしで安全策が働いた / 4 他セッションが触っている可能性 / 64 引数が不正
+終了コード：0 正常 / 1 対象ファイルが見つからない等 / 2 引数なしで安全策が働いた / 3 もうその版になっている（二重に上げない） / 4 他セッションが触っている可能性 / 64 引数が不正
 
 警告：server/Cargo.toml・server/Cargo.lock・docker/compose.yml・CHANGELOG.md の版を書き換える。--dry-run で差分だけ見られる
 USAGE
@@ -102,6 +102,11 @@ if [ -n "$version_arg" ]; then
 else
   IFS='.' read -r major minor patch <<<"$current_version"
   new_version="${major}.${minor}.$((patch + 1))"
+fi
+
+if [ "$new_version" = "$current_version" ] && [ "$dry_run" -eq 0 ]; then
+  echo "bump: server/Cargo.toml はもう $new_version になっている。二重に上げない（CHANGELOG に同じ版の節が2つできる）" >&2
+  exit 3
 fi
 
 compose_line_no="$(grep -n 'image: ghcr.io/osuimino/agentdashboard:' "$compose_yml" | head -1 | cut -d: -f1)"

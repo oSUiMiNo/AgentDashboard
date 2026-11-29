@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  gate1 <配るコミットのハッシュ>
+
+  門1（テスト）。共有の測る用ツリーで、渡したコミットをそのまま make ci に通す（measure-run）。
+  共有ツリーの書きかけ（他のセッションの未コミット）を巻き込まずに、配るコミットだけを測れる。
+  順番待ち（measure-run の 75）のあいだは 90 秒ごとに叩き直す（最大 45 分）。
+  長いので、bg で切り離して走らせる：
+    bin/bg start gate1 -- bin/gate1 <ハッシュ>
+    bin/bg wait gate1        ← status: running が出なくなるまで繰り返す
+
+終了コード：
+  0  緑
+  4  測定が無効（走っている最中に測る用ツリーが動いた）。もう一度 gate1 を流してよい
+  3  測る用ツリーに書きかけがある。止まる
+  8  コミットを取り出せない（measure-run の 2 のうち、測り始める前のもの）。止まる
+  9  measure-run が見つからない（札の仕組みの置き場所が無い・複数ある）。止まる
+  75 45 分待っても順番が来ない。止まる
+  他 make ci が赤（make は赤のとき 2 を返す）。bin/gate1-failures <記録> で既知の揺れかを見る
+USAGE
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  "") usage; exit 64 ;;
+esac
+commit="$1"
+if ! printf '%s' "$commit" | grep -qE '^[0-9a-f]{7,40}$'; then
+  echo "gate1: コミットはハッシュ（16進）で渡す：$commit" >&2
+  exit 64
+fi
+
+shopt -s nullglob
+candidates=("$HOME"/.claude/coord/*/measure-run)
+shopt -u nullglob
+if [ "${#candidates[@]}" -ne 1 ]; then
+  echo "gate1: measure-run が1つに決まらない（${#candidates[@]} 件：${candidates[*]:-なし}）" >&2
+  exit 9
+fi
+measure_run="${candidates[0]}"
+
+session_id="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-p$$}}"
+who="${session_id:0:8}-version_release"
+
+waited=0
+while :; do
+  echo "=== gate1: measure-run $who $commit（$(date '+%H:%M:%S')） ==="
+  out_tmp="$(mktemp)"
+  "$measure_run" "$who" "$commit" 2>&1 | tee "$out_tmp"
+  rc=${PIPESTATUS[0]}
+  started=0
+  grep -q '^=== 測る:' "$out_tmp" && started=1
+  rm -f "$out_tmp"
+  if [ "$rc" -eq 2 ] && [ "$started" -eq 0 ]; then
+    echo "=== gate1: コミットを取り出せない（測り始める前に 2）。止まる ===" >&2
+    exit 8
+  fi
+  if [ "$rc" -ne 75 ]; then
+    echo "=== gate1: 終わり rc=$rc（$(date '+%H:%M:%S')） ==="
+    exit "$rc"
+  fi
+  if [ "$waited" -ge 2700 ]; then
+    echo "=== gate1: 45 分待っても順番が来ない。止まる ===" >&2
+    exit 75
+  fi
+  echo "=== gate1: 順番待ち（75）。90 秒後に叩き直す（待った時間 ${waited} 秒） ==="
+  sleep 90
+  waited=$((waited + 90))
+done

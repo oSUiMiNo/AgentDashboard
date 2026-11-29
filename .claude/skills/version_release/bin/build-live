@@ -4,16 +4,28 @@ set -u -o pipefail
 usage() {
   cat >&2 <<'USAGE'
 使い方：
-  build-live [--dry-run]
+  build-live --expect-version <版> [--dry-run]
 
-  --dry-run    実行はせず、実行するコマンド列を表示するだけ
-終了コード：0 正常 / 1 pull または build が失敗 / 3 札の仕組みが無い、または複数あって決められない
+  門4（実機ビルド）。実機ツリー（~/AgentDashboard。常駐のダッシュボードが走らせている実行ファイルの置き場所）
+  で git pull --ff-only と make build を行い、建った実行ファイルの --version が <版> と同じかを見る。
+  開発ツリー（~/Dev/AgentDashboard）では建てない（建てても常駐のダッシュボードは変わらない）。
+  建てるだけで、走っているダッシュボードは止めない・入れ替えない。
+  札 __重いテスト__ が他のセッションに握られていたら、60 秒ごとに取り直す（最大 40 分）。
+  初めて建てる機械では 10 分を超えるので、bg で切り離して走らせる：
+    bin/bg start build-live -- bin/build-live --expect-version <版>
+    bin/bg wait build-live   ← status: running が出なくなるまで繰り返す
 
-警告：実機ツリー（~/AgentDashboard）で git pull と make build を実行する。--dry-run でコマンドだけ見られる
+  --expect-version  段2で上げた版（例：0.1.199）。必須（--dry-run のときは省略可）
+  --dry-run         実行はせず、確かめと実行するコマンド列を表示するだけ
+
+終了コード：0 建てて版も合った / 1 pull または build が失敗 / 3 札の仕組みが無い、または複数あって決められない /
+            6 建てた実行ファイルの版が違う / 7 実機ツリーが main でない・書きかけがある・無い /
+            75 40 分待っても札が取れない / 64 引数が不正
 USAGE
 }
 
 dry_run=0
+expect_version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --help|-h)
@@ -24,6 +36,10 @@ while [ $# -gt 0 ]; do
       dry_run=1
       shift
       ;;
+    --expect-version)
+      expect_version="${2:-}"
+      shift 2
+      ;;
     *)
       echo "build-live: unknown argument: $1" >&2
       exit 64
@@ -31,37 +47,70 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$dry_run" -eq 0 ] && ! printf '%s' "$expect_version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "build-live: --expect-version <版> が要る（例：0.1.199）" >&2
+  exit 64
+fi
+
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 claim_bin="$(cd "$script_dir/../../_shared/bin" && pwd)/claim"
 live_tree="$HOME/AgentDashboard"
+live_bin="$live_tree/server/target/release/agentdashboard"
 
-session_id="${CLAUDE_SESSION_ID:-nosession}"
+session_id="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-p$$}}"
 identity="${session_id:0:8}-build-live"
 lock_key="__重いテスト__"
 reason="版上げの実機ビルド"
 
+if [ ! -d "$live_tree/.git" ]; then
+  echo "build-live: 実機ツリーが無い：$live_tree" >&2
+  exit 7
+fi
+branch="$(git -C "$live_tree" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+if [ "$branch" != "main" ]; then
+  echo "build-live: 実機ツリーが main ではない（$branch）。触らずに止まる" >&2
+  exit 7
+fi
+dirty="$(git -C "$live_tree" status --porcelain --untracked-files=no 2>/dev/null)"
+if [ -n "$dirty" ]; then
+  echo "build-live: 実機ツリーに書きかけがある。触らずに止まる：" >&2
+  printf '%s\n' "$dirty" | head -n 10 >&2
+  exit 7
+fi
+
 if [ "$dry_run" -eq 1 ]; then
-  echo "$claim_bin $identity take $lock_key \"$reason\""
+  echo "実機ツリー：$live_tree（main・書きかけなし）"
+  echo "$claim_bin $identity take $lock_key \"$reason\"   （取れなければ 60 秒ごと・最大 40 分）"
   echo "git -C $live_tree pull --ff-only"
   echo "make -C $live_tree build"
+  echo "$live_bin --version   （${expect_version:-<版>} と同じか見る）"
   echo "$claim_bin $identity free $lock_key"
   exit 0
 fi
 
-"$claim_bin" "$identity" take "$lock_key" "$reason"
-claim_status=$?
-if [ "$claim_status" -eq 1 ]; then
-  echo "build-live: $lock_key を他セッションが握っている。待つか、その相手へ頼む" >&2
-  exit 1
-fi
-if [ "$claim_status" -eq 3 ]; then
-  echo "build-live: 札の仕組みが無い（または複数あって決められない）" >&2
-  exit 3
-fi
-if [ "$claim_status" -ne 0 ]; then
-  echo "build-live: claim take が失敗（終了 $claim_status）" >&2
-  exit "$claim_status"
-fi
+waited=0
+while :; do
+  "$claim_bin" "$identity" take "$lock_key" "$reason"
+  claim_status=$?
+  if [ "$claim_status" -eq 0 ]; then
+    break
+  fi
+  if [ "$claim_status" -eq 3 ]; then
+    echo "build-live: 札の仕組みが無い（または複数あって決められない）" >&2
+    exit 3
+  fi
+  if [ "$claim_status" -ne 1 ]; then
+    echo "build-live: claim take が失敗（終了 $claim_status）" >&2
+    exit 3
+  fi
+  if [ "$waited" -ge 2400 ]; then
+    echo "build-live: 40 分待っても $lock_key が取れない" >&2
+    exit 75
+  fi
+  echo "build-live: $lock_key を他のセッションが握っている。60 秒後に取り直す（待った時間 ${waited} 秒）"
+  sleep 60
+  waited=$((waited + 60))
+done
 
 release_lock() {
   "$claim_bin" "$identity" free "$lock_key" >/dev/null 2>&1
@@ -70,16 +119,22 @@ trap release_lock EXIT
 trap 'release_lock; exit 130' INT
 trap 'release_lock; exit 143' TERM
 
-build_status=0
+echo "=== build-live: pull（$(date '+%H:%M:%S')） ==="
 if ! git -C "$live_tree" pull --ff-only; then
-  build_status=1
+  echo "build-live: git pull --ff-only が失敗" >&2
+  exit 1
 fi
-if [ "$build_status" -eq 0 ]; then
-  if ! make -C "$live_tree" build; then
-    build_status=1
-  fi
+echo "=== build-live: make build（$(date '+%H:%M:%S')） ==="
+if ! make -C "$live_tree" build; then
+  echo "build-live: make build が失敗" >&2
+  exit 1
 fi
 
-"$claim_bin" "$identity" free "$lock_key"
-
-exit "$build_status"
+got="$("$live_bin" --version 2>/dev/null | awk '{print $2}')"
+echo "=== build-live: 建った実行ファイルの版：${got:-（読めない）}（期待 $expect_version） ==="
+if [ "$got" != "$expect_version" ]; then
+  echo "build-live: 建った実行ファイルの版が違う（期待 $expect_version／実際 ${got:-読めない}）" >&2
+  exit 6
+fi
+echo "build-live: 建てた。走っているダッシュボードはまだ古い版のまま（入れ替えは段4＝人が決める）"
+exit 0

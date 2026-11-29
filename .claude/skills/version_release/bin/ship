@@ -4,12 +4,17 @@ set -u -o pipefail
 usage() {
   cat >&2 <<'USAGE'
 使い方：
-  ship --version <版> [--dry-run] [--repo <パス>]
+  ship --version <版> --expect-head <ハッシュ> [--co-author "<名前 <メール>>"] [--dry-run] [--repo <パス>]
 
-  --version    上げる版番号（例：0.1.199）。必須
-  --dry-run    実行はせず、実行するコマンド列を表示するだけ
-  --repo       対象リポジトリのパス（省略時はこのスクリプトから辿った既定の場所）
-終了コード：0 正常 / 1 commit・push・tag のいずれかが失敗 / 2 タグが既に存在 / 5 commit に想定外のファイルが載った / 64 引数が不正
+  --version      上げる版番号（例：0.1.199）。必須
+  --expect-head  門1で測ったコミット（呼び出し側が「配ってよい」と決めた HEAD）。必須。
+                 版のコミットを作る前の HEAD がこれと違えば、何もせずに 6 で止まる
+                 （門1の後に誰かがコミットした・測っていないものを配りかけている）
+  --co-author    版のコミットの末尾に付ける署名行の中身（例："Claude Haiku 5.5 <noreply@anthropic.com>"）
+  --dry-run      実行はせず、実行するコマンド列を表示するだけ（HEAD の照合はする）
+  --repo         対象リポジトリのパス（省略時はこのスクリプトから辿った既定の場所）
+終了コード：0 正常 / 1 commit・push・tag のいずれかが失敗 / 2 タグが既に存在 / 5 commit に想定外のファイルが載った /
+            6 HEAD が --expect-head と違う / 64 引数が不正
 
 警告：コミット・タグ・push を行う（公開リポジトリへ出る）。--dry-run でコマンドだけ見られる
 USAGE
@@ -18,6 +23,8 @@ USAGE
 repo=""
 dry_run=0
 version=""
+expect_head=""
+co_author=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +34,14 @@ while [ $# -gt 0 ]; do
       ;;
     --repo)
       repo="$2"
+      shift 2
+      ;;
+    --expect-head)
+      expect_head="${2:-}"
+      shift 2
+      ;;
+    --co-author)
+      co_author="${2:-}"
       shift 2
       ;;
     --dry-run)
@@ -54,9 +69,19 @@ if ! printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   exit 64
 fi
 
+if [ -z "$expect_head" ]; then
+  echo "ship: --expect-head は必須です（門1で測ったコミットのハッシュ）" >&2
+  exit 64
+fi
+
 if [ -z "$repo" ]; then
   script_dir="$(cd "$(dirname "$0")" && pwd)"
   repo="$(cd "$script_dir/../../../.." && pwd)"
+fi
+
+if ! expect_full="$(git -C "$repo" rev-parse --verify --quiet "${expect_head}^{commit}" 2>/dev/null)"; then
+  echo "ship: --expect-head のコミットが見つからない：$expect_head" >&2
+  exit 64
 fi
 
 tag="v${version}"
@@ -69,7 +94,11 @@ fi
 files=(server/Cargo.toml docker/compose.yml server/Cargo.lock CHANGELOG.md)
 
 expected_subject="chore(release): ${version}"
-commit_cmd=(git -C "$repo" commit --only -m "${expected_subject}" -- "${files[@]}")
+if [ -n "$co_author" ]; then
+  commit_cmd=(git -C "$repo" commit --only -m "${expected_subject}" -m "Co-Authored-By: ${co_author}" -- "${files[@]}")
+else
+  commit_cmd=(git -C "$repo" commit --only -m "${expected_subject}" -- "${files[@]}")
+fi
 tag_cmd=(git -C "$repo" tag "${tag}")
 push_main_cmd=(git -C "$repo" push origin main)
 push_tag_cmd=(git -C "$repo" push origin "${tag}")
@@ -80,6 +109,19 @@ if [ "$head_subject" = "$expected_subject" ] \
   && git -C "$repo" diff --quiet -- "${files[@]}" \
   && git -C "$repo" diff --cached --quiet -- "${files[@]}"; then
   skip_commit=1
+fi
+
+head_full="$(git -C "$repo" rev-parse HEAD)"
+if [ "$skip_commit" -eq 1 ]; then
+  base_full="$(git -C "$repo" rev-parse HEAD^ 2>/dev/null)"
+  base_label="版のコミットの親（HEAD^）"
+else
+  base_full="$head_full"
+  base_label="HEAD"
+fi
+if [ "$base_full" != "$expect_full" ]; then
+  echo "ship: ${base_label} が --expect-head と違う（期待：${expect_full:0:12}／実際：${base_full:0:12}）。門1の後にツリーが動いた。何もしていない" >&2
+  exit 6
 fi
 
 if [ "$dry_run" -eq 1 ]; then

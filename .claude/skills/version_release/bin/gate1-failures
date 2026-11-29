@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  gate1-failures <門1の記録ファイル>
+
+  門1（make ci）の記録から、落ちたテストの名前を拾い、既知の揺れ（knowledge/known-flaky.txt）か
+  どうかを1行ずつ出す。読むだけで、何も書き換えない。
+
+出力：
+  既知：<テストの行>
+  未知：<テストの行>
+終了コード：
+  0  落ちたテストが1本以上あり、全部が既知の揺れ（→ 門1を流し直してよい）
+  1  既知でないテストが1本以上ある（→ 止まる）
+  2  落ちたテストの名前を読み取れない（lint・型検査・ビルドの失敗の見込み。→ 止まる）
+  64 引数が不正／ファイルが無い
+USAGE
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  "") usage; exit 64 ;;
+esac
+log="$1"
+if [ ! -f "$log" ]; then
+  echo "gate1-failures: ファイルが無い：$log" >&2
+  exit 64
+fi
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+patterns="$script_dir/../knowledge/known-flaky.txt"
+
+clean="$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")"
+
+failures="$(
+  {
+    printf '%s\n' "$clean" \
+      | grep -E '^[[:space:]]*(FAIL|SIGSEGV|SIGABRT|SIGKILL|SIGTERM|TIMEOUT|ABORT|LEAK-FAIL)[[:space:]]+\[' \
+      | sed -E 's/^[[:space:]]*[A-Z-]+[[:space:]]+\[[^]]*\][[:space:]]*(\([^)]*\)[[:space:]]*)?//'
+    printf '%s\n' "$clean" \
+      | grep -E '^[[:space:]]*FAIL[[:space:]]+[^[]' \
+      | sed -E 's/^[[:space:]]*FAIL[[:space:]]+//'
+  } | sed -E 's/[[:space:]]+$//' | grep -v '^$' | sort -u
+)"
+
+if [ -z "$failures" ]; then
+  echo "落ちたテストの名前を読み取れない（テストの赤ではなく、lint・型検査・ビルドの失敗の見込み）"
+  printf '%s\n' "$clean" | grep -n -E '(^|[^a-z])error(\[|:)|ERR!|Error:|failed' | tail -n 15
+  exit 2
+fi
+
+known_re=""
+if [ -f "$patterns" ]; then
+  known_re="$(grep -v -E '^[[:space:]]*(#|$)' "$patterns" | paste -sd '|' -)"
+fi
+
+unknown=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  if [ -n "$known_re" ] && printf '%s\n' "$line" | grep -qE "$known_re"; then
+    echo "既知：$line"
+  else
+    echo "未知：$line"
+    unknown=1
+  fi
+done <<<"$failures"
+
+exit "$unknown"

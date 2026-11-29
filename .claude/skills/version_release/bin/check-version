@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -u -o pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+使い方：
+  check-version --version <版> [--repo <パス>]
+
+  門2（タグ整合）。bump と changelog-set の後に、4ファイルの版がそろっているか、
+  CHANGELOG の節に仮置きの文が残っていないかを見る。読むだけで、何も書き換えない。
+
+  見るもの：
+    server/Cargo.toml の version／server/Cargo.lock の workspace の版（agentdashboard の行）／
+    docker/compose.yml の image の版／CHANGELOG.md の最初の「## 」見出し／
+    CHANGELOG の節に「（触って何が変わるかを1文で）」「<!-- 実装語 -->」が無いこと
+
+終了コード：0 そろっている／1 ずれている・仮置きが残っている（出力の「NG」の行を読む）／64 引数が不正
+USAGE
+}
+
+repo=""
+version=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --version) version="${2:-}"; shift 2 ;;
+    --repo) repo="${2:-}"; shift 2 ;;
+    *) echo "check-version: unknown argument: $1" >&2; exit 64 ;;
+  esac
+done
+if ! printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "check-version: --version の形式が不正：${version:-（無し）}" >&2
+  exit 64
+fi
+if [ -z "$repo" ]; then
+  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  repo="$(cd "$script_dir/../../../.." && pwd)"
+fi
+
+ng=0
+check() {
+  local label="$1" got="$2"
+  if [ "$got" = "$version" ]; then
+    echo "OK  $label：$got"
+  else
+    echo "NG  $label：${got:-（見つからない）}（期待 $version）"
+    ng=1
+  fi
+}
+
+toml="$(grep -m1 '^version = "' "$repo/server/Cargo.toml" | sed -E 's/^version = "([^"]+)".*/\1/')"
+check "server/Cargo.toml" "$toml"
+
+lock="$(awk '/^name = "agentdashboard"$/ {getline; print; exit}' "$repo/server/Cargo.lock" | sed -E 's/^version = "([^"]+)".*/\1/')"
+check "server/Cargo.lock（agentdashboard）" "$lock"
+
+compose="$(grep -m1 'image: ghcr.io/osuimino/agentdashboard:' "$repo/docker/compose.yml" | sed -E 's/.*agentdashboard:([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+check "docker/compose.yml" "$compose"
+
+heading="$(grep -m1 '^## ' "$repo/CHANGELOG.md" | sed -E 's/^## ([^[:space:]]+).*/\1/')"
+check "CHANGELOG.md の最初の見出し" "$heading"
+
+section="$(awk -v head="## $version" '$0 == head {p=1; next} p && /^## / {exit} p {print}' "$repo/CHANGELOG.md")"
+if printf '%s\n' "$section" | grep -qE '（触って何が変わるかを1文で）|<!-- 実装語 -->'; then
+  echo "NG  CHANGELOG の節に bump の仮置きの文が残っている（changelog-set で差し替える）"
+  ng=1
+else
+  echo "OK  CHANGELOG の節に仮置きの文は無い"
+fi
+
+exit "$ng"

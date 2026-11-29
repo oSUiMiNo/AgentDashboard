@@ -183,6 +183,7 @@ for label, old_value, new_value in changed:
 
 if not changed:
     print("差分なし")
+    sys.exit(0)
 
 if dry_run:
     sys.exit(0)
