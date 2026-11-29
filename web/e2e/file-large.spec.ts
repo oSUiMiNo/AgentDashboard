@@ -180,9 +180,9 @@ test.describe('ファイルビュア：大きいファイル', () => {
     大きいログを置く(path.join(projectDir, 'big.log'))
     大きいHTMLを置く(path.join(projectDir, 'report.html'))
     fs.writeFileSync(path.join(projectDir, 'two-mb.txt'), 'あいうえお\n'.repeat(Math.ceil((2 * MIB) / 16)), 'utf8')
-    // 画像の上限（10 MiB）＋1。疎でよい（読まずに大きさで断られる）
+    // 画像の上限（ローカルモードは天井の 100 MiB）＋1。疎でよい（読まずに大きさで断られる）
     const fd = fs.openSync(path.join(projectDir, 'over-image.png'), 'w')
-    fs.ftruncateSync(fd, 10 * MIB + 1)
+    fs.ftruncateSync(fd, 100 * MIB + 1)
     fs.closeSync(fd)
   })
 
@@ -335,11 +335,11 @@ test.describe('ファイルビュア：大きいファイル', () => {
     await expect(page.getByTestId('file-view-limit')).toBeInViewport()
   })
 
-  test('画像の上限は変わっていない（20 GB にしても 10 MB を超える画像は断られ、導線は出ない）', async ({ page }) => {
+  test('画像の上限は変わっていない（20 GB にしても 100 MB を超える画像は断られ、導線は出ない）', async ({ page }) => {
     await openDashboard(page)
     await 上限を変える(page, 20 * GIB)
     await PJT画面で開く(page, 'over-image.png')
-    await expect(page.getByTestId('file-error')).toContainText('10485761')
+    await expect(page.getByTestId('file-error')).toContainText('104857601')
     await expect(page.getByTestId('file-limit-hint')).toHaveCount(0)
   })
 

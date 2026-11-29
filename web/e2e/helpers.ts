@@ -854,6 +854,41 @@ export async function attachImageOfSize(
 }
 
 /**
+ * 画素数だけを名乗る小さな PNG を付ける（中身は空。サーバの画素数の確かめはヘッダだけを読む）。
+ *
+ * claude が読めない画素数（縦横 16383 画素を超える）の画像が、置く前に日本語で断られることを
+ * 確かめるための道具（追加要件）。ファイルは数十バイトなので、大きさの上限には触れない。
+ */
+export async function attachPngOfPixels(
+  scope: Page | Locator,
+  width: number,
+  height: number,
+  name = 'wide.png',
+): Promise<void> {
+  const u32 = (value: number) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(value)
+    return bytes
+  }
+  const buffer = Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    Buffer.from('0000000d', 'hex'),
+    Buffer.from('IHDR'),
+    u32(width),
+    u32(height),
+    Buffer.from('0806000000', 'hex'),
+    // CRC（読む側は見ない）
+    Buffer.alloc(4),
+    Buffer.alloc(4),
+    Buffer.from('IEND'),
+    Buffer.from('ae426082', 'hex'),
+  ])
+  await scope
+    .getByTestId('composer-file')
+    .setInputFiles({ name, mimeType: 'image/png', buffer })
+}
+
+/**
  * この機械でプロセス表を読めるか（ゾンビ設計§5-1）。
  *
  * **「読めない」と「0体」を区別する。** 潰すと Linux 以外で「ゾンビは居ません」と嘘をつく。

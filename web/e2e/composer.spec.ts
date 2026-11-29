@@ -3,6 +3,7 @@ import {
   archiveAll,
   attachImage,
   attachImageOfSize,
+  attachPngOfPixels,
   expectTerminalToContain,
   openDashboard,
   openSession,
@@ -223,4 +224,88 @@ test('大きすぎる画像は、運ぶ前に断られて理由が出る', async
   await expect(page.getByTestId('composer-trouble')).toContainText('ターミナル')
   // 断られたものは列に並ばない
   await expect(page.getByTestId('composer-attachments')).toBeHidden()
+})
+
+/**
+ * 入力欄から送る画像の上限を設定で変えられること（追加要件）。
+ *
+ * 上限はサーバ全体の1つの値で、E2E は1つのサーバを spec の順に共有する。途中で落ちて
+ * 20 MB が残ると後の spec が巻き込まれるので、必ず既定へ戻す（`file-large.spec.ts` と同じ作法）。
+ */
+test.describe('入力欄から送る画像の上限', () => {
+  test.afterEach(async ({ page }) => {
+    const 戻した = await page.request.put('/api/settings', {
+      data: { image_upload_max_bytes: 'default' },
+    })
+    expect(戻した.ok()).toBe(true)
+  })
+
+  test('既定の 10 MB を超える画像は、付けた時点で断られ、設定で上げられることが出る', async ({
+    page,
+  }) => {
+    await openDashboard(page)
+    const tile = await spawnSession(page)
+    await openSession(page, tile)
+
+    await attachImageOfSize(page, 15 * 1024 * 1024)
+
+    await expect(page.getByTestId('composer-trouble')).toContainText('10 MB まで')
+    await expect(page.getByTestId('composer-trouble')).toContainText(
+      '100 MB まで上げられます',
+    )
+    await expect(page.getByTestId('composer-attachments')).toBeHidden()
+  })
+
+  test('設定で 20 MB に上げると、15 MiB の画像が本物のサーバを通って届く', async ({
+    page,
+  }) => {
+    await page.goto('/settings')
+    await expect(page.getByTestId('image-upload-limit-select')).toBeVisible()
+
+    const 保存 = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/settings') &&
+        response.request().method() === 'PUT',
+    )
+    await page
+      .getByTestId('image-upload-limit-select')
+      .selectOption(String(20 * 1024 * 1024))
+    expect((await 保存).status()).toBe(200)
+    await expect(page.getByTestId('image-upload-limit-select')).toHaveValue(
+      String(20 * 1024 * 1024),
+    )
+
+    await openDashboard(page)
+    const tile = await spawnSession(page)
+    await openSession(page, tile)
+
+    await attachImageOfSize(page, 15 * 1024 * 1024)
+    await expect(page.getByTestId('composer-attachments')).toBeVisible()
+
+    await page.getByTestId('composer-input').fill('上げた上限の画像を見て')
+    await page.keyboard.press('Control+Enter')
+
+    await expect(page.getByTestId('composer-attachments')).toBeHidden()
+    await expectTerminalToContain(page, '[Image #')
+    await expectTerminalToContain(
+      page,
+      '[fake-claude] received: 上げた上限の画像を見て',
+    )
+  })
+
+  test('縦横 16384 画素の画像は、置く前に画素数で断られる', async ({ page }) => {
+    await openDashboard(page)
+    const tile = await spawnSession(page)
+    await openSession(page, tile)
+
+    await attachPngOfPixels(page, 16384, 16384)
+    await expect(page.getByTestId('composer-attachments')).toBeVisible()
+
+    await page.getByTestId('composer-input').fill('大きな画素の画像')
+    await page.keyboard.press('Control+Enter')
+
+    const trouble = page.getByTestId('composer-trouble')
+    await expect(trouble).toContainText('16384×16384')
+    await expect(trouble).toContainText('画素')
+  })
 })

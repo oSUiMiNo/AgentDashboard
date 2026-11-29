@@ -492,6 +492,40 @@ test('上限ちょうど（10 MiB）の画像も、セッションホストの�
 })
 
 /**
+ * サーバを介す構成では、画像の上限は 10 MB より上げられないこと（追加要件）。
+ *
+ * サーバと PC の間の WebSocket は1フレーム 16 MiB が壁で、超えると無言で接続が切れる。
+ * 選べるのに効かない、を作らないために、設定画面の選択肢は 10 MB だけにし、理由を一言出す。
+ * サーバへ直に 20 MB を送っても 400 で断られる。
+ */
+test('サーバを介す構成では、画像の上限は 10 MB より上げられないと設定画面に出る', async ({
+  page,
+}) => {
+  await openDashboard(page)
+  await page.getByTestId('settings-link').click()
+  await expect(page.getByTestId('image-upload-limit-via-server')).toContainText(
+    '10 MB より上げられません',
+  )
+  await expect(
+    page.getByTestId('image-upload-limit-select').locator('option'),
+  ).toHaveCount(1)
+
+  try {
+    const 上げる = await page.request.put('/api/settings', {
+      data: { image_upload_max_bytes: 20 * 1024 * 1024 },
+    })
+    expect(上げる.status()).toBe(400)
+    expect(await 上げる.text()).toContain('サーバを介す構成では')
+  } finally {
+    // この試験は値を書き換えないはずだが、念のため既定へ戻す（サーバは spec で共有）
+    const 戻す = await page.request.put('/api/settings', {
+      data: { image_upload_max_bytes: 'default' },
+    })
+    expect(戻す.ok()).toBe(true)
+  }
+})
+
+/**
  * 待っている指示が、リモート経路でも同じに見えること
  * （作業中に送った追加メッセージ テスト計画フェーズ5）。
  *
