@@ -44,6 +44,8 @@ pub struct AddRequest {
     /// `agent_id` か、ローカルを表す `"local"`
     pub host: String,
     pub path: String,
+    #[serde(default)]
+    pub kind: ProjectKind,
 }
 
 /// `POST /api/projects` の応答。
@@ -100,9 +102,16 @@ pub async fn api_add(
         return Err(refuse(HostAskError::UnknownHost));
     }
 
-    let row = db::projects::add(db, identity.account_id, target, &request.path, db::now_ms())
-        .await
-        .map_err(unavailable)?;
+    let row = db::projects::add_with_kind(
+        db,
+        identity.account_id,
+        target,
+        &request.path,
+        request.kind,
+        db::now_ms(),
+    )
+    .await
+    .map_err(unavailable)?;
 
     let project = to_view(&row);
     // 書けてから配る（設計§11）
@@ -115,26 +124,27 @@ pub async fn api_add(
 
     // **枠が先、セッションは後。** 起こせなくても枠は残す（§26-1）——消してしまうと、
     // PC が寝ているだけなのに「追加そのものが失敗した」ように見える
-    let (spawned, spawn_error) =
-        if db::settings::project_autostart_session(db, identity.account_id).await {
-            match state
-                .agent
-                .spawn(crate::session_host::SpawnRequest {
-                    account_id: identity.account_id,
-                    target,
-                    cwd: &request.path,
-                    // **既定に従う**（§12）。ここを `None` にすると「スキップの指定は無し」に
-                    // なってしまい、トグルを ON にしている人の意図と食い違う
-                    permission_mode: bypass_default(db, identity.account_id).await,
-                })
-                .await
-            {
-                Ok(()) => (true, None),
-                Err(reason) => (false, Some(reason)),
-            }
-        } else {
-            (false, None)
-        };
+    let autostart = request.kind == ProjectKind::Project
+        && db::settings::project_autostart_session(db, identity.account_id).await;
+    let (spawned, spawn_error) = if autostart {
+        match state
+            .agent
+            .spawn(crate::session_host::SpawnRequest {
+                account_id: identity.account_id,
+                target,
+                cwd: &request.path,
+                // **既定に従う**（§12）。ここを `None` にすると「スキップの指定は無し」に
+                // なってしまい、トグルを ON にしている人の意図と食い違う
+                permission_mode: bypass_default(db, identity.account_id).await,
+            })
+            .await
+        {
+            Ok(()) => (true, None),
+            Err(reason) => (false, Some(reason)),
+        }
+    } else {
+        (false, None)
+    };
 
     Ok(Json(AddResponse {
         project,

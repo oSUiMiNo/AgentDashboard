@@ -431,3 +431,160 @@ async fn 起こせなくても枠は残り理由が返る() {
         "起こせなかったせいで枠まで消えている"
     );
 }
+
+#[tokio::test]
+async fn ハーネスとして足した枠は種類を返す() {
+    let server = common::TestServer::start_with(config_for("kind-harness")).await;
+
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/.claude","kind":"harness"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let added: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(added["project"]["kind"], "harness", "{body}");
+
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/dev/app"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let added: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(
+        added["project"]["kind"], "project",
+        "種類を送らない追加は PJT のまま: {body}"
+    );
+
+    let (_, body) = server.get("/api/projects").await;
+    let kinds: std::collections::BTreeMap<String, String> =
+        serde_json::from_str::<Vec<serde_json::Value>>(&body)
+            .expect("枠の一覧を読めること")
+            .into_iter()
+            .map(|row| {
+                (
+                    row["path"].as_str().expect("path があること").to_string(),
+                    row["kind"].as_str().expect("kind があること").to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        kinds,
+        std::collections::BTreeMap::from([
+            ("/home/example/.claude".to_string(), "harness".to_string()),
+            ("/home/example/dev/app".to_string(), "project".to_string()),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn ハーネスの枠は設定がonでもセッションを起こさない() {
+    let server = common::TestServer::start_with(config_for("kind-no-autostart")).await;
+
+    let (status, body) = server
+        .put("/api/settings", r#"{"project_autostart_session":true}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/usr","kind":"harness"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let added: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(added["spawned"], false, "{body}");
+    assert!(
+        added.get("spawn_error").is_none(),
+        "起こそうとしていないのに理由が付いている: {body}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let (_, listed) = server.get("/api/sessions").await;
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&listed)
+            .expect("一覧を読めること")
+            .len(),
+        0,
+        "ハーネスの追加でセッションが起きた: {listed}"
+    );
+
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/tmp"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let added: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(
+        added["spawned"], true,
+        "設定が ON のはずなのに PJT の追加で起きない: {body}"
+    );
+    let listed = server
+        .wait_for_listed("PJT の1枚が載ること", |listed| !listed.is_empty())
+        .await;
+    assert_eq!(listed.len(), 1, "{} 本", listed.len());
+    assert_eq!(listed[0].project.0, "/tmp");
+}
+
+#[tokio::test]
+async fn pjtの枠をハーネスとして足し直すと移る() {
+    let server = common::TestServer::start_with(config_for("kind-switch")).await;
+    let mut events = server.registry.subscribe_events();
+
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/.codex"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let first: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(first["project"]["kind"], "project");
+    let ServerMessage::ProjectUpsert { project } =
+        wait_for_project_event(&mut events, "枠が増えたこと").await
+    else {
+        panic!("枠の増減が配られること");
+    };
+    assert_eq!(project.kind, protocol::ws::ProjectKind::Project);
+
+    for (kind, expected) in [
+        ("harness", protocol::ws::ProjectKind::Harness),
+        ("project", protocol::ws::ProjectKind::Project),
+    ] {
+        let (status, body) = server
+            .request(
+                "POST",
+                "/api/projects",
+                Some(&format!(
+                    r#"{{"host":"local","path":"/home/example/.codex","kind":"{kind}"}}"#
+                )),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let again: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+        assert_eq!(again["project"]["id"], first["project"]["id"], "{body}");
+        assert_eq!(again["project"]["kind"], kind, "{body}");
+
+        let ServerMessage::ProjectUpsert { project } =
+            wait_for_project_event(&mut events, "付け替えが配られること").await
+        else {
+            panic!("枠の増減が配られること");
+        };
+        assert_eq!(project.kind, expected);
+        assert_eq!(project.id.to_string(), first["project"]["id"]);
+
+        let (_, body) = server.get("/api/projects").await;
+        assert_eq!(paths_of(&body), vec!["/home/example/.codex".to_string()]);
+    }
+}
