@@ -372,7 +372,7 @@ mod tests {
     ];
 
     #[test]
-    fn 実物の画面で選択待ちを見分けられる() {
+    fn 画面の見本で選択待ちを見分けられる() {
         let 見逃し: Vec<&str> = 陽性
             .iter()
             .filter(|(_, screen)| !is_asking(screen))
