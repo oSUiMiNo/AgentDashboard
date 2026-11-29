@@ -1,15 +1,3 @@
-//! 履歴の報告の門（`SessionManager::report_transcript`）が、いまのファイルのものだけを通すこと
-//! （`リセットの直後に、離れたファイルの追記が積まれる`）。
-//!
-//! 乗り換え（`/resume`・`/clear`）を見つけたフックは、木を捨ててからパーサへ新しい
-//! ファイルを頼む。頼みは非同期なので、その間に届く古いファイルのノードが捨てた後の木へ
-//! 積まれうる。**窓は狭くて本物では踏めない**ので、門だけを直に叩く。
-//!
-//! 見分けるのは `source`（ノードが読まれたファイル）。引数の `transcript_path` は取りまとめ役が
-//! 「監視を頼んだ先」を控えた値で、頼みを出した時点で新しいパスに変わるため、**パーサがまだ
-//! 古いファイルを読んでいても新しいパスの名札で届く**。この名札だけを見る門は素通しになる。
-//! そこで各テストは、名札を新しいパスにして `source` だけを古いパスにした形で叩く。
-
 mod common;
 
 use protocol::{Node, NodeId, TreeNode, ipc::ParsedNode, ws::ServerMessage};
@@ -86,7 +74,6 @@ fn 名乗らせる(manager: &Arc<SessionManager>, session: &Arc<Session>, path: 
     );
 }
 
-/// これまでに届いた履歴の追記のノード番号を、届いた順に取り出す。
 fn 積まれたもの(events: &mut broadcast::Receiver<ServerMessage>) -> Vec<String> {
     let mut ids = Vec::new();
     while let Ok(message) = events.try_recv() {
@@ -97,7 +84,6 @@ fn 積まれたもの(events: &mut broadcast::Receiver<ServerMessage>) -> Vec<St
     ids
 }
 
-/// 乗り換え済みのカード（古い → 新しい）と、その後の報告を受ける口。
 async fn 乗り換えたカード() -> (
     Arc<SessionManager>,
     Arc<Session>,
@@ -116,7 +102,6 @@ async fn 乗り換えたカード() -> (
 async fn 乗り換えの後に届いた古いファイルの追記は名札が新しくても捨てる() {
     let (manager, session, mut events) = 乗り換えたカード().await;
 
-    // 名札（第2引数）は新しいパス、出どころ（第3引数）は古いパス
     manager.report_transcript(
         session.card_id,
         新しい,
@@ -179,8 +164,6 @@ async fn いまのファイルのサブエージェントの追記は通り古�
 
 #[tokio::test]
 async fn まだファイルを名乗っていないカードの追記は通す() {
-    // 起こし直した実体は、最初のフックが届くまで名乗りを持たない。そのあいだ前の実体の
-    // 監視が続いている形で、判断材料が無いものまで落とすと履歴が欠ける
     let manager = common::manager();
     let session = manager.spawn(&common::work_dir()).expect("起動できること");
     assert!(session.transcript_path().is_none());

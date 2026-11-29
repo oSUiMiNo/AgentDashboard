@@ -1,15 +1,3 @@
-//! `--resume` で起こした CLI が起動しきる前に落ちたとき、カードが正常終了に見えないこと
-//! （`復旧に失敗したカードが正常終了に見える`）。
-//!
-//! 呼び戻し先の会話が消えていると、CLI は失敗の理由を出し、`SessionEnd` を撃ってから終了
-//! コード 1 で落ちる。名乗りを無条件に「利用者が終わらせた」と読むと、この落ち方が灰の
-//! 「スリープ ✓」になる。擬似 claude に「`SessionEnd` を名乗らせてから非ゼロで落とす」ことで
-//! 同じ形を作る（本物の CLI は起こさない）。
-//!
-//! 既存の保証（`稼働中のセッションが終了扱いになっていた` の `/exit` の回帰）を弱めない
-//! ことも、同じ場所で固定する。見分ける材料は2つ——`--resume` で起こしたか、`SessionEnd`
-//! 以外のフックが1件でも届いたか。
-
 #![allow(non_snake_case)]
 
 mod common;
@@ -135,9 +123,6 @@ async fn 復旧で起こした先が立ち上がる前でも終了コード0な�
 
 #[tokio::test]
 async fn 新規に起こした先は立ち上がる前に名乗って落ちても正常終了のまま() {
-    // `--resume` を使わない起動は対象にしない。`/exit` の回帰（`core/tests/hooks_state.rs` の
-    // `申告の直後に終わったら正常終了のまま`）が土台の都合で `SessionStart` を撃たずに
-    // 同じ形を作っているので、ここを広げるとあちらが落ちる
     let manager = common::manager();
     let session = 新規に起こす(&manager);
     let mut watcher = 立ち上がりを待つ(&session).await;
@@ -150,7 +135,6 @@ async fn 新規に起こした先は立ち上がる前に名乗って落ちて�
 
 #[tokio::test]
 async fn 復旧で起こした先が何も名乗らずに落ちたら今までどおり異常終了() {
-    // 名乗りが無ければ、もともと異常終了だった（`/bin/false` での既存の確かめと同じ形）
     let manager = common::manager();
     let session = 復旧で起こす(&manager).await;
     let mut watcher = 立ち上がりを待つ(&session).await;

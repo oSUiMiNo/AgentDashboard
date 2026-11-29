@@ -1097,8 +1097,6 @@ pub struct Session {
     /// **サーバ側へは移さない**（設計§2-2 からの読み替え）。これは PC 上のファイルの
     /// 場所で、サーバに JSONL は存在しない（§3-3）ため、向こうへ置いても使えない。
     transcript_path: Mutex<Option<String>>,
-    /// 離れたファイルの追記を捨てたと、最後に1行残した出どころ。**同じ出どころの2回目以降は
-    /// 行を出さない**（報告は1バッチごとに届く。ガイドライン「ログを残すとき」3）。
     stale_source_noted: Mutex<Option<String>>,
     /// **利用者がダッシュボードから終わらせた**ことの印。立てるのは [`Session::kill`] だけで、
     /// 一度立つと下りない。
@@ -1125,12 +1123,6 @@ pub struct Session {
     /// 取り消されるのは、次のフックが1件届いたとき（死んだプロセスはフックを出さない）か、
     /// 猶予を過ぎても生きていたとき。確定は [`SessionManager::on_exit`] が受け持つ。
     end_report: EndReportCell,
-    /// `SessionEnd` 以外のフックが1件でも届いたか。**一度立つと下りない。**
-    ///
-    /// 「起動しきった」の印で、`--resume` で起こした CLI が起動に失敗して落ちたのか、
-    /// 動いたあとで終わったのかを [`SessionManager::on_exit`] が見分ける材料になる。
-    /// 状態（`status`）で代えないのは、`Starting` を抜けるのがフックだけではないため
-    /// （フックが来ないときの見張りが動かす）。
     showed_life: AtomicBool,
     /// PTY が何か出力したか（設計§11 の「フック未受信」判定の片側）。
     ///
@@ -2288,7 +2280,6 @@ impl Session {
             .clone()
     }
 
-    /// 離れたファイルの追記を捨てたことを、同じ出どころにつき最初の1回だけ `true` で返す。
     fn note_stale_source(&self, source: &str) -> bool {
         let mut noted = self
             .stale_source_noted
@@ -5181,20 +5172,6 @@ impl SessionManager {
     ///
     /// 「進めてよい位置」を一緒に運ぶのは、**位置を進めるのが運び手の仕事**になったため
     /// （§6-1）。読んだ側には、記録に入ったかどうかを知る術が無い。
-    ///
-    /// # 離れたファイルの追記は、ここで捨てる
-    ///
-    /// [`SessionManager::handle_hook`] は乗り換えを見つけると、木を捨ててからパーサへ新しい
-    /// ファイルを頼む。頼みは非同期なので、**その間もパーサは古いファイルを読み続けており**、
-    /// 古いファイルのノードが捨てた後の木へ積まれうる。
-    ///
-    /// 見るのは引数の `transcript_path` ではなく **`source`（ノードが読まれたファイル）**。
-    /// 前者は取りまとめ役が「監視を頼んだ先」を控えた値で、頼みを出した時点で新しいパスに
-    /// 変わる——パーサがまだ古いファイルを読んでいても、新しいパスの名札で届く。
-    /// 通すのはカードがいま名乗っているファイルと、その `<名前>/subagents/` の下だけ。
-    /// まだ何も名乗っていないカードは判断材料が無いので通す。
-    ///
-    /// 捨てた記録は、出どころごとに最初の1回だけ残す。
     pub fn report_transcript(
         &self,
         card_id: CardId,
@@ -5696,13 +5673,6 @@ impl SessionManager {
                 // 使わない。「異常終了」と出してよいのは、誰も終わりを意図していなかったとき
                 // だけである——ダッシュボードから終了させた場合は強制終了なので終了コードが
                 // 非ゼロになり、CLI が自分で終わりを名乗った場合も落ちたわけではない
-                //
-                // **ただし `--resume` で起こした CLI が、起動しきる前（`SessionEnd` 以外の
-                // フックが1件も届かないうち）に名乗って落ちたときは、その名乗りを数えない。**
-                // 呼び戻し先の会話が消えていると、CLI は失敗の理由を出し、`SessionEnd` を撃って
-                // から終了コード 1 で落ちる。ここでの名乗りは「利用者が終わらせた」ではなく
-                // 「始められなかった」ので、正常終了に見えてはいけない。起動しきったあとの
-                // `/exit` と、新規に起こしたセッションは対象にしない（既存の保証を弱めない）
                 let expected = session.expected_exit.load(Ordering::SeqCst);
                 let failed_to_start =
                     meta.resumed_from.is_some() && !session.showed_life.load(Ordering::SeqCst);
@@ -5764,23 +5734,10 @@ impl SessionManager {
     }
 }
 
-/// 終わったプロセスを「正常に終わった」と読んでよいか（[`SessionManager::on_exit`]）。
-///
-/// 終了コードが 0 か、利用者がダッシュボードから終わらせた（`expected`）なら、いつでも
-/// 正常。CLI が終わりを名乗った（`reported`）だけでは、**起動しきる前に落ちた
-/// （`failed_to_start`）ときに限り**正常と読まない。
 fn ended_ok(exit_ok: bool, expected: bool, reported: bool, failed_to_start: bool) -> bool {
     exit_ok || expected || (reported && !failed_to_start)
 }
 
-/// ノードが読まれたファイル（`source`）が、カードがいま名乗っているトランスクリプト
-/// （`current`）の持ち物か。
-///
-/// 持ち物は2つ。**本体そのもの**（`<dir>/<名前>.jsonl`。サブエージェントの名乗りの
-/// ノードも本体の名前で届く）と、**`<dir>/<名前>/subagents/` の直下**のファイル。後者の
-/// 組み立て方はパーサ（`transcript-parser` の `subagents_dir`）と同じで、こちらは
-/// パーサの crate を引けないので写してある——食い違うとサブエージェントの履歴が全部
-/// 落ちるため、単体テストで同じ例を固定している。
 fn transcript_source_belongs_to(current: &str, source: &str) -> bool {
     let current = Path::new(current);
     let source = Path::new(source);
@@ -6844,8 +6801,6 @@ mod tests {
         );
     }
 
-    /// 出どころの照合は、パーサが本体とサブエージェントのファイルに付ける名前と同じ組み立て
-    /// （`transcript-parser` の `session_dir`・`subagents_dir` の単体テストと同じ例）。
     #[test]
     fn 出どころの照合は本体とサブエージェントの下だけを通す() {
         let 本体 = "/p/9115e772.jsonl";
@@ -6872,9 +6827,6 @@ mod tests {
         );
     }
 
-    /// 全組み合わせ（終了コード0・利用者が終わらせた・名乗った・起動しきる前）の表。
-    ///
-    /// 変わるのは1行だけ——**名乗っただけで、起動しきる前に非ゼロで落ちた**行。
     #[test]
     fn 正常終了と読むのは名乗りが起動しきる前でなく終了コードも0でないとき以外() {
         for exit_ok in [false, true] {
