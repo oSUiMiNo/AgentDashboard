@@ -49,6 +49,8 @@ import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
+import { useRailPanes } from '@/lib/useRailPanes'
+import { RAIL_LABEL } from '@/lib/railPanes'
 import { useScreenRoot } from '@/lib/screenRoot'
 import { toggleSelect } from '@/stores/selection'
 import { useProjects } from '@/stores/projects'
@@ -114,6 +116,7 @@ export function GroupView({ host, project }: Props) {
   */
   const 画面の外枠 = useScreenRoot()
   useRailPan(画面の外枠 ?? rootRef, railRef)
+  useRailPanes(railRef)
   const [filesOpen, toggleFiles] = useFilesPanel()
   const projects = useProjects()
   const goHome = useGoHome(useHomeFor(host, project))
@@ -239,6 +242,8 @@ export function GroupView({ host, project }: Props) {
         <div
           ref={railRef}
           data-testid="group-rail"
+          role="group"
+          aria-label={RAIL_LABEL}
           // `overflow-anchor: none`：並びが変わるとスクロール固定が位置を動かし、
           // 指の位置の計算と干渉する（並べ替え設計§15-2）
           /*

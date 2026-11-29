@@ -106,6 +106,8 @@ export function FileColumn({
   return (
     <div
       data-testid="file-column"
+      data-rail-pane=""
+      data-rail-title="ファイル"
       style={{ '--files-file-w': `${width}px` } as CSSProperties}
       /*
         **`snap-start snap-always` は、レールの中に居るときだけ効く**（設計§4）。

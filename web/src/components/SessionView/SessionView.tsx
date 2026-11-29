@@ -39,6 +39,8 @@ import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
 import { formatTokens } from '@/lib/contextUsage'
 import { dropDraft } from '@/lib/drafts'
 import { useSnapToFile } from '@/lib/snapToFile'
+import { RAIL_LABEL } from '@/lib/railPanes'
+import { useRailPanes } from '@/lib/useRailPanes'
 import { formatDuration, formatElapsed, formatScreenInterval } from '@/lib/time'
 import {
   isEnded,
@@ -179,6 +181,8 @@ export function SessionView({
   return (
     <section
       data-testid="session-view"
+      data-rail-pane={compact ? '' : undefined}
+      data-rail-title={compact ? 名前 : undefined}
       data-card-id={session.card_id}
       data-status={session.status.kind}
       data-view={view}
@@ -367,7 +371,11 @@ export function SessionView({
           画面いっぱいにしたいので、**外すのはレール・戻すのはここ**という分担にした。
           これで操作行も入力欄も端末も**1ピクセルも動かない**（実測で確認）。
         */}
-        <div className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0">
+        <div
+          data-rail-pane=""
+          data-rail-title="セッション"
+          className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0"
+        >
         {/*
           **セッションに効く行は、端末／履歴と同じ列の中に置く**（設計§17-1・
           `DESIGN.md` §39.3）。
@@ -830,6 +838,7 @@ function SessionRail({
   railRef: RefObject<HTMLDivElement | null>
   children: ReactNode
 }) {
+  useRailPanes(railRef)
   if (compact) {
     return children
   }
@@ -837,6 +846,8 @@ function SessionRail({
     <div
       ref={railRef}
       data-testid="session-rail"
+      role="group"
+      aria-label={RAIL_LABEL}
       /*
         **`-mx-3` は、アプリの地の余白の外へ出るため**（設計§13）。`main` が
         `p-3` を持っているので、そのままだと読む面の左右に 12px の地が残る。
