@@ -29,6 +29,7 @@ pub const OVERDRAW_END_MARKER: &str = "[fake-claude] overdraw-end";
 ///
 /// **行を流さずに置く**ので、いちばん下に描いた一覧は押し出されない。
 pub const TREE_END_MARKER: &str = "[fake-claude] tree-end";
+pub const ASK_DIALOG: &str = "15秒おきの確認を、どうやって行いますか？| | ❯ 1. ブラウザ側の状態だけを見る|   2. 毎回実際にページを読みに行く|   3. Type something.| |Enter to select · Tab/Arrow keys to navigate · Esc to cancel";
 /// `hook` がフックコマンドを実行し終えたことを示す行頭。
 ///
 /// 実行が終わってから出すので、テストはこれを待てば「ダッシュボード側が受け取り終えた」と

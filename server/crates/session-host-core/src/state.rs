@@ -18,9 +18,10 @@
 //!   [`sweep_stalled`] と**同じ1秒周期の見張り**）
 //! - **フォルダ信頼の確認**が出ているかも画面で見分ける（`selfheal`）
 //!
-//! つまり**フックで足りるなら使わない、というだけ**である。フックが存在しない場面
-//! （例：`AskUserQuestion` は `PreToolUse` も `Notification` も出さない）で画面を見る判断は、
-//! この段落を根拠に禁止されるものではない。**採否は「壊れやすさに見合うか」で決めること。**
+//! つまり**フックで足りるなら使わない、というだけ**である。フックが当てにならない場面
+//! （例：`AskUserQuestion` は `PreToolUse` を出すが、人の答え待ちを知らせる `Notification`
+//! は版と環境で来たり来なかったりする）で画面を見る判断は、この段落を根拠に禁止される
+//! ものではない（[`sync_asking`]）。**採否は「壊れやすさに見合うか」で決めること。**
 //!
 //! # 設計の要点：時刻も副作用も持たない
 //!
@@ -130,6 +131,27 @@ impl HookInput {
         self.text("notification_type")
     }
 
+    pub fn notification_message(&self) -> Option<&str> {
+        self.text("message")
+    }
+
+    pub fn notification_title(&self) -> Option<&str> {
+        self.text("title")
+    }
+
+    pub fn payload_keys(&self) -> String {
+        self.payload
+            .as_object()
+            .map(|fields| {
+                fields
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default()
+    }
+
     /// Stop フックが運んでくる直前の応答。小窓の要約表示に使う。
     pub fn last_assistant_message(&self) -> Option<&str> {
         self.text("last_assistant_message")
@@ -196,6 +218,15 @@ impl Changed {
 /// [`sync_subagent_wait`] である。理由は `subagent_active` が当てにならないこと——
 /// `SubagentStop` は**サブが生きているうちに届く**（実機で確認）。
 pub fn apply(meta: &mut SessionMeta, input: &HookInput, now: Timestamp) -> Changed {
+    apply_owned(meta, input, now, false)
+}
+
+pub fn apply_owned(
+    meta: &mut SessionMeta,
+    input: &HookInput,
+    now: Timestamp,
+    screen_owned: bool,
+) -> Changed {
     let mut changed = Changed::default();
     // ここへ来る `Ended` は**プロセスが消えたことが確定したもの**だけになった
     // （`SessionEnd` フックはもう終端へ落とさない）。したがってこのガードの役目は
@@ -275,7 +306,8 @@ pub fn apply(meta: &mut SessionMeta, input: &HookInput, now: Timestamp) -> Chang
             // **サブ待ちから出る道は2つだけ**にする——人が指示を打つ
             // （`UserPromptSubmit`）か、**端末のフッタから一覧が消える**
             // （[`sync_subagent_wait`]）か。`SubagentStop` は出口ではない（設計§14 読み替え）。
-            if meta.status != SessionStatus::WaitingSubagents {
+            let screen_held = screen_owned && meta.status == SessionStatus::WaitingPermission;
+            if meta.status != SessionStatus::WaitingSubagents && !screen_held {
                 set(meta, SessionStatus::Working, &mut changed);
             }
         }
@@ -426,6 +458,42 @@ pub fn sync_subagent_wait(meta: &mut SessionMeta, waiting: bool, main_running: b
     }
     meta.status = next;
     true
+}
+
+pub fn sync_asking(
+    meta: &mut SessionMeta,
+    asking: bool,
+    running: bool,
+    now: Timestamp,
+    by_screen: &mut bool,
+) -> bool {
+    let waiting = meta.status == SessionStatus::WaitingPermission;
+    if !waiting {
+        *by_screen = false;
+    }
+    let enterable = matches!(
+        meta.status,
+        SessionStatus::Working
+            | SessionStatus::Stalled
+            | SessionStatus::WaitingSubagents
+            | SessionStatus::WaitingInput
+    );
+    if asking && !running && enterable {
+        meta.status = SessionStatus::WaitingPermission;
+        *by_screen = true;
+        return true;
+    }
+    if !asking && waiting && *by_screen {
+        meta.status = if running {
+            SessionStatus::Working
+        } else {
+            SessionStatus::WaitingInput
+        };
+        meta.last_activity_at = now;
+        *by_screen = false;
+        return true;
+    }
+    false
 }
 
 /// 権限確認待ちのときだけは上書きしない（優先順位のガード）。
@@ -1541,5 +1609,170 @@ mod tests {
                 assert!(!event.takes_matcher(), "{}", event.as_str());
             }
         }
+    }
+
+    #[test]
+    fn 画面が選択待ちなら走っていない状態から権限確認待ちへ入る() {
+        for status in [
+            SessionStatus::Working,
+            SessionStatus::Stalled,
+            SessionStatus::WaitingSubagents,
+            SessionStatus::WaitingInput,
+        ] {
+            let mut meta = meta_with(status);
+            let mut by_screen = false;
+            assert!(
+                sync_asking(&mut meta, true, false, NOW, &mut by_screen),
+                "{status:?}"
+            );
+            assert_eq!(meta.status, SessionStatus::WaitingPermission, "{status:?}");
+            assert!(by_screen, "{status:?} 画面が立てた印");
+        }
+    }
+
+    #[test]
+    fn スピナーが出ていれば選択待ちに見えても入らない() {
+        let mut meta = meta_with(SessionStatus::Working);
+        let mut by_screen = false;
+        assert!(!sync_asking(&mut meta, true, true, NOW, &mut by_screen));
+        assert_eq!(meta.status, SessionStatus::Working);
+        assert!(!by_screen);
+    }
+
+    #[test]
+    fn 入る先でない状態は画面が選択待ちでも動かさない() {
+        for status in [
+            SessionStatus::Starting,
+            SessionStatus::Unknown,
+            SessionStatus::Ended { ok: true },
+            SessionStatus::WaitingPermission,
+        ] {
+            let mut meta = meta_with(status);
+            let mut by_screen = false;
+            assert!(
+                !sync_asking(&mut meta, true, false, NOW, &mut by_screen),
+                "{status:?}"
+            );
+            assert_eq!(meta.status, status, "{status:?}");
+            assert!(!by_screen, "{status:?} 立っていない印を立てない");
+        }
+    }
+
+    #[test]
+    fn 画面が立てた権限確認待ちは画面から消えれば下りる() {
+        let mut meta = meta_with(SessionStatus::WaitingPermission);
+        let mut by_screen = true;
+        assert!(sync_asking(&mut meta, false, false, NOW, &mut by_screen));
+        assert_eq!(meta.status, SessionStatus::WaitingInput);
+        assert_eq!(
+            meta.last_activity_at, NOW,
+            "ダイアログが閉じたことは活動である"
+        );
+        assert!(!by_screen);
+    }
+
+    #[test]
+    fn 下りるときスピナーが出ていれば作業中へ戻る() {
+        let mut meta = meta_with(SessionStatus::WaitingPermission);
+        let mut by_screen = true;
+        assert!(sync_asking(&mut meta, false, true, NOW, &mut by_screen));
+        assert_eq!(meta.status, SessionStatus::Working);
+        assert_eq!(meta.last_activity_at, NOW);
+    }
+
+    #[test]
+    fn 画面が選択待ちのままなら下りない() {
+        for running in [false, true] {
+            let mut meta = meta_with(SessionStatus::WaitingPermission);
+            let mut by_screen = true;
+            assert!(!sync_asking(&mut meta, true, running, NOW, &mut by_screen));
+            assert_eq!(meta.status, SessionStatus::WaitingPermission);
+            assert!(by_screen);
+        }
+    }
+
+    #[test]
+    fn フックが立てた権限確認待ちは画面を見ても下ろさない() {
+        let mut meta = meta_with(SessionStatus::WaitingPermission);
+        let mut by_screen = false;
+        assert!(!sync_asking(&mut meta, false, false, NOW, &mut by_screen));
+        assert_eq!(
+            meta.status,
+            SessionStatus::WaitingPermission,
+            "画面読みが壊れても本物の権限確認を見落とさない側へ倒れる"
+        );
+        assert_eq!(meta.last_activity_at, NOW - 5_000);
+    }
+
+    #[test]
+    fn 権限確認待ちでなくなったら画面が立てた印は消える() {
+        let mut meta = meta_with(SessionStatus::Working);
+        let mut by_screen = true;
+        assert!(!sync_asking(&mut meta, false, false, NOW, &mut by_screen));
+        assert!(!by_screen);
+    }
+
+    #[test]
+    fn 画面が立てた権限確認待ちはツールのフックで下ろさない() {
+        for event in [HookEvent::PreToolUse, HookEvent::PostToolUse] {
+            let mut meta = meta_with(SessionStatus::WaitingPermission);
+            apply_owned(&mut meta, &hook(event), NOW, true);
+            assert_eq!(
+                meta.status,
+                SessionStatus::WaitingPermission,
+                "{} で下りてはいけない",
+                event.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn フックが立てた権限確認待ちはツールのフックで今までどおり下りる() {
+        for event in [HookEvent::PreToolUse, HookEvent::PostToolUse] {
+            let mut meta = meta_with(SessionStatus::WaitingPermission);
+            apply_owned(&mut meta, &hook(event), NOW, false);
+            assert_eq!(meta.status, SessionStatus::Working, "{}", event.as_str());
+        }
+    }
+
+    #[test]
+    fn 画面が立てた権限確認待ちも人の指示では下りる() {
+        let mut meta = meta_with(SessionStatus::WaitingPermission);
+        apply_owned(&mut meta, &hook(HookEvent::UserPromptSubmit), NOW, true);
+        assert_eq!(meta.status, SessionStatus::Working);
+    }
+
+    #[test]
+    fn 画面が立てた印は権限確認待ちでない状態のツールのフックに影響しない() {
+        let mut meta = meta_with(SessionStatus::WaitingInput);
+        apply_owned(&mut meta, &hook(HookEvent::PreToolUse), NOW, true);
+        assert_eq!(meta.status, SessionStatus::Working);
+    }
+
+    #[test]
+    fn 通知の文面と欄の名前を読める() {
+        let input = HookInput::new(
+            HookEvent::Notification,
+            json!({
+                "notification_type": "permission_prompt",
+                "message": "Claude needs your permission",
+                "title": "Claude Code",
+                "session_id": "x"
+            }),
+        );
+        assert_eq!(input.notification_type(), Some(PERMISSION_PROMPT));
+        assert_eq!(
+            input.notification_message(),
+            Some("Claude needs your permission")
+        );
+        assert_eq!(input.notification_title(), Some("Claude Code"));
+        assert_eq!(
+            input.payload_keys(),
+            "message,notification_type,session_id,title"
+        );
+        let empty = hook(HookEvent::Notification);
+        assert_eq!(empty.notification_message(), None);
+        assert_eq!(empty.notification_title(), None);
+        assert_eq!(empty.payload_keys(), "");
     }
 }
