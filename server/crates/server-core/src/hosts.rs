@@ -22,7 +22,12 @@ use axum::{
     http::StatusCode,
     response::IntoResponse as _,
 };
-use protocol::{AgentId, a2s::HostFailure, fs::DirListing};
+use protocol::{
+    AgentId,
+    a2s::HostFailure,
+    fs::{DirListing, EntryKind},
+    ws::ProjectKind,
+};
 
 /// ローカルモードの `{host}`。
 ///
@@ -123,7 +128,7 @@ pub async fn api_dir(
     Query(query): Query<DirQuery>,
 ) -> Result<Json<DirListing>, (StatusCode, String)> {
     let target = parse_host(&host)?;
-    state
+    let mut listing = state
         .agent
         .list_dir(
             HostAskRequest {
@@ -133,8 +138,10 @@ pub async fn api_dir(
             query.path.as_deref(),
         )
         .await
-        .map(Json)
-        .map_err(refuse)
+        .map_err(refuse)?;
+    let roots = harness_roots_for(&state, &identity, &host).await?;
+    鍵を伏せる(&mut listing, &roots);
+    Ok(Json(listing))
 }
 
 /// `GET /api/hosts/{host}/file?path=…[&as=raw]`
@@ -171,6 +178,13 @@ pub async fn api_file(
         account_id: identity.account_id,
         target,
     };
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&query.path, &harness_roots) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルは画面から開けません".to_string(),
+        ));
+    }
     // 窓の引数は窓読みのときだけ。**受けたふりをしない**（読みもしない引数で頼み方が
     // 変わったように見えると、呼んだ側が誤りに気づけない）
     if query.shape.as_deref() != Some("range")
@@ -343,6 +357,13 @@ pub async fn api_write_file(
         crate::body_limit::書き戻しの断り(&rejection, identity.account_id)
     })?;
 
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&query.path, &harness_roots) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルは画面から書けません".to_string(),
+        ));
+    }
     let roots = writable_roots_for(&state, &identity, &host).await?;
     入口を通すか(&query.stamp, &query.path, &roots)
         .map_err(|断り| 断り.応答(&query.path, &roots))?;
@@ -459,26 +480,80 @@ async fn writable_roots_for(
 ) -> Result<Vec<String>, (StatusCode, String)> {
     let db = state.registry.db();
     let configured = crate::db::settings::writable_roots(db, identity.account_id).await;
-    let rows = crate::db::projects::list(db, identity.account_id)
+    let rows = project_rows_of(state, identity).await?;
+    let projects: Vec<String> = rows
+        .iter()
+        .filter(|row| row_is_on_host(row, host))
+        .map(|row| row.path.clone())
+        .collect();
+    Ok(protocol::path::effective_roots(&configured, &projects))
+}
+
+async fn project_rows_of(
+    state: &AppState,
+    identity: &Identity,
+) -> Result<Vec<crate::db::entity::projects::Model>, (StatusCode, String)> {
+    crate::db::projects::list(state.registry.db(), identity.account_id)
         .await
         .map_err(|err| {
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("記録を読めません: {err}"),
             )
-        })?;
-    let projects: Vec<String> = rows
-        .iter()
-        .filter(|row| {
-            match crate::db::projects::from_column(row.agent_id) {
-                Some(agent) => agent.0.to_string() == host,
-                // ローカルモードの行。`local` を指しているときだけ効かせる
-                None => host == LOCAL_HOST,
-            }
         })
+}
+
+fn row_is_on_host(row: &crate::db::entity::projects::Model, host: &str) -> bool {
+    match crate::db::projects::from_column(row.agent_id) {
+        Some(agent) => agent.0.to_string() == host,
+        // ローカルモードの行。`local` を指しているときだけ効かせる
+        None => host == LOCAL_HOST,
+    }
+}
+
+async fn harness_roots_for(
+    state: &AppState,
+    identity: &Identity,
+    host: &str,
+) -> Result<Vec<String>, (StatusCode, String)> {
+    let rows = project_rows_of(state, identity).await?;
+    Ok(ハーネスの根(&rows, host))
+}
+
+const 鍵のファイル名: &[&str] = &[".credentials.json", "auth.json"];
+
+fn ハーネスの根(rows: &[crate::db::entity::projects::Model], host: &str) -> Vec<String> {
+    rows.iter()
+        .filter(|row| ProjectKind::from_column(&row.kind) == ProjectKind::Harness)
+        .filter(|row| row_is_on_host(row, host))
         .map(|row| row.path.clone())
-        .collect();
-    Ok(protocol::path::effective_roots(&configured, &projects))
+        .collect()
+}
+
+fn 鍵のファイルか(path: &str, roots: &[String]) -> bool {
+    let folded = fold_parents(path);
+    let Some(name) = folded.rsplit('/').next() else {
+        return false;
+    };
+    if !鍵のファイル名.contains(&name) {
+        return false;
+    }
+    (path.starts_with('~') && !roots.is_empty())
+        || roots
+            .iter()
+            .any(|root| protocol::path::is_under(root, &folded))
+}
+
+fn 鍵を伏せる(listing: &mut DirListing, roots: &[String]) {
+    if !roots
+        .iter()
+        .any(|root| protocol::path::is_under(root, &fold_parents(&listing.path)))
+    {
+        return;
+    }
+    listing.entries.retain(|entry| {
+        entry.kind == EntryKind::Dir || !鍵のファイル名.contains(&entry.name.as_str())
+    });
 }
 
 /// `..` を畳む（**字句だけ。リンクは辿らない**）。実体の解決は PC 側の仕事である
@@ -1155,6 +1230,135 @@ mod tests {
     /// 許可された根の一覧を作る
     fn 根(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn 鍵のファイルは根の内側の名前の完全一致だけが当たる() {
+        let roots = 根(&["/home/x/.claude"]);
+        let 表: &[(&str, bool)] = &[
+            ("/home/x/.claude/.credentials.json", true),
+            ("/home/x/.claude/settings.json", false),
+            ("/home/x/.claude/sub/auth.json", true),
+            ("/home/x/proj/auth.json", false),
+            ("/home/x/.claude/../proj/auth.json", false),
+            ("/home/x/proj/../.claude/auth.json", true),
+            ("~/.claude/.credentials.json", true),
+            ("~/.claude/stats-cache.json", false),
+            ("/home/x/.claude-old/auth.json", false),
+            ("/home/x/.claude/auth.json.bak", false),
+            ("/home/x/.claude/not-auth.json", false),
+        ];
+        for (path, expected) in 表 {
+            assert_eq!(鍵のファイルか(path, &roots), *expected, "path = {path:?}");
+        }
+    }
+
+    #[test]
+    fn ハーネスの枠が無ければ鍵のファイルは何も止めない() {
+        for path in [
+            "/home/x/.claude/.credentials.json",
+            "~/.claude/.credentials.json",
+            "/home/x/proj/auth.json",
+        ] {
+            assert!(!鍵のファイルか(path, &[]), "path = {path:?}");
+        }
+    }
+
+    fn 一覧(path: &str, entries: &[(&str, EntryKind)]) -> DirListing {
+        DirListing {
+            path: path.to_string(),
+            entries: entries
+                .iter()
+                .map(|(name, kind)| protocol::fs::DirEntry {
+                    name: (*name).to_string(),
+                    kind: *kind,
+                    is_project: false,
+                })
+                .collect(),
+            truncated: false,
+        }
+    }
+
+    fn 名前(listing: &DirListing) -> Vec<&str> {
+        listing.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn 一覧から鍵のファイルだけが消えフォルダは残る() {
+        let roots = 根(&["/home/x/.claude"]);
+        let entries = [
+            (".credentials.json", EntryKind::File),
+            ("settings.json", EntryKind::File),
+            ("skills", EntryKind::Dir),
+            ("auth.json", EntryKind::Symlink),
+            ("auth.json.d", EntryKind::Dir),
+            ("auth.json", EntryKind::Dir),
+        ];
+        let kept = vec!["settings.json", "skills", "auth.json.d", "auth.json"];
+
+        let mut inside = 一覧("/home/x/.claude", &entries);
+        鍵を伏せる(&mut inside, &roots);
+        assert_eq!(名前(&inside), kept);
+
+        let mut nested = 一覧("/home/x/.claude/sub", &entries);
+        鍵を伏せる(&mut nested, &roots);
+        assert_eq!(名前(&nested), kept);
+
+        let mut outside = 一覧("/home/x/proj", &entries);
+        鍵を伏せる(&mut outside, &roots);
+        assert_eq!(outside.entries.len(), entries.len(), "根の外は何も消さない");
+
+        let mut sibling = 一覧("/home/x/.claude-old", &entries);
+        鍵を伏せる(&mut sibling, &roots);
+        assert_eq!(
+            sibling.entries.len(),
+            entries.len(),
+            "名前の前方一致は根の内側でない"
+        );
+
+        let mut no_roots = 一覧("/home/x/.claude", &entries);
+        鍵を伏せる(&mut no_roots, &[]);
+        assert_eq!(
+            no_roots.entries.len(),
+            entries.len(),
+            "ハーネスの枠が無ければ何も消さない"
+        );
+    }
+
+    #[test]
+    fn ハーネスの根は種類と宛先で絞る() {
+        let agent = uuid::Uuid::new_v4();
+        let row = |agent_id: uuid::Uuid, path: &str, kind: ProjectKind| {
+            crate::db::entity::projects::Model {
+                id: uuid::Uuid::new_v4(),
+                account_id: uuid::Uuid::new_v4(),
+                agent_id,
+                path: path.to_string(),
+                created_at: 0,
+                position: 0,
+                kind: kind.as_str().to_string(),
+            }
+        };
+        let rows = vec![
+            row(
+                crate::db::projects::LOCAL_AGENT,
+                "/home/x/.claude",
+                ProjectKind::Harness,
+            ),
+            row(
+                crate::db::projects::LOCAL_AGENT,
+                "/dev/app",
+                ProjectKind::Project,
+            ),
+            row(agent, "/home/y/.codex", ProjectKind::Harness),
+            row(agent, "/home/y/dev", ProjectKind::Project),
+        ];
+        assert_eq!(ハーネスの根(&rows, LOCAL_HOST), vec!["/home/x/.claude"]);
+        assert_eq!(
+            ハーネスの根(&rows, &agent.to_string()),
+            vec!["/home/y/.codex"]
+        );
+        assert!(ハーネスの根(&rows, "知らないPC").is_empty());
     }
 
     /// **読むときの判定と、書くときの入口が、同じ答えを出すこと**（設計§8）。

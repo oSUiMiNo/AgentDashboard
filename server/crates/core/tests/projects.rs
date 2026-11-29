@@ -588,3 +588,117 @@ async fn pjtの枠をハーネスとして足し直すと移る() {
         assert_eq!(paths_of(&body), vec!["/home/example/.codex".to_string()]);
     }
 }
+
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+async fn names_in(server: &common::TestServer, dir: &str) -> Vec<String> {
+    let (status, body) = server
+        .get(&format!("/api/hosts/local/dir?path={}", escape(dir)))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let listing: protocol::fs::DirListing = serde_json::from_str(&body).expect("一覧を読めること");
+    let mut names: Vec<String> = listing
+        .entries
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn ハーネスの枠の配下の鍵のファイルは一覧に出ず開けず書けない() {
+    let dir = std::env::temp_dir().join(format!(
+        "agentdashboard-keyfiles-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("skills")).expect("作業場所を作れること");
+    std::fs::write(dir.join(".credentials.json"), r#"{"token":"secret"}"#).expect("置けること");
+    std::fs::write(dir.join("auth.json"), r#"{"token":"secret"}"#).expect("置けること");
+    std::fs::write(dir.join("settings.json"), "{}").expect("置けること");
+    let root = dir.display().to_string();
+    let key = dir.join(".credentials.json").display().to_string();
+    let settings = dir.join("settings.json").display().to_string();
+
+    let server = common::TestServer::start_with(config_for("keyfiles")).await;
+    let add = |kind: &'static str| {
+        let body = format!(r#"{{"host":"local","path":"{root}","kind":"{kind}"}}"#);
+        let server = &server;
+        async move {
+            let (status, text) = server.request("POST", "/api/projects", Some(&body)).await;
+            assert_eq!(status, 200, "{text}");
+        }
+    };
+
+    add("project").await;
+    assert_eq!(
+        names_in(&server, &root).await,
+        vec![".credentials.json", "auth.json", "settings.json", "skills"],
+        "PJT の枠なら鍵のファイルも今までどおり出る"
+    );
+    let (status, body) = server
+        .get(&format!("/api/hosts/local/file?path={}", escape(&key)))
+        .await;
+    assert_eq!(status, 200, "PJT の枠なら鍵のファイルも読める: {body}");
+    let content: protocol::fs::FileContent = serde_json::from_str(&body).expect("JSON");
+    assert!(content.writable);
+    let write_path = format!(
+        "/api/hosts/local/file?path={}&stamp={}",
+        escape(&key),
+        escape(&content.stamp)
+    );
+
+    add("harness").await;
+    assert_eq!(
+        names_in(&server, &root).await,
+        vec!["settings.json", "skills"],
+        "ハーネスの枠の配下では鍵のファイルが一覧から消える"
+    );
+    for shape in ["", "&as=raw", "&as=preview", "&as=range&offset=0"] {
+        let (status, body) = server
+            .get(&format!(
+                "/api/hosts/local/file?path={}{shape}",
+                escape(&key)
+            ))
+            .await;
+        assert_eq!(
+            status, 403,
+            "[{shape}] 鍵のファイルを開けてしまった: {body}"
+        );
+        assert!(!body.contains("secret"), "[{shape}] 中身が漏れた: {body}");
+    }
+    let (status, body) = server.put(&write_path, "{\"token\":\"changed\"}").await;
+    assert_eq!(status, 403, "鍵のファイルを書けてしまった: {body}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".credentials.json")).expect("読めること"),
+        r#"{"token":"secret"}"#,
+        "断ったのに書き換わっている"
+    );
+
+    let (status, body) = server
+        .get(&format!("/api/hosts/local/file?path={}", escape(&settings)))
+        .await;
+    assert_eq!(status, 200, "鍵でないファイルまで止めている: {body}");
+
+    add("project").await;
+    assert_eq!(
+        names_in(&server, &root).await,
+        vec![".credentials.json", "auth.json", "settings.json", "skills"],
+        "PJT へ戻せば鍵のファイルも出る"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
