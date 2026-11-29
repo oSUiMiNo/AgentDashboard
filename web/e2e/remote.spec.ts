@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 import {
   archiveAll,
   attachImage,
+  attachImageOfSize,
   dequeue,
   enqueue,
   expectTerminalToContain,
@@ -464,6 +465,30 @@ test('添付した画像はセッションホストのディスクへ置かれ�
 
   await showTranscript(page)
   await expect(page.getByText('画像').first()).toBeVisible({ timeout: 30_000 })
+})
+
+/**
+ * 画像1枚の上限ちょうど（10 MiB）が、リモート経路の線を通って PC のディスクへ届くこと
+ * （`入力欄から2MBを超える画像を送れず、英語のエラーが出る`）。
+ *
+ * 線の上では base64 で約 13.3 MiB の1通になり、WebSocket の1フレームの上限 16 MiB の内側を
+ * 通ることの実測になる（受け取る側は 16 MiB を超えると無言で接続を切る）。
+ */
+test('上限ちょうど（10 MiB）の画像も、セッションホストのディスクへ届く', async ({
+  page,
+}) => {
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await attachImageOfSize(page, 10 * 1024 * 1024)
+  await expect(page.getByTestId('composer-attachments')).toBeVisible()
+
+  await page.getByTestId('composer-input').fill('リモートで大きい画像を見て')
+  await page.keyboard.press('Control+Enter')
+
+  await expectTerminalToContain(page, '[Image #')
+  await expectTerminalToContain(page, 'received:')
 })
 
 /**

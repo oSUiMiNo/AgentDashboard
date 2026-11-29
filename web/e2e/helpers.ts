@@ -832,6 +832,28 @@ export async function attachImage(
 }
 
 /**
+ * 指定のバイト数ちょうどの画像を付ける。頭は 1×1 の PNG、残りは 0 埋め
+ * （擬似 claude は拡張子で拾い、中身は見ない）。
+ *
+ * サーバの本文の上限（2 MiB の壁・画像1枚の上限）を、本物の口へ通して確かめるための道具
+ * （`入力欄から2MBを超える画像を送れず、英語のエラーが出る`）。
+ */
+export async function attachImageOfSize(
+  scope: Page | Locator,
+  bytes: number,
+  name = 'big.png',
+): Promise<void> {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const buffer = Buffer.concat([png, Buffer.alloc(bytes - png.length)])
+  await scope
+    .getByTestId('composer-file')
+    .setInputFiles({ name, mimeType: 'image/png', buffer })
+}
+
+/**
  * この機械でプロセス表を読めるか（ゾンビ設計§5-1）。
  *
  * **「読めない」と「0体」を区別する。** 潰すと Linux 以外で「ゾンビは居ません」と嘘をつく。

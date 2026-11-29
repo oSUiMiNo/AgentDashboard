@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import {
   archiveAll,
   attachImage,
+  attachImageOfSize,
   expectTerminalToContain,
   openDashboard,
   openSession,
@@ -163,21 +164,63 @@ test('2枚付けると、2枚とも履歴に出る', async ({ page }) => {
   await expect(page.getByText('画像')).toHaveCount(2, { timeout: 30_000 })
 })
 
+/**
+ * 2 MiB を超える画像が、本物のサーバの受け口を通って届くこと
+ * （`入力欄から2MBを超える画像を送れず、英語のエラーが出る`）。
+ *
+ * サーバの部品（axum）は本文の上限を書かないと 2 MiB で切る。今までここは「8 MiB を超える
+ * 画像を画面が断る」しか見ておらず、2〜8 MiB の画像が受け口で英語のまま断られていることに
+ * 気づけなかった。**画面の上限の内側で、サーバの壁の外側**の大きさで通す。
+ */
+test('2 MiB を超える画像（3 MiB）も、本物のサーバを通って届く', async ({ page }) => {
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await attachImageOfSize(page, 3 * 1024 * 1024)
+  await expect(page.getByTestId('composer-attachments')).toBeVisible()
+
+  await page.getByTestId('composer-input').fill('大きい画像を見て')
+  await page.keyboard.press('Control+Enter')
+
+  // 送れたら添付の列は畳まれる。**断られたら列も赤字も残る**ので、ここで落ちる
+  await expect(page.getByTestId('composer-attachments')).toBeHidden()
+  await expectTerminalToContain(page, '[Image #')
+  await expectTerminalToContain(page, '[fake-claude] received: 大きい画像を見て')
+})
+
+test('上限ちょうど（10 MiB）の画像も届く', async ({ page }) => {
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await attachImageOfSize(page, 10 * 1024 * 1024)
+  await expect(page.getByTestId('composer-attachments')).toBeVisible()
+
+  await page.getByTestId('composer-input').fill('上限の画像を見て')
+  await page.keyboard.press('Control+Enter')
+
+  await expect(page.getByTestId('composer-attachments')).toBeHidden()
+  await expectTerminalToContain(page, '[Image #')
+  await expectTerminalToContain(page, '[fake-claude] received: 上限の画像を見て')
+})
+
 test('大きすぎる画像は、運ぶ前に断られて理由が出る', async ({ page }) => {
   await openDashboard(page)
   const tile = await spawnSession(page)
   await openSession(page, tile)
 
-  // 上限は 8 MiB（設計§8-1）。**運ばせてから断らない**ので、ここで止まる
+  // 上限は 10 MiB（設計§8-1。2026-11-29 に 8 MiB から広げた）。**運ばせてから断らない**ので、ここで止まる
   await page
     .getByTestId('composer-file')
     .setInputFiles({
       name: 'huge.png',
       mimeType: 'image/png',
-      buffer: Buffer.alloc(8 * 1024 * 1024 + 1),
+      buffer: Buffer.alloc(10 * 1024 * 1024 + 1),
     })
 
-  await expect(page.getByTestId('composer-trouble')).toContainText('上限')
+  await expect(page.getByTestId('composer-trouble')).toContainText('10 MB まで')
+  await expect(page.getByTestId('composer-trouble')).toContainText('ターミナル')
   // 断られたものは列に並ばない
   await expect(page.getByTestId('composer-attachments')).toBeHidden()
 })
