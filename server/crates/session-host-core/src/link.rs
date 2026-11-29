@@ -425,7 +425,8 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
         | ServerMessage::ProjectRemoved { .. }
         | ServerMessage::NoticeCreated { .. }
         | ServerMessage::NoticeRead { .. }
-        | ServerMessage::Memos { .. } => return None,
+        | ServerMessage::Memos { .. }
+        | ServerMessage::AgentPresence { .. } => return None,
     })
 }
 

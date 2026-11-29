@@ -1482,6 +1482,16 @@ impl SessionRegistry {
         Ok(())
     }
 
+    pub fn announce_agent_presence(&self, account_id: Uuid, agent_id: AgentId, connected: bool) {
+        self.publish(
+            account_id,
+            ServerMessage::AgentPresence {
+                agent_id,
+                connected,
+            },
+        );
+    }
+
     /// 宛先ぶんを配る（読むだけ）。
     pub async fn memo_list(
         &self,
@@ -2254,6 +2264,19 @@ impl SessionRegistry {
                 self.publish_local(account_id, ServerMessage::Memos { target, memos });
             }
 
+            ServerMessage::AgentPresence {
+                agent_id,
+                connected,
+            } => {
+                self.publish_local(
+                    account_id,
+                    ServerMessage::AgentPresence {
+                        agent_id,
+                        connected,
+                    },
+                );
+            }
+
             // 揮発の知らせはそのまま流す
             other => self.publish_local(account_id, other),
         }
@@ -2537,6 +2560,13 @@ impl SessionRegistry {
                 tracing::warn!(
                     agent_id = ?origin.agent_id,
                     "セッションホストからメモの便が来ました。捨てます（メモはサーバの記録だけで完結します）"
+                );
+                Ok(())
+            }
+            ServerMessage::AgentPresence { .. } => {
+                tracing::warn!(
+                    agent_id = ?origin.agent_id,
+                    "セッションホストから PC の在否の便が来ました。捨てます（在否はサーバが接続から決めます）"
                 );
                 Ok(())
             }

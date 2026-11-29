@@ -13,6 +13,7 @@
 //! | WS 操作 | `Kill` / `Archive` / `SetModel` / `SetPermissionMode` / `SendInput` / `Resize` / `PtyFlow` / **`SetNickname`** / **`BranchSession`** / 生の入力 / `Spawn`（他人の PC 宛て）を出す |
 //! | **カードIDを運ばない口** | **他人の CLI セッションを名指しして `RecallSession` を出す**（名前付け設計§11-4）。`target_card` の門が効かないので、記録を引くところで絞れていないと素通りする |
 //! | **カードIDを運ばない口（3件目）** | **使用上限**（status設計「保管」）。PC に属する値なので `card_id` を運ばず、`target_card` も `owned()` も効かない。**鍵の `account_id` で絞れていないと、他人の PC の使用率が読める** |
+//! | **カードIDを運ばない口（4件目）** | **PC の在否の便**（`AgentPresence`）。`card_id` を運ばず、購読で絞る道も無い。**配るときにアカウントで絞れていないと、他人の PC が繋がった・切れたが分かる** |
 //! | **過去のセッションの一覧** | `GET /api/sessions/past` に他人のぶんが混ざらない |
 //! | A2S | 自分の接続から**他人の card_id** を報告する |
 //! | 別の PC のログを引く口 | 他人の PC を宛先に `GET /api/hosts/{id}/logs` する（ログ設計§13-1） |
@@ -2762,6 +2763,87 @@ async fn 他人のPCの使用上限は読めない() {
             vec![41],
             "[{}] 自分の PC の使用上限が REST に乗っていない（初期スナップショットの経路が切れている）",
             backend.name
+        );
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 他人のPCの在否の便は届かない() {
+    for backend in common::backends("tenancy-presence").await {
+        let arena = Arena::start(backend.db.clone()).await;
+        let (mine, mine_agent) = arena.tenant("わたし").await;
+
+        let mut browser = arena.browser(&mine).await;
+        browser
+            .wait_for("入場の挨拶", |message| {
+                matches!(message, ServerMessage::Hello { .. })
+            })
+            .await;
+
+        let agent_of = |account_id: Uuid| {
+            let db = backend.db.clone();
+            async move {
+                use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+                protocol::AgentId(
+                    server_core::db::entity::agents::Entity::find()
+                        .filter(server_core::db::entity::agents::Column::AccountId.eq(account_id))
+                        .one(&db)
+                        .await
+                        .expect("PC の行を読めること")
+                        .expect("PC の行が在ること")
+                        .id,
+                )
+            }
+        };
+        let 私のPC = agent_of(mine.account_id).await;
+
+        let mut 全体の配信 = arena.registry.subscribe_events();
+        let (theirs, 相手のソケット) = arena.tenant("よそのひと").await;
+        let 相手のPC = agent_of(theirs.account_id).await;
+        drop(相手のソケット);
+
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(left, 全体の配信.recv()).await {
+                Ok(Ok(server_core::registry::AccountEvent {
+                    account_id,
+                    message:
+                        ServerMessage::AgentPresence {
+                            agent_id,
+                            connected: false,
+                        },
+                })) if account_id == theirs.account_id && agent_id == 相手のPC => break,
+                Ok(_) => continue,
+                Err(_) => panic!(
+                    "[{}] 相手の PC の切れた便が、サーバから配られませんでした",
+                    backend.name
+                ),
+            }
+        }
+
+        drop(mine_agent);
+        let 届いた先 = std::cell::RefCell::new(Vec::new());
+        browser
+            .wait_for("自分の PC の切れた便", |message| {
+                let ServerMessage::AgentPresence {
+                    agent_id,
+                    connected,
+                } = message
+                else {
+                    return false;
+                };
+                届いた先.borrow_mut().push(*agent_id);
+                *agent_id == 私のPC && !*connected
+            })
+            .await;
+        assert!(
+            届いた先.borrow().iter().all(|id| *id == 私のPC),
+            "[{}] 他人の PC の在否の便が、こちらのブラウザへ届いている: {:?}",
+            backend.name,
+            届いた先.borrow()
         );
 
         backend.finish().await;

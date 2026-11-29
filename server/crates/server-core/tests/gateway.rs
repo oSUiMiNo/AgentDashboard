@@ -13,12 +13,13 @@ mod common;
 use protocol::{
     CardId, SessionMeta, SessionStatus,
     a2s::{A2S_PROTOCOL, A2S_VERSION, AgentMessage, BatchId, ServerToAgent},
+    ws::ServerMessage,
 };
 use sea_orm::DatabaseConnection;
 use server_core::{
     db::pairing,
     gateway::SessionHostHub,
-    registry::{NoticeLimits, SessionRegistry},
+    registry::{AccountEvent, NoticeLimits, SessionRegistry},
     session_host::SessionHost as _,
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -537,6 +538,179 @@ async fn 切断すると鮮度の印だけが落ちる() {
             "[{}] 接続が残っている",
             backend.name
         );
+
+        backend.finish().await;
+    }
+}
+
+async fn 在否の便を待つ(
+    events: &mut tokio::sync::broadcast::Receiver<AccountEvent>,
+    account_id: Uuid,
+    agent_id: protocol::AgentId,
+    connected: bool,
+    what: &str,
+) {
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, events.recv()).await {
+            Ok(Ok(AccountEvent {
+                account_id: to,
+                message:
+                    ServerMessage::AgentPresence {
+                        agent_id: who,
+                        connected: now,
+                    },
+            })) if to == account_id && who == agent_id && now == connected => return,
+            Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(err)) => panic!("配信が閉じました（{what} を待っていた）: {err}"),
+            Err(_) => panic!("{TIMEOUT:?} 以内に {what} が届きませんでした"),
+        }
+    }
+}
+
+async fn 切れた便が来ないことを確かめる(
+    events: &mut tokio::sync::broadcast::Receiver<AccountEvent>,
+    agent_id: protocol::AgentId,
+    window: Duration,
+    what: &str,
+) {
+    let deadline = tokio::time::Instant::now() + window;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(left, events.recv()).await {
+            Ok(Ok(AccountEvent {
+                message:
+                    ServerMessage::AgentPresence {
+                        agent_id: who,
+                        connected: false,
+                    },
+                ..
+            })) if who == agent_id => panic!("{what}：切れた便が配られてしまいました"),
+            Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(_)) | Err(_) => return,
+        }
+    }
+}
+
+#[tokio::test]
+async fn PCが繋がると在否の便が配られ切れると切れた便が配られる() {
+    for backend in common::backends("gw-presence").await {
+        let gateway = TestGateway::start(backend.db.clone()).await;
+        let (token, account_id) = issue(&backend.db, "テスト用").await;
+        let mut events = gateway.registry.subscribe_events();
+
+        let mut socket = gateway.connect_as(&token, "仕事用ノート").await;
+        let ServerToAgent::Hello { agent_id, .. } = socket
+            .wait_for("名乗りの応答", |message| {
+                matches!(message, ServerToAgent::Hello { .. })
+            })
+            .await
+        else {
+            unreachable!()
+        };
+
+        在否の便を待つ(&mut events, account_id, agent_id, true, "繋がった便").await;
+        assert!(
+            gateway
+                .hub
+                .connected()
+                .iter()
+                .any(|conn| conn.agent_id == agent_id),
+            "[{}] 繋がった便が、接続表へ載る前に配られている",
+            backend.name
+        );
+
+        drop(socket);
+
+        在否の便を待つ(&mut events, account_id, agent_id, false, "切れた便").await;
+        assert!(
+            gateway.hub.online_of(account_id).await.is_empty(),
+            "[{}] 切れた便が、在席の印を消す前に配られている（画面が REST で古い答えを取る）",
+            backend.name
+        );
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 繋ぎ直しで古い接続が畳まれても切れた便は配られない() {
+    for backend in common::backends("gw-presence-replace").await {
+        let gateway = TestGateway::start(backend.db.clone()).await;
+        let (token, account_id) = issue(&backend.db, "テスト用").await;
+        let mut events = gateway.registry.subscribe_events();
+
+        let mut 古い = gateway.connect_as(&token, "仕事用ノート").await;
+        let ServerToAgent::Hello { agent_id, .. } = 古い
+            .wait_for("名乗りの応答", |message| {
+                matches!(message, ServerToAgent::Hello { .. })
+            })
+            .await
+        else {
+            unreachable!()
+        };
+        在否の便を待つ(
+            &mut events,
+            account_id,
+            agent_id,
+            true,
+            "古い接続の繋がった便",
+        )
+        .await;
+
+        let mut 新しい = gateway.connect_as(&token, "仕事用ノート").await;
+        let ServerToAgent::Hello {
+            agent_id: 同じPC, ..
+        } = 新しい
+            .wait_for("名乗りの応答", |message| {
+                matches!(message, ServerToAgent::Hello { .. })
+            })
+            .await
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            同じPC, agent_id,
+            "[{}] 同じ PC が別物になった",
+            backend.name
+        );
+        在否の便を待つ(
+            &mut events,
+            account_id,
+            agent_id,
+            true,
+            "新しい接続の繋がった便",
+        )
+        .await;
+
+        drop(古い);
+        切れた便が来ないことを確かめる(
+            &mut events,
+            agent_id,
+            Duration::from_millis(500),
+            "置き換えられた古い接続を畳んだとき",
+        )
+        .await;
+        assert_eq!(
+            gateway.hub.connected().len(),
+            1,
+            "[{}] 新しい接続が接続表に残っていること",
+            backend.name
+        );
+
+        drop(新しい);
+        在否の便を待つ(
+            &mut events,
+            account_id,
+            agent_id,
+            false,
+            "新しい接続の切れた便",
+        )
+        .await;
 
         backend.finish().await;
     }

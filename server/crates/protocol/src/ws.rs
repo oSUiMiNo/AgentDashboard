@@ -568,6 +568,15 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<ClaudeLoginFingerprint>,
     },
+    /// PC がサーバへ繋がった・切れたことだけの便。
+    ///
+    /// [`ServerMessage::RateLimits`] と同じく **`card_id` を持たず、配る先はアカウント内の
+    /// 全ブラウザ**になる。PC の在否はセッションの状態ではなく、PC の一覧（`connected`）に
+    /// 出る値だからである。画面は受け取ったら PC の一覧を取り直す。
+    ///
+    /// **`agent_id` は PC の自己申告ではなく、サーバが接続から決める。** PC がこの種別を
+    /// 名乗ってきても受け口は捨てる（他の PC の在否を偽れる道を作らないため）。
+    AgentPresence { agent_id: AgentId, connected: bool },
     /// そのセッションの費用と手間だけの差分更新（status 設計「便」）。
     ///
     /// 上の [`ServerMessage::RateLimits`] と**同じ payload から届くが、属する相手が違う**。
@@ -1567,6 +1576,48 @@ mod tests {
                 limits: RateLimits { windows: vec![] },
                 login: None,
             }
+        );
+    }
+
+    #[test]
+    fn 接続の在否の便は往復して戻る() {
+        for connected in [true, false] {
+            let 便 = ServerMessage::AgentPresence {
+                agent_id: AgentId::new(),
+                connected,
+            };
+            let text = serde_json::to_string(&便).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ServerMessage>(&text).unwrap(),
+                便,
+                "往復で在否が落ちている（connected={connected}）"
+            );
+        }
+    }
+
+    #[test]
+    fn 接続の在否の便は決まった綴りで線に乗る() {
+        let agent_id = AgentId::new();
+        let uuid = agent_id.0;
+        let text = serde_json::to_string(&ServerMessage::AgentPresence {
+            agent_id,
+            connected: true,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"agent_presence","agent_id":"{uuid}","connected":true}}"#)
+        );
+        assert!(!text.contains("card_id"));
+
+        let text = serde_json::to_string(&ServerMessage::AgentPresence {
+            agent_id,
+            connected: false,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"agent_presence","agent_id":"{uuid}","connected":false}}"#)
         );
     }
 
