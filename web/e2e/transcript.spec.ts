@@ -1939,3 +1939,37 @@ test('PJT 専用画面の横並びの区画にも、発言のコピーのボタ�
   await expect(区画.locator('[data-testid="transcript-row"][data-kind="user_message"] [data-testid="copy-message"]').first()).toBeVisible()
   await expect(区画.locator('[data-testid="transcript-row"][data-kind="assistant_text"] [data-testid="copy-message"]').first()).toBeVisible()
 })
+
+test('1行の短い本文でも、コピーのボタンは行の高さを変えず、隣の行の押す所を奪わない', async ({ page }) => {
+  // 発言と発言のあいだに活動の行（全幅の見出しのボタン）が挟まる実物の履歴で見る。
+  // 当たり判定を見た目より広げているので、行の上端に近いボタンが1つ上の行へ食い込みうる
+  await startSession(page)
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
+  await showTranscript(page)
+  await expect
+    .poll(async () => Number(await page.getByTestId('transcript-status').getAttribute('data-row-count')), {
+      timeout: 30_000,
+    })
+    .toBeGreaterThan(0)
+  await expect(page.locator('[data-testid="transcript-row"][data-kind="assistant_text"] [data-testid="copy-message"]').first()).toBeVisible(届くまで)
+  const 結果 = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="transcript-row"]')].flatMap((row) => {
+      const button = row.querySelector('[data-testid="copy-message"]') as HTMLElement | null
+      if (button === null) return []
+      const 高さ = row.getBoundingClientRect().height
+      button.style.display = 'none'
+      const 外した = row.getBoundingClientRect().height
+      button.style.display = ''
+      const 矩形 = button.getBoundingClientRect()
+      const 上 = document.elementFromPoint(矩形.left + 矩形.width / 2, 矩形.top - 3)
+      return [{ 高さの差: Math.abs(高さ - 外した), 上がボタン: 上 !== null && button.contains(上) }]
+    }),
+  )
+  expect(結果.length, 'ボタンのある行を測っている').toBeGreaterThan(2)
+  for (const 一行 of 結果) {
+    expect(一行.高さの差).toBeLessThan(0.5)
+    expect(一行.上がボタン, '上の行の押す所をボタンが奪っていないこと').toBe(false)
+  }
+})

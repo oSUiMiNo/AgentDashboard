@@ -13,6 +13,9 @@ const DONE_MS = 1600
  *
  * # 置き方
  *
+ * 当たり判定は見た目より左右と下へ 8px 広げる（指で押せるように）。**上へは広げない**——
+ * 行の上端に近いので、広げると1つ上の行の見出しの右端を奪う。
+ *
  * **常に出す**（マウスを乗せたときだけにしない。指の画面では乗せる操作が無い）。行の高さを
  * 変えないよう、置き場所は呼ぶ側が決める——吹き出しの横の空きと、アシスタントの本文の
  * 右上（`TranscriptRow.tsx` の `MarkdownBody`）。仮想化は行の実測の高さを持つので、
@@ -83,7 +86,7 @@ export function CopyMessageButton({
             event.stopPropagation()
             copy()
           }}
-          className={`text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:-inset-2 after:content-[''] focus-visible:ring-2 ${className}`}
+          className={`text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-2 after:content-[''] focus-visible:ring-2 ${className}`}
         >
           {state === 'done' ? (
             <svg
