@@ -95,8 +95,9 @@ fn has_hint(line: &str) -> bool {
             continue;
         };
         if let Some(word) = hint_word(&line[index + key_len..])
-            && !word.eq_ignore_ascii_case("interrupt")
-            && !word.eq_ignore_ascii_case("stop")
+            && !["interrupt", "stop", "again", "twice"]
+                .iter()
+                .any(|transient| word.eq_ignore_ascii_case(transient))
         {
             return true;
         }
@@ -116,18 +117,22 @@ fn last_lines<'a>(lines: &[&'a str], window: usize) -> Vec<&'a str> {
     lines[lines.len().saturating_sub(window)..].to_vec()
 }
 
-fn menu_choices<'a>(lines: &[&'a str]) -> Vec<&'a str> {
-    last_lines(lines, CURSOR_WINDOW)
-        .into_iter()
-        .filter_map(|line| {
-            let trimmed = line.trim_start();
-            if trimmed == line || !starts_with_cursor(trimmed) {
-                return None;
-            }
+fn numbered_menu(lines: &[&str]) -> bool {
+    let mut with_cursor = false;
+    let mut without_cursor = false;
+    for line in last_lines(lines, CURSOR_WINDOW) {
+        let trimmed = line.trim_start();
+        if trimmed == line {
+            continue;
+        }
+        if starts_with_cursor(trimmed) {
             let cursor_len = trimmed.chars().next().map_or(0, char::len_utf8);
-            Some(&trimmed[cursor_len..])
-        })
-        .collect()
+            with_cursor |= is_numbered(&trimmed[cursor_len..]);
+        } else {
+            without_cursor |= is_numbered(trimmed);
+        }
+    }
+    with_cursor && without_cursor
 }
 
 pub fn is_asking(screen: &str) -> bool {
@@ -135,8 +140,7 @@ pub fn is_asking(screen: &str) -> bool {
     if lines.is_empty() {
         return false;
     }
-    last_lines(&lines, HINT_WINDOW).into_iter().any(has_hint)
-        || menu_choices(&lines).into_iter().any(is_numbered)
+    last_lines(&lines, HINT_WINDOW).into_iter().any(has_hint) || numbered_menu(&lines)
 }
 
 fn screen_tail(screen: &str) -> String {
@@ -415,6 +419,31 @@ mod tests {
     fn 番号つきの選択肢があれば案内が無くても選択待ちにする() {
         assert!(is_asking("質問\n\n ❯ 1. はい\n   2. いいえ"));
         assert!(!is_asking("質問\n\n 1. はい\n 2. いいえ"));
+    }
+
+    #[test]
+    fn 表や引用の行が番号で始まっていても選択待ちにしない() {
+        assert!(!is_asking(
+            "  │ 1. 手順 │ 内容 │\n  │ 2. 設計 │ 内容 │\n\n❯ "
+        ));
+        assert!(!is_asking("  > 1. 引用\n  > 2. 引用\n\n❯ "));
+        assert!(!is_asking("  * 1. 項目\n  * 2. 項目"));
+        assert!(!is_asking("  1. 手順\n  2. 設計"));
+    }
+
+    #[test]
+    fn カーソルが番号つきの選択肢の途中にあっても選択待ちにする() {
+        assert!(is_asking(
+            "質問\n\n  1. はい\n ❯ 2. いいえ\n  3. 分からない"
+        ));
+        assert!(is_asking("質問\n\n > 1. はい\n   2. いいえ"));
+    }
+
+    #[test]
+    fn 一時的な案内の語は選択待ちにしない() {
+        assert!(!is_asking("  Esc again to clear"));
+        assert!(!is_asking("Press Esc twice to edit the previous message"));
+        assert!(is_asking("a\nb\nEsc to cancel"));
     }
 
     #[test]
