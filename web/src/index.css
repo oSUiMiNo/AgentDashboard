@@ -817,6 +817,9 @@
   color: var(--color-muted-foreground);
 }
 .prose-dashboard a { text-decoration: underline; }
+/* 長いパスと URL は折り返す。折り返さないと、会話の箱全体に横スクロールバーが出る（コードブロックと表は、自分の横スクロールを持つので対象外） */
+.prose-dashboard { overflow-wrap: break-word; }
+.prose-dashboard :not(pre) > code { box-decoration-break: clone; }
 .prose-dashboard table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-dashboard th, .prose-dashboard td {
   border: 1px solid var(--color-border);

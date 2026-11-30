@@ -37,6 +37,7 @@ fixtures/
    ├ rewound/
    ├ interactive-only/
    ├ markdown-bodies/
+   ├ long-unbreakable-text/
    ├ fold-lines/
    ├ softbreaks/
    └ screens/
@@ -54,6 +55,7 @@ fixtures/
 | `rewound/` | `/rewind` で会話が分岐した状態（同じファイルに `parentUuid: null` の根が2つある）を最小の形で |
 | `interactive-only/` | **対話モードでしか現れないレコード種別**（`file-history-snapshot` / `file-history-delta` / `mode` / `permission-mode` / `summary`）が本文の間に挟まった状態 |
 | `markdown-bodies/` | 整形と折りたたみの材料。**切れ目が記法の途中（囲みコード・表の区切り行）へ来るように長さを合わせてある**——実物では境目を狙って作れない |
+| `long-unbreakable-text/` | **折り返す場所の無い長い文字**（長いパス・長い URL・箇条書きの中のそれ・普通の文字のパス）に、表と囲みコードを添えたもの。会話の箱に横スクロールバーが出ないことと、囲みコードだけは自分の横スクロールを持つことを確かめる材料。パスと URL は中立の名前（`example`）にしてある |
 | `fold-lines/` | **行数で畳むしきい値の境目**を並べたもの（実効行数 74／78／81／201 ＋ 198）。**しきい値のすぐ下・猶予の中・猶予のすぐ上・2段目に入る長さ**にあたる。各行は代表幅（80）より短くしてあるので、**実効行数と見た目の行数が一致する**——ずれると、何を確かめている材料なのか読めなくなる。5本目（198行）は**囲みコードの直後で予算が尽きる**ように行数を合わせてあり、末尾を整えないと**中身がゼロのコードブロック**が残る（設計§6-5） |
 | `empty-thinking/` | **本文が空の思考**（Claude Code は署名だけを書き、本文を書かない）を活動の間に挟んだもの。**行数を少なくしてあるのが要点**——`fold-lines` の末尾へ足すと**仮想化で窓の外へ出て DOM に現れず**、E2E が0を数えて「何も見ていない」状態で通ってしまう |
 | `forked-suppressed/` | **枝分かれの子が親から引き継いだ履歴を、伏せろという印つきで持っている状態。** 0行目が `history-suppression`（`cause: fork_inherit`）で、**引き継いだ行だけが `forkedFrom` を持つ**。`forkedFrom` は**オブジェクト**（`sessionId` ＋ `messageUuid`）で、実物と同じ形にしてある——**文字列だと思って `as_str()` で取り出す実装にすると、伏せる処理ごと黙って効かなくなる** |

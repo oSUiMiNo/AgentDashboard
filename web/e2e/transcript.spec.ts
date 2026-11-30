@@ -677,6 +677,29 @@ test('「畳む」も左右中央にあり、上の余白が倍', async ({ page 
   void 畳んだとき
 })
 
+test('長いパスと URL は折り返され、会話の箱に横スクロールバーが出ない', async ({ page }) => {
+  // 折り返さない文字が1つあるだけで、会話の箱全体に横スクロールバーが出る。
+  // コードブロックだけは、自分の横スクロールを持つ（利用者の指定）ので残る
+  await page.setViewportSize({ width: 390, height: 900 })
+  await startSession(page)
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 'synthetic/long-unbreakable-text/session.jsonl')
+  await showTranscript(page)
+  const bubble = page.locator('[data-testid="transcript-row"][data-kind="assistant_text"]').first()
+  await expect(bubble).toBeVisible(届くまで)
+
+  const 測り = await page.getByTestId('transcript-tree').evaluate((panel) => {
+    const code = panel.querySelector('.prose-dashboard pre code') as HTMLElement | null
+    return {
+      はみ出し: panel.scrollWidth - panel.clientWidth,
+      コードブロックの横スクロール: code === null ? null : code.scrollWidth - code.clientWidth,
+    }
+  })
+  expect(測り.はみ出し, '会話の箱に横スクロールが出ていない').toBeLessThanOrEqual(1)
+  expect(測り.コードブロックの横スクロール, 'コードブロックは自分の横スクロールを持つ').toBeGreaterThan(1)
+})
+
 test('吹き出しの中は、青基調で揃っている', async ({ page }) => {
   // 要望13。囲みコードや表が**無彩色の灰のまま**だと、青の上でそこだけ色が変わって
   // 見え、読みにくい。**色相で見る**——「灰でないこと」を数字で言うには彩度が要る
