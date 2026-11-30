@@ -712,6 +712,35 @@ async fn 設定の変更は触った項目だけが変わる() {
 }
 
 #[tokio::test]
+async fn 軽いモードはコマンドラインから変えられ_起動の側へ届く() {
+    let dir = work_dir("settings-light");
+    let fake_global = dir.join("claude-settings.json");
+    std::fs::write(&fake_global, "{}").expect("偽のグローバル設定を書けること");
+    let server = TestServer::start_with_settings(Config::default(), fake_global).await;
+    let target = target_of(&server);
+    assert!(!server.manager.light_sessions());
+
+    let body = client::settings_update_body("light_sessions", "true").expect("本文を組めること");
+    let raw = client::settings_set(&target, body)
+        .await
+        .expect("変えられること");
+    let view: serde_json::Value = serde_json::from_str(&raw).expect("応答を読めること");
+    assert_eq!(view["light_sessions"], true, "触った項目: {raw}");
+    assert_eq!(
+        view["project_autostart_session"], false,
+        "触っていない項目が動いている: {raw}"
+    );
+    assert!(
+        server.manager.light_sessions(),
+        "CLI から変えたのに SessionManager へ届いていない"
+    );
+
+    // 真偽以外は送る前に断る（引数の誤り）
+    let err = client::settings_update_body("light_sessions", "yes").expect_err("真偽以外は断る");
+    assert!(err.contains("light_sessions"), "{err}");
+}
+
+#[tokio::test]
 async fn ファイル閲覧の上限は_CLI_から変えられ_ローカルでは警告が出ず_選択肢外は送らない() {
     // `ファイル閲覧の上限を設定から変え、大きいものは流し読みする` テスト計画フェーズ5。
     // 設定の口は `start_with_settings` でだけ生える（`start` の器には無い）

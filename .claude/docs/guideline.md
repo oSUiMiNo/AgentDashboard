@@ -2899,6 +2899,7 @@ grep -rn "always_bypass_permissions" server/        # 既存キーの綴りで�
 | `server-core/src/portable.rs` のテスト2本 | **持ち出しの網羅性。** 書き出して読み戻すと全キーが揃うこと／行が無い設定も埋めて書き出すこと |
 | **`core/src/client/mod.rs` の `settings_update_body`** | **CLI は自前のキー表を持っている。** `BOOL_KEYS` ／ `NUMBER_KEYS` と、断り文の `listing` の**両方**へ足す |
 | **`core/tests/settings_io.rs`** | **持ち出しの期待値をキー名で直書きしている。** `ACCOUNT_KEYS` を参照していないので、**記号名の `grep` には出てこない** |
+| **`web/e2e/settings.spec.ts`** | **持ち出しの結果の件数（`portable-outcome` の「N件」）を数で直書きしている。** `make ci` に e2e が入っていないので、足した回では落ちない（`8b9d136c` で 8→9、軽いモードの追加で 9→10 に直した） |
 
 **表の最後の2行（`core/` 側の2つ）がいちばん外しやすい。** どちらも `server-core` の外にあるためで、実際にこの2つが漏れていた。
 

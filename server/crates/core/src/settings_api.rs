@@ -57,6 +57,9 @@ pub struct SettingsView {
     /// **PC 側に初期値の出どころが無い**ので、`always_bypass_permissions` と違って
     /// 名乗りを覗きに行かない。行が無ければ既定（`false`）がそのまま出る。
     pub project_autostart_session: bool,
+    /// この PC で起こすセッションを軽いモードで起こすか（仮置き。詳細は
+    /// `db::settings::LIGHT_SESSIONS`）。サーバモードでは保存と取得だけが通り、効かない。
+    pub light_sessions: bool,
     /// その CLI が受け付ける権限モード（正規値）。繋がっている PC ぶんを合併したもの
     pub available_modes: Vec<protocol::PermissionMode>,
     /// PC ごとのモデル表（設計§13-4）。キーは `agent_id`、ローカルは `"local"`
@@ -371,6 +374,7 @@ async fn api_server_settings(
             identity.account_id,
         )
         .await,
+        light_sessions: db::settings::light_sessions(hub.db(), identity.account_id).await,
         motion_quiet: db::settings::motion_quiet(hub.db(), identity.account_id).await,
         available_modes,
         model_tables,
@@ -415,6 +419,7 @@ async fn api_server_settings(
 pub struct SettingsUpdate {
     pub always_bypass_permissions: Option<bool>,
     pub project_autostart_session: Option<bool>,
+    pub light_sessions: Option<bool>,
     /// LAN 開放の共有パスワード（設計§8-3）。**平文で受けてここでハッシュにする。**
     ///
     /// 受け付けるのは**ローカルモードの 127.0.0.1 から**だけ。LAN の向こうから
@@ -621,6 +626,7 @@ pub async fn api_settings(
             identity.account_id,
         )
         .await,
+        light_sessions: db::settings::light_sessions(state.auth.db(), identity.account_id).await,
         motion_quiet: db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
         available_modes: store.available_modes().to_vec(),
         model_tables: store.local_model_tables(&state.manager.aliases().all()),
@@ -727,6 +733,13 @@ pub async fn api_update_settings(
             .map_err(save_failed)?;
     }
 
+    if let Some(value) = update.light_sessions {
+        db::settings::set_light_sessions(state.auth.db(), identity.account_id, value)
+            .await
+            .map_err(save_failed)?;
+        reflect_light_sessions(&state.manager, &identity, value);
+    }
+
     if let Some(段) = &update.motion_quiet {
         db::settings::set_motion_quiet(state.auth.db(), identity.account_id, 段)
             .await
@@ -795,6 +808,8 @@ pub async fn api_update_settings(
                 identity.account_id,
             )
             .await,
+            light_sessions: db::settings::light_sessions(state.auth.db(), identity.account_id)
+                .await,
             motion_quiet: db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
             available_modes: Vec::new(),
             model_tables: BTreeMap::new(),
@@ -892,6 +907,12 @@ async fn api_server_update_settings(
 
     if let Some(value) = update.project_autostart_session {
         db::settings::set_project_autostart_session(hub.db(), identity.account_id, value)
+            .await
+            .map_err(save_failed)?;
+    }
+
+    if let Some(value) = update.light_sessions {
+        db::settings::set_light_sessions(hub.db(), identity.account_id, value)
             .await
             .map_err(save_failed)?;
     }
@@ -1002,6 +1023,7 @@ async fn api_export(
         memo_limits,
         always_bypass,
         db::settings::project_autostart_session(state.auth.db(), identity.account_id).await,
+        db::settings::light_sessions(state.auth.db(), identity.account_id).await,
         &db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
         &db::settings::file_modes(state.auth.db(), identity.account_id).await,
         env!("CARGO_PKG_VERSION"),
@@ -1039,6 +1061,12 @@ async fn api_import(
         db::settings::set_project_autostart_session(state.auth.db(), identity.account_id, value)
             .await
             .map_err(save_failed)?;
+    }
+    if let Some(value) = parsed.light_sessions() {
+        db::settings::set_light_sessions(state.auth.db(), identity.account_id, value)
+            .await
+            .map_err(save_failed)?;
+        reflect_light_sessions(&state.manager, &identity, value);
     }
     if let Some(段) = parsed.motion_quiet() {
         db::settings::set_motion_quiet(state.auth.db(), identity.account_id, 段)
@@ -1083,6 +1111,7 @@ async fn api_server_export(
         memo_limits,
         always_bypass,
         db::settings::project_autostart_session(hub.db(), identity.account_id).await,
+        db::settings::light_sessions(hub.db(), identity.account_id).await,
         &db::settings::motion_quiet(hub.db(), identity.account_id).await,
         &db::settings::file_modes(hub.db(), identity.account_id).await,
         env!("CARGO_PKG_VERSION"),
@@ -1115,6 +1144,11 @@ async fn api_server_import(
     }
     if let Some(value) = parsed.project_autostart_session() {
         db::settings::set_project_autostart_session(hub.db(), identity.account_id, value)
+            .await
+            .map_err(save_failed)?;
+    }
+    if let Some(value) = parsed.light_sessions() {
+        db::settings::set_light_sessions(hub.db(), identity.account_id, value)
             .await
             .map_err(save_failed)?;
     }
@@ -1279,6 +1313,32 @@ fn log_file_view_limit_changed(
     );
 }
 
+/// 記録へ書いたあとに、軽いモードをこれから起こすセッションへ効かせる（ローカルモード）。
+fn reflect_light_sessions(manager: &SessionManager, identity: &Identity, value: bool) {
+    manager.set_light_sessions(value);
+    tracing::info!(
+        kind = "light_sessions_changed",
+        account_id = %identity.account_id,
+        light = value,
+        "軽いモードを切り替えました（これから起こすセッションから効きます）"
+    );
+}
+
+/// 起動時に、記録の軽いモードを `SessionManager` へ反映する（ローカルモード）。
+///
+/// **セッションを1本も起こす前に呼ぶ**。呼ばないと、記録がオンでも再起動のたびに既定（オフ）へ
+/// 戻ってしまう。
+pub async fn apply_stored_light_sessions(manager: &SessionManager, auth: &AuthContext) {
+    let value = db::settings::light_sessions(auth.db(), db::LOCAL_ACCOUNT_ID).await;
+    manager.set_light_sessions(value);
+    if value {
+        tracing::info!(
+            kind = "light_sessions_applied",
+            "軽いモードで起こします（設定どおり、グローバル設定を読みません）"
+        );
+    }
+}
+
 /// 保存に失敗したときの返し方。
 ///
 /// **黙って失敗すると「変えたのに戻る」**という追いにくい形になるので、必ず断りを返す。
@@ -1314,6 +1374,7 @@ mod tests {
         SettingsUpdate {
             always_bypass_permissions: None,
             project_autostart_session: None,
+            light_sessions: None,
             lan_password: None,
             sync_interval_secs: None,
             screen_interval_ms: None,

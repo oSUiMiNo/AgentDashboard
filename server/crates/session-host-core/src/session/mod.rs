@@ -2629,6 +2629,8 @@ pub struct SessionManager {
     /// **これから起こすセッションのため**に持つ。すでに動いているセッションへは
     /// [`SessionManager::set_screen_settings`] がその場で配るので、両方が要る。
     screen_settings: Mutex<screen::ScreenSettings>,
+    /// 軽いモード（エージェントの仮置き・利用者未承認）。これから起こすセッションだけに効く。
+    light_sessions: AtomicBool,
     /// いま起こし直している最中のカード（接続断のカードを復旧ボタンで戻す 設計§8-2）。
     ///
     /// **この集合が1台に1つで足りる**のが、上限を実体を持つ側に置いた理由である。
@@ -3559,6 +3561,7 @@ impl SessionManager {
             claude_settings,
             aliases,
             screen_settings: Mutex::new(screen::ScreenSettings::default()),
+            light_sessions: AtomicBool::new(false),
             reviving: Mutex::new(ReviveTable::default()),
             revive_slots: Arc::new(Semaphore::new(REVIVE_PARALLEL)),
             memory: Mutex::new(Arc::new(crate::resources::ProcMeminfo)),
@@ -3591,6 +3594,15 @@ impl SessionManager {
 
     fn screen_settings(&self) -> screen::ScreenSettings {
         *self.screen_settings.lock().expect("ロックが壊れていない")
+    }
+
+    /// 軽いモードを切り替える。**これから起こすセッションから**効く（動いているものは触らない）。
+    pub fn set_light_sessions(&self, light: bool) {
+        self.light_sessions.store(light, Ordering::Relaxed);
+    }
+
+    pub fn light_sessions(&self) -> bool {
+        self.light_sessions.load(Ordering::Relaxed)
     }
 
     /// 画面の配信を始める（設計§7-4）。**視聴者が現れたときだけ**呼ばれる。
@@ -3914,7 +3926,7 @@ impl SessionManager {
             &project_path,
             start,
             &settings.path,
-            extra_args,
+            &lifecycle::with_light_args(extra_args, self.light_sessions()),
         );
 
         let (chunk_tx, chunk_rx) = mpsc::channel(CHUNK_QUEUE);
