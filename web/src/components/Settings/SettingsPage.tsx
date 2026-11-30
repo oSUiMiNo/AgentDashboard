@@ -236,6 +236,43 @@ export function SettingsPage() {
         </p>
       </div>
 
+      <div className="border-border flex flex-col gap-2 rounded-xl border p-4">
+        <label
+          data-testid="light-sessions-label"
+          className="flex items-center gap-3"
+        >
+          <input
+            type="checkbox"
+            data-testid="light-sessions-toggle"
+            className="size-4 disabled:cursor-not-allowed"
+            disabled={loading}
+            checked={settings.light_sessions}
+            onChange={(event) =>
+              void update({ light_sessions: event.target.checked })
+            }
+          />
+          <span className="text-sm font-medium">
+            セッションを軽いモードで起こす
+          </span>
+        </label>
+        <p
+          data-testid="light-sessions-hint"
+          className="text-muted-foreground text-xs"
+        >
+          オンにすると、claude の設定のうち「プロジェクト」と「ローカル」だけを読んで起動します（
+          <code>--setting-sources project,local</code>）。1セッションのメモリが大きく減ります
+          （以前の環境での実測：約1.2GB から約0.35GB、プロセスは14本から3本）。
+          ダッシュボードの状態表示とモデル表示は今までどおり動きます。
+          <strong className="text-amber-300">
+            {' '}
+            外れるもの：グローバル設定（<code>~/.claude/settings.json</code>・
+            <code>~/.claude.json</code>）に書いた MCP サーバ・プラグイン・フック・スキル・権限の設定。
+          </strong>{' '}
+          起動済みのセッションには効かず、起こし直したときから効きます。
+          {hasRemote && ' 別の PC のセッションには効きません。'}
+        </p>
+      </div>
+
       <div className="border-border flex flex-col gap-3 rounded-xl border p-4">
         <h3 className="text-sm font-medium">同期と表示の間隔</h3>
         <Choice

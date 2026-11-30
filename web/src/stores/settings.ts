@@ -108,6 +108,11 @@ export interface Settings {
    */
   project_autostart_session: boolean
   /**
+   * この PC で起こすセッションを軽いモードで起こすか（仮置き。サーバの
+   * `db::settings::LIGHT_SESSIONS` が正）。**既定は OFF。** 別の PC には効かない。
+   */
+  light_sessions: boolean
+  /**
    * 一覧のカードをどこまで静めるか（カード設計§9-5-2）。
    *
    * `lively`（既定・何も止めない）／`calm`（作業中の回転だけ止める）／
@@ -265,6 +270,7 @@ export interface ImageUploadSettings {
 export type SettingsPatch = Partial<{
   always_bypass_permissions: boolean
   project_autostart_session: boolean
+  light_sessions: boolean
   lan_password: string
   sync_interval_secs: number
   screen_interval_ms: number
@@ -360,6 +366,7 @@ const FALLBACK: Settings = {
   always_bypass_permissions: false,
   // 読めていない間に「追加したら起こす」で出すと、意図しない claude が1本立ち上がる
   project_autostart_session: false,
+  light_sessions: false,
   // **既定は賑やか。** 読めるまでの間だけ静かに出すと、読めた瞬間に画が変わる
   motion_quiet: 'lively',
   available_modes: PERMISSION_MODES.map((mode) => mode.value),
@@ -424,6 +431,7 @@ function fillMissing(settings: Settings): Settings {
   // 古いサーバはこれらのキーを返さない。undefined のまま持つと画面が落ちる
   settings.model_tables ??= {}
   settings.agents ??= []
+  settings.light_sessions ??= FALLBACK.light_sessions
   settings.intervals ??= FALLBACK.intervals
   settings.lan_password ??= FALLBACK.lan_password
   // **メモの保持も5つ目として埋める**（レビュー対応5）。`version select` は実在
@@ -508,6 +516,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (
       patch.always_bypass_permissions !== undefined ||
       patch.project_autostart_session !== undefined ||
+      patch.light_sessions !== undefined ||
       patch.motion_quiet !== undefined
     ) {
       set({
@@ -517,6 +526,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             patch.always_bypass_permissions ?? previous.always_bypass_permissions,
           project_autostart_session:
             patch.project_autostart_session ?? previous.project_autostart_session,
+          light_sessions: patch.light_sessions ?? previous.light_sessions,
           // 静けさは**選んだ瞬間に一覧のカードの動きが変わる**ので、往復を待たせると
           // 「選んだのに効かない」ように見える
           motion_quiet: patch.motion_quiet ?? previous.motion_quiet,
