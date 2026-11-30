@@ -327,4 +327,24 @@ describe('PC の在席と取り直し', () => {
     expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
     expect(useSettingsStore.getState().loading).toBe(false)
   })
+
+  it('新しい取り直しが失敗したときは、先に返った正しい答えを使う', async () => {
+    useSettingsStore.setState({ settings: INITIAL, loading: true })
+    const 待ち: Array<(value: Response) => void> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Promise<Response>((resolve) => 待ち.push(resolve))),
+    )
+
+    const 古い = useSettingsStore.getState().load()
+    const 新しい = useSettingsStore.getState().load()
+
+    待ち[1]?.(new Response('bad gateway', { status: 502 }))
+    await 新しい
+    待ち[0]?.(答え(true))
+    await 古い
+
+    expect(useSettingsStore.getState().settings.agents[0]?.connected).toBe(true)
+    expect(useSettingsStore.getState().loading).toBe(false)
+  })
 })

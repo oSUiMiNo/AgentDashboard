@@ -465,13 +465,17 @@ export const LOCAL_TABLE_KEY = 'local'
 const asked = new Set<string>()
 
 /**
- * `load` を始めた通し番号。**最後に始めたものの答えだけを使う。**
+ * `load` を始めた通し番号と、手元へ映した最後の番号。**映し済みより古い答えは捨てる。**
  *
  * `load` は入場時・WebSocket が開くたび・PC の在席が変わるたび・知らないモデルを見た
  * ときに、重なって走る。先に始めた古い答えが後から返ると、新しい答え（たとえば PC が
  * 繋がった直後の取り直し）を古い値で上書きして、直したはずの画面がまた嘘をつく。
+ *
+ * 「最後に始めたものだけを使う」にはしない。新しいほうが失敗したとき（5xx・切断）に、
+ * 先に返った正しい答えまで捨てて、既定値のまま居続けてしまう。
  */
 let loadSeq = 0
+let appliedSeq = 0
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: FALLBACK,
@@ -520,7 +524,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const mine = ++loadSeq
     try {
       const response = await fetch('/api/settings')
-      if (mine !== loadSeq) {
+      if (mine < appliedSeq) {
         return
       }
       if (response.status === 401) {
@@ -529,13 +533,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         return
       }
       if (!response.ok) {
-        set({ loading: false })
+        if (mine === loadSeq) {
+          set({ loading: false })
+        }
         return
       }
       const settings = fillMissing((await response.json()) as Settings)
-      if (mine !== loadSeq) {
+      if (mine < appliedSeq) {
         return
       }
+      appliedSeq = mine
       set({ settings, loading: false })
     } catch {
       // 読めなくても画面は出す。既定値のまま（＝スキップしない側）で動く
