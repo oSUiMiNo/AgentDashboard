@@ -38,6 +38,10 @@ test.beforeAll(() => {
 })
 
 test.afterEach(async ({ page }) => {
+  // 狭い窓の試験が開いたままのサイドバーの幕は、電源ボタンを覆って後片付けを止める。
+  // 試験本体の途中で落ちても戻るよう、ここで開閉の記憶を消して窓を戻す
+  await page.evaluate(() => globalThis.localStorage.clear()).catch(() => {})
+  await page.setViewportSize({ width: 1280, height: 720 })
   await archiveAll(page)
 })
 
@@ -64,6 +68,18 @@ async function 三本並べて開く(page: Page): Promise<Locator> {
 
 const 面 = (rail: Locator) => rail.locator('> [data-rail-pane]')
 
+/**
+ * キーボードの利用者と同じ道で面へ入る。**焦点が「キーボードで入った」（`:focus-visible`）
+ * ことが、キーを面の移動として扱う条件**なので、`focus()` だけでは足りない（直前のマウスの
+ * 操作が残っていると輪の対象にならない）。1つ戻って、Tab で入り直す。
+ */
+async function キーボードで面へ入る(page: Page, pane: Locator) {
+  await pane.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(pane).toBeFocused()
+}
+
 async function 焦点のある面の番号(rail: Locator): Promise<number> {
   return rail.evaluate((el) => {
     const panes = [...el.children].filter((c) => c.hasAttribute('data-rail-pane'))
@@ -88,7 +104,11 @@ test('PJT 専用画面：面に「N面中のM面目」が付き、Tab で入る�
 test('PJT 専用画面：面へ移って ← → Home End で、隣の面・端の面へ移る', async ({ page }) => {
   const rail = await 三本並べて開く(page)
 
-  await 面(rail).first().focus()
+  // 起こしたばかりの区画の入力欄が焦点を持っていると、その面が「いまの面」になる。
+  // Tab で入るのは「いまの面」なので、どれであっても Home で最初の面へそろえてから始める
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await キーボードで面へ入る(page, rail.locator('> [data-rail-pane][tabindex="0"]'))
+  await page.keyboard.press('Home')
   expect(await 焦点のある面の番号(rail)).toBe(0)
 
   await page.keyboard.press('ArrowRight')
@@ -125,6 +145,22 @@ test('PJT 専用画面：面の中の入力欄の ← → は、面の移動に�
   expect(await 焦点のある面の番号(rail), '焦点は入力欄のまま（面へ移っていない）').toBe(-1)
   expect(await rail.evaluate((el) => el.scrollLeft), 'レールが動いていない').toBe(0)
   await expect(入力).toBeFocused()
+})
+
+test('PJT 専用画面：マウスで面の中を押したあとの End・Home は、面の移動に化けない', async ({ page }) => {
+  const rail = await 三本並べて開く(page)
+  // マウスで押すと、焦点を取れない文字の所は祖先の「いまの面」へ焦点が入る
+  const いまの面 = rail.locator('> [data-rail-pane][tabindex="0"]')
+  await いまの面.getByText('まだ履歴がありません').first().click()
+  expect(await 焦点のある面の番号(rail), '押した面へ焦点が入ること').toBeGreaterThanOrEqual(0)
+  const 前 = await rail.evaluate((el) => el.scrollLeft)
+  const 面の番号 = await 焦点のある面の番号(rail)
+
+  // 面の移動に化けるなら動く1本だけを押す（4本を続けると、行って戻って釣り合い、見分けが付かない）
+  await page.keyboard.press(面の番号 === 札の数 - 1 ? 'Home' : 'End')
+  await page.waitForTimeout(500)
+  expect(await rail.evaluate((el) => el.scrollLeft), 'レールが動いていない').toBe(前)
+  expect(await 焦点のある面の番号(rail), '焦点が別の面へ移っていない').toBe(面の番号)
 })
 
 test('PJT 専用画面：払って見ている面が変わると、Tab で入る面もそれに付いてくる', async ({ page }) => {
@@ -168,8 +204,7 @@ test('セッション専用画面：狭い窓のページ送りを ← → で�
 
   // ファイルの面が先頭へ差し込まれた。見えている面（ファイル）が、Tab で入る面になる
   await expect(面(rail).nth(0)).toHaveAttribute('tabindex', '0')
-  await 面(rail).first().focus()
-  await expect(面(rail).first()).toBeFocused()
+  await キーボードで面へ入る(page, 面(rail).first())
   await page.keyboard.press('ArrowRight')
   expect(await 焦点のある面の番号(rail)).toBe(1)
   await expect
@@ -181,9 +216,4 @@ test('セッション専用画面：狭い窓のページ送りを ← → で�
   await page.keyboard.press('ArrowLeft')
   expect(await 焦点のある面の番号(rail)).toBe(0)
   await expect.poll(async () => rail.evaluate((el) => el.scrollLeft)).toBeLessThan(2)
-
-  // 後片付け（`archiveAll`）は広い窓の前提で押す。開いたままのサイドバーの幕が
-  // 電源ボタンを覆うので、開閉の記憶を消して窓を戻しておく
-  await page.evaluate(() => globalThis.localStorage.clear())
-  await page.setViewportSize({ width: 1280, height: 720 })
 })

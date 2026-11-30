@@ -255,6 +255,29 @@ describe('キー', () => {
     expect(document.activeElement).toBe(field)
   })
 
+  it('マウスで押して面へ焦点が入っただけなら、キーを奪わない（履歴を End で末尾へ送る使い方を潰さない）', () => {
+    show()
+    fireEvent.pointerDown(panes()[0]!)
+    panes()[0]!.focus()
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+      expect(press(panes()[0]!, key)).toBe(true)
+    }
+    expect(scrollTo()).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(panes()[0])
+
+    // すでに焦点のある面をもう一度マウスで押しても、同じ（焦点は動かないので focusin は出ない）
+    fireEvent.pointerDown(panes()[0]!)
+    expect(press(panes()[0]!, 'End')).toBe(true)
+    expect(scrollTo()).not.toHaveBeenCalled()
+
+    // Tab で入り直せば、面の移動として働く
+    panes()[0]!.blur()
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    panes()[0]!.focus()
+    expect(press(panes()[0]!, 'ArrowRight')).toBe(false)
+    expect(document.activeElement).toBe(panes()[1])
+  })
+
   it('ほかの購読が先に preventDefault したキーは処理しない', () => {
     show()
     panes()[0]!.focus()

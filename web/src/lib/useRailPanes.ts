@@ -43,6 +43,8 @@ export function useRailPanes(railRef: RefObject<HTMLElement | null>): void {
 
     let current: HTMLElement | null = null
     let currentIndex = 0
+    let lastInput: 'pointer' | 'key' = 'key'
+    let focusByPointer = false
     let timer: ReturnType<typeof setTimeout> | null = null
 
     const isPane = (el: unknown): el is HTMLElement =>
@@ -113,6 +115,16 @@ export function useRailPanes(railRef: RefObject<HTMLElement | null>): void {
       if (!isPane(target)) {
         return
       }
+      /*
+        **マウスで押して面へ焦点が入っただけのときは、キーを奪わない。** 履歴の文字など
+        焦点を取れない所を押すと、焦点は祖先の面へ入る。そのまま End・Home・← → を
+        面の移動に化けさせると、履歴をキーで先頭・末尾へ送る使い方が潰れる。Tab で入った・
+        ← → で移った焦点のときだけ面の移動として扱う（`:focus-visible` は使えない：
+        押したキーの処理の時点で、マウスで入った焦点も「見える」側へ変わる）
+      */
+      if (focusByPointer) {
+        return
+      }
       const list = panes()
       const from = list.findIndex((pane) => pane.contains(target))
       const to = keyTarget(event.key, from, list.length)
@@ -141,6 +153,20 @@ export function useRailPanes(railRef: RefObject<HTMLElement | null>): void {
       const pane = panes().find((candidate) => candidate.contains(target))
       if (pane !== undefined) {
         setCurrent(pane)
+      }
+      if (isPane(target)) {
+        focusByPointer = lastInput === 'pointer'
+      }
+    }
+
+    const onAnyKey = () => {
+      lastInput = 'key'
+    }
+
+    const onPointerDown = () => {
+      lastInput = 'pointer'
+      if (isPane(rail.ownerDocument.activeElement)) {
+        focusByPointer = true
       }
     }
 
@@ -211,12 +237,16 @@ export function useRailPanes(railRef: RefObject<HTMLElement | null>): void {
       onScroll()
     })
     observer.observe(rail, { childList: true })
+    rail.ownerDocument.addEventListener('keydown', onAnyKey, true)
+    rail.ownerDocument.addEventListener('pointerdown', onPointerDown, true)
     rail.addEventListener('keydown', onKeyDown)
     rail.addEventListener('focusin', onFocusIn)
     rail.addEventListener('focusout', onFocusOut)
     rail.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       observer.disconnect()
+      rail.ownerDocument.removeEventListener('keydown', onAnyKey, true)
+      rail.ownerDocument.removeEventListener('pointerdown', onPointerDown, true)
       rail.removeEventListener('keydown', onKeyDown)
       rail.removeEventListener('focusin', onFocusIn)
       rail.removeEventListener('focusout', onFocusOut)
