@@ -141,24 +141,54 @@ describe('PC の在席が変わったとき', () => {
     vi.restoreAllMocks()
   })
 
-  it('設定の PC の一覧が取り直されたら、この一覧も取り直す', async () => {
-    // 開いたままだと、入場時の写しのまま「未接続」と言い続ける
+  const 一覧の行 = (connected: boolean) =>
+    ({
+      id: 'pc-1',
+      name: 'PC',
+      connected,
+      version: '0.1.0',
+      rate_limits: null,
+    }) as unknown as ReturnType<typeof useSettingsStore.getState>['settings']['agents'][number]
+
+  const 取りに行った回数 = (calls: { url: string }[]) =>
+    calls.filter((call) => call.url.startsWith('/api/account/agents')).length
+
+  it('PC の繋がっている・切れているが変わったら、この一覧も取り直す', async () => {
     vi.spyOn(useSettingsStore.getState(), 'load').mockResolvedValue(undefined)
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        settings: { ...state.settings, agents: [一覧の行(false)] },
+      }))
+    })
     const calls = show([], [])
-    await waitFor(() =>
-      expect(calls.filter((call) => call.url.startsWith('/api/account/agents'))).toHaveLength(1),
-    )
+    await waitFor(() => expect(取りに行った回数(calls)).toBe(1))
 
     act(() => {
       useSettingsStore.setState((state) => ({
-        settings: { ...state.settings, agents: [...state.settings.agents] },
+        settings: { ...state.settings, agents: [一覧の行(true)] },
       }))
     })
 
-    await waitFor(() =>
-      expect(
-        calls.filter((call) => call.url.startsWith('/api/account/agents')).length,
-      ).toBeGreaterThanOrEqual(2),
-    )
+    await waitFor(() => expect(取りに行った回数(calls)).toBeGreaterThanOrEqual(2))
+  })
+
+  it('使用上限が届いただけでは、この一覧を取り直さない', async () => {
+    vi.spyOn(useSettingsStore.getState(), 'load').mockResolvedValue(undefined)
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        settings: { ...state.settings, agents: [一覧の行(true)] },
+      }))
+    })
+    const calls = show([], [])
+    await waitFor(() => expect(取りに行った回数(calls)).toBe(1))
+
+    act(() => {
+      useSettingsStore.getState().applyRateLimits('pc-1', {
+        windows: [{ name: 'five_hour', used_percentage: 12, resets_at: 9_999_999_999 }],
+      } as never)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(取りに行った回数(calls)).toBe(1)
   })
 })

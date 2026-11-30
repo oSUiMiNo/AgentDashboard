@@ -65,7 +65,11 @@ export function AccountPage() {
   const serverVersion = useAuthStore((state) => state.auth.version ?? '')
   const logout = useAuthStore((state) => state.logout)
   const reloadSettings = useSettingsStore((state) => state.load)
-  const presenceSource = useSettingsStore((state) => state.settings.agents)
+  const presenceKey = useSettingsStore((state) =>
+    state.settings.agents
+      .map((agent) => `${agent.id}:${agent.connected}`)
+      .join('|'),
+  )
 
   const [tokens, setTokens] = useState<TokenView[]>([])
   const [agents, setAgents] = useState<AgentRow[]>([])
@@ -96,7 +100,7 @@ export function AccountPage() {
   // 入場時の写しのまま「未接続」と言い続ける
   useEffect(() => {
     void reload()
-  }, [reload, presenceSource])
+  }, [reload, presenceKey])
 
   const issue = async (event: React.FormEvent) => {
     event.preventDefault()
