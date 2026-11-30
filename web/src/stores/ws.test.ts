@@ -189,6 +189,17 @@ describe('WebSocket ストア', () => {
     expect(hasSessionSnapshotArrived()).toBe(true)
   })
 
+  it('描き直しの合図が来ないタブでも、取れた全体像を取り直さない', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0)
+
+    await useWsStore.getState().connect()
+    expect(hasSessionSnapshotArrived()).toBe(true)
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(snapshots()).toBe(1)
+  })
+
   it('最初の全体像が取れていれば、線が開いても取り直さない', async () => {
     await useWsStore.getState().connect()
     latest().accept()
