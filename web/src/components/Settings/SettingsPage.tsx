@@ -265,9 +265,11 @@ export function SettingsPage() {
           ダッシュボードの状態表示とモデル表示は今までどおり動きます。
           <strong className="text-amber-300">
             {' '}
-            外れるもの：グローバル設定（<code>~/.claude/settings.json</code>・
-            <code>~/.claude.json</code>）に書いた MCP サーバ・プラグイン・フック・スキル・権限の設定。
+            外れるもの：ユーザースコープ（<code>~/.claude/</code> のグローバル設定）に置いたもの全部。
+            MCP サーバ・プラグイン・フック・スキル・サブエージェント・スラッシュコマンド・権限の設定・
+            <code>~/.claude/CLAUDE.md</code> と <code>rules/</code> の指示。
           </strong>{' '}
+          プロジェクトの <code>.claude/</code> と <code>CLAUDE.md</code> は今までどおり読みます。
           起動済みのセッションには効かず、起こし直したときから効きます。
           {hasRemote && ' 別の PC のセッションには効きません。'}
         </p>

@@ -156,7 +156,10 @@ describe('セッションを軽いモードで起こす（エージェントの�
       'プラグイン',
       'フック',
       'スキル',
-      '~/.claude/settings.json',
+      'サブエージェント',
+      'スラッシュコマンド',
+      '~/.claude/CLAUDE.md',
+      'プロジェクトの',
     ]) {
       expect(hint).toHaveTextContent(word)
     }

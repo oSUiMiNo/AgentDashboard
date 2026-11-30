@@ -63,9 +63,9 @@ pub const DEFAULT_PROJECT_AUTOSTART_SESSION: bool = false;
 ///
 /// **アカウントスコープ**。`always_bypass_permissions` と同じ型で、起動の入口をどう使うかの話。
 ///
-/// オンだと claude の起動引数へ `--setting-sources project,local` を足し、グローバル設定
-/// （`~/.claude/settings.json`・`~/.claude.json`）の MCP サーバ・プラグイン・フック・スキル・
-/// 権限を読まない。代わりに1セッションあたりのメモリが大きく減る。
+/// オンだと claude の起動引数へ `--setting-sources project,local` を足し、ユーザースコープ
+/// （`~/.claude/` のグローバル設定）の MCP サーバ・プラグイン・フック・スキル・サブエージェント・
+/// コマンド・権限・`CLAUDE.md` を読まない。代わりに1セッションあたりのメモリが大きく減る。
 ///
 /// 既定は `false`。**外れるものが多いので、押していない側を既定にする。**
 /// 効くのは**この PC（ローカルモード）で起こすセッションだけ**で、別の PC のセッションホストへは
