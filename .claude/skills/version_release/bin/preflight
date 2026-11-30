@@ -58,10 +58,30 @@ else
   bad "Rust の道具のイメージ $image_tag が無い" "preflight --fix を流す（make setup-rust）"
 fi
 
+missing_deps() {
+  python3 - "$repo/web/package.json" "$1" <<'PY'
+import json, os, sys
+package = json.load(open(sys.argv[1], encoding="utf-8"))
+wanted = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
+missing = [
+    f"{name}@{version}"
+    for name, version in wanted.items()
+    if not os.path.exists(os.path.join(sys.argv[2], name, "package.json"))
+]
+print(" ".join(missing))
+PY
+}
+
 check_node_modules() {
   local tree="$1" label="$2"
   if [ -d "$tree/web/node_modules" ]; then
-    ok "$label の web/node_modules がある"
+    local missing
+    missing="$(missing_deps "$tree/web/node_modules")"
+    if [ -z "$missing" ]; then
+      ok "$label の web/node_modules がある（配る版の依存がそろっている）"
+    else
+      bad "$label の web/node_modules に、配る版の依存が足りない：$missing" "止まる（呼び出し側が入れる：cd $tree/web && npm install --no-save $missing）"
+    fi
   elif [ "$fix" -eq 1 ]; then
     echo "..  $label の web/node_modules が無いので npm ci を流す"
     local npm_log
@@ -88,7 +108,12 @@ if [ -d "$live_tree/.git" ]; then
     bad "実機ツリー $live_tree が main でない（$lb）か書きかけがある" "止まる（実機ツリーは人のもの。触らない）"
   fi
   if [ -d "$live_tree/web/node_modules" ]; then
-    ok "実機ツリー の web/node_modules がある"
+    live_missing="$(missing_deps "$live_tree/web/node_modules")"
+    if [ -z "$live_missing" ]; then
+      ok "実機ツリー の web/node_modules がある（配る版の依存がそろっている）"
+    else
+      bad "実機ツリー の web/node_modules に、配る版の依存が足りない：$live_missing" "止まる（実機ツリーは人のもの。入れるかは呼び出し側が決める：cd $live_tree/web && npm install --no-save $live_missing）"
+    fi
   else
     bad "実機ツリー の web/node_modules が無い（make build が web を建てられない）" "止まる（実機ツリーは人のもの。直すかは呼び出し側が決める：cd $live_tree/web && npm ci）"
   fi
