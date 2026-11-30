@@ -30,6 +30,8 @@ const DONE_MS = 1600
  *
  * 素の HTTP（LAN の IP）では `navigator.clipboard` が無く、古い方法も消えうる。**押しても
  * 何も起きない形にしない**——全文を選べる枠を、ボタンの脇に開く（行の高さは動かさない）。
+ * 枠が開いている間にもう一度押すと、写し直さず枠を閉じる。枠は Esc か、ボタンを押して閉じたとき、
+ * 焦点をボタンへ戻す（ボタンは包みの付け外しで作り直されるので、戻さないと焦点が消える）。
  */
 export function CopyMessageButton({
   text,
@@ -40,6 +42,15 @@ export function CopyMessageButton({
 }) {
   const [state, setState] = useState<State>('idle')
   const timer = useRef<number | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const refocus = useRef(false)
+
+  useEffect(() => {
+    if (state === 'idle' && refocus.current) {
+      refocus.current = false
+      buttonRef.current?.focus()
+    }
+  }, [state])
 
   useEffect(
     () => () => {
@@ -68,6 +79,7 @@ export function CopyMessageButton({
 
   const button = (
     <button
+      ref={buttonRef}
       type="button"
       data-testid="copy-message"
       data-state={state}
@@ -75,6 +87,10 @@ export function CopyMessageButton({
       title="この発言をコピー"
       onClick={(event) => {
         event.stopPropagation()
+        if (state === 'failed') {
+          refocus.current = true
+          return
+        }
         copy()
       }}
       className={`text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-2 after:content-[''] focus-visible:ring-2 ${className}`}
@@ -120,6 +136,9 @@ export function CopyMessageButton({
       <PopoverContent
         data-testid="copy-message-fallback"
         className="flex flex-col gap-1.5"
+        onEscapeKeyDown={() => {
+          refocus.current = true
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           const box = (event.currentTarget as HTMLElement).querySelector('textarea')

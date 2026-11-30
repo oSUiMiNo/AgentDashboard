@@ -130,4 +130,38 @@ describe('写せたとき・写せなかったとき', () => {
     expect(枠.value, '畳まれている本文も全文が入っていること').toBe(長い本文)
     expect(枠.readOnly).toBe(true)
   })
+  it('枠が開いている間にボタンを押すと、写し直さず枠を閉じて、焦点をボタンへ戻す', async () => {
+    vi.mocked(copyToClipboard).mockReset()
+    vi.mocked(copyToClipboard).mockResolvedValue(false)
+    await 置く(行({ kind: 'assistant_text', text: 長い本文 }, 'a1'))
+    fireEvent.click(ボタン('assistant_text')!)
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="copy-message-fallback"]')).not.toBeNull(),
+    )
+    expect(copyToClipboard).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(ボタン('assistant_text')!)
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="copy-message-fallback"]')).toBeNull(),
+    )
+    expect(copyToClipboard).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(document.activeElement).toBe(ボタン('assistant_text')))
+  })
+
+  it('枠を Esc で閉じたとき、焦点をボタンへ戻す', async () => {
+    vi.mocked(copyToClipboard).mockResolvedValue(false)
+    await 置く(行({ kind: 'assistant_text', text: 長い本文 }, 'a1'))
+    fireEvent.click(ボタン('assistant_text')!)
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="copy-message-fallback"]')).not.toBeNull(),
+    )
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="copy-message-fallback"]')).toBeNull(),
+    )
+    await waitFor(() => expect(document.activeElement).toBe(ボタン('assistant_text')))
+  })
 })
