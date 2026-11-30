@@ -111,6 +111,7 @@ async fn 書き出して読み戻すと元へ戻る() {
         .put(
             "/api/settings",
             r#"{"always_bypass_permissions":true,"project_autostart_session":true,
+                "light_sessions":true,
                 "sync_interval_secs":5,"motion_quiet":"calm",
                 "screen_interval_ms":300,"scrollback_lines":4000}"#,
         )
@@ -126,6 +127,7 @@ async fn 書き出して読み戻すと元へ戻る() {
         .put(
             "/api/settings",
             r#"{"always_bypass_permissions":false,"project_autostart_session":false,
+                "light_sessions":false,
                 "sync_interval_secs":60,"motion_quiet":"lively",
                 "screen_interval_ms":20000,"scrollback_lines":1000}"#,
         )
@@ -148,6 +150,13 @@ async fn 書き出して読み戻すと元へ戻る() {
     assert!(
         body.contains("\"project_autostart_session\":true"),
         "{body}"
+    );
+    assert!(body.contains("\"light_sessions\":true"), "{body}");
+    // 読み込みも、これから起こすセッションへ効かせる（記録だけ書いて manager が古いままだと、
+    // 画面は ON なのに効かない）
+    assert!(
+        server.manager.light_sessions(),
+        "読み込んだ軽いモードが SessionManager へ届いていない"
     );
     assert!(body.contains("\"sync_interval_secs\":5"), "{body}");
     // 画面の選択肢に足した 0.3秒 が、書き出し→読み込みの往復で戻ってくること
@@ -180,6 +189,8 @@ async fn 書き出しにはアカウントの設定しか入らない() {
             // `writable_roots` は乗らない**——あちらは絶対パスで、別の機械では
             // 別の場所を指すため、持ち出すと**書ける範囲が黙って広がる**
             "file_modes",
+            // 軽いモード（エージェントの仮置き）。秘密ではなく、どの機械でも同じ意味
+            "light_sessions",
             // メモの保持は利用体験の設定なので、持ち出しに乗る（メモ設計§11-2）。
             // **秘密ではない**ので、ここへ足してよい
             "memo_max_bytes",
@@ -599,6 +610,134 @@ async fn 画像の上限は持ち出しに乗らない() {
     assert!(
         !exported.contains("image_upload"),
         "サーバ全体の鍵が書き出しに乗っている: {exported}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 軽いモードは、画面（`PUT /api/settings`）から変えるとそのまま `SessionManager` へ効くこと。
+///
+/// 記録（DB）にだけ書いて manager を触らないと、**画面は ON で、次に起こすセッションは
+/// 重いまま**になる。再起動するまで直らないので、見つけにくい。
+#[tokio::test]
+async fn 軽いモードは設定の更新が起動の側へ届く() {
+    let (server, dir) = server().await;
+
+    // 既定は手元（オフ）のまま
+    assert!(!server.manager.light_sessions());
+    let (_, body) = server.get("/api/settings").await;
+    assert!(body.contains("\"light_sessions\":false"), "{body}");
+
+    let (status, body) = server
+        .put("/api/settings", r#"{"light_sessions":true}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"light_sessions\":true"), "{body}");
+    assert!(
+        server.manager.light_sessions(),
+        "記録は ON なのに SessionManager が古いまま"
+    );
+
+    // 別の項目だけを触っても、軽いモードは動かない
+    let (status, body) = server
+        .put("/api/settings", r#"{"project_autostart_session":true}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(server.manager.light_sessions(), "別の項目の更新で戻った");
+
+    let (status, body) = server
+        .put("/api/settings", r#"{"light_sessions":false}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        !server.manager.light_sessions(),
+        "オフへ戻したのに SessionManager が ON のまま"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 真偽以外は断り、断ったときは記録も manager も動かないこと。
+#[tokio::test]
+async fn 軽いモードに真偽以外は入らない() {
+    let (server, dir) = server().await;
+
+    for wrong in [r#"{"light_sessions":1}"#, r#"{"light_sessions":"true"}"#] {
+        let (status, body) = server.put("/api/settings", wrong).await;
+        assert!(
+            (400..500).contains(&status),
+            "{wrong} が通った: {status} {body}"
+        );
+    }
+    assert!(!server.manager.light_sessions());
+    let (_, body) = server.get("/api/settings").await;
+    assert!(body.contains("\"light_sessions\":false"), "{body}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 再起動しても軽いモードが戻らないこと。起動時に記録を読んで `SessionManager` へ載せる。
+///
+/// 載せ忘れると、記録は ON のまま再起動のたびに既定（オフ）へ戻る。画面は ON なので
+/// 利用者は気づけない。`serve()` が呼ぶ
+/// [`agentdashboard_core::settings_api::apply_stored_light_sessions`] を、同じ DB を指す
+/// 起動したての `SessionManager`（2回目に立てたサーバのもの）へ当てて確かめる。
+#[tokio::test]
+async fn 軽いモードは再起動のあとも記録から戻る() {
+    let dir = std::env::temp_dir().join(format!(
+        "agentdashboard-light-restart-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).expect("置き場所を作れること");
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "port = 8787\n").expect("書き出せること");
+    let database_url = format!("sqlite://{}", dir.join("dashboard.db").display());
+    let config = Config {
+        database_url: Some(database_url.clone()),
+        state_dir: Some(dir.join("state")),
+        ..Config::default()
+    };
+    std::fs::create_dir_all(dir.join("state")).expect("状態の置き場所を作れること");
+
+    {
+        let server =
+            common::TestServer::start_with_settings(config.clone(), config_path.clone()).await;
+        let (status, body) = server
+            .put("/api/settings", r#"{"light_sessions":true}"#)
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(server.manager.light_sessions());
+    }
+    // 落ちきるのを待つ（`restart.rs` と同じ）
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let second = common::TestServer::start_with_settings(config.clone(), config_path).await;
+    assert!(
+        !second.manager.light_sessions(),
+        "起動したての manager は既定（オフ）のはず"
+    );
+    let db = server_core::db::connect(&database_url)
+        .await
+        .expect("同じ DB へ繋げること");
+    let auth = server_core::auth::AuthContext::local(db, &config.server());
+
+    agentdashboard_core::settings_api::apply_stored_light_sessions(&second.manager, &auth).await;
+    assert!(
+        second.manager.light_sessions(),
+        "記録は ON なのに、起動時に manager へ載っていない"
+    );
+
+    // オフの記録なら ON で起動しない
+    let (status, body) = second
+        .put("/api/settings", r#"{"light_sessions":false}"#)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    second.manager.set_light_sessions(true);
+    agentdashboard_core::settings_api::apply_stored_light_sessions(&second.manager, &auth).await;
+    assert!(
+        !second.manager.light_sessions(),
+        "オフの記録なのに ON のまま起動した"
     );
 
     let _ = std::fs::remove_dir_all(dir);

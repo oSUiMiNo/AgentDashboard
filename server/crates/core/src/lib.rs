@@ -570,6 +570,7 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
         manager.program(),
         std::env::var_os("PATH").as_deref(),
     );
+    settings_api::apply_stored_light_sessions(&manager, &auth).await;
 
     // 起動している CLI へ問い合わせる2つを、まとめてブロッキング用のスレッドへ逃がす。
     //

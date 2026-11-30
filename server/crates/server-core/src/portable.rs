@@ -45,11 +45,13 @@ pub struct Exported {
 ///
 /// **行が無い設定も、埋めた値で書き出す**（同§7）。行があるものだけを書き出すと、
 /// 別のアカウントで読み込んだときに向こうの既存の値が残り、画面が一致しない。
+#[allow(clippy::too_many_arguments)]
 pub fn exported(
     intervals: Intervals,
     memo_limits: settings::MemoLimits,
     always_bypass: bool,
     project_autostart: bool,
+    light_sessions: bool,
     motion_quiet: &str,
     file_modes: &BTreeMap<String, String>,
     exported_by: &str,
@@ -73,6 +75,10 @@ pub fn exported(
             (
                 settings::PROJECT_AUTOSTART_SESSION.to_string(),
                 serde_json::json!(project_autostart),
+            ),
+            (
+                settings::LIGHT_SESSIONS.to_string(),
+                serde_json::json!(light_sessions),
             ),
             (
                 settings::SYNC_INTERVAL_SECS.to_string(),
@@ -133,6 +139,13 @@ impl Parsed {
     pub fn project_autostart_session(&self) -> Option<bool> {
         self.values
             .get(settings::PROJECT_AUTOSTART_SESSION)
+            .and_then(serde_json::Value::as_bool)
+    }
+
+    /// 軽いモード。入っていなければ `None`（＝いまの値を残す）。
+    pub fn light_sessions(&self) -> Option<bool> {
+        self.values
+            .get(settings::LIGHT_SESSIONS)
             .and_then(serde_json::Value::as_bool)
     }
 
@@ -282,6 +295,7 @@ mod tests {
             settings::MemoLimits::default(),
             true,
             true,
+            true,
             "calm",
             &BTreeMap::from([("md".to_string(), "editor".to_string())]),
             "0.0.0-test",
@@ -300,10 +314,31 @@ mod tests {
         assert!(parsed.ignored().is_empty());
         assert_eq!(parsed.always_bypass_permissions(), Some(true));
         assert_eq!(parsed.project_autostart_session(), Some(true));
+        assert_eq!(parsed.light_sessions(), Some(true));
         assert_eq!(
             parsed.merged_intervals(Intervals::default()),
             Intervals::default()
         );
+    }
+
+    #[test]
+    fn 隣り合う真偽値は取り違えずに往復する() {
+        // 引数が位置で渡る3つの真偽値を、全部違う並びで通す（同じ値だと入れ替わっても緑になる）
+        let text = serde_json::to_string_pretty(&exported(
+            Intervals::default(),
+            settings::MemoLimits::default(),
+            false,
+            true,
+            false,
+            "calm",
+            &BTreeMap::new(),
+            "0.0.0-test",
+        ))
+        .expect("書き出せること");
+        let parsed = parse(&text).expect("読めること");
+        assert_eq!(parsed.always_bypass_permissions(), Some(false));
+        assert_eq!(parsed.project_autostart_session(), Some(true));
+        assert_eq!(parsed.light_sessions(), Some(false));
     }
 
     #[test]
@@ -320,6 +355,7 @@ mod tests {
         let text = serde_json::to_string_pretty(&exported(
             Intervals::default(),
             変えた,
+            true,
             true,
             true,
             "calm",

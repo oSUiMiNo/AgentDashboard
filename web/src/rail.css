@@ -1,0 +1,8 @@
+/*
+  レールの面（`useRailPanes`）に焦点が来たときの輪。キーボードで面へ移ったときだけ見える。
+  内側へ描くのは、面がレールの端で切られても輪が欠けないため。
+*/
+[data-rail-pane]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

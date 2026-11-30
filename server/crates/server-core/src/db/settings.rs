@@ -59,6 +59,20 @@ pub const DEFAULT_ALWAYS_BYPASS_PERMISSIONS: bool = false;
 pub const PROJECT_AUTOSTART_SESSION: &str = "project_autostart_session";
 pub const DEFAULT_PROJECT_AUTOSTART_SESSION: bool = false;
 
+/// この PC で起こすセッションを「軽いモード」で起こすか（エージェントの仮置き・利用者未承認）。
+///
+/// **アカウントスコープ**。`always_bypass_permissions` と同じ型で、起動の入口をどう使うかの話。
+///
+/// オンだと claude の起動引数へ `--setting-sources project,local` を足し、ユーザースコープ
+/// （`~/.claude/` のグローバル設定）の MCP サーバ・プラグイン・フック・スキル・サブエージェント・
+/// コマンド・権限・`CLAUDE.md` を読まない。代わりに1セッションあたりのメモリが大きく減る。
+///
+/// 既定は `false`。**外れるものが多いので、押していない側を既定にする。**
+/// 効くのは**この PC（ローカルモード）で起こすセッションだけ**で、別の PC のセッションホストへは
+/// 届けない。起動済みのセッションには効かず、起こし直したときから効く。
+pub const LIGHT_SESSIONS: &str = "light_sessions";
+pub const DEFAULT_LIGHT_SESSIONS: bool = false;
+
 /// 一覧のカードの動きを、どこまで静めるか（カード設計§9-5-2）。
 ///
 /// **アカウントスコープ**。`project_autostart_session` と同じで、画面をどう見たいかは
@@ -171,9 +185,10 @@ pub const FILE_MODE_CHOICES: [&str; 2] = ["viewer", "editor"];
 /// 絶対パスを持つので、**別の機械では同じ文字列が別の場所を指す**。持ち出しで
 /// 書ける範囲が広がらないよう、意図して外してある（理由は [`WRITABLE_ROOTS`] に）。
 /// **アカウントスコープのキーを足すときは、ここへ入れるかどうかを必ず決めること。**
-pub const ACCOUNT_KEYS: [&str; 9] = [
+pub const ACCOUNT_KEYS: [&str; 10] = [
     ALWAYS_BYPASS_PERMISSIONS,
     PROJECT_AUTOSTART_SESSION,
+    LIGHT_SESSIONS,
     SYNC_INTERVAL_SECS,
     SCREEN_INTERVAL_MS,
     SCROLLBACK_LINES,
@@ -221,7 +236,7 @@ pub fn check(key: &str, value: &serde_json::Value) -> Result<(), String> {
         }
     };
     match key {
-        ALWAYS_BYPASS_PERMISSIONS | PROJECT_AUTOSTART_SESSION => value
+        ALWAYS_BYPASS_PERMISSIONS | PROJECT_AUTOSTART_SESSION | LIGHT_SESSIONS => value
             .as_bool()
             .map(|_| ())
             .ok_or_else(|| format!("{key} には true か false を指定してください")),
@@ -582,6 +597,31 @@ pub async fn set_project_autostart_session(
     .await
 }
 
+/// この PC のセッションを軽いモードで起こすか。**行が無ければ既定**（`false`）。
+///
+/// `project_autostart_session` と同型で、`Option` を返さず既定で埋めて返す。
+/// 読めなかったときも既定へ倒す——軽いモードは外れるものが多いので、迷ったら付けない側へ倒す。
+pub async fn light_sessions(db: &DatabaseConnection, account: Uuid) -> bool {
+    match get(db, account, LIGHT_SESSIONS).await {
+        Ok(value) => value
+            .and_then(|value| value.as_bool())
+            .unwrap_or(DEFAULT_LIGHT_SESSIONS),
+        Err(err) => {
+            tracing::warn!("軽いモードの設定を読めません: {err}");
+            DEFAULT_LIGHT_SESSIONS
+        }
+    }
+}
+
+/// 軽いモードを決める。**ここで行ができ、以後は記録が正になる。**
+pub async fn set_light_sessions(
+    db: &DatabaseConnection,
+    account: Uuid,
+    value: bool,
+) -> Result<(), DbErr> {
+    put(db, account, LIGHT_SESSIONS, serde_json::json!(value)).await
+}
+
 /// 一覧のカードをどこまで静めるか。**行が無ければ既定**（カード設計§9-5-2）。
 ///
 /// `project_autostart_session` と同型で、`Option` を返さず**既定で埋めて返す**——
@@ -799,6 +839,7 @@ mod tests {
     fn 入れてよい値だけが通る() {
         assert!(check(ALWAYS_BYPASS_PERMISSIONS, &serde_json::json!(true)).is_ok());
         assert!(check(PROJECT_AUTOSTART_SESSION, &serde_json::json!(true)).is_ok());
+        assert!(check(LIGHT_SESSIONS, &serde_json::json!(true)).is_ok());
         assert!(check(SYNC_INTERVAL_SECS, &serde_json::json!(20)).is_ok());
         assert!(check(SCREEN_INTERVAL_MS, &serde_json::json!(20_000)).is_ok());
         assert!(check(SCROLLBACK_LINES, &serde_json::json!(1_000)).is_ok());
@@ -810,7 +851,11 @@ mod tests {
     /// 断る理由にキーの名前が入ることも一緒に見る（そのまま利用者へ出る文）。
     #[test]
     fn 真偽値のキーは真偽値だけを通す() {
-        for key in [ALWAYS_BYPASS_PERMISSIONS, PROJECT_AUTOSTART_SESSION] {
+        for key in [
+            ALWAYS_BYPASS_PERMISSIONS,
+            PROJECT_AUTOSTART_SESSION,
+            LIGHT_SESSIONS,
+        ] {
             assert!(check(key, &serde_json::json!(false)).is_ok(), "{key}");
             for wrong in [
                 serde_json::json!(1),
@@ -827,9 +872,10 @@ mod tests {
     /// **持ち出しの対象はこの並びで決まる。** キーを足したらこの数も動く——
     /// 書き換え忘れると、足したキーが書き出されないまま「揃っている」ことになる。
     #[test]
-    fn アカウントの設定は9つ() {
-        assert_eq!(ACCOUNT_KEYS.len(), 9);
+    fn アカウントの設定は10個() {
+        assert_eq!(ACCOUNT_KEYS.len(), 10);
         assert!(ACCOUNT_KEYS.contains(&PROJECT_AUTOSTART_SESSION));
+        assert!(ACCOUNT_KEYS.contains(&LIGHT_SESSIONS));
         assert!(ACCOUNT_KEYS.contains(&MOTION_QUIET));
         // サーバ全体スコープのものが混ざっていないこと（混ざると秘密が持ち出しへ乗る）
         assert!(!ACCOUNT_KEYS.contains(&LAN_PASSWORD_HASH));

@@ -121,6 +121,82 @@ describe('PJT を追加したらセッションを1本起こす', () => {
   })
 })
 
+describe('セッションを軽いモードで起こす（エージェントの仮置き）', () => {
+  beforeEach(() => {
+    vi.spyOn(useSettingsStore.getState(), 'load').mockResolvedValue(undefined)
+  })
+
+  it('既定は OFF', () => {
+    show()
+    expect(screen.getByTestId('light-sessions-toggle')).not.toBeChecked()
+  })
+
+  it('記録が ON なら入った状態で出る', () => {
+    show({ light_sessions: true })
+    expect(screen.getByTestId('light-sessions-toggle')).toBeChecked()
+  })
+
+  it('押すと、その項目だけを送る', async () => {
+    const update = vi.fn().mockResolvedValue(true)
+    useSettingsStore.setState({ update })
+    show()
+
+    await userEvent.click(screen.getByTestId('light-sessions-toggle'))
+
+    expect(update).toHaveBeenCalledWith({ light_sessions: true })
+  })
+
+  it('外れるものを、押す前に読める', () => {
+    // 軽くなる代わりに外れるものを知らずに押すと、MCP やフックが黙って効かなくなる
+    show()
+
+    const hint = screen.getByTestId('light-sessions-hint')
+    for (const word of [
+      'MCP',
+      'プラグイン',
+      'フック',
+      'スキル',
+      'サブエージェント',
+      'スラッシュコマンド',
+      '~/.claude/CLAUDE.md',
+      'プロジェクトの',
+    ]) {
+      expect(hint).toHaveTextContent(word)
+    }
+    expect(hint).toHaveTextContent('起こし直したときから')
+    expect(hint.querySelector('strong')).toHaveTextContent('MCP')
+  })
+
+  it('別の PC が繋がっていなければ、別の PC の断りは出ない', () => {
+    show()
+    expect(screen.getByTestId('light-sessions-hint')).not.toHaveTextContent(
+      '別の PC のセッションには効きません',
+    )
+  })
+
+  it('別の PC が繋がっていれば、別の PC には効かないと出る', () => {
+    show(remoteAgent('pc-1', 'OMEN'))
+    expect(screen.getByTestId('light-sessions-hint')).toHaveTextContent(
+      '別の PC のセッションには効きません',
+    )
+  })
+
+  it('読み込み中は押せない', () => {
+    useSettingsStore.setState({
+      settings: settingsFixture(),
+      loading: true,
+      lastError: null,
+    })
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('light-sessions-toggle')).toBeDisabled()
+  })
+})
+
 /**
  * 画面の更新間隔（要件「0.05秒と1秒の間が20倍空いている」）。
  *

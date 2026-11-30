@@ -11,10 +11,11 @@
  * 数本という前提のため。上限を設けると「見比べたい相手が切り捨てられる」という、
  * この画面の存在意義そのものを損なう失敗が起きうる。
  *
- * # 兄弟は既定でターミナル
+ * # 兄弟は既定で構造化ビュー
  *
- * 並べたときに知りたいのは「いま何が起きているか」なので、[`SessionView`] の
- * `compact` はターミナルから始まる（その判断はコンポーネント側にある）。
+ * [`SessionView`] の `compact` も単独画面と同じく構造化ビュー（会話の履歴）から始まる。
+ * ターミナルは区画のスイッチ1つで見られる（その判断はコンポーネント側にある。
+ * 2026-11-30 に、横並びだけターミナルで始まる分け方をやめた）。
  *
  * 購読するのは**この箱に入るカードIDの並び**だけ。中身は [`SessionView`] が自分で
  * 購読するので、1本の状態が変わっても隣が作り直されない。
@@ -49,6 +50,8 @@ import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
+import { useRailPanes } from '@/lib/useRailPanes'
+import { RAIL_LABEL } from '@/lib/railPanes'
 import { useScreenRoot } from '@/lib/screenRoot'
 import { toggleSelect } from '@/stores/selection'
 import { useProjects } from '@/stores/projects'
@@ -114,6 +117,7 @@ export function GroupView({ host, project }: Props) {
   */
   const 画面の外枠 = useScreenRoot()
   useRailPan(画面の外枠 ?? rootRef, railRef)
+  useRailPanes(railRef)
   const [filesOpen, toggleFiles] = useFilesPanel()
   const projects = useProjects()
   const goHome = useGoHome(useHomeFor(host, project))
@@ -239,6 +243,8 @@ export function GroupView({ host, project }: Props) {
         <div
           ref={railRef}
           data-testid="group-rail"
+          role="group"
+          aria-label={RAIL_LABEL}
           // `overflow-anchor: none`：並びが変わるとスクロール固定が位置を動かし、
           // 指の位置の計算と干渉する（並べ替え設計§15-2）
           /*

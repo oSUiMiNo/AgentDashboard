@@ -2019,7 +2019,11 @@ fn ビュアーがある(拡張子: &str) -> bool {
 /// 純関数にしてあるのは「1項目だけが載っている」ことを机の上で確かめるため。
 /// 知らないキー・読めない値は、受け付ける形の一覧を添えて断る（引数の誤り＝exit 2 の族）。
 pub fn settings_update_body(key: &str, value: &str) -> Result<String, String> {
-    const BOOL_KEYS: [&str; 2] = ["always_bypass_permissions", "project_autostart_session"];
+    const BOOL_KEYS: [&str; 3] = [
+        "always_bypass_permissions",
+        "project_autostart_session",
+        server_core::db::settings::LIGHT_SESSIONS,
+    ];
     // **メモの2つは綴りを直書きせず定数で指す。** 上の3つは古くからの直書きだが、
     // ここを増やすたびに綴りが2箇所へ散る——`ACCOUNT_KEYS` 側と食い違っても
     // コンパイルは通ってしまう
@@ -2030,7 +2034,7 @@ pub fn settings_update_body(key: &str, value: &str) -> Result<String, String> {
         server_core::db::settings::MEMO_RETENTION_DAYS,
         server_core::db::settings::MEMO_MAX_BYTES,
     ];
-    let listing = "受け付けるキー：always_bypass_permissions / project_autostart_session（true・false）、sync_interval_secs / screen_interval_ms / scrollback_lines / memo_retention_days / memo_max_bytes（数値）、motion_quiet（lively・calm・still）、lan_password（文字列）、file_modes（md=editor,html=editor の並び）、writable_roots（絶対パスの並び）、file_view_max_bytes（3MB・5GB のような書き方かバイト数。default で既定へ）、image_upload_max_bytes（10MB・100MB のような書き方かバイト数。default で既定へ）";
+    let listing = "受け付けるキー：always_bypass_permissions / project_autostart_session / light_sessions（true・false）、sync_interval_secs / screen_interval_ms / scrollback_lines / memo_retention_days / memo_max_bytes（数値）、motion_quiet（lively・calm・still）、lan_password（文字列）、file_modes（md=editor,html=editor の並び）、writable_roots（絶対パスの並び）、file_view_max_bytes（3MB・5GB のような書き方かバイト数。default で既定へ）、image_upload_max_bytes（10MB・100MB のような書き方かバイト数。default で既定へ）";
     let json_value = if BOOL_KEYS.contains(&key) {
         match value {
             "true" => serde_json::Value::Bool(true),
@@ -2648,7 +2652,9 @@ mod tests {
         // 見たいのは「キーを知っているか」だけ**
         let 通る値 = |key: &str| -> &'static str {
             match key {
-                settings::ALWAYS_BYPASS_PERMISSIONS | settings::PROJECT_AUTOSTART_SESSION => "true",
+                settings::ALWAYS_BYPASS_PERMISSIONS
+                | settings::PROJECT_AUTOSTART_SESSION
+                | settings::LIGHT_SESSIONS => "true",
                 settings::MOTION_QUIET => settings::DEFAULT_MOTION_QUIET,
                 // 容量は下限が 1MiB なので "20" では通らない。**桁の違う値が要る**
                 settings::MEMO_MAX_BYTES => "1073741824",

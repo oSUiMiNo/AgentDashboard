@@ -21,12 +21,13 @@
  */
 
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { CloseGlyph } from '@/components/ui/glyphs'
 import { Input } from '@/components/ui/input'
 import { permissionModeInfo } from '@/lib/protocol'
 import { formatScreenInterval } from '@/lib/time'
 import { HOME, LOCAL_HOST } from '@/lib/routes'
+import { useCloseScreen } from '@/lib/useCloseScreen'
 import { loadStats } from '@/lib/stats'
 import type { Stats } from '@/lib/stats'
 import { StatsPanel } from '@/components/Stats/StatsPanel'
@@ -115,6 +116,7 @@ const MOTION_QUIET_LABELS: Record<MotionQuiet, string> = {
 }
 
 export function SettingsPage() {
+  const close = useCloseScreen(HOME)
   const settings = useSettingsStore((state) => state.settings)
   const loading = useSettingsStore((state) => state.loading)
   const lastError = useSettingsStore((state) => state.lastError)
@@ -154,9 +156,18 @@ export function SettingsPage() {
     >
       <header className="flex items-baseline gap-3">
         <h2 className="text-sm font-semibold">設定</h2>
-        <Link to={HOME} className="text-primary ml-auto text-xs underline">
-          一覧へ戻る
-        </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          data-testid="close-settings"
+          aria-label="閉じる"
+          title="閉じる"
+          className="ml-auto shrink-0"
+          onClick={close}
+        >
+          <CloseGlyph />
+        </Button>
       </header>
 
       {lastError && (
@@ -222,6 +233,45 @@ export function SettingsPage() {
           権限モードは上の既定に従います——モードを選んで起こしたいときは、
           追加してから枠の「+」を押してください。
           オフのときは枠だけが増えます（あとから「+」で足せます）。
+        </p>
+      </div>
+
+      <div className="border-border flex flex-col gap-2 rounded-xl border p-4">
+        <label
+          data-testid="light-sessions-label"
+          className="flex items-center gap-3"
+        >
+          <input
+            type="checkbox"
+            data-testid="light-sessions-toggle"
+            className="size-4 disabled:cursor-not-allowed"
+            disabled={loading}
+            checked={settings.light_sessions}
+            onChange={(event) =>
+              void update({ light_sessions: event.target.checked })
+            }
+          />
+          <span className="text-sm font-medium">
+            セッションを軽いモードで起こす
+          </span>
+        </label>
+        <p
+          data-testid="light-sessions-hint"
+          className="text-muted-foreground text-xs"
+        >
+          オンにすると、claude の設定のうち「プロジェクト」と「ローカル」だけを読んで起動します（
+          <code>--setting-sources project,local</code>）。1セッションのメモリが大きく減ります
+          （以前の環境での実測：約1.2GB から約0.35GB、プロセスは14本から3本）。
+          ダッシュボードの状態表示とモデル表示は今までどおり動きます。
+          <strong className="text-amber-300">
+            {' '}
+            外れるもの：ユーザースコープ（<code>~/.claude/</code> のグローバル設定）に置いたもの全部。
+            MCP サーバ・プラグイン・フック・スキル・サブエージェント・スラッシュコマンド・権限の設定・
+            <code>~/.claude/CLAUDE.md</code> と <code>rules/</code> の指示。
+          </strong>{' '}
+          プロジェクトの <code>.claude/</code> と <code>CLAUDE.md</code> は今までどおり読みます。
+          起動済みのセッションには効かず、起こし直したときから効きます。
+          {hasRemote && ' 別の PC のセッションには効きません。'}
         </p>
       </div>
 

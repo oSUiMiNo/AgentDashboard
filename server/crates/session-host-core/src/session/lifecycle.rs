@@ -163,7 +163,7 @@ pub fn build_command(
 
 /// 起動引数を足して組み立てる（設計§9 の修復セッション用）。
 ///
-/// 足すのは修復セッションだけで、利用者が起動する通常のセッションには何も足さない。
+/// 足すのは修復セッションと、利用者が軽いモード（[`with_light_args`]）を選んだときだけ。
 /// 無人で走らせる都合の設定（権限・読み込む設定ソース）を全セッションに広げると、
 /// 利用者の意図しない挙動になる。
 pub fn build_command_with_extra(
@@ -178,6 +178,21 @@ pub fn build_command_with_extra(
         cmd.arg(arg);
     }
     cmd
+}
+
+/// 軽いモード（仮置き）のとき、読む設定ソースから `user` を外す引数を足す。外れるものは
+/// `server_core::db::settings::LIGHT_SESSIONS` を参照。`--settings` のフック注入は別のソースなので残る。
+/// **`--setting-sources` が既にあれば足さない**（自己修復の無人セッションが自分で渡す）。
+pub fn with_light_args(extra: &[String], light: bool) -> Vec<String> {
+    let mut args = extra.to_vec();
+    let already = args
+        .iter()
+        .any(|arg| arg == "--setting-sources" || arg.starts_with("--setting-sources="));
+    if light && !already {
+        args.push("--setting-sources".to_string());
+        args.push("project,local".to_string());
+    }
+    args
 }
 
 /// 権限モードの起動引数を組み立てる（設計§4）。
@@ -440,6 +455,90 @@ mod tests {
         assert_eq!(
             &argv[argv.len() - 2..],
             ["--permission-mode", "bypassPermissions"]
+        );
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn 軽いモードなら設定ソースを絞る引数が足される() {
+        assert_eq!(
+            with_light_args(&[], true),
+            ["--setting-sources", "project,local"]
+        );
+        assert_eq!(
+            with_light_args(&args(&["--permission-mode", "plan"]), true),
+            [
+                "--permission-mode",
+                "plan",
+                "--setting-sources",
+                "project,local"
+            ]
+        );
+    }
+
+    #[test]
+    fn 軽いモードでなければ何も足さない() {
+        assert!(with_light_args(&[], false).is_empty());
+        let extra = args(&["--permission-mode", "plan"]);
+        assert_eq!(with_light_args(&extra, false), extra);
+    }
+
+    #[test]
+    fn 設定ソースが指定済みなら二重に足さない() {
+        // 自己修復の無人セッションは自分で渡している
+        for extra in [
+            args(&["--setting-sources", "project,local"]),
+            args(&["--setting-sources", "user"]),
+            args(&["--setting-sources=project"]),
+        ] {
+            assert_eq!(with_light_args(&extra, true), extra);
+        }
+    }
+
+    #[test]
+    fn 軽いモードでもフックの注入と権限モードは残る() {
+        let extra = with_light_args(
+            &permission_mode_args(Some(&PermissionMode::new("plan"))),
+            true,
+        );
+        let cmd = build_command_with_extra(
+            "claude",
+            Path::new("/tmp"),
+            SessionStart::Fresh(ClaudeSessionId::new()),
+            Path::new("/tmp/ad/settings.json"),
+            &extra,
+        );
+        let argv = argv_of(&cmd);
+        let value_after = |flag: &str| {
+            argv.iter()
+                .position(|arg| arg == flag)
+                .and_then(|at| argv.get(at + 1))
+                .cloned()
+        };
+        assert_eq!(
+            value_after("--settings").as_deref(),
+            Some("/tmp/ad/settings.json"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            value_after("--permission-mode").as_deref(),
+            Some("plan"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            value_after("--setting-sources").as_deref(),
+            Some("project,local"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            argv.iter()
+                .filter(|arg| *arg == "--setting-sources")
+                .count(),
+            1,
+            "{argv:?}"
         );
     }
 

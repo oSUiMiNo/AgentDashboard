@@ -39,6 +39,8 @@ import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
 import { formatTokens } from '@/lib/contextUsage'
 import { dropDraft } from '@/lib/drafts'
 import { useSnapToFile } from '@/lib/snapToFile'
+import { RAIL_LABEL } from '@/lib/railPanes'
+import { useRailPanes } from '@/lib/useRailPanes'
 import { formatDuration, formatElapsed, formatScreenInterval } from '@/lib/time'
 import {
   isEnded,
@@ -136,8 +138,9 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
-  // 単独で開いたときは履歴が主役。横並びのときは一望して即操作したいのでターミナル
-  const [view, setView] = useState<View>(compact ? 'terminal' : 'transcript')
+  // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
+  // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
+  const [view, setView] = useState<View>('transcript')
   // PJT 専用画面と**同じ部品・同じ経路**（設計§28）。開閉の記憶も共有する
   const [filesOpen, toggleFiles] = useFilesPanel()
   // ✕ の行き先（設計§7）。**履歴の件数では判定しない**——判断そのものは
@@ -180,6 +183,8 @@ export function SessionView({
   return (
     <section
       data-testid="session-view"
+      data-rail-pane={compact ? '' : undefined}
+      data-rail-title={compact ? 名前 : undefined}
       data-card-id={session.card_id}
       data-status={session.status.kind}
       data-view={view}
@@ -368,7 +373,11 @@ export function SessionView({
           画面いっぱいにしたいので、**外すのはレール・戻すのはここ**という分担にした。
           これで操作行も入力欄も端末も**1ピクセルも動かない**（実測で確認）。
         */}
-        <div className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0">
+        <div
+          data-rail-pane=""
+          data-rail-title="セッション"
+          className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0"
+        >
         {/*
           **セッションに効く行は、端末／履歴と同じ列の中に置く**（設計§17-1・
           `DESIGN.md` §39.3）。
@@ -677,8 +686,7 @@ export function SessionView({
               **タブをやめてトグルにした**（設計§14-3）。2つの器が並ぶより1つの
               スイッチのほうが簡単で、**行を1つ丸ごと減らせる**。
 
-              **既定は切れている＝構造化ビュー。** 別イシューで予定している
-              「既定を構造化ビューにする」と噛み合う（横並びだけは入った状態で始まる）。
+              **既定は切れている＝構造化ビュー。** 単独画面も横並びも同じ。
 
               **更新間隔もこの行へ。** ターミナルの話なので、トグルの隣が意味のまとまりに合う。
             */}
@@ -831,6 +839,7 @@ function SessionRail({
   railRef: RefObject<HTMLDivElement | null>
   children: ReactNode
 }) {
+  useRailPanes(railRef)
   if (compact) {
     return children
   }
@@ -838,6 +847,8 @@ function SessionRail({
     <div
       ref={railRef}
       data-testid="session-rail"
+      role="group"
+      aria-label={RAIL_LABEL}
       /*
         **`-mx-3` は、アプリの地の余白の外へ出るため**（設計§13）。`main` が
         `p-3` を持っているので、そのままだと読む面の左右に 12px の地が残る。

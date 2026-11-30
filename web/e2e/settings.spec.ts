@@ -102,13 +102,14 @@ test('設定を書き出して読み戻すと、元の状態へ戻る', async ({
   /*
     **件数は `ACCOUNT_KEYS` の数と連動する。** メモの保持期間と容量を足して
     6 → 8 になり（【実測 2026-09-13】）、拡張子ごとの見せ方（`FILE_MODES`）を足して
-    8 → 9 になった（【実測 2026-11-30】）。
+    8 → 9 になり（【実測 2026-11-30】）、軽いモード（`light_sessions`）を足して
+    9 → 10 になった。
 
     **ここは `make ci` では出ない。** 設定キーの連動先はフェーズ2 で8箇所まで数えたが、
     **9箇所目がここ（E2E）にあった**——`make ci` に e2e が入っていないので、
     キーを足した回では気づけなかった。
   */
-  await expect(page.getByTestId('portable-outcome')).toContainText('9件')
+  await expect(page.getByTestId('portable-outcome')).toContainText('10件')
 
   await expect(sync).toHaveValue('5')
   await expect(toggle).toBeChecked()

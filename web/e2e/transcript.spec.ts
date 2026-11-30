@@ -1377,13 +1377,18 @@ test('リロードしても、最新から始まる', async ({ page }) => {
 test('横並びでは、構造化ビューへ切り替えたときに末尾から見える', async ({ page }) => {
   await loadMarkdownBodies(page)
 
-  // PJT 専用画面の既定はターミナル。**構造化ビューは隠れたまま履歴を受け取る**ので、
-  // その間は寄せない（寄せても効かないのに印だけが立つ。設計§7）
+  // PJT 専用画面の既定も構造化ビュー（単独画面と同じ）
   await page.getByTestId('zoom-toggle').click()
   const view = page.getByTestId('session-view').first()
-  await expect(view).toHaveAttribute('data-view', 'terminal')
+  await expect(view).toHaveAttribute('data-view', 'transcript')
+  // 最初から見えている構造化ビューも、末尾から見える
+  await expect(view.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'true')
 
+  // **構造化ビューは隠れたまま履歴を受け取る**ので、その間は寄せない（寄せても効かない
+  // のに印だけが立つ。設計§7）。いったんターミナルへ切り替えて隠してから戻し、
   // 切り替えて箱に高さが付いた、その描画で初めて寄せる
+  await setTerminalView(view, true)
+  await expect(view).toHaveAttribute('data-view', 'terminal')
   await setTerminalView(view, false)
   await expect(view).toHaveAttribute('data-view', 'transcript')
   await expect(view.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'true')

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
  *
  * # なぜ画面ではなくソースを読むのか
  *
- * ここで守りたいのは**1つの画面の中身ではなく、11箇所に散った線引き（閉じる7・やめる4）**である。
+ * ここで守りたいのは**1つの画面の中身ではなく、散った線引き（閉じる9・やめる6）**である。
  * 画面から見ると、それぞれの部品に別々のテストを書くことになり、**線引きそのものは
  * どこにも書かれない**——1箇所を戻しても、他が緑なら気づけない。
  *
@@ -32,7 +32,7 @@ function 部品(src: string, testId: string, 終わり: string): string {
 }
 
 /**
- * 面を閉じるもの。**7箇所**。
+ * 面を閉じるもの。**9箇所**（設定とアカウントの画面の「一覧へ戻る」を ✕ に揃えた分を含む）。
  *
  * かつては8箇所あり、うち2つが `App.tsx` の帯（`error-banner-close` と
  * `selfheal-banner-close`）だった。**トーストへ移したので、代わりに `toast-close` が
@@ -46,6 +46,8 @@ const 閉じる: ReadonlyArray<readonly [string, string]> = [
   ['components/ProjectAdd/ProjectAdd.tsx', 'project-add-close'],
   ['components/SessionView/SessionView.tsx', 'close-session'],
   ['components/GroupView/GroupView.tsx', 'close-group'],
+  ['components/Settings/SettingsPage.tsx', 'close-settings'],
+  ['components/Account/AccountPage.tsx', 'close-account'],
 ]
 
 /**
@@ -87,6 +89,21 @@ describe('操作をやめるのは文字', () => {
     const 中 = 部品(読む(file), testId, '</Button>')
     expect(中).toContain('やめる')
     // **取り返しが付かない操作の取り消しを、絵にしない**
+    expect(中).not.toContain('CloseGlyph')
+  })
+})
+
+describe('見つかりません画面は文字のリンクのまま', () => {
+  it('✕ にせず、押すと必ず一覧へ行く「一覧へ戻る」の文字を残している', () => {
+    // **✕ は「前の画面へ戻る」（`backTargetFor`）で、戻る先は直前に居た画面。** この画面は
+    // 壊れた URL・消えたセッションへ来た所なので、前の画面へ戻すと同じ壊れた道を引き返す
+    // ことがある。行き先が一定の文字のリンクにしておく（エージェントの仮置き・利用者未承認）
+    const src = 読む('App.tsx')
+    const 頭 = src.indexOf('function NotFound({')
+    expect(頭, 'NotFound が見つからない').toBeGreaterThan(-1)
+    const 中 = src.slice(頭, src.indexOf('export default App', 頭))
+    expect(中).toContain('一覧へ戻る')
+    expect(中).toContain('<Link to={HOME}')
     expect(中).not.toContain('CloseGlyph')
   })
 })

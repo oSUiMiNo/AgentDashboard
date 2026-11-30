@@ -2713,6 +2713,8 @@ pub struct SessionManager {
     /// 逆参照（パーサ → SessionManager）はここには持たせない。フックの処理を止めない
     /// ために、送信は待たない `try_send` にしてある（[`crate::parser::ParserHandle`]）。
     parser: Mutex<Option<crate::parser::ParserHandle>>,
+    /// 軽いモード（エージェントの仮置き・利用者未承認）。これから起こすセッションだけに効く。
+    light_sessions: AtomicBool,
     /// 利用者のグローバル既定を守る役（設計§6）。
     ///
     /// **セッションではなくマネージャが持つ。** 対象がプロセスに1つしかないファイルなので、
@@ -3655,6 +3657,7 @@ impl SessionManager {
             folded: Mutex::new(HashMap::new()),
             revive_answers: broadcast::channel(KILL_ANSWER_QUEUE).0,
             parser: Mutex::new(None),
+            light_sessions: AtomicBool::new(false),
             claude_settings,
             aliases,
             screen_settings: Mutex::new(screen::ScreenSettings::default()),
@@ -3691,6 +3694,15 @@ impl SessionManager {
 
     fn screen_settings(&self) -> screen::ScreenSettings {
         *self.screen_settings.lock().expect("ロックが壊れていない")
+    }
+
+    /// 軽いモードを切り替える。**これから起こすセッションから**効く（動いているものは触らない）。
+    pub fn set_light_sessions(&self, light: bool) {
+        self.light_sessions.store(light, Ordering::Relaxed);
+    }
+
+    pub fn light_sessions(&self) -> bool {
+        self.light_sessions.load(Ordering::Relaxed)
     }
 
     /// 画面の配信を始める（設計§7-4）。**視聴者が現れたときだけ**呼ばれる。
@@ -4014,7 +4026,7 @@ impl SessionManager {
             &project_path,
             start,
             &settings.path,
-            extra_args,
+            &lifecycle::with_light_args(extra_args, self.light_sessions()),
         );
 
         let (chunk_tx, chunk_rx) = mpsc::channel(CHUNK_QUEUE);

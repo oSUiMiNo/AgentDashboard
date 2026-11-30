@@ -627,6 +627,41 @@ async fn 枠の自動起動は行が無ければ既定で読める() {
     }
 }
 
+/// 軽いモードは、行が無いあいだ既定（オフ）で読める。
+///
+/// 付けていない側が既定なので、読めない・行が無いときにオンへ倒れると、
+/// 利用者が選んでいないのに MCP やフックが外れてしまう。
+#[tokio::test]
+async fn 軽いモードは行が無ければ既定で読める() {
+    for backend in common::backends("light").await {
+        assert!(
+            !settings::light_sessions(&backend.db, db::LOCAL_ACCOUNT_ID).await,
+            "[{}] 行が無いのに ON で読めた",
+            backend.name
+        );
+
+        settings::set_light_sessions(&backend.db, db::LOCAL_ACCOUNT_ID, true)
+            .await
+            .unwrap();
+        assert!(
+            settings::light_sessions(&backend.db, db::LOCAL_ACCOUNT_ID).await,
+            "[{}] 書いた値が読めない",
+            backend.name
+        );
+
+        settings::remove(&backend.db, db::LOCAL_ACCOUNT_ID, settings::LIGHT_SESSIONS)
+            .await
+            .unwrap();
+        assert!(
+            !settings::light_sessions(&backend.db, db::LOCAL_ACCOUNT_ID).await,
+            "[{}] 消しても ON のまま",
+            backend.name
+        );
+
+        backend.finish().await;
+    }
+}
+
 /// ログインセッションの置き場所（設計§8-2）。**結線はフェーズ5**だが、置き場所は
 /// 統合前に単体で固める（テスト計画F2）。
 mod ログインセッション {

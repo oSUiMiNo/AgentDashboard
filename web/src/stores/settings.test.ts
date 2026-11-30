@@ -204,6 +204,49 @@ describe('設定ストア', () => {
     await 待ち
   })
 
+  it('軽いモードも、押した瞬間に手元へ映る（応答を待つ間にチェックが戻らない）', async () => {
+    let 応答: (value: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Promise<Response>((resolve) => (応答 = resolve))),
+    )
+
+    const 待ち = useSettingsStore.getState().update({ light_sessions: true })
+    expect(useSettingsStore.getState().settings.light_sessions).toBe(true)
+
+    応答(new Response(JSON.stringify({ light_sessions: true }), { status: 200 }))
+    await 待ち
+    expect(useSettingsStore.getState().settings.light_sessions).toBe(true)
+  })
+
+  it('light_sessions を返さない旧版でも、オフで埋めてチェックが宙に浮かない', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ always_bypass_permissions: false }), {
+            status: 200,
+          }),
+      ),
+    )
+
+    await useSettingsStore.getState().load()
+
+    expect(useSettingsStore.getState().settings.light_sessions).toBe(false)
+  })
+
+  it('軽いモードの保存に失敗したら、押した値を元へ戻す', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('書き込めません', { status: 500 })),
+    )
+
+    await useSettingsStore.getState().update({ light_sessions: true })
+
+    expect(useSettingsStore.getState().lastError).toContain('保存できません')
+    expect(useSettingsStore.getState().settings.light_sessions).toBe(false)
+  })
+
   it('保存に失敗したら黙らずに理由を残す', async () => {
     // 黙って戻ると「変えたのに効かない」という追いにくい状態になる
     vi.stubGlobal(

@@ -735,7 +735,7 @@ enum SettingsCmd {
     },
     /// 設定を1項目だけ変える（触った項目だけを送る。CLI設計§12-1）
     Set {
-        /// キー（always_bypass_permissions / project_autostart_session /
+        /// キー（always_bypass_permissions / project_autostart_session / light_sessions /
         /// sync_interval_secs / screen_interval_ms / scrollback_lines /
         /// motion_quiet / memo_retention_days / memo_max_bytes / lan_password /
         /// file_modes / writable_roots / file_view_max_bytes / image_upload_max_bytes）
