@@ -1128,6 +1128,9 @@ struct TrustAnswer {
     last_move: Option<(usize, tokio::time::Instant)>,
     /// 読めないことを知らせた。ログを埋めないため1回だけ
     warned: bool,
+    /// 動かす回数の上限に達したことを知らせた。300ms ごとに見るので、1回だけにしないと
+    /// 待ちの上限（180秒）まで同じ警告が積み上がる
+    gave_up: bool,
 }
 
 /// [`TrustAnswer::next`] の答え。
@@ -1188,6 +1191,10 @@ impl TrustAnswer {
             return TrustAction::Wait;
         }
         if self.moves >= TRUST_MAX_MOVES {
+            if self.gave_up {
+                return TrustAction::Wait;
+            }
+            self.gave_up = true;
             return TrustAction::GiveUp;
         }
         self.moves += 1;
@@ -1638,6 +1645,11 @@ mod trust_tests {
             t += TRUST_MOVE_SETTLE;
         }
         assert_eq!(answer.next(終了が先頭, t), TrustAction::GiveUp);
+        assert_eq!(answer.next(終了が先頭, t), TrustAction::Wait);
+        assert_eq!(
+            answer.next(終了が先頭, t + TRUST_MOVE_SETTLE),
+            TrustAction::Wait
+        );
     }
 
     #[test]
