@@ -31,7 +31,11 @@ export function useOpsReserve(
   useLayoutEffect(() => {
     const rowEl = row.current
     const opsEl = ops.current
-    if (rowEl === null || opsEl === null) {
+    if (rowEl === null) {
+      return
+    }
+    if (opsEl === null) {
+      rowEl.style.removeProperty(OPS_RESERVE_VAR)
       return
     }
     const apply = () => {
