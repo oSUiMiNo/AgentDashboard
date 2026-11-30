@@ -3,7 +3,14 @@ import { GLOBAL_TARGET } from '@/lib/annotationTarget'
 import { reviveState } from '@/lib/protocol'
 import type { ClientMessage, ServerMessage, SessionMeta, SessionStatus } from '@/lib/protocol'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
-import { clearSessions, getSession, getSessions, isReviving, useCardError } from './sessions'
+import {
+  clearSessions,
+  getSession,
+  getSessions,
+  hasSessionSnapshotArrived,
+  isReviving,
+  useCardError,
+} from './sessions'
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
@@ -153,6 +160,43 @@ function latest(): FakeSocket {
 }
 
 describe('WebSocket ストア', () => {
+  it('最初の全体像が取れなかったときは、線が開いたところで取り直す', async () => {
+    let 回 = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetched.push(String(url))
+      if (String(url).includes('/api/sessions')) {
+        回 += 1
+        return (
+          回 === 1
+            ? { ok: false, status: 503, json: async () => [] }
+            : { ok: true, json: async () => 写し }
+        ) as unknown as Response
+      }
+      const body = String(url).includes('/api/settings')
+        ? useSettingsStore.getState().settings
+        : []
+      return { ok: true, json: async () => body } as unknown as Response
+    })
+
+    await useWsStore.getState().connect()
+    expect(snapshots()).toBe(1)
+    expect(hasSessionSnapshotArrived()).toBe(false)
+
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(snapshots()).toBe(2)
+    expect(hasSessionSnapshotArrived()).toBe(true)
+  })
+
+  it('最初の全体像が取れていれば、線が開いても取り直さない', async () => {
+    await useWsStore.getState().connect()
+    latest().accept()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(snapshots()).toBe(1)
+  })
+
   it('全体像を取ってから接続する', async () => {
     // 逆順だと、遅れて届いたスナップショットが差分を古い値で上書きする
     await useWsStore.getState().connect()

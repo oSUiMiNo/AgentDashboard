@@ -922,6 +922,10 @@ export function useReviveTargets(): CardId[] {
  * 一覧の最初の写しが届いたか（購読する）。偽の間にカードが見つからなくても、
  * 「無い」と言わない（[`snapshotArrived`]）。
  */
+export function hasSessionSnapshotArrived(): boolean {
+  return snapshotArrived
+}
+
 export function useSessionSnapshotArrived(): boolean {
   return useSyncExternalStore(
     subscribeStructure,

@@ -61,6 +61,7 @@ import { useSettingsStore } from '@/stores/settings'
 import {
   applySessionSnapshot,
   getSession,
+  hasSessionSnapshotArrived,
   markBranching,
   markReviving,
   patchSessionContextUsage,
@@ -526,6 +527,12 @@ async function openSocket(set: SetState) {
     // （`agent_presence`）は届かないので、開いた時点の写しを取らないと、復旧ボタンが
     // 古い在否のまま残る。先に取るスナップショット（`loadSnapshot`）には PC の一覧が無い
     void useSettingsStore.getState().load()
+    // **最初の写しが取れていなければ、線が開いたところで取り直す。** 先に取る1回が
+    // 失敗したまま（5xx・途中で切れた）線だけ開くと、一覧は空のまま次の繋ぎ直しまで
+    // 届かず、URL を直接開いたセッションの画面が「探しています」のまま動かない
+    if (!hasSessionSnapshotArrived()) {
+      void loadSnapshot()
+    }
   }
 
   next.onclose = (event) => {
