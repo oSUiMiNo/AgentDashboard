@@ -2,7 +2,7 @@
 
 ※recap: 作業の途中で、残りの確認は3件です。 (disable recaps in /config)
 
-● Held peer message — from uds:/tmp/cc-socks/0000.sock [verified pid 0000] (peer claims name: example-peer); preview: «agent-message …» [10 lines, 507 chars total — expand to review before approving] — not delivered to Claude (1 held). The sending session's permission mode class doesn't match this session's. Review it below, or set "crossSessionInbound" to "accept".
+● Held peer message — from uds:/tmp/example-socks/0000.sock [verified pid 0000] (peer claims name: example-peer); preview: «agent-message …» [10 lines, 507 chars total — expand to review before approving] — not delivered to Claude (1 held). The sending session's permission mode class doesn't match this session's. Review it below, or set "crossSessionInbound" to "accept".
                                                            ✗ Auto-update failed · Run claude doctor
 ──────────────────────────────────────────────────────────────────── /example (Branch 1) ─
 ❯ 
