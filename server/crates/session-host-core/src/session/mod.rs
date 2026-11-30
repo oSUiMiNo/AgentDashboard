@@ -2617,6 +2617,8 @@ pub struct SessionManager {
     /// 逆参照（パーサ → SessionManager）はここには持たせない。フックの処理を止めない
     /// ために、送信は待たない `try_send` にしてある（[`crate::parser::ParserHandle`]）。
     parser: Mutex<Option<crate::parser::ParserHandle>>,
+    /// 軽いモード（エージェントの仮置き・利用者未承認）。これから起こすセッションだけに効く。
+    light_sessions: AtomicBool,
     /// 利用者のグローバル既定を守る役（設計§6）。
     ///
     /// **セッションではなくマネージャが持つ。** 対象がプロセスに1つしかないファイルなので、
@@ -2629,8 +2631,6 @@ pub struct SessionManager {
     /// **これから起こすセッションのため**に持つ。すでに動いているセッションへは
     /// [`SessionManager::set_screen_settings`] がその場で配るので、両方が要る。
     screen_settings: Mutex<screen::ScreenSettings>,
-    /// 軽いモード（エージェントの仮置き・利用者未承認）。これから起こすセッションだけに効く。
-    light_sessions: AtomicBool,
     /// いま起こし直している最中のカード（接続断のカードを復旧ボタンで戻す 設計§8-2）。
     ///
     /// **この集合が1台に1つで足りる**のが、上限を実体を持つ側に置いた理由である。
@@ -3558,10 +3558,10 @@ impl SessionManager {
             folded: Mutex::new(HashMap::new()),
             revive_answers: broadcast::channel(KILL_ANSWER_QUEUE).0,
             parser: Mutex::new(None),
+            light_sessions: AtomicBool::new(false),
             claude_settings,
             aliases,
             screen_settings: Mutex::new(screen::ScreenSettings::default()),
-            light_sessions: AtomicBool::new(false),
             reviving: Mutex::new(ReviveTable::default()),
             revive_slots: Arc::new(Semaphore::new(REVIVE_PARALLEL)),
             memory: Mutex::new(Arc::new(crate::resources::ProcMeminfo)),
