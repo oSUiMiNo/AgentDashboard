@@ -139,9 +139,74 @@ pub async fn api_dir(
         )
         .await
         .map_err(refuse)?;
-    let roots = harness_roots_for(&state, &identity, &host).await?;
-    鍵を伏せる(&mut listing, &roots);
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    鍵を伏せる(&mut listing, &harness_roots);
+
+    // **根を2つに分ける**（設計§5-3）。伏せるのはハーネスの根だけで、
+    // 「書けるか」は設定の根＋その利用者のプロジェクトで決める。1つにまとめると、
+    // 鍵を伏せる範囲が全プロジェクトへ広がる。
+    let writable_roots = writable_roots_for(&state, &identity, &host).await?;
+    let fs_edit = fs_edit_for(&state, &identity, &host).await;
+    書けるかを入れる(&mut listing, fs_edit, &writable_roots);
     Ok(Json(listing))
+}
+
+/// 親のパスに子の名前を足す。**区切りは親の最後の区切りを真似る**（設計§5-3）。
+fn join_path(parent: &str, name: &str) -> String {
+    let sep = match (parent.rfind('/'), parent.rfind('\\')) {
+        (Some(f), Some(b)) if f > b => '/',
+        (Some(_), Some(_)) => '\\',
+        (Some(_), None) => '/',
+        (None, Some(_)) => '\\',
+        (None, None) => '/',
+    };
+    if parent.ends_with(sep) {
+        format!("{parent}{name}")
+    } else {
+        format!("{parent}{sep}{name}")
+    }
+}
+
+/// 一覧のフォルダ自身と各行に「書けるか」を入れる（設計§5-3）。
+///
+/// 行の宛先は**その行自身のパス**——名前変更の「元」であり、フォルダなら
+/// 「中へ作る親」でもある。`fs_edit` を必ず掛けるので、名乗らない古い PC の一覧は全行偽になる。
+fn 書けるかを入れる(listing: &mut DirListing, fs_edit: bool, roots: &[String]) {
+    listing.writable = fs_edit && 書けるか(&listing.path, roots);
+    for entry in &mut listing.entries {
+        let 宛先 = join_path(&listing.path, &entry.name);
+        entry.writable = fs_edit && 書けるか(&宛先, roots);
+    }
+}
+
+/// その PC が「作る・名前を変える」を名乗っているか（設計§6）。
+///
+/// 名乗らない PC（古い版）と、名乗りを読めない場合は偽——**押して断られる形にしない**。
+async fn fs_edit_for(state: &AppState, identity: &Identity, host: &str) -> bool {
+    match parse_host(host) {
+        // ローカルは同じ実行ファイルなので、常に新しい実装
+        Ok(None) => true,
+        Ok(Some(target)) => {
+            match crate::gateway::capabilities_of_agent(
+                state.registry.db(),
+                identity.account_id,
+                target,
+            )
+            .await
+            {
+                Ok(Some(capabilities)) => capabilities.supports_fs_edit,
+                Ok(None) => {
+                    tracing::warn!(host = %host, "PC が fs_edit を名乗っていません");
+                    false
+                }
+                Err(err) => {
+                    tracing::warn!(host = %host, "PC の名乗りを読めません: {err}");
+                    false
+                }
+            }
+        }
+        Err(_) => false,
+    }
 }
 
 /// `GET /api/hosts/{host}/file?path=…[&as=raw]`
@@ -1384,6 +1449,64 @@ mod tests {
             entries.len(),
             "ハーネスの枠が無ければ何も消さない"
         );
+    }
+
+    #[test]
+    fn 親の区切りを真似て子の名前を足す() {
+        let 表: &[(&str, &str, &str)] = &[
+            ("/dev/app", "a.md", "/dev/app/a.md"),
+            ("/dev/app/", "a.md", "/dev/app/a.md"),
+            ("/", "a", "/a"),
+            ("C:\\Users\\x", "a.md", "C:\\Users\\x\\a.md"),
+            ("C:\\Users\\x\\", "a.md", "C:\\Users\\x\\a.md"),
+            ("~", "a", "~/a"),
+        ];
+        for (parent, name, expected) in 表 {
+            assert_eq!(join_path(parent, name), *expected, "parent = {parent:?}");
+        }
+    }
+
+    #[test]
+    fn 書けるかは根と能力の両方で決まる() {
+        let roots = 根(&["/dev/app", "/home/u/notes"]);
+        let entries = [("src", EntryKind::Dir), ("README.md", EntryKind::File)];
+
+        let mut inside = 一覧("/dev/app", &entries);
+        書けるかを入れる(&mut inside, true, &roots);
+        assert!(inside.writable, "根の内側のフォルダは真");
+        assert!(
+            inside.entries.iter().all(|e| e.writable),
+            "根の内側の行は真"
+        );
+
+        let mut outside = 一覧("/etc", &entries);
+        書けるかを入れる(&mut outside, true, &roots);
+        assert!(!outside.writable, "根の外のフォルダは偽");
+        assert!(
+            outside.entries.iter().all(|e| !e.writable),
+            "根の外の行は偽"
+        );
+
+        let mut old_pc = 一覧("/dev/app", &entries);
+        書けるかを入れる(&mut old_pc, false, &roots);
+        assert!(!old_pc.writable, "名乗らない PC は偽");
+        assert!(
+            old_pc.entries.iter().all(|e| !e.writable),
+            "名乗らない PC は全行偽"
+        );
+
+        // 鍵を伏せた後に印を付ける順序（消えた行には印を付けない）
+        let harness = 根(&["/home/u/.claude"]);
+        let entries = [
+            (".credentials.json", EntryKind::File),
+            ("settings.json", EntryKind::File),
+        ];
+        let mut hidden = 一覧("/home/u/.claude", &entries);
+        鍵を伏せる(&mut hidden, &harness);
+        書けるかを入れる(&mut hidden, true, &harness);
+        assert_eq!(名前(&hidden), vec!["settings.json"]);
+        assert!(hidden.writable);
+        assert!(hidden.entries.iter().all(|e| e.writable));
     }
 
     #[test]
