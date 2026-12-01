@@ -28,6 +28,7 @@ import {
   childOf,
   createEntry,
   crumbsOf,
+  deleteEntry,
   HostFsError,
   rawUrl,
   renameEntry,
@@ -48,6 +49,11 @@ interface Props {
    * 付け替えるのは受け取った側の仕事**——ツリーはタブを知らない。
    */
   onRenamed?: (from: string, to: string) => void
+  /**
+   * フォルダかファイルを消した（追記 2026-12-01）。**開いているタブを閉じるのは
+   * 受け取った側の仕事**——ツリーはタブを知らない（`onRenamed` と同じ分け方）。
+   */
+  onDeleted?: (path: string) => void
 }
 
 const 器のクラス = 'flex h-full min-h-0 flex-col gap-2'
@@ -289,12 +295,40 @@ interface 相手 {
 }
 
 function 相手を引く(target: EventTarget | null, ルート: 相手): 相手 {
-  const 行 = target instanceof Element ? target.closest<HTMLElement>('[data-row-path]') : null
+  const 要素 = target instanceof Element ? target : null
+  const 行 = 要素?.closest<HTMLElement>('[data-row-path]') ?? null
   const 印 = 行?.querySelector<HTMLElement>('[data-testid="folder-entry"]') ?? null
   const path = 行?.dataset.rowPath
   const name = 印?.dataset.name
   const kind = 印?.dataset.kind
   if (path === undefined || name === undefined || (kind !== 'dir' && kind !== 'file' && kind !== 'symlink')) {
+    /*
+      **余白の相手は「見えている最後の行の親フォルダ」。** 常に根にすると、
+      展開したフォルダの子の下の余白から作ったときに、そのフォルダの外（PJT 直下）
+      へ作られてしまう（利用者の指摘 2026-12-01）。折りたたまれた枝の行は DOM に
+      無いので、文書順の最後の行が「見えている最後の行」になる。
+    */
+    const 器 = 要素?.closest<HTMLElement>('[data-testid="folder-browser"]') ?? null
+    const 行ら = 器?.querySelectorAll<HTMLElement>('[data-row-path]')
+    const 末 = 行ら !== undefined && 行ら.length > 0 ? 行ら[行ら.length - 1] : null
+    const 親パス = 末?.closest<HTMLElement>('ul[data-path]')?.dataset.path
+    if (親パス !== undefined && 親パス !== ルート.path) {
+      const 親行 = 器?.querySelector<HTMLElement>(`[data-row-path="${CSS.escape(親パス)}"]`) ?? null
+      const 親印 = 親行?.querySelector<HTMLElement>('[data-testid="folder-entry"]')
+      const 親名 = 親印?.dataset.name
+      if (親行 !== null && 親名 !== undefined) {
+        return {
+          path: 親パス,
+          name: 親名,
+          kind: 'dir',
+          // **改名は出さない**（余白からフォルダの改名まで出すと、何を触っているか分からない）
+          場所: 'パンくず',
+          writable: 親行.dataset.writable === 'true',
+          深さ: Number(親行.dataset.depth ?? 0),
+          親: 親行.closest<HTMLElement>('ul[data-path]')?.dataset.path,
+        }
+      }
+    }
     return ルート
   }
   return {
@@ -318,6 +352,7 @@ function TreeMenu({
   copy,
   onCreate,
   onRename,
+  onDelete,
   children,
 }: {
   host: string
@@ -330,6 +365,7 @@ function TreeMenu({
   copy: (at: string, value: string, 場所?: '行' | 'パンくず') => void
   onCreate: (相手: 相手, kind: 'dir' | 'file') => void
   onRename: (相手: 相手) => void
+  onDelete: (相手: 相手) => void
   children: ReactElement
 }) {
   const ルート = useMemo<相手>(
@@ -403,6 +439,11 @@ function TreeMenu({
               }
             : undefined
         }
+        onDelete={
+          今の相手.場所 === '行' && (今の相手.kind === 'dir' || 今の相手.kind === 'file')
+            ? () => onDelete(今の相手)
+            : undefined
+        }
         onCloseAutoFocus={(event) => {
           if (入力を開く.current) {
             入力を開く.current = false
@@ -426,7 +467,7 @@ type 編集 =
       断り?: string
     }
 
-function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current, openIn, onRenamed }: Props) {
+function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current, openIn, onRenamed, onDeleted }: Props) {
   const { expanded, branches, toggle, refresh, forgetUnder } = useFolderTree({ host, root, loadExpanded, onExpandedChange })
   const 展開 = useMemo(() => new Set(expanded), [expanded])
   const { copied, copy, dismiss } = useCopyAnswer()
@@ -464,7 +505,9 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
     if (相手.場所 === '行' && !展開.has(相手.path)) {
       toggle(相手.path)
     }
-    入力を開く({ 親: 相手.path, kind, 深さ: 相手.場所 === '行' ? 相手.深さ + 1 : 0 })
+    // 余白から作るときも、相手が根より下なら、その1段下の字下げで出す
+    const 深さ = 相手.場所 === '行' || 相手.path !== root ? 相手.深さ + 1 : 0
+    入力を開く({ 親: 相手.path, kind, 深さ })
   }
 
   const 改名を始める = (相手: 相手) => {
@@ -480,6 +523,28 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         kind: 相手.kind,
       },
     })
+  }
+
+  const [削除の断り, set削除の断り] = useState<string | null>(null)
+
+  /** 消す（追記 2026-12-01）。**親を引き直し、開いているタブは受け取った側に閉じさせる** */
+  const 削除する = async (相手: 相手) => {
+    if (相手.場所 !== '行' || (相手.kind !== 'dir' && 相手.kind !== 'file')) {
+      return
+    }
+    set削除の断り(null)
+    try {
+      await deleteEntry(host, 相手.path)
+      const 親 = 相手.親 ?? root
+      void refresh(親)
+      dropListing(host, 相手.path)
+      if (相手.kind === 'dir') {
+        forgetUnder(相手.path)
+      }
+      onDeleted?.(相手.path)
+    } catch (err) {
+      set削除の断り(断りの文(err, '消せませんでした'))
+    }
   }
 
   const 作成を確定する = async (名前: string) => {
@@ -722,6 +787,23 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         </div>
       )}
       {copied?.state === 'failed' && <CopyFallback value={copied.value} onDismiss={dismiss} />}
+      {削除の断り !== null && (
+        <div
+          data-testid="folder-delete-error"
+          role="alert"
+          className="text-destructive flex items-start gap-2 text-xs"
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">{削除の断り}</span>
+          <button
+            type="button"
+            data-testid="folder-delete-error-dismiss"
+            className="shrink-0 underline"
+            onClick={() => set削除の断り(null)}
+          >
+            閉じる
+          </button>
+        </div>
+      )}
       <TreeMenu
         host={host}
         root={root}
@@ -732,6 +814,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         copy={copy}
         onCreate={作成を始める}
         onRename={改名を始める}
+        onDelete={(相手) => void 削除する(相手)}
       >
         <ul
           ref={器}

@@ -361,6 +361,28 @@ export function useFilesParts({
     [覚える],
   )
 
+  /**
+   * **消されたパスのタブを閉じる**（追記 2026-12-01）。フォルダを消したときは、
+   * その配下のタブも閉じる。閉じないと、無いファイルを開いたままのタブが残る。
+   * 境界は `isUnder` に任せる（`/a` と `/ab` を取り違えない）。
+   */
+  const 消された = useCallback(
+    (path: string) => {
+      const now = 最新.current
+      const 残す = now.tabs.filter((tab) => tab.path !== path && !isUnder(path, tab.path))
+      if (残す.length === now.tabs.length) {
+        return
+      }
+      const 選択 =
+        now.選択 !== null && (now.選択 === path || isUnder(path, now.選択)) ? null : now.選択
+      const 次の状態 = { tabs: 残す, 選択 }
+      最新.current = 次の状態
+      set開いている(次の状態)
+      覚える(残す, 選択)
+    },
+    [覚える],
+  )
+
   const タブを並べ替える = useCallback(
     (path: string, to: number) => {
       const now = 最新.current
@@ -491,6 +513,7 @@ export function useFilesParts({
             */
             current={現在?.path}
             onRenamed={名前が変わった}
+            onDeleted={消された}
             onPickFile={ファイルを選ぶ}
             onClose={onToggle}
             {...grip}

@@ -440,6 +440,30 @@ export async function createEntry(
 }
 
 /**
+ * フォルダかファイルを消す（追記 2026-12-01）。
+ *
+ * **中身ごとは消さない。** フォルダは空のときだけ（サーバが 409 で断る）。
+ */
+export async function deleteEntry(host: string, path: string): Promise<EntryRef> {
+  let response: Response
+  try {
+    response = await fetch(
+      `/api/hosts/${encodeURIComponent(host)}/entry?path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' },
+    )
+  } catch {
+    throw new HostFsError(
+      0,
+      'サーバとの通信が途中で切れたため、消せたかどうか分かりません。一覧を読み直して確かめてください',
+    )
+  }
+  if (!response.ok) {
+    throw new HostFsError(response.status, await reason(response, '消せませんでした'))
+  }
+  return (await response.json()) as EntryRef
+}
+
+/**
  * フォルダかファイルの名前を変える（設計§8-1）。
  *
  * 断りは [`createEntry`] と同じくサーバの文をそのまま出す。**既にある名前へは

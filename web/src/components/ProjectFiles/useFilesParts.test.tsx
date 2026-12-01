@@ -1497,4 +1497,66 @@ describe('名前が変わったときのタブ（設計§8-6。TP4-5）', () => 
       `${ROOT}/MyDev/x.md`,
     )
   })
+
+  it('フォルダを消すと、その下のタブは閉じ、兄弟のタブは残る（追記 2026-12-01）', async () => {
+    覚えさせる({
+      picks: [
+        `${ROOT}/MyDocs/x.md`,
+        `${ROOT}/MyDocs/y.md`,
+        `${ROOT}/MyDocs2/z.md`,
+      ],
+      pick: `${ROOT}/MyDocs/x.md`,
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = new URL(url, 'http://x')
+        const method = init?.method ?? 'GET'
+        if (u.pathname.endsWith('/entry') && method === 'DELETE') {
+          return new Response(
+            JSON.stringify({ path: u.searchParams.get('path') ?? '', kind: 'dir' }),
+            { status: 200 },
+          )
+        }
+        if (url.includes('/file?')) {
+          const path = u.searchParams.get('path') ?? ''
+          return new Response(
+            JSON.stringify({ path, text: '# 中身\n', truncated: false, bytes: 8 }),
+            { status: 200 },
+          )
+        }
+        const at = u.searchParams.get('path') ?? ROOT
+        return new Response(
+          JSON.stringify({
+            path: at,
+            entries:
+              at === ROOT
+                ? [
+                    { name: 'MyDocs', kind: 'dir', is_project: false, writable: true },
+                    { name: '計画.md', kind: 'file', is_project: false, writable: true },
+                  ]
+                : [],
+            truncated: false,
+            writable: at === ROOT,
+          }),
+          { status: 200 },
+        )
+      }),
+    )
+    置く()
+    await screen.findByTestId('file-view')
+
+    await userEvent.pointer({ keys: '[MouseRight]', target: 行(`${ROOT}/MyDocs`) })
+    await userEvent.click(await screen.findByTestId('folder-menu-delete'))
+    await userEvent.click(await screen.findByTestId('folder-menu-delete-confirm'))
+
+    await waitFor(() =>
+      expect(覚えている().picks).toEqual([
+        // 頭が同じ兄弟（`MyDocs2`）は巻き込まない
+        `${ROOT}/MyDocs2/z.md`,
+      ]),
+    )
+    // 選んでいたタブは消えたので、残った先頭（兄弟のタブ）へ移る
+    expect(覚えている().pick).toBe(`${ROOT}/MyDocs2/z.md`)
+  })
 })

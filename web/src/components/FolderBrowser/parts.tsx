@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -458,6 +458,7 @@ export function PathMenu({
   writable = false,
   onCreate,
   onRename,
+  onDelete,
   onCloseAutoFocus,
 }: {
   name: string
@@ -470,6 +471,8 @@ export function PathMenu({
   writable?: boolean
   onCreate?: (kind: "dir" | "file") => void
   onRename?: () => void
+  /** 消す（追記 2026-12-01）。**押したら必ず確認をはさむ** */
+  onDelete?: () => void
   /**
    * メニューが閉じたとき、フォーカスを呼び出し元へ戻す前に呼ばれる。
    *
@@ -481,6 +484,8 @@ export function PathMenu({
 }) {
   const 作れる = writable && kind === "dir" && onCreate !== undefined
   const 改名できる = writable && (kind === "dir" || kind === "file") && onRename !== undefined
+  const 消せる = writable && (kind === "dir" || kind === "file") && onDelete !== undefined
+  const [削除の確認, set削除の確認] = useState(false)
   return (
     <ContextMenuContent data-testid="folder-menu" onCloseAutoFocus={onCloseAutoFocus}>
       {/*
@@ -573,6 +578,49 @@ export function PathMenu({
       >
         {kind === "dir" ? "フォルダ名をコピー" : kind === "file" ? "ファイル名をコピー" : "名前をコピー"}
       </ContextMenuItem>
+      {消せる && (
+        <>
+          <ContextMenuSeparator />
+          {削除の確認 ? (
+            /*
+              **消す前に、同じメニューの中で一度だけ聞く。** 外の確認の窓を出すと、
+              狭い画面ではメニューの位置と食い違って何を消すのか分からなくなる。
+              `window.confirm` は使わない（アプリの見た目と作法が揃わない）
+            */
+            <>
+              <ContextMenuLabel data-testid="folder-menu-delete-ask">
+                「{name}」を消しますか？
+              </ContextMenuLabel>
+              <ContextMenuItem
+                data-testid="folder-menu-delete-confirm"
+                onSelect={() => onDelete?.()}
+              >
+                削除する
+              </ContextMenuItem>
+              <ContextMenuItem
+                data-testid="folder-menu-delete-cancel"
+                onSelect={(event) => {
+                  event.preventDefault()
+                  set削除の確認(false)
+                }}
+              >
+                やめる
+              </ContextMenuItem>
+            </>
+          ) : (
+            <ContextMenuItem
+              data-testid="folder-menu-delete"
+              onSelect={(event) => {
+                // **メニューを閉じない。** 同じメニューの中に確認を出す
+                event.preventDefault()
+                set削除の確認(true)
+              }}
+            >
+              削除
+            </ContextMenuItem>
+          )}
+        </>
+      )}
     </ContextMenuContent>
   )
 }

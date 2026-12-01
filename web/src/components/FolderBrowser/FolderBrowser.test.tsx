@@ -1545,8 +1545,9 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
   let 問い: { url: string; method: string }[] = [];
   let 作る応答: { status: number; body: string } | null = null;
   let 変える応答: { status: number; body: string } | null = null;
+  let 消す応答: { status: number; body: string } | null = null;
 
-  function 口(entries: 項目[], 根の書けるか = true) {
+  function 口(entries: 項目[], 根の書けるか = true, 子: Record<string, 項目[]> = {}) {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -1564,6 +1565,15 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
             status: 200,
           });
         }
+        if (u.pathname.endsWith("/entry") && method === "DELETE") {
+          if (消す応答 !== null) {
+            return new Response(消す応答.body, { status: 消す応答.status });
+          }
+          return new Response(
+            JSON.stringify({ path: u.searchParams.get("path") ?? "", kind: "file" }),
+            { status: 200 },
+          );
+        }
         if (u.pathname.endsWith("/entry")) {
           if (作る応答 !== null) {
             return new Response(作る応答.body, { status: 作る応答.status });
@@ -1579,13 +1589,13 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
           );
         }
         const at = u.searchParams.get("path") ?? ROOT;
-        const 出す = at === ROOT ? entries : [];
+        const 出す = at === ROOT ? entries : (子[at] ?? []);
         return new Response(
           JSON.stringify({
             path: at,
             entries: 出す.map((e) => ({ is_project: false, ...e })),
             truncated: false,
-            writable: at === ROOT ? 根の書けるか : false,
+            writable: at === ROOT ? 根の書けるか : 子[at] !== undefined,
           }),
           { status: 200 },
         );
@@ -1593,9 +1603,9 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
     );
   }
 
-  function 置く() {
-    // **作る・名前を変えるのはツリー（サイドバー）の機能。** `FolderBrowser` は
-    // PJT を足すときのフォルダ選びで、作成の対象外である（設計§8-5）
+  function 置く(onDeleted?: (path: string) => void) {
+    // **作る・名前を変える・消すのはツリー（サイドバー）の機能。** `FolderBrowser` は
+    // PJT を足すときのフォルダ選びで、作成・削除の対象外である（設計§8-5）
     render(
       <FolderTree
         host="local"
@@ -1603,6 +1613,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
         loadExpanded={() => []}
         onExpandedChange={() => {}}
         onPickFile={() => {}}
+        onDeleted={onDeleted}
       />,
     );
   }
@@ -1641,6 +1652,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
     問い = [];
     作る応答 = null;
     変える応答 = null;
+    消す応答 = null;
     resetListings();
     globalThis.localStorage.clear();
   });
@@ -1780,6 +1792,122 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       await waitFor(() =>
         expect(screen.queryByTestId("folder-name-input")).toBeNull(),
       );
+    });
+
+    it("余白から作るときは、見えている最後の行のフォルダの中に作る（利用者の指摘 2026-12-01）", async () => {
+      口([{ name: "docs", kind: "dir", writable: true }], true, {
+        [`${ROOT}/docs`]: [{ name: "a.md", kind: "file", writable: true }],
+      });
+      置く();
+
+      await userEvent.click(await 行の名("docs"));
+      await screen.findByText("a.md");
+
+      await userEvent.pointer({
+        keys: "[MouseRight]",
+        target: screen.getByTestId("folder-blank"),
+      });
+      await screen.findByTestId("folder-menu");
+      await userEvent.click(screen.getByTestId("folder-menu-new-file"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "b.md{Enter}");
+
+      const 作る = 問い.find((each) => each.method === "POST" && each.url.includes("/entry?"));
+      expect(new URL(作る!.url, "http://x").searchParams.get("path")).toBe(`${ROOT}/docs`);
+    });
+
+    it("余白の下に行が無い（根の行が最後）ときは、従来どおり根の中に作る", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+
+      await userEvent.pointer({
+        keys: "[MouseRight]",
+        target: screen.getByTestId("folder-blank"),
+      });
+      await screen.findByTestId("folder-menu");
+      await userEvent.click(screen.getByTestId("folder-menu-new-file"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "b.md{Enter}");
+
+      const 作る = 問い.find((each) => each.method === "POST" && each.url.includes("/entry?"));
+      expect(new URL(作る!.url, "http://x").searchParams.get("path")).toBe(ROOT);
+    });
+
+    it("書ける行には「削除」が出て、押すと確認、やめるで戻る（追記 2026-12-01）", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+
+      expect(screen.getByTestId("folder-menu-delete-ask")).toHaveTextContent("a.md");
+      expect(screen.getByTestId("folder-menu-delete-confirm")).toHaveTextContent("削除する");
+      await userEvent.click(screen.getByTestId("folder-menu-delete-cancel"));
+      expect(screen.queryByTestId("folder-menu-delete-confirm")).toBeNull();
+      expect(問い.some((each) => each.method === "DELETE")).toBe(false);
+    });
+
+    it("確認で「削除する」を押すと DELETE を出し、親を引き直す", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete-confirm"));
+
+      await waitFor(() =>
+        expect(
+          問い.some(
+            (each) =>
+              each.method === "DELETE" &&
+              new URL(each.url, "http://x").searchParams.get("path") === `${ROOT}/a.md`,
+          ),
+        ).toBe(true),
+      );
+      await waitFor(() => {
+        const 引き直し = 問い.filter(
+          (each) =>
+            each.method === "GET" &&
+            new URL(each.url, "http://x").searchParams.get("path") === ROOT,
+        );
+        expect(引き直し.length).toBeGreaterThan(1);
+      });
+    });
+
+    it("消せなかったときは、サーバの断り文をそのまま出し、タブは閉じさせない", async () => {
+      口([{ name: "docs", kind: "dir", writable: true }]);
+      消す応答 = { status: 409, body: "フォルダの中が空ではありません" };
+      const 閉じた: string[] = [];
+      置く((path) => 閉じた.push(path));
+
+      await メニューを開く(await 行の名("docs"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete-confirm"));
+
+      expect(await screen.findByTestId("folder-delete-error")).toHaveTextContent(
+        "フォルダの中が空ではありません",
+      );
+      expect(閉じた).toEqual([]);
+    });
+
+    it("消せたときは、消したパスを受け取った側へ渡す（開いているタブを閉じるのは受け取った側）", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      const 閉じた: string[] = [];
+      置く((path) => 閉じた.push(path));
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete-confirm"));
+
+      await waitFor(() => expect(閉じた).toEqual([`${ROOT}/a.md`]));
+    });
+
+    it("書けない行には「削除」を出さない", async () => {
+      口([{ name: "a.md", kind: "file", writable: false }], false);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      expect(screen.queryByTestId("folder-menu-delete")).toBeNull();
     });
 
     it("サーバが断ったら、入力は残したまま、断り文をそのまま出す", async () => {

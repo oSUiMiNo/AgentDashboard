@@ -128,6 +128,11 @@ interface Props {
    * **開いているタブのパスを付け替えるのは受け取った側**（`useFilesParts`）
    */
   onRenamed?: (from: string, to: string) => void
+  /**
+   * サイドバーでフォルダかファイルを消した（追記 2026-12-01）。
+   * **開いているタブを閉じるのは受け取った側**（`useFilesParts`）
+   */
+  onDeleted?: (path: string) => void
   /** 切り替えボタンと同じ手。狭い窓ではあちらが隠れる位置に来るので、ここにも出す */
   onClose: () => void
   onGrab: () => void
@@ -145,6 +150,7 @@ export function Sidebar({
   onPickFile,
   current,
   onRenamed,
+  onDeleted,
   onClose,
   onGrab,
   onMove,
@@ -224,6 +230,7 @@ export function Sidebar({
             onPickFile={onPickFile}
             current={current}
             onRenamed={onRenamed}
+            onDeleted={onDeleted}
             openIn={
               開く口.view === null
                 ? undefined
