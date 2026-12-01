@@ -68,8 +68,9 @@ export function NameInput({
         autoFocus
         disabled={busy}
         aria-label={initial === '' ? '新しい名前' : '名前'}
+        placeholder={initial === '' ? '新しい名前' : '名前'}
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
-        className="bg-muted/40 h-7 min-w-0 rounded px-2 text-sm touch:h-auto touch:py-2"
+        className="bg-muted/40 placeholder:text-muted-foreground h-7 min-w-0 rounded px-2 text-sm touch:h-auto touch:py-2"
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             if (event.nativeEvent.isComposing || event.keyCode === 229) {
