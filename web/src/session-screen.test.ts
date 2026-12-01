@@ -41,6 +41,37 @@ describe('吹き出しの横幅（§5-1）', () => {
   })
 })
 
+describe('吹き出しの形（2026-12-02・利用者の指定でしっぽをやめた）', () => {
+  /*
+    **突き出る「しっぽ」をやめ、話し手の側の角だけ丸みを落とす**
+    （利用者の「飛び出ている（突き出している）形状ではなくして、他の３隅よりは丸くない
+    （角ばっている）くらいの形で」）。
+
+    **形は角丸だけで作る。** 擬似要素で外へ張り出させると、当たり判定の話（`clip-path`）や
+    帯の擬似要素の取り合いがまた付いてくる。
+  */
+  it('突き出るしっぽを持たない', () => {
+    expect(INDEX).not.toContain('.speech-bubble::after')
+    expect(INDEX).not.toContain('.speech-bubble-machine::after')
+    expect(INDEX).not.toContain('--bubble-tail')
+  })
+
+  it('人と機械で、話し手の側の角だけ丸みを落とす', () => {
+    const 人 = /\.speech-bubble \{([\s\S]*?)\n\}/.exec(INDEX)
+    expect(人, '.speech-bubble が見つからない').not.toBeNull()
+    expect(人![1]).toContain('--bubble-square: 0.25rem')
+    expect(人![1]).toContain('border-top-right-radius: var(--bubble-square)')
+    // `0` にしない（切り落とした四角い箱に見えるため）
+    expect(人![1]).not.toContain('border-top-right-radius: 0')
+
+    const 機械 = /^\.speech-bubble-machine \{([\s\S]*?)\n\}/m.exec(INDEX)
+    expect(機械, '.speech-bubble-machine が見つからない').not.toBeNull()
+    expect(機械![1]).toContain('border-top-left-radius: var(--bubble-square)')
+    // 右上は元の丸みへ戻す（人と左右を入れ替える）
+    expect(機械![1]).toContain('border-top-right-radius: var(--bubble-radius)')
+  })
+})
+
 describe('機械の吹き出しの地（2026-09-06・鮮やかにした）', () => {
   // **行頭に錨を打つ。** `.speech-bubble.speech-bubble-machine {`（文字の大きさを
   // 上書きしている2クラスの規則）にも同じ字面が含まれるので、錨が無いと**先に
