@@ -4397,3 +4397,157 @@ async fn 束が満ちた後の起こし直しの頼みには_PC_がその番号�
     );
     session.kill();
 }
+
+// --- 作る・名前を変える問い（`フォルダとファイルを追加できるようにしてほしい` 設計§4-4。
+// テスト計画 TP2-6）-------------------------------------------------------------
+
+#[tokio::test]
+async fn 作る問いと改名の問いが線を往復する() {
+    // **A2S の新しい問いは、この構成でしか実物を通らない**（ローカルモードは
+    // `hostfs` を直に呼ぶ）。答えの型（`Created`／`Renamed`）まで往復させる
+    let a2s = A2s::start("fs-edit").await;
+    let root = sample_tree(&a2s.dir);
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+    let root_text = root.display().to_string();
+    let roots = vec![
+        std::fs::canonicalize(&root)
+            .expect("実体を引けること")
+            .display()
+            .to_string(),
+    ];
+
+    let made = a2s
+        .browser
+        .create_entry(
+            ask(a2s.account_id, Some(target)),
+            &root_text,
+            "新しいフォルダ",
+            protocol::fs::EntryKind::Dir,
+            &roots,
+        )
+        .await
+        .expect("作れること");
+    assert_eq!(made.kind, protocol::fs::EntryKind::Dir);
+    assert!(Path::new(&made.path).is_dir(), "PC 側に実体が出来ること");
+
+    let made_file = a2s
+        .browser
+        .create_entry(
+            ask(a2s.account_id, Some(target)),
+            &root_text,
+            "新しい.txt",
+            protocol::fs::EntryKind::File,
+            &roots,
+        )
+        .await
+        .expect("ファイルも作れること");
+    assert_eq!(
+        std::fs::metadata(&made_file.path).expect("あること").len(),
+        0,
+        "空で作ること"
+    );
+
+    let renamed = a2s
+        .browser
+        .rename_entry(
+            ask(a2s.account_id, Some(target)),
+            &made.path,
+            "改名後",
+            &roots,
+        )
+        .await
+        .expect("名前を変えられること");
+    assert!(Path::new(&renamed.path).is_dir(), "新しい名前で在ること");
+    assert!(!Path::new(&made.path).exists(), "元の名前は消えること");
+
+    // 断りも往復する（名前として使えない → InvalidName）
+    let err = a2s
+        .browser
+        .create_entry(
+            ask(a2s.account_id, Some(target)),
+            &root_text,
+            "a/b",
+            protocol::fs::EntryKind::File,
+            &roots,
+        )
+        .await
+        .expect_err("断ること");
+    assert!(
+        matches!(
+            err,
+            server_core::session_host::HostAskError::Failed {
+                reason: protocol::a2s::HostFailure::InvalidName,
+                ..
+            }
+        ),
+        "名前の断りは InvalidName で届くこと: {err:?}"
+    );
+}
+
+/// 作る・改名だけを名乗らない PC の名乗り（`supports_host_fs` と `supports_file_write`
+/// は真のまま）。**全部の欄が無い古い名乗りにすると `Need::HostFs` で先に 409 になり、
+/// `Need::FsEdit` の判定まで届かない**
+fn 作る口を名乗らない名乗り() -> serde_json::Value {
+    serde_json::json!({
+        "available_modes": ["default"],
+        "always_bypass_permissions": false,
+        "agent_version": "0.1.171",
+        "supports_host_fs": true,
+        "supports_log_read": true,
+        "supports_blob_read": true,
+        "supports_file_write": true,
+        "supports_file_range": true,
+    })
+}
+
+/// 名乗らない PC へは**投げずに** `Unsupported`（＝更新すれば変わる）で断る。
+///
+/// 投げると相手は接続を保ったまま無視するので、永遠に答えが返らない
+/// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4・§6。テスト計画 TP3-4）。
+#[tokio::test]
+async fn 作る口を名乗らない_PC_には投げずに断る() {
+    let a2s = A2s::start("fs-edit-old").await;
+    let root = sample_tree(&a2s.dir);
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+    pairing::save_capabilities(a2s.hub.db(), target, 作る口を名乗らない名乗り())
+        .await
+        .expect("名乗りを差し替えられること");
+
+    let root_text = root.display().to_string();
+    let roots = vec![
+        std::fs::canonicalize(&root)
+            .expect("実体を引けること")
+            .display()
+            .to_string(),
+    ];
+
+    let err = a2s
+        .browser
+        .create_entry(
+            ask(a2s.account_id, Some(target)),
+            &root_text,
+            "作れない.txt",
+            protocol::fs::EntryKind::File,
+            &roots,
+        )
+        .await
+        .expect_err("名乗らない PC へは投げないこと");
+    assert_eq!(
+        err,
+        server_core::session_host::HostAskError::Unsupported,
+        "更新すれば変わる断り（409）になること"
+    );
+    assert!(
+        !Path::new(&root_text).join("作れない.txt").exists(),
+        "PC 側に何も作られていないこと"
+    );
+
+    // **他の能力は巻き添えにしない。** 名乗りは能力ごとに見るので、作る口が
+    // 偽でも一覧と読みは通る（まとめて偽にすると「フォルダも読めません」になる）
+    let listing = a2s
+        .browser
+        .list_dir(ask(a2s.account_id, Some(target)), Some(&root_text))
+        .await
+        .expect("一覧は今までどおり読めること");
+    assert!(!listing.entries.is_empty(), "中身が読めること");
+}

@@ -36,9 +36,10 @@
 
 use protocol::a2s::HostFailure;
 use protocol::fs::{
-    DirEntry, DirListing, EntryKind, FILE_VIEW_LIMIT_MAX, FileBlob, FileChunk, FileContent,
-    FileKind, FileRange, MAX_BLOB_BYTES, MAX_ENTRIES, MAX_LISTING_BYTES, RANGE_MAX_BYTES,
-    WHOLE_TEXT_BYTES, WINDOW_BYTES, WrittenFile, human_bytes, kind_of, media_type_of,
+    DirEntry, DirListing, EntryKind, EntryRef, FILE_VIEW_LIMIT_MAX, FileBlob, FileChunk,
+    FileContent, FileKind, FileRange, MAX_BLOB_BYTES, MAX_ENTRIES, MAX_LISTING_BYTES,
+    RANGE_MAX_BYTES, WHOLE_TEXT_BYTES, WINDOW_BYTES, WrittenFile, human_bytes, kind_of,
+    media_type_of,
 };
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -773,4 +774,188 @@ pub fn write_file(
         bytes: after.len(),
         stamp: stamp_of(&after),
     })
+}
+
+/// フォルダかファイルを1つ**作る**
+/// （`フォルダとファイルを追加できるようにしてほしい` 設計§7-1）。
+///
+/// # 作るだけで、消さない・動かさない
+///
+/// [`write_file`] と同じく、ここが開けるのは**許可された根の配下だけ**である。
+/// 既に在る名前は**上書きせずに断る**——`create_dir`／`create_new` は原子的なので、
+/// 「先に見てから作る」形にしない（見てから作るまでの間に、別のプロセスが作れる）。
+///
+/// # 名前はここでも検める
+///
+/// サーバも名前を検めるが、**PC 側の入口でも呼ぶ**。画面の検証に頼ると、CLI や
+/// 古い画面から抜け道ができる。
+pub fn create_entry(
+    parent: &Path,
+    name: &str,
+    kind: EntryKind,
+    roots: &[String],
+) -> Result<EntryRef, HostFsError> {
+    let name = protocol::name::check_name(name)
+        .map_err(|problem| HostFsError::new(HostFailure::InvalidName, problem.detail()))?;
+    if kind == EntryKind::Symlink {
+        return Err(HostFsError::new(
+            HostFailure::InvalidName,
+            "リンクは作れません",
+        ));
+    }
+
+    // **実体で確かめる。** `..` もリンクもここで畳まれる
+    let actual = std::fs::canonicalize(parent).map_err(|err| HostFsError::from_io(&err, parent))?;
+    let shown = actual.display().to_string();
+    if !protocol::path::is_writable(roots, &shown) {
+        return Err(HostFsError::new(
+            HostFailure::Denied,
+            format!("{shown} は、書き込みを許可された場所の外です"),
+        ));
+    }
+
+    let meta = std::fs::metadata(&actual).map_err(|err| HostFsError::from_io(&err, &actual))?;
+    if !meta.is_dir() {
+        return Err(HostFsError::new(
+            HostFailure::NotDirectory,
+            format!("{shown} はフォルダではありません"),
+        ));
+    }
+
+    let target = actual.join(&name);
+    let made: std::io::Result<()> = match kind {
+        EntryKind::Dir => std::fs::create_dir(&target),
+        // **空で作る。** 中身の編集はこのイシューの担当外である
+        EntryKind::File => std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map(|_| ()),
+        // 上で断ってあるが、列挙なので書いておく
+        EntryKind::Symlink => unreachable!("Symlink は上で断る"),
+    };
+    made.map_err(|err| creation_error(&err, &target))?;
+
+    Ok(EntryRef {
+        path: target.display().to_string(),
+        kind,
+    })
+}
+
+/// フォルダかファイルの**名前を変える**
+/// （`フォルダとファイルを追加できるようにしてほしい` 設計§7-2）。
+///
+/// # 上書きしない
+///
+/// Unix の `rename` は**移動先が在ると黙って置き換える**。先に宛先を見て、
+/// 在れば断る。ただし**大小文字だけの変更**（`README` → `readme`）は、大小を区別しない
+/// ファイルシステムで「移動先が同じ実体」になるので、そこだけ通す。
+///
+/// # リンクの本体を動かす
+///
+/// 親は `canonicalize` して根を確かめるが、**対象自身は辿らない**（`symlink_metadata`）。
+/// 辿ると、リンクの名前を変えたつもりでリンクの行き先が動く。
+pub fn rename_entry(path: &Path, name: &str, roots: &[String]) -> Result<EntryRef, HostFsError> {
+    let name = protocol::name::check_name(name)
+        .map_err(|problem| HostFsError::new(HostFailure::InvalidName, problem.detail()))?;
+
+    let Some(old_name) = path.file_name() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} の名前は変えられません", path.display()),
+        ));
+    };
+    let Some(parent) = path.parent() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} の名前は変えられません", path.display()),
+        ));
+    };
+
+    // **親だけを実体にする。** 対象自身は辿らない（リンク本体を動かす）
+    let parent_actual =
+        std::fs::canonicalize(parent).map_err(|err| HostFsError::from_io(&err, parent))?;
+    let shown = parent_actual.display().to_string();
+    if !protocol::path::is_writable(roots, &shown) {
+        return Err(HostFsError::new(
+            HostFailure::Denied,
+            format!("{shown} は、書き込みを許可された場所の外です"),
+        ));
+    }
+
+    let source = parent_actual.join(old_name);
+    let meta =
+        std::fs::symlink_metadata(&source).map_err(|err| HostFsError::from_io(&err, &source))?;
+
+    let target = parent_actual.join(&name);
+    // **宛先が在るなら断る。** ただし同じ実体（大小文字だけの変更）なら通す
+    if std::fs::symlink_metadata(&target).is_ok() && !same_entry(&source, &target) {
+        return Err(HostFsError::new(
+            HostFailure::Conflict,
+            format!("{} は既にあります", target.display()),
+        ));
+    }
+
+    std::fs::rename(&source, &target).map_err(|err| HostFsError::from_io(&err, &target))?;
+
+    let kind = if meta.file_type().is_symlink() {
+        EntryKind::Symlink
+    } else if meta.is_dir() {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    };
+    Ok(EntryRef {
+        path: target.display().to_string(),
+        kind,
+    })
+}
+
+/// 2つのパスが**同じ実体**を指すか。
+///
+/// 大小文字だけを変える改名（`README` → `readme`）は、大小を区別しない
+/// ファイルシステムで「宛先が既にある」ように見える。だが**同じ実体**なので、
+/// 上書きの危険は無い——この判定が真なら通す。
+///
+/// # `canonicalize` の文字列で比べない理由
+///
+/// `canonicalize` は**大文字小文字を揃えて返すとは限らない**（macOS の `realpath` は
+/// 与えた綴りのまま返す）。文字列で比べると、大小無視の FS で本来通すべき改名を
+/// 断ってしまう。**inode で比べる**のが確実である（Unix）。Windows では同じ手が
+/// 無いので、`canonicalize` の文字列で比べる——こちらは大小無視の FS でも、同じ
+/// 綴りへ解決されることが多い。
+fn same_entry(from: &Path, to: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (
+            std::fs::symlink_metadata(from),
+            std::fs::symlink_metadata(to),
+        ) {
+            (Ok(from), Ok(to)) => from.dev() == to.dev() && from.ino() == to.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        matches!(
+            (std::fs::canonicalize(from), std::fs::canonicalize(to)),
+            (Ok(from), Ok(to)) if from == to
+        )
+    }
+}
+
+/// 作れなかった理由を、利用者が直せる言葉へ翻訳する。
+///
+/// **既にある名前は `Conflict`。** `from_io` は `AlreadyExists` を `Unsupported` に
+/// 倒すので、ここで先に分ける——「既にあります」と「その機械ではできません」は
+/// 利用者が次に採る手が違う。
+fn creation_error(err: &std::io::Error, path: &Path) -> HostFsError {
+    if err.kind() == std::io::ErrorKind::AlreadyExists {
+        return HostFsError::new(
+            HostFailure::Conflict,
+            format!("{} は既にあります", path.display()),
+        );
+    }
+    HostFsError::from_io(err, path)
 }

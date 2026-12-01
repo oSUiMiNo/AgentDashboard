@@ -395,3 +395,33 @@ async fn 見積もりを0にすると数えない() {
     // `u32::MAX` を数として運んでおり、CLI が「4294967295 枚」と出していた
     assert_eq!(resources.fits_now, None, "数えないこと");
 }
+
+#[tokio::test]
+async fn ローカルモードでも境界を通って作る改名ができる() {
+    // `フォルダとファイルを追加できるようにしてほしい` 設計§7・テスト計画 TP2-7。
+    // **近道を作らない**——ローカルモードでも `hostfs::create_entry`／`rename_entry` を
+    // 通ることを、境界の口から確かめる
+    let sandbox = Sandbox::new();
+    let root = sandbox.path().display().to_string();
+    let roots = vec![
+        std::fs::canonicalize(sandbox.path())
+            .expect("実体を引けること")
+            .display()
+            .to_string(),
+    ];
+    let host = host();
+
+    let made = host
+        .create_entry(ask(), &root, "新しい", protocol::fs::EntryKind::Dir, &roots)
+        .await
+        .expect("フォルダを作れること");
+    assert_eq!(made.kind, protocol::fs::EntryKind::Dir);
+    assert!(Path::new(&made.path).is_dir(), "フォルダが出来ること");
+
+    let renamed = host
+        .rename_entry(ask(), &made.path, "改名後", &roots)
+        .await
+        .expect("名前を変えられること");
+    assert!(!Path::new(&made.path).exists(), "元の名前は消えること");
+    assert!(Path::new(&renamed.path).is_dir(), "新しい名前で在ること");
+}

@@ -485,6 +485,16 @@ pub struct Capabilities {
     /// 渡さない（同 設計§4-3）。
     #[serde(default)]
     pub supports_file_range: bool,
+    /// フォルダかファイルを**作れる・名前を変えられる**か
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4・§6）。
+    ///
+    /// 上の10個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    ///
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると永遠に答えが返らない。
+    /// そして名乗らない PC には、**そもそも作成・改名のメニューを出さない**——
+    /// サーバが一覧の `writable` を偽にして返す（押して断られる形にしない）。
+    #[serde(default)]
+    pub supports_fs_edit: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1523,6 +1533,8 @@ fn reply_kind(reply: &HostReply) -> &'static str {
         HostReply::Blob(_) => "blob",
         HostReply::Written(_) => "written",
         HostReply::Wrote(_) => "wrote",
+        HostReply::Created(_) => "created",
+        HostReply::Renamed(_) => "renamed",
         HostReply::Resources(_) => "resources",
         HostReply::Sessions { .. } => "sessions",
         HostReply::Swept(_) => "swept",
@@ -2031,6 +2043,66 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         }
     }
 
+    async fn create_entry(
+        &self,
+        request: crate::session_host::HostAskRequest,
+        parent: &str,
+        name: &str,
+        kind: protocol::fs::EntryKind,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, crate::session_host::HostAskError> {
+        let parent = parent.to_string();
+        let name = name.to_string();
+        let roots = roots.to_vec();
+        match self
+            .ask(request, Need::FsEdit, move |request_id| {
+                ServerToAgent::CreateEntry {
+                    request_id,
+                    parent,
+                    name,
+                    kind,
+                    roots,
+                }
+            })
+            .await?
+        {
+            HostReply::Created(entry) => Ok(entry),
+            HostReply::Failed { reason, detail } => {
+                Err(crate::session_host::HostAskError::Failed { reason, detail })
+            }
+            other => Err(wrong_answer(other)),
+        }
+    }
+
+    async fn rename_entry(
+        &self,
+        request: crate::session_host::HostAskRequest,
+        path: &str,
+        name: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, crate::session_host::HostAskError> {
+        let path = path.to_string();
+        let name = name.to_string();
+        let roots = roots.to_vec();
+        match self
+            .ask(request, Need::FsEdit, move |request_id| {
+                ServerToAgent::RenameEntry {
+                    request_id,
+                    path,
+                    name,
+                    roots,
+                }
+            })
+            .await?
+        {
+            HostReply::Renamed(entry) => Ok(entry),
+            HostReply::Failed { reason, detail } => {
+                Err(crate::session_host::HostAskError::Failed { reason, detail })
+            }
+            other => Err(wrong_answer(other)),
+        }
+    }
+
     async fn read_file_within(
         &self,
         request: crate::session_host::HostAskRequest,
@@ -2301,6 +2373,12 @@ enum Need {
     /// **`HostFs` に相乗りさせない**——古い PC でも 3 MiB までのテキストは読めるので、
     /// まとめると「テキストも読めません」と嘘をつく
     FileRange,
+    /// フォルダかファイルを**作れる・名前を変えられる**か
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4・§6）。
+    ///
+    /// **`FileWrite` に相乗りさせない**——上書きの道は既に配ったホストが持っているが、
+    /// 作る・名前を変える道は持っていない。まとめると「保存もできません」と嘘をつく
+    FsEdit,
     /// 抜け殻のカードを起こし直せるか（接続断のカードを復旧ボタンで戻す 設計§5-3）。
     ///
     /// **これだけは答えを待たない頼み**（`request_id` を持たない）にも関わらず名乗りを
@@ -2472,31 +2550,51 @@ impl RemoteSessionHost {
     /// （`read_file_within`）は、分からないのに「古い」と言うと、新しい PC の利用者に
     /// 要らない更新を頼むことになる。
     async fn advertised(&self, need: Need, account_id: Uuid, target: AgentId) -> Option<bool> {
-        let rows = match pairing::capabilities_of(&self.hub.db, account_id).await {
-            Ok(rows) => rows,
+        let capabilities = match capabilities_of_agent(&self.hub.db, account_id, target).await {
+            Ok(capabilities) => capabilities,
             Err(err) => {
                 tracing::warn!("PC の名乗りを読めません: {err}");
                 return None;
             }
         };
-        let advertised = rows
-            .into_iter()
-            .find(|(agent_id, _)| *agent_id == target)
-            .and_then(|(_, value)| serde_json::from_value::<Capabilities>(value).ok())
-            .is_some_and(|capabilities| match need {
-                Need::HostFs => capabilities.supports_host_fs,
-                Need::LogRead => capabilities.supports_log_read,
-                Need::Revive => capabilities.supports_revive,
-                Need::Blob => capabilities.supports_blob_read,
-                Need::BlobWrite => capabilities.supports_blob_write,
-                Need::Recall => capabilities.supports_recall,
-                Need::Resources => capabilities.supports_resources,
-                Need::AttachmentSweep => capabilities.supports_attachment_sweep,
-                Need::FileWrite => capabilities.supports_file_write,
-                Need::FileRange => capabilities.supports_file_range,
-            });
-        Some(advertised)
+        Some(capabilities.is_some_and(|capabilities| match need {
+            Need::HostFs => capabilities.supports_host_fs,
+            Need::LogRead => capabilities.supports_log_read,
+            Need::Revive => capabilities.supports_revive,
+            Need::Blob => capabilities.supports_blob_read,
+            Need::BlobWrite => capabilities.supports_blob_write,
+            Need::Recall => capabilities.supports_recall,
+            Need::Resources => capabilities.supports_resources,
+            Need::AttachmentSweep => capabilities.supports_attachment_sweep,
+            Need::FileWrite => capabilities.supports_file_write,
+            Need::FileRange => capabilities.supports_file_range,
+            Need::FsEdit => capabilities.supports_fs_edit,
+        }))
     }
+}
+
+/// その PC が残した名乗りを読む（`フォルダとファイルを追加できるようにしてほしい`
+/// 設計§6）。
+///
+/// **`advertised` と `hosts.rs`（一覧の `writable` を決める側）が共用する。**
+/// 2箇所で書き分けると、片方だけ直したときに「メニューは出るのに押すと断られる」
+/// という食い違いになる。
+///
+/// # 戻り値が `Result` である理由
+///
+/// `Option<Capabilities>` にすると、**「DB が読めない（分からない）」と「名乗りが
+/// 無い（古い PC）」が同じ `None`** になる。`advertised` では前者を `None`（分から
+/// ない）として扱うので、まとめると意味が変わる。呼ぶ側で分けられるようにする。
+pub(crate) async fn capabilities_of_agent(
+    db: &sea_orm::DatabaseConnection,
+    account_id: Uuid,
+    target: AgentId,
+) -> Result<Option<Capabilities>, sea_orm::DbErr> {
+    let rows = pairing::capabilities_of(db, account_id).await?;
+    Ok(rows
+        .into_iter()
+        .find(|(agent_id, _)| *agent_id == target)
+        .and_then(|(_, value)| serde_json::from_value::<Capabilities>(value).ok()))
 }
 
 /// セッションホスト向けのルート。**ブラウザ向け（[`crate::routes`]）とは別に合成する。**
@@ -2637,6 +2735,7 @@ async fn agent_loop(
         supports_attachment_sweep,
         supports_file_write,
         supports_file_range,
+        supports_fs_edit,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -2678,6 +2777,7 @@ async fn agent_loop(
         supports_attachment_sweep,
         supports_file_write,
         supports_file_range,
+        supports_fs_edit,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {

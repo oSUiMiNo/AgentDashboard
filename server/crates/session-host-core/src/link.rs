@@ -1092,6 +1092,12 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // 流し読みする` 設計§3-2）。上8つと同じで、**この実行ファイルは
         // `hostfs::read_file_range` を持っている**ので常に真
         supports_file_range: true,
+        // フォルダとファイルを作れる・名前を変えられる版であることを名乗る
+        // （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4）。上9つと同じで、
+        // **この実行ファイルは `hostfs::create_entry`／`rename_entry` を持っている**
+        // ので常に真。名乗らない PC には、サーバが一覧の `writable` を偽にして返し、
+        // 画面はメニューを出さない
+        supports_fs_edit: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1294,6 +1300,21 @@ enum Ask {
         stamp: String,
         roots: Vec<String>,
     },
+    /// フォルダかファイルを1つ作る
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4）。
+    /// **`WriteFile` と別にしてある**——向きは同じでも、上書きと新規で断る理由が違う
+    CreateEntry {
+        parent: String,
+        name: String,
+        kind: protocol::fs::EntryKind,
+        roots: Vec<String>,
+    },
+    /// 名前を変える（同 設計§4-4）。**中身も場所も変えない**
+    RenameEntry {
+        path: String,
+        name: String,
+        roots: Vec<String>,
+    },
     /// バイト列で読む（`ファイル閲覧で画像とHTMLも表示する` 設計§3-2）。
     /// **`File` と別にしてある**——契約（テキストだけ／表に載る種別だけ）が違う
     Blob(String),
@@ -1397,6 +1418,21 @@ fn answer_ask(outgoing: mpsc::UnboundedSender<Outgoing>, request_id: RequestId, 
                 Ok(written) => HostReply::Wrote(written),
                 Err(err) => failed(err),
             },
+            Ask::CreateEntry {
+                parent,
+                name,
+                kind,
+                roots,
+            } => match crate::hostfs::create_entry(Path::new(&parent), &name, kind, &roots) {
+                Ok(entry) => HostReply::Created(entry),
+                Err(err) => failed(err),
+            },
+            Ask::RenameEntry { path, name, roots } => {
+                match crate::hostfs::rename_entry(Path::new(&path), &name, &roots) {
+                    Ok(entry) => HostReply::Renamed(entry),
+                    Err(err) => failed(err),
+                }
+            }
             Ask::Write(card, media_type, data, config) => {
                 match crate::attachments::write_blob(
                     &config.resolved_state_dir(),
@@ -1814,6 +1850,39 @@ fn apply_command(
                     stamp,
                     roots,
                 },
+            );
+        }
+        // 作る・名前を変える問い（`フォルダとファイルを追加できるようにしてほしい`
+        // 設計§4-4）。**読む問いと同じ1本の問答の道に乗る。** 許可された根はサーバが
+        // 組み立てて渡してくる——**こちらで決めない**
+        ServerToAgent::CreateEntry {
+            request_id,
+            parent,
+            name,
+            kind,
+            roots,
+        } => {
+            answer_ask(
+                outgoing.clone(),
+                request_id,
+                Ask::CreateEntry {
+                    parent,
+                    name,
+                    kind,
+                    roots,
+                },
+            );
+        }
+        ServerToAgent::RenameEntry {
+            request_id,
+            path,
+            name,
+            roots,
+        } => {
+            answer_ask(
+                outgoing.clone(),
+                request_id,
+                Ask::RenameEntry { path, name, roots },
             );
         }
         // 添付を置く問い（`メッセージに画像を添付できるようにする` 設計§4）。

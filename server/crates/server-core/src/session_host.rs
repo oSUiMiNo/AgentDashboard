@@ -374,6 +374,42 @@ pub trait SessionHost: Send + Sync + 'static {
         roots: &[String],
     ) -> Result<protocol::fs::WrittenFile, HostAskError>;
 
+    /// フォルダかファイルを1つ**作る**
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4・§7）。
+    ///
+    /// # 上書きと分けてある
+    ///
+    /// [`SessionHost::write_file`] は「既にあるものを上書きする」で、こちらは
+    /// 「無いものを作る」。既に在る名前は `HostFailure::Conflict` で断る。
+    ///
+    /// # 許可された根は、呼ぶ側が組み立てて渡す
+    ///
+    /// [`SessionHost::write_file`] と同じ。PC 側は `canonicalize` した実体で確かめる。
+    ///
+    /// # 名乗りを見る
+    ///
+    /// `supports_fs_edit` の無い PC へは投げない（`HostAskError::Unsupported`）。
+    async fn create_entry(
+        &self,
+        request: HostAskRequest,
+        parent: &str,
+        name: &str,
+        kind: protocol::fs::EntryKind,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, HostAskError>;
+
+    /// フォルダかファイルの**名前を変える**
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4・§7）。
+    ///
+    /// **中身も場所も変えない。** 宛先に実体が在れば `HostFailure::Conflict`。
+    async fn rename_entry(
+        &self,
+        request: HostAskRequest,
+        path: &str,
+        name: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, HostAskError>;
+
     /// ファイル1つを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3）。
     ///
     /// **[`SessionHost::read_file`] と分けてある。** あちらは「テキストだけ」を契約に

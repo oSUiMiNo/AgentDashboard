@@ -583,27 +583,26 @@ fn テキストの上限は動かしていない() {
 }
 
 #[test]
-fn 作る消す移す口が存在しない() {
+fn 作る消す移す口のうち許したのは作ると改名だけである() {
     // **構造で守る。** かつてここは `fs::write` も禁じており、検査の名前も
     // 「書き込みの口が存在しない」だった。`ファイルビュアにエディタ機能を追加` で
-    // **上書きだけ**を通したので（設計§11）、`fs::write` を一覧から外してある。
+    // **上書きだけ**を通し、`フォルダとファイルを追加できるようにしてほしい` で
+    // **作る口と改名の口**を通した（設計§7）。この検査はそのたびに落ちて、
+    // 「同じ照合（`canonicalize` した実体を `is_writable` へ渡す）を通したか」を
+    // 考える機会になる。
     //
-    // **外したのは1つだけである。** 作る・消す・移す・権限を触る道具は禁止のまま——
-    // **「今回は上書きだけ」という決定を、この検査がそのまま担っている。**
-    // 作成と削除は `フォルダとファイルを追加できるようにしてほしい` の担当で、
-    // そちらが乗るときにここが落ちて、同じ照合を通したかを考える機会になる。
+    // **通したのは、作る（`create_dir`／`OpenOptions` の `create_new`）と、
+    // 同じ親の中の改名（`fs::rename`）だけである。** 消す・写す・権限を触る道具は
+    // 禁止のまま——**「消さない・移さない」という決定を、この検査が担っている。**
+    //
+    // `fs::rename` を許したのは、[`hostfs::rename_entry`] が**呼び出し側から受け取った
+    // 親の実体へ名前を差し替えるだけ**で、別のフォルダへは動かさないためである
+    // （宛先は `parent.join(name)` で、`name` に区切りは入れられない）。
     let source = include_str!("../src/hostfs.rs");
-    for forbidden in [
-        "fs::create_dir",
-        "fs::remove",
-        "fs::rename",
-        "fs::copy",
-        "OpenOptions",
-        "set_permissions",
-    ] {
+    for forbidden in ["fs::remove", "fs::copy", "set_permissions"] {
         assert!(
             !source.contains(forbidden),
-            "作る・消す・移す道具（{forbidden}）が入り込んでいる"
+            "消す・写す・権限を触る道具（{forbidden}）が入り込んでいる"
         );
     }
     // **書く道具は1つだけ。** 増えていないことを、ここで数える。
@@ -1271,4 +1270,235 @@ fn 書く側は一括で読む線で断る() {
         3_145_729,
         "切り詰めて上書きされていないこと"
     );
+}
+
+// ───── 作る口・名前を変える口 ─────
+// （`フォルダとファイルを追加できるようにしてほしい` 設計§7・テスト計画 TP2-1〜TP2-5）
+
+#[test]
+fn フォルダとファイルを作れる() {
+    let sandbox = Sandbox::new("create-basic");
+    let roots = 根(sandbox.path());
+
+    let dir = hostfs::create_entry(sandbox.path(), "新しいフォルダ", EntryKind::Dir, &roots)
+        .expect("フォルダを作れること");
+    assert_eq!(dir.kind, EntryKind::Dir);
+    assert!(Path::new(&dir.path).is_dir(), "フォルダが出来ること");
+
+    let file = hostfs::create_entry(sandbox.path(), "新しい.md", EntryKind::File, &roots)
+        .expect("ファイルを作れること");
+    assert_eq!(file.kind, EntryKind::File);
+    assert_eq!(
+        std::fs::metadata(&file.path).expect("あること").len(),
+        0,
+        "空（0バイト）で作ること"
+    );
+}
+
+#[test]
+fn 既にある名前は上書きせずに断る() {
+    let sandbox = Sandbox::new("create-exists");
+    let roots = 根(sandbox.path());
+    let file = sandbox.file("在る.md", "元の中身".as_bytes());
+
+    let err = hostfs::create_entry(sandbox.path(), "在る.md", EntryKind::File, &roots)
+        .expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Conflict);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("読めること"),
+        "元の中身",
+        "上書きしないこと"
+    );
+}
+
+#[test]
+fn 親が無ければ見つからないと答える() {
+    let sandbox = Sandbox::new("create-noparent");
+    let roots = 根(sandbox.path());
+
+    let err = hostfs::create_entry(
+        &sandbox.path().join("まだ無い"),
+        "a.txt",
+        EntryKind::File,
+        &roots,
+    )
+    .expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::NotFound);
+}
+
+#[test]
+fn 親がファイルならフォルダではないと答える() {
+    let sandbox = Sandbox::new("create-parentfile");
+    let roots = 根(sandbox.path());
+    let file = sandbox.file("親.txt", b"x");
+
+    let err = hostfs::create_entry(&file, "a.txt", EntryKind::File, &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::NotDirectory);
+}
+
+#[test]
+fn 名前として使えないものは作らない() {
+    let sandbox = Sandbox::new("create-badname");
+    let roots = 根(sandbox.path());
+
+    for bad in ["a/b", "..", "", "CON", "末尾."] {
+        let err = hostfs::create_entry(sandbox.path(), bad, EntryKind::File, &roots).unwrap_err();
+        assert_eq!(err.reason, HostFailure::InvalidName, "{bad:?} は断ること");
+    }
+}
+
+#[test]
+fn リンクは作れない() {
+    let sandbox = Sandbox::new("create-symlink");
+    let roots = 根(sandbox.path());
+
+    let err = hostfs::create_entry(sandbox.path(), "link", EntryKind::Symlink, &roots)
+        .expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::InvalidName);
+}
+
+#[test]
+fn 根の外には作れない() {
+    let sandbox = Sandbox::new("create-outside");
+    // 根を空にすると、どこも許可されていない
+    let err =
+        hostfs::create_entry(sandbox.path(), "a.txt", EntryKind::File, &[]).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Denied);
+}
+
+#[test]
+fn 親のドットドットは実体で畳んでから判定する() {
+    let sandbox = Sandbox::new("create-dotdot");
+    let roots = 根(sandbox.path());
+    let sub = sandbox.dir("sub");
+
+    // **根の中へ戻る `..` は通る**（実体は根の中）
+    hostfs::create_entry(&sub.join(".."), "ok.txt", EntryKind::File, &roots)
+        .expect("根の中へ戻る .. は通ること");
+
+    // **根の外へ出る `..` は断る**
+    let err = hostfs::create_entry(
+        &sandbox.path().join(".."),
+        "外.txt",
+        EntryKind::File,
+        &roots,
+    )
+    .expect_err("断ること");
+    assert_eq!(err.reason, HostFailure::Denied);
+}
+
+#[test]
+fn 名前を変えられる() {
+    let sandbox = Sandbox::new("rename-basic");
+    let roots = 根(sandbox.path());
+    let file = sandbox.file("前.md", "中身".as_bytes());
+
+    let moved = hostfs::rename_entry(&file, "後.md", &roots).expect("変えられること");
+
+    assert_eq!(moved.kind, EntryKind::File);
+    assert!(!file.exists(), "元の名前は消えること");
+    assert_eq!(
+        std::fs::read_to_string(&moved.path).expect("読めること"),
+        "中身",
+        "中身は動かないこと"
+    );
+}
+
+#[test]
+fn 宛先が既にあるなら上書きせずに断る() {
+    let sandbox = Sandbox::new("rename-exists");
+    let roots = 根(sandbox.path());
+    let from = sandbox.file("前.md", "元の中身".as_bytes());
+    let to = sandbox.file("後.md", "先の中身".as_bytes());
+
+    let err = hostfs::rename_entry(&from, "後.md", &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Conflict);
+    assert_eq!(
+        std::fs::read_to_string(&to).expect("読めること"),
+        "先の中身",
+        "宛先を上書きしないこと（Unix の rename は黙って置き換える）"
+    );
+}
+
+#[test]
+fn 同じ実体なら大小文字だけの改名を通す() {
+    // **ext4 では大小無視の FS を再現できない。** 代わりに**ハードリンク**で
+    // 「宛先が既にあるが同じ実体」という条件を直接作る（設計§7-2 の分岐）
+    let sandbox = Sandbox::new("rename-same");
+    let roots = 根(sandbox.path());
+    let source = sandbox.file("README.md", "中身".as_bytes());
+    let target = sandbox.path().join("readme.md");
+    std::fs::hard_link(&source, &target).expect("同じ実体をもう1つの名前で持てること");
+
+    let moved = hostfs::rename_entry(&source, "readme.md", &roots)
+        .expect("同じ実体なら通すこと（上書きの危険が無い）");
+
+    assert_eq!(moved.path, target.display().to_string());
+    assert_eq!(
+        std::fs::read_to_string(&moved.path).expect("読めること"),
+        "中身"
+    );
+}
+
+#[test]
+fn 根の直下も名前を変えられる() {
+    let sandbox = Sandbox::new("rename-rootchild");
+    let roots = 根(sandbox.path());
+    let file = sandbox.file("a.md", b"x");
+
+    let moved = hostfs::rename_entry(&file, "b.md", &roots).expect("変えられること");
+
+    assert_eq!(
+        Path::new(&moved.path),
+        sandbox.path().join("b.md"),
+        "同じフォルダの中で名前だけが変わること"
+    );
+}
+
+#[test]
+fn 根の外の名前は変えられない() {
+    let sandbox = Sandbox::new("rename-outside");
+    let roots = 根(sandbox.path());
+    // 根の外（親）に在るファイルを指す
+    let outside = sandbox.path().join("..").join("rename-outside.txt");
+    std::fs::write(&outside, b"x").expect("置けること");
+
+    let err = hostfs::rename_entry(&outside, "別.txt", &roots).expect_err("断ること");
+    let _ = std::fs::remove_file(&outside);
+
+    assert_eq!(err.reason, HostFailure::Denied);
+}
+
+#[test]
+fn 外を指すリンクを親にすると断る() {
+    let sandbox = Sandbox::new("create-linkparent");
+    let roots = 根(sandbox.path());
+    let outside = std::env::temp_dir();
+    let link = sandbox.path().join("外へのリンク");
+    std::os::unix::fs::symlink(&outside, &link).expect("リンクを作れること");
+
+    let err = hostfs::create_entry(&link, "a.txt", EntryKind::File, &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Denied);
+}
+
+#[test]
+fn リンク本体の名前は変えられるが行き先は動かない() {
+    let sandbox = Sandbox::new("rename-link");
+    let roots = 根(sandbox.path());
+    let real = sandbox.file("実体.md", b"x");
+    let link = sandbox.path().join("リンク.md");
+    std::os::unix::fs::symlink(&real, &link).expect("リンクを作れること");
+
+    let moved = hostfs::rename_entry(&link, "リンク2.md", &roots).expect("変えられること");
+
+    assert_eq!(moved.kind, EntryKind::Symlink);
+    let pointed = std::fs::read_link(&moved.path).expect("リンクのままであること");
+    assert_eq!(pointed, real, "行き先は動かないこと");
 }

@@ -1270,6 +1270,10 @@ pub fn status_of(err: &HostAskError) -> StatusCode {
             // **読んだあとに他所で書き換えられていた**（設計§8-3）。403 へ寄せると
             // 権限の話に見えて、画面が「読み直す／上書きする」を出す手掛かりを失う
             HostFailure::Conflict => StatusCode::CONFLICT,
+            // **名前として使えない**（`フォルダとファイルを追加できるようにしてほしい`
+            // 設計§3）。利用者が直せる入力の話なので、100番台の 400 が正しい。
+            // 403 へ寄せると権限の話に見えて、直す場所を誤らせる
+            HostFailure::InvalidName => StatusCode::BAD_REQUEST,
         },
         // 頼み方が読めない。**PC は無関係**なので、相手のせいに見える 404 / 409 へ寄せない
         HostAskError::BadRequest(_) => StatusCode::BAD_REQUEST,
