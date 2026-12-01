@@ -353,10 +353,14 @@ test('フェードは色を持たず、文字のマスクだけで薄れる', as
   expect(内側にマスク).toBe(true)
 })
 
-test('吹き出しにしっぽがあり、地が本体と一致する', async ({ page }) => {
-  // **`clip-path` を使っていないこと**を、押せることで見る（設計§5-4-1）。
+test('吹き出しは、突き出るしっぽを持たず、話し手の側の角だけ丸みが小さい', async ({ page }) => {
+  // **`clip-path` を使っていないこと**を押せることで見る（設計§5-4-1）。
   // 当たり判定に効くのは `clip-path` であって `mask` ではないので、`clip-path` で
-  // 形を切ると**しっぽの周りだけ反応しない吹き出し**になる。
+  // 形を切ると**角の周りだけ反応しない吹き出し**になる。
+  //
+  // **2026-12-02 に、突き出るしっぽをやめた**（利用者の指定「飛び出ている形状ではなく、
+  // 他の3隅よりは丸くない（角ばっている）くらいの形で」）。いまは `::after` を描かず、
+  // 話し手の側（右上）の半径だけを小さくする（`--bubble-square`）。
   await loadFoldLines(page)
   const bubble = page.getByTestId('user-bubble').first()
   await expect(bubble).toBeVisible()
@@ -366,23 +370,18 @@ test('吹き出しにしっぽがあり、地が本体と一致する', async ({
     const tail = getComputedStyle(el, '::after')
     return {
       clip: self.clipPath,
-      radius: self.borderTopLeftRadius,
-      tailRadius: self.borderTopRightRadius,
+      半径: parseFloat(self.borderTopLeftRadius),
+      右上の半径: parseFloat(self.borderTopRightRadius),
       tailContent: tail.content,
-      tailEvents: tail.pointerEvents,
-      本体の地: self.backgroundColor,
-      しっぽの地: tail.backgroundColor,
     }
   })
 
   expect(見た目.clip).toBe('none')
-  expect(見た目.tailContent).not.toBe('none')
-  expect(見た目.tailEvents).toBe('none')
-  // 右上だけ角丸をやめ、しっぽを立てる
-  expect(見た目.tailRadius).toBe('0px')
-  expect(見た目.radius).not.toBe('0px')
-  // **地は1箇所から取る。** 2箇所に書くと、片方だけ直したときにずれる
-  expect(見た目.しっぽの地).toBe(見た目.本体の地)
+  // しっぽの層は描かない
+  expect(見た目.tailContent).toBe('none')
+  // 右上だけ丸みを落とす。**`0` にはしない**（切り落とした四角い箱に見える）
+  expect(見た目.右上の半径).toBeGreaterThan(0)
+  expect(見た目.右上の半径).toBeLessThan(見た目.半径)
 })
 
 test('フェードは行の高さを変えない', async ({ page }) => {
@@ -513,9 +512,12 @@ test('シンプルへ寄せた5件が、実物で成り立っている', async (
   expect(実測.器がある).toBe(true)
   expect(実測.器の縁).toBe('0px')
   expect(実測.器の地).toMatch(/rgba\(0, 0, 0, 0\)|transparent/)
-  // §8 の崩し2つが別々の部品に生きている
+  // §8 の崩し2つが別々の部品に生きている。
+  // **2026-12-02 に、吹き出しの右上は `0px` ではなく「他より小さい半径」になった**
+  // （突き出るしっぽをやめ、話し手の側の角だけ丸みを落とす）
   expect(実測.器の左上).toBe('0px')
-  expect(実測.吹き出しの右上).toBe('0px')
+  expect(parseFloat(実測.吹き出しの右上)).toBeGreaterThan(0)
+  expect(parseFloat(実測.吹き出しの右上)).toBeLessThan(16)
   // 要望3：利用者の指定した青と、床を割らないコントラスト
   expect(実測.吹き出しの地).toBe('rgb(23, 62, 118)')
   expect(実測.吹き出しの比).toBeGreaterThanOrEqual(4.5)

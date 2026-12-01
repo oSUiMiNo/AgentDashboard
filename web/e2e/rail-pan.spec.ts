@@ -129,10 +129,16 @@ test('端末の上で横へ回すと、レールが動く', async ({ page }) => 
 test('端末の上で横へ回しても、端末の中身は動かない', async ({ page }) => {
   const rail = await 三本並べて開く(page)
   const 端末 = page.getByTestId('terminal').first()
-  // 端末は `cols` 固定なので、札の幅では必ず横に溢れている。**渡し損ねると
-  // こちらが動く**——それがこのテストの見張っているところ
+  /*
+    **前提を1つ外した**（2026-12-02）。前は「端末は `cols` 固定なので札の幅では必ず
+    横に溢れる」を前提に置いていたが、**`端末の格子を入れ物の大きさに合わせる` の変更で、
+    端末は文字を縮めて120桁を収める**ようになり、溢れなくなった。溢れを前提にすると、
+    **収める作りが効いているのに赤くなる**（このテストの見たいことと逆向き）。
+
+    ここで見たいのは変わらない——**端末の上で横へ回したとき、その回しが端末に飲まれず、
+    レールへ届くこと**。端末が送られないこと（`scrollLeft` が動かないこと）は残す。
+  */
   const 端末の溢れ = await 端末.evaluate((el) => el.scrollWidth - el.clientWidth)
-  expect(端末の溢れ, '端末が横に溢れていること').toBeGreaterThan(0)
 
   const レール前 = await rail.evaluate((el) => el.scrollLeft)
   const 端末前 = await 端末.evaluate((el) => el.scrollLeft)
@@ -145,7 +151,7 @@ test('端末の上で横へ回しても、端末の中身は動かない', async
     .toBeGreaterThan(レール前)
   expect(
     await 端末.evaluate((el) => el.scrollLeft),
-    '端末の中身は1ピクセルも動かないこと（動いたら、外へ渡せていない）',
+    `端末の中身は1ピクセルも動かないこと（溢れ ${端末の溢れ}px。動いたら、外へ渡せていない）`,
   ).toBe(端末前)
 })
 
