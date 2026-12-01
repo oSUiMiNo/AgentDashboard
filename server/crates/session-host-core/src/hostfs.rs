@@ -920,8 +920,79 @@ pub fn rename_entry(path: &Path, name: &str, roots: &[String]) -> Result<EntryRe
     })
 }
 
-/// 2つのパスが**同じ実体**を指すか。
+/// フォルダかファイルを**1つ消す**（`フォルダとファイルを追加できるようにしてほしい`
+/// 追記 2026-12-01）。
 ///
+/// **中身ごとは消さない。** フォルダは空のときだけ消せる——空でなければ `Conflict` で
+/// 断る（利用者が「作ったら消せない」と言ったときに、誤って中身を巻き込まないため）。
+/// リンクは**辿らずにリンク本体**を消す。
+///
+/// 返す綴りは呼び出し側の親＋名前（[`rename_entry`] と同じ理由）。
+pub fn delete_entry(path: &Path, roots: &[String]) -> Result<EntryRef, HostFsError> {
+    let Some(old_name) = path.file_name() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} は消せません", path.display()),
+        ));
+    };
+    let Some(parent) = path.parent() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} は消せません", path.display()),
+        ));
+    };
+
+    // **親だけを実体にする**（対象は辿らない——リンク本体を消す）
+    let parent_actual =
+        std::fs::canonicalize(parent).map_err(|err| HostFsError::from_io(&err, parent))?;
+    let shown = parent_actual.display().to_string();
+    if !protocol::path::is_writable(roots, &shown) {
+        return Err(HostFsError::new(
+            HostFailure::Denied,
+            format!("{shown} は、書き込みを許可された場所の外です"),
+        ));
+    }
+
+    let target = parent_actual.join(old_name);
+    let meta =
+        std::fs::symlink_metadata(&target).map_err(|err| HostFsError::from_io(&err, &target))?;
+
+    if meta.is_dir() {
+        if let Err(err) = std::fs::remove_dir(&target) {
+            // **空でないフォルダ**は、再帰削除せずに断る（`ENOTEMPTY` / `EEXIST`）
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists
+            ) {
+                return Err(HostFsError::new(
+                    HostFailure::Conflict,
+                    format!(
+                        "{} の中が空ではありません。中身を消してから消してください",
+                        target.display()
+                    ),
+                ));
+            }
+            return Err(HostFsError::from_io(&err, &target));
+        }
+    } else {
+        std::fs::remove_file(&target).map_err(|err| HostFsError::from_io(&err, &target))?;
+    }
+
+    let kind = if meta.file_type().is_symlink() {
+        EntryKind::Symlink
+    } else if meta.is_dir() {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    };
+    let 綴りの親 = parent.display().to_string();
+    Ok(EntryRef {
+        path: protocol::path::join(&綴りの親, &old_name.to_string_lossy()),
+        kind,
+    })
+}
+
+/// 2つのパスが**同じ実体**を指すか。///
 /// 大小文字だけを変える改名（`README` → `readme`）は、大小を区別しない
 /// ファイルシステムで「宛先が既にある」ように見える。だが**同じ実体**なので、
 /// 上書きの危険は無い——この判定が真なら通す。

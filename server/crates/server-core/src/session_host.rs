@@ -410,6 +410,17 @@ pub trait SessionHost: Send + Sync + 'static {
         roots: &[String],
     ) -> Result<protocol::fs::EntryRef, HostAskError>;
 
+    /// フォルダかファイルを**1つ消す**（追記 2026-12-01）。
+    ///
+    /// **中身ごとは消さない**——フォルダは空のときだけ消せ、空でなければ
+    /// `HostFailure::Conflict`。リンクは辿らずにリンク本体を消す。
+    async fn delete_entry(
+        &self,
+        request: HostAskRequest,
+        path: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, HostAskError>;
+
     /// ファイル1つを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3）。
     ///
     /// **[`SessionHost::read_file`] と分けてある。** あちらは「テキストだけ」を契約に

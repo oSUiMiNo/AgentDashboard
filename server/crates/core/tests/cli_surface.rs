@@ -95,7 +95,7 @@ const WS_VARIANTS: usize = 21;
 // 2026-12-01：フォルダとファイルの作成・名前変更で2口増やした
 // （`フォルダとファイルを追加できるようにしてほしい` 設計§5-1）。**鍵の内側**——
 // 利用者の機械の中身を変える口なので、素通しにしてよい理由が無い
-const INSIDE_DOORS: usize = 44;
+const INSIDE_DOORS: usize = 45;
 const OUTSIDE_DOORS: usize = 5;
 
 /// tenancy.rs の総当たりの本数。口が増えないなら総当たりも増えない（§1-1）。

@@ -99,9 +99,13 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
             post(hosts::api_attachment_sweep),
         )
         .route("/api/hosts/{host}/dir", get(hosts::api_dir))
-        // サイドバーからの作成・改名（`フォルダとファイルを追加できるようにしてほしい` 設計§5-1）。
-        // **鍵の内側**——中身を変える口なので、素通しにしてよい理由が無い
-        .route("/api/hosts/{host}/entry", post(hosts::api_create_entry))
+        // サイドバーからの作成・改名・削除（`フォルダとファイルを追加できるようにしてほしい`
+        // 設計§5-1・追記 2026-12-01）。**鍵の内側**——中身を変える口なので、
+        // 素通しにしてよい理由が無い。**作ると消すは同じ綴り**（方法で分ける）
+        .route(
+            "/api/hosts/{host}/entry",
+            post(hosts::api_create_entry).delete(hosts::api_delete_entry),
+        )
         .route(
             "/api/hosts/{host}/entry/rename",
             post(hosts::api_rename_entry),

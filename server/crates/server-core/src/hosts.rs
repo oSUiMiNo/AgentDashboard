@@ -89,6 +89,12 @@ pub struct RenameEntryQuery {
     pub name: String,
 }
 
+/// `?path=<消す対象>`（追記 2026-12-01）。
+#[derive(Debug, serde::Deserialize)]
+pub struct DeleteEntryQuery {
+    pub path: String,
+}
+
 /// `?card=<カードID>`。**どのカードへの添付か**を決める（設計§3）。
 #[derive(Debug, serde::Deserialize)]
 pub struct CardQuery {
@@ -642,6 +648,57 @@ pub async fn api_rename_entry(
         .await
         .map_err(refuse)?;
     Ok(Json(renamed))
+}
+
+/// `DELETE /api/hosts/{host}/entry?path=…` — フォルダかファイルを消す（追記 2026-12-01）。
+///
+/// **中身ごとは消さない。** フォルダは空のときだけ（PC 側が `Conflict` で断る）。
+/// **根そのものは消せない**（409）——消すとプロジェクトの登録が指す実体が消える。
+/// **鍵のファイル**も消させない（409/403）。リンクは辿らずにリンク本体を消す。
+pub async fn api_delete_entry(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Path(host): Path<String>,
+    Query(query): Query<DeleteEntryQuery>,
+) -> Result<Json<protocol::fs::EntryRef>, (StatusCode, String)> {
+    let target = parse_host(&host)?;
+
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&query.path, &harness_roots) {
+        note_key_refused("delete", &host, identity.account_id);
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルは画面から消せません".to_string(),
+        ));
+    }
+
+    let roots = writable_roots_for(&state, &identity, &host).await?;
+
+    // **根そのものは消せない。** 改名と同じ理由（設計§5-2）
+    if protocol::path::is_root(&roots, &fold_parents(&query.path)) {
+        return Err((
+            StatusCode::CONFLICT,
+            "プロジェクトや設定の根は消せません".to_string(),
+        ));
+    }
+
+    if !書けるか(&query.path, &roots) {
+        return Err(入口の断り::許可の外.応答(&query.path, &roots));
+    }
+
+    let deleted = state
+        .agent
+        .delete_entry(
+            HostAskRequest {
+                account_id: identity.account_id,
+                target,
+            },
+            &query.path,
+            &roots,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(Json(deleted))
 }
 
 /// 入口で断る理由（`ファイルビュアにエディタ機能を追加` 設計§8-1・§8-2）。

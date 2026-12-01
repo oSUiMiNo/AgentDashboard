@@ -18,7 +18,7 @@
 //! | A2S | 自分の接続から**他人の card_id** を報告する |
 //! | 別の PC のログを引く口 | 他人の PC を宛先に `GET /api/hosts/{id}/logs` する（ログ設計§13-1） |
 //! | ファイルの窓読み | 他人の PC を宛先に `GET /api/hosts/{id}/file?as=range` する（ファイル閲覧の上限 設計§12-2） |
-//! | **ファイルの作成・改名** | 他人の PC を宛先に `POST /api/hosts/{id}/entry` と `…/entry/rename` する（`フォルダとファイルを追加できるようにしてほしい` 設計§5-2）。親は**自分の根の内側**を指定して、根の判定で先に落ちないようにする |
+//! | **ファイルの作成・改名・削除** | 他人の PC を宛先に `POST /api/hosts/{id}/entry`・`…/entry/rename`・`DELETE …/entry` する（`フォルダとファイルを追加できるようにしてほしい` 設計§5-2・追記 2026-12-01）。親は**自分の根の内側**を指定して、根の判定で先に落ちないようにする |
 //! | ブラウザのログの受け口 | 他人の card_id を名乗って `POST /api/client-logs` する（ログ設計§12-5） |
 //! | CLI の札（CLI設計§5-2・§5-3） | `cli` の札で REST と `/ws` を通し、見えるのは自分のカードだけ／他人のカードは名指しでも知らないカードと同じ言葉／`agent` の札・失効した札・用途違いの札は通らない／**札が通らないとき Cookie へ落ちない** |
 //!
@@ -1652,6 +1652,23 @@ async fn 他人の_PC_には作れず名前も変えられず_自分の_PC_な�
             )
         };
         let (status, body) = browser.request("POST", &改名(their_agent_id.0), None).await;
+        assert_eq!(status, 404, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("繋がっていません"),
+            "[{}] 存在が分かる断り方になっている: {body}",
+            backend.name
+        );
+
+        // ②-2 他人の PC のファイルも消せない。同じ言葉（追記 2026-12-01）
+        let 削除 = |agent: uuid::Uuid| {
+            format!(
+                "/api/hosts/{agent}/entry?path={}",
+                escape("/tmp/project/a.md")
+            )
+        };
+        let (status, body) = browser
+            .request("DELETE", &削除(their_agent_id.0), None)
+            .await;
         assert_eq!(status, 404, "[{}] {body}", backend.name);
         assert!(
             body.contains("繋がっていません"),

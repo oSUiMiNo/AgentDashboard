@@ -152,6 +152,14 @@ pub enum HostReply {
     ///
     /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
     Renamed(crate::fs::EntryRef),
+    /// フォルダかファイルを**消した**（`フォルダとファイルを追加できるようにしてほしい`
+    /// 追記 2026-12-01）。
+    ///
+    /// 返すのは**消したもののパスと種別**。画面はそれを受けて親の枝を引き直す。
+    /// **中身ごと消す再帰削除はしない**（空でないフォルダは PC 側が `Conflict` で断る）。
+    ///
+    /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
+    Deleted(crate::fs::EntryRef),
     /// **履歴が実在する CLI セッション**（名前付け設計§8-3）。
     ///
     /// `Log` や `Resources` と同じ理由でここへ足した。別の答えの型を作ると、待ち口・
@@ -899,6 +907,20 @@ pub enum ServerToAgent {
         /// 変えてよい場所の一覧。**サーバが組み立てたものをそのまま使う**
         roots: Vec<String>,
     },
+    /// フォルダかファイルを**消してほしい**（追記 2026-12-01）。
+    ///
+    /// **中身ごとは消さない。** フォルダは空のときだけ消せる（空でなければ `Conflict`）。
+    /// リンクは**辿らずにリンク本体を消す**。
+    ///
+    /// 投げる前に**名乗り**（`supports_fs_edit`）を見ること。名乗らない PC は接続を
+    /// 保ったまま無視するので、投げると永遠に答えが返らない。
+    DeleteEntry {
+        request_id: RequestId,
+        /// 消す対象のパス
+        path: String,
+        /// 消してよい場所の一覧。**サーバが組み立てたものをそのまま使う**
+        roots: Vec<String>,
+    },
     /// ファイルを**バイト列で**教えてほしい（`ファイル閲覧で画像とHTMLも表示する` 設計§3-3）。
     ///
     /// **[`Self::ReadFile`] と別の種別にしてある。** あちらは「テキストだけ」を契約に
@@ -1334,6 +1356,27 @@ mod tests {
                 request_id: RequestId::new(),
                 query: sample_query(),
             },
+            // 作る・名前を変える・消す（`フォルダとファイルを追加できるようにしてほしい`
+            // 設計§4-4・追記 2026-12-01）。**足したら必ずここへ足す**——
+            // この検査の名前は「全種が往復する」なので、抜けると意図と食い違う
+            ServerToAgent::CreateEntry {
+                request_id: RequestId::new(),
+                parent: "/home/example/dev/app".to_string(),
+                name: "新しい".to_string(),
+                kind: crate::fs::EntryKind::Dir,
+                roots: vec!["/home/example/dev/app".to_string()],
+            },
+            ServerToAgent::RenameEntry {
+                request_id: RequestId::new(),
+                path: "/home/example/dev/app/元.md".to_string(),
+                name: "後.md".to_string(),
+                roots: vec!["/home/example/dev/app".to_string()],
+            },
+            ServerToAgent::DeleteEntry {
+                request_id: RequestId::new(),
+                path: "/home/example/dev/app/消す.md".to_string(),
+                roots: vec!["/home/example/dev/app".to_string()],
+            },
             // 資源を聞く（起こし直し設計§18-4）。**足したら必ずここへ足す**——
             // この検査の名前は「全種が往復する」なので、抜けると意図と食い違う
             ServerToAgent::HostResources {
@@ -1388,7 +1431,7 @@ mod tests {
     }
 
     #[test]
-    fn 答えの9種と理由の7値がすべて往復する() {
+    fn 答えの11種と理由の7値がすべて往復する() {
         // 断る側を1つでも落とすと、その理由だけが画面へ出せなくなる。
         // 「まとめて駄目でした」に潰れるのを防ぐため、**7値を数え上げて**固定する
         let reasons = [
@@ -1464,6 +1507,20 @@ mod tests {
             HostReply::Sessions {
                 ids: vec![crate::ClaudeSessionId::new()],
             },
+            // 作った・名前を変えた・消した（`フォルダとファイルを追加できるようにしてほしい`
+            // 設計§4-4・追記 2026-12-01）。**足したら必ずここへ足す**
+            HostReply::Created(crate::fs::EntryRef {
+                path: "/home/example/dev/app/新しい.md".to_string(),
+                kind: crate::fs::EntryKind::File,
+            }),
+            HostReply::Renamed(crate::fs::EntryRef {
+                path: "/home/example/dev/app/後の名.md".to_string(),
+                kind: crate::fs::EntryKind::File,
+            }),
+            HostReply::Deleted(crate::fs::EntryRef {
+                path: "/home/example/dev/app/消した.md".to_string(),
+                kind: crate::fs::EntryKind::File,
+            }),
         ];
         for reason in reasons {
             all.push(HostReply::Failed {
@@ -1473,7 +1530,7 @@ mod tests {
         }
         // 窓1つ（`FileRange`）を足して8つ（`ファイル閲覧の上限を設定から変え、大きいものは
         // 流し読みする` 設計§2-4）
-        assert_eq!(all.len(), 8 + reasons.len());
+        assert_eq!(all.len(), 11 + reasons.len());
         for reply in &all {
             assert_eq!(&roundtrip(reply), reply);
         }

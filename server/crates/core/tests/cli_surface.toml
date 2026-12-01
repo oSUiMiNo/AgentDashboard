@@ -35,6 +35,12 @@ command = "account revoke"
 
 [[entry]]
 kind = "rest"
+target = "DELETE /api/hosts/{host}/entry"
+skip = true
+reason = "画面から消す操作。CLI へ写す需要がまだ無い（追記 2026-12-01）"
+
+[[entry]]
+kind = "rest"
 target = "DELETE /api/notices"
 command = "notice rm"
 

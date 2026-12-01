@@ -1535,6 +1535,7 @@ fn reply_kind(reply: &HostReply) -> &'static str {
         HostReply::Wrote(_) => "wrote",
         HostReply::Created(_) => "created",
         HostReply::Renamed(_) => "renamed",
+        HostReply::Deleted(_) => "deleted",
         HostReply::Resources(_) => "resources",
         HostReply::Sessions { .. } => "sessions",
         HostReply::Swept(_) => "swept",
@@ -2096,6 +2097,32 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
             .await?
         {
             HostReply::Renamed(entry) => Ok(entry),
+            HostReply::Failed { reason, detail } => {
+                Err(crate::session_host::HostAskError::Failed { reason, detail })
+            }
+            other => Err(wrong_answer(other)),
+        }
+    }
+
+    async fn delete_entry(
+        &self,
+        request: crate::session_host::HostAskRequest,
+        path: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, crate::session_host::HostAskError> {
+        let path = path.to_string();
+        let roots = roots.to_vec();
+        match self
+            .ask(request, Need::FsEdit, move |request_id| {
+                ServerToAgent::DeleteEntry {
+                    request_id,
+                    path,
+                    roots,
+                }
+            })
+            .await?
+        {
+            HostReply::Deleted(entry) => Ok(entry),
             HostReply::Failed { reason, detail } => {
                 Err(crate::session_host::HostAskError::Failed { reason, detail })
             }

@@ -591,15 +591,17 @@ fn 作る消す移す口のうち許したのは作ると改名だけである()
     // 「同じ照合（`canonicalize` した実体を `is_writable` へ渡す）を通したか」を
     // 考える機会になる。
     //
-    // **通したのは、作る（`create_dir`／`OpenOptions` の `create_new`）と、
-    // 同じ親の中の改名（`fs::rename`）だけである。** 消す・写す・権限を触る道具は
-    // 禁止のまま——**「消さない・移さない」という決定を、この検査が担っている。**
+    // **通したのは、作る（`create_dir`／`OpenOptions` の `create_new`）、
+    // 同じ親の中の改名（`fs::rename`）、そして**1つずつ消す**（`fs::remove_file`／
+    // `fs::remove_dir`）だけである。** 追記 2026-12-01 に消す口を利用者の要望で通した
+    // （「作ったら消せない」）。**中身ごと消す `remove_dir_all` は禁止のまま**——誤って
+    // フォルダを丸ごと消さないことを、この検査が担っている。
     //
     // `fs::rename` を許したのは、[`hostfs::rename_entry`] が**呼び出し側から受け取った
     // 親の実体へ名前を差し替えるだけ**で、別のフォルダへは動かさないためである
     // （宛先は `parent.join(name)` で、`name` に区切りは入れられない）。
     let source = include_str!("../src/hostfs.rs");
-    for forbidden in ["fs::remove", "fs::copy", "set_permissions"] {
+    for forbidden in ["fs::remove_dir_all", "fs::copy", "set_permissions"] {
         assert!(
             !source.contains(forbidden),
             "消す・写す・権限を触る道具（{forbidden}）が入り込んでいる"
@@ -1501,4 +1503,90 @@ fn リンク本体の名前は変えられるが行き先は動かない() {
     assert_eq!(moved.kind, EntryKind::Symlink);
     let pointed = std::fs::read_link(&moved.path).expect("リンクのままであること");
     assert_eq!(pointed, real, "行き先は動かないこと");
+}
+
+#[test]
+fn ファイルを消せる() {
+    let sandbox = Sandbox::new("delete-file");
+    let roots = 根(sandbox.path());
+    let file = sandbox.file("消す.md", "中身".as_bytes());
+
+    let deleted = hostfs::delete_entry(&file, &roots).expect("消せること");
+
+    assert_eq!(deleted.kind, EntryKind::File);
+    assert_eq!(
+        deleted.path,
+        file.display().to_string(),
+        "呼び出し側の綴りを返すこと"
+    );
+    assert!(!file.exists(), "実体が消えること");
+}
+
+#[test]
+fn 空のフォルダを消せる() {
+    let sandbox = Sandbox::new("delete-empty-dir");
+    let roots = 根(sandbox.path());
+    let dir = sandbox.dir("空");
+
+    let deleted = hostfs::delete_entry(&dir, &roots).expect("消せること");
+
+    assert_eq!(deleted.kind, EntryKind::Dir);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn 中身のあるフォルダは消さずに断る() {
+    let sandbox = Sandbox::new("delete-nonempty");
+    let roots = 根(sandbox.path());
+    let dir = sandbox.dir("中身あり");
+    sandbox.file("中身あり/a.md", b"x");
+
+    let err = hostfs::delete_entry(&dir, &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Conflict);
+    assert!(dir.exists(), "フォルダは残ること");
+    assert!(
+        dir.join("a.md").exists(),
+        "中身も残ること（再帰削除しない）"
+    );
+}
+
+#[test]
+fn リンクは辿らずにリンクだけを消す() {
+    let sandbox = Sandbox::new("delete-symlink");
+    let roots = 根(sandbox.path());
+    let target = sandbox.file("実体.md", b"x");
+    let link = sandbox.path().join("リンク");
+    std::os::unix::fs::symlink(&target, &link).expect("リンクを張れること");
+
+    let deleted = hostfs::delete_entry(&link, &roots).expect("消せること");
+
+    assert_eq!(deleted.kind, EntryKind::Symlink);
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "リンクは消えること"
+    );
+    assert!(target.exists(), "指す先は残ること");
+}
+
+#[test]
+fn 根の外は消せない() {
+    let sandbox = Sandbox::new("delete-outside");
+    let outside = sandbox.path().join("..").join("delete-outside.txt");
+    std::fs::write(&outside, b"x").expect("置けること");
+
+    let err = hostfs::delete_entry(&outside, &[]).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Denied);
+    assert!(outside.exists());
+}
+
+#[test]
+fn 無いものは消せない() {
+    let sandbox = Sandbox::new("delete-missing");
+    let roots = 根(sandbox.path());
+
+    let err = hostfs::delete_entry(&sandbox.path().join("無い.md"), &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::NotFound);
 }

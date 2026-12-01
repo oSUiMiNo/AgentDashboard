@@ -388,3 +388,129 @@ async fn 書ける根そのものの改名は四〇九で断る() {
         "断ったときは動かさないこと"
     );
 }
+
+fn 削除の道(path: &str) -> String {
+    format!("/api/hosts/local/entry?path={}", escape(path))
+}
+
+#[tokio::test]
+async fn ファイルを消すと実体が消える() {
+    let server = common::TestServer::start_with(config_for("deleteok")).await;
+    let sandbox = Sandbox::new("deleteok");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 対象 = format!("{}/消す.md", sandbox.path());
+    std::fs::write(&対象, "中身").expect("置けること");
+
+    let (status, body) = server.request("DELETE", &削除の道(&対象), None).await;
+
+    assert_eq!(status, 200, "{body}");
+    let deleted = 作ったもの(&body);
+    assert_eq!(deleted.path, 対象, "呼び出し側の綴りを返すこと");
+    assert_eq!(deleted.kind, protocol::fs::EntryKind::File);
+    assert!(!std::path::Path::new(&対象).exists(), "実体が消えること");
+}
+
+#[tokio::test]
+async fn 空のフォルダは消せるが_中身のあるフォルダは四〇九で断る() {
+    let server = common::TestServer::start_with(config_for("deletedir")).await;
+    let sandbox = Sandbox::new("deletedir");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 空 = format!("{}/空", sandbox.path());
+    std::fs::create_dir(&空).expect("作れること");
+    let (status, body) = server.request("DELETE", &削除の道(&空), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!std::path::Path::new(&空).exists());
+
+    let 中身あり = format!("{}/中身あり", sandbox.path());
+    std::fs::create_dir(&中身あり).expect("作れること");
+    std::fs::write(format!("{中身あり}/a.md"), "x").expect("置けること");
+
+    let (status, body) = server.request("DELETE", &削除の道(&中身あり), None).await;
+    assert_eq!(status, 409, "中身のあるフォルダは断ること：{body}");
+    assert!(body.contains("中が空ではありません"), "{body}");
+    assert!(
+        std::path::Path::new(&中身あり).join("a.md").exists(),
+        "中身は残ること（再帰削除しない）"
+    );
+}
+
+#[tokio::test]
+async fn 無いものの削除は四〇四で断る() {
+    let server = common::TestServer::start_with(config_for("deletemissing")).await;
+    let sandbox = Sandbox::new("deletemissing");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 対象 = format!("{}/いない.md", sandbox.path());
+    let (status, body) = server.request("DELETE", &削除の道(&対象), None).await;
+
+    assert_eq!(status, 404, "{body}");
+}
+
+#[tokio::test]
+async fn 許可した場所の外は削除できない() {
+    let server = common::TestServer::start_with(config_for("deleteoutside")).await;
+    let sandbox = Sandbox::new("deleteoutside");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 外 = sandbox.0.join("..").join(format!(
+        "deleteoutside-{}-{}.md",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::write(&外, "x").expect("置けること");
+
+    let (status, body) = server
+        .request("DELETE", &削除の道(&外.display().to_string()), None)
+        .await;
+
+    assert_eq!(status, 403, "{body}");
+    assert!(外.exists(), "断ったときは消さないこと");
+    let _ = std::fs::remove_file(&外);
+}
+
+#[tokio::test]
+async fn 書ける根そのものは四〇九で断る() {
+    let server = common::TestServer::start_with(config_for("deleteroot")).await;
+    let sandbox = Sandbox::new("deleteroot");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let (status, body) = server
+        .request("DELETE", &削除の道(&sandbox.path()), None)
+        .await;
+
+    assert_eq!(status, 409, "根そのものは消せないこと：{body}");
+    assert!(body.contains("根は消せません"), "{body}");
+    assert!(std::path::Path::new(&sandbox.path()).is_dir(), "残ること");
+}
+
+#[tokio::test]
+async fn ハーネスの根の中の鍵のファイルは消せない() {
+    let server = common::TestServer::start_with(config_for("deletekey")).await;
+    let harness = Sandbox::new("deletekey-harness");
+
+    server_core::db::projects::add_with_kind(
+        server.registry.db(),
+        server_core::db::LOCAL_ACCOUNT_ID,
+        None,
+        &harness.path(),
+        protocol::ws::ProjectKind::Harness,
+        0,
+    )
+    .await
+    .expect("ハーネスの根を足せること");
+
+    let 宛先 = format!("{}/auth.json", harness.path());
+    std::fs::write(&宛先, "{}").expect("置けること");
+    assert!(
+        protocol::path::is_under(&harness.path(), &宛先),
+        "対象がハーネスの根の中であること"
+    );
+
+    let (status, body) = server.request("DELETE", &削除の道(&宛先), None).await;
+
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("鍵のファイルは画面から消せません"), "{body}");
+    assert!(std::path::Path::new(&宛先).exists(), "消さないこと");
+}

@@ -520,6 +520,22 @@ impl SessionHost for LocalSessionHost {
         .await
     }
 
+    /// この機械のファイルを**1つ消す**（追記 2026-12-01）。
+    async fn delete_entry(
+        &self,
+        request: server_core::session_host::HostAskRequest,
+        path: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, server_core::session_host::HostAskError> {
+        reject_target(&request)?;
+        let path = path.to_string();
+        let roots = roots.to_vec();
+        blocking_ask(move || {
+            session_host_core::hostfs::delete_entry(std::path::Path::new(&path), &roots)
+        })
+        .await
+    }
+
     /// この機械のファイルを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3-5）。
     ///
     /// **近道を作らない。** サーバ側で「同じプロセスなら自分で読む」と書くと、
