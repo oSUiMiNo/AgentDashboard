@@ -487,7 +487,14 @@ export function PathMenu({
   const 消せる = writable && (kind === "dir" || kind === "file") && onDelete !== undefined
   const [削除の確認, set削除の確認] = useState(false)
   return (
-    <ContextMenuContent data-testid="folder-menu" onCloseAutoFocus={onCloseAutoFocus}>
+    <ContextMenuContent
+      data-testid="folder-menu"
+      onCloseAutoFocus={onCloseAutoFocus}
+      // **閉じたら確認の状態を戻す**（2026-12-01 のレビュー）。開き直したときに
+      // 「削除しますか？」が最初から出ていると、押した覚えのない確認に当たる
+      onEscapeKeyDown={() => set削除の確認(false)}
+      onInteractOutside={() => set削除の確認(false)}
+    >
       {/*
         **指で触る画面では、名前の全体を読む唯一の道である。** 乗せたら出す指定は
         マウスのある環境でしか効かず、**幅が狭くていちばん見切れるのはスマホ**——

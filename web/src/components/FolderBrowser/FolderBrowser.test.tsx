@@ -1847,6 +1847,24 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       expect(問い.some((each) => each.method === "DELETE")).toBe(false);
     });
 
+    it("削除の確認は、メニューを閉じたら戻る（レビュー 2026-12-01）", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+      expect(screen.getByTestId("folder-menu-delete-confirm")).not.toBeNull();
+
+      // Esc でメニューを閉じる
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByTestId("folder-menu")).toBeNull());
+
+      // 開き直したら、確認ではなく通常の項目から始まる
+      await メニューを開く(await 行の名("a.md"));
+      expect(screen.queryByTestId("folder-menu-delete-confirm")).toBeNull();
+      expect(screen.getByTestId("folder-menu-delete")).toBeTruthy();
+    });
+
     it("確認で「削除する」を押すと DELETE を出し、親を引き直す", async () => {
       口([{ name: "a.md", kind: "file", writable: true }]);
       置く();
