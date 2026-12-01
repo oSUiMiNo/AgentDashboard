@@ -242,13 +242,13 @@ describe('ハーネスの一覧', () => {
     )
   })
 
-  it('ハーネスの枠の画面を読み込み直しても開き、✕ はハーネスの一覧へ戻る', async () => {
+  it('ハーネスの枠の画面を読み込み直しても開き、✕ は置かない（戻る道はロゴ）', async () => {
     開く(`/p/local/${encodeURIComponent(HARNESS_DIR)}`)
 
     expect(await screen.findByTestId('group-view')).toBeInTheDocument()
-    await userEvent.click(screen.getByTestId('close-group'))
-
-    await waitFor(() => expect(window.location.pathname).toBe('/harness'))
+    expect(screen.queryByTestId('close-group')).toBeNull()
+    // **アプリの帯のロゴは残る**（一覧へ戻る道。ハーネスでは PJT の一覧へ行く）
+    expect(screen.getByRole('link', { name: 'AgentDashboard' })).toBeInTheDocument()
   })
 
   it('ハーネスのカードのセッション専用画面の ✕ も、ハーネスの一覧へ戻る', async () => {

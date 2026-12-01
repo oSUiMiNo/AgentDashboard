@@ -83,50 +83,11 @@ test('ハーネスの枠の画面は読み込み直しても開き、✕ でハ�
   await expect(page.getByTestId('group-view')).toBeVisible()
   await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open')
 
-  await page.getByTestId('close-group').click()
+  // **✕ は置かない**（利用者の要望 2026-12-02）。戻る道はブラウザの戻る
+  await expect(page.getByTestId('close-group')).toHaveCount(0)
+  await page.goBack()
   await expect(page).toHaveURL('/harness')
   await expect(groupOf(page, HARNESS_DIR)).toBeVisible()
-})
-
-test('枠の画面を直接開いた直後、枠の一覧が届く前に ✕ を押しても、届くまで待ってからハーネスの一覧へ戻る', async ({
-  page,
-}) => {
-  await openDashboard(page)
-  await page.getByTestId('section-link-harness').click()
-  await addHarness(page, HARNESS_DIR)
-
-  await groupOf(page, HARNESS_DIR).dblclick({ position: { x: 5, y: 5 } })
-  const url = `/p/local/${encodeURIComponent(HARNESS_DIR)}`
-  await expect(page).toHaveURL(url)
-  await expect(page.getByTestId('group-view')).toBeVisible()
-
-  let release: () => void = () => {}
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await page.route('**/api/projects', async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.fallback()
-      return
-    }
-    await gate
-    await route.fallback()
-  })
-  try {
-    await page.goto('about:blank')
-    await page.goto(url)
-    await expect(page.getByTestId('close-group')).toBeVisible()
-
-    await page.getByTestId('close-group').click()
-    await expect(page).toHaveURL(url)
-
-    release()
-    await expect(page).toHaveURL('/harness')
-    await expect(groupOf(page, HARNESS_DIR)).toBeVisible()
-  } finally {
-    release()
-    await page.unroute('**/api/projects')
-  }
 })
 
 test('/harness を直接開いても、読み込み直しても、ハーネスの一覧が出る', async ({ page }) => {

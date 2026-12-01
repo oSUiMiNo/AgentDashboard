@@ -32,11 +32,12 @@ function 部品(src: string, testId: string, 終わり: string): string {
 }
 
 /**
- * 面を閉じるもの。**9箇所**（設定とアカウントの画面の「一覧へ戻る」を ✕ に揃えた分を含む）。
+ * 面を閉じるもの。**8箇所**（PJT の帯の ✕ は 2026-12-02 に利用者の要望で無くした）。
  *
- * かつては8箇所あり、うち2つが `App.tsx` の帯（`error-banner-close` と
- * `selfheal-banner-close`）だった。**トーストへ移したので、代わりに `toast-close` が
- * 入っている**（トーストとベル設計§12-2）——作法そのものは1つも緩めていない。
+ * 経緯：もとは8箇所で、`App.tsx` の帯の2つ（`error-banner-close` と
+ * `selfheal-banner-close`）をトーストへ移したときに `toast-close` が入って9箇所に
+ * なり、2026-12-02 に `close-group` を無くして8箇所に戻った。**作法そのものは
+ * 1つも緩めていない。**
  */
 const 閉じる: ReadonlyArray<readonly [string, string]> = [
   ['components/ToastLayer/ToastLayer.tsx', 'toast-close'],
@@ -45,7 +46,6 @@ const 閉じる: ReadonlyArray<readonly [string, string]> = [
   ['components/FileView/FileView.tsx', 'file-close'],
   ['components/ProjectAdd/ProjectAdd.tsx', 'project-add-close'],
   ['components/SessionView/SessionView.tsx', 'close-session'],
-  ['components/GroupView/GroupView.tsx', 'close-group'],
   ['components/Settings/SettingsPage.tsx', 'close-settings'],
   ['components/Account/AccountPage.tsx', 'close-account'],
 ]

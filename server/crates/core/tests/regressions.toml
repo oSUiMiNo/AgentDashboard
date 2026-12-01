@@ -291,6 +291,16 @@ verified    = false
 
 [[entry]]
 issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
+behavior    = "ハーネスのカードのセッション専用画面で、戻る先が無いときに ✕ を押すと、PJT の一覧ではなくハーネスの一覧へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/App.harness.test.tsx", name = "ハーネスのカードのセッション専用画面の ✕ も、ハーネスの一覧へ戻る" },
+]
+breaks_when = "SessionView.tsx の home を homeFor('project') にすると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
 behavior    = "ハーネスの枠と、その枠の中で起こしたセッションのカードがあるときでも、PJT の一覧の箱には入らず、ハーネスの箱にだけ入る"
 gate        = "unit"
 tests       = [
@@ -311,6 +321,7 @@ tests       = [
 ]
 breaks_when = "GroupView.tsx の ✕ の戻り先を navigate(homeFor(kind)) から navigate('/') にすると GroupView.test.tsx の1本と App.harness.test.tsx の「枠の画面を読み込み直しても開き…」が、SessionView.tsx の home を homeFor('project') にすると「ハーネスのカードのセッション専用画面の ✕ も…」が落ちる。作業ツリーの外に web/src を複製し、土台が緑なことを確かめてから複製の側だけを壊して実測した"
 verified    = true
+retired     = { by = "レイアウト修正_2026-1202", on = "2026-12-02" }
 
 [[entry]]
 issue       = "エージェントの設定フォルダ（.claude・.codex など）を、PJTとは別の「ハーネス」画面にまとめる"
