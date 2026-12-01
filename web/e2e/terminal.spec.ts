@@ -490,18 +490,21 @@ test.describe('タッチで遡る', () => {
 })
 
 /**
- * 格子は入れ物から決めない（テスト計画フェーズ3・設計§2・§4-1・§6-1）。
+ * 端末の格子は、列を 120 に揃えたまま、文字サイズと行数を入れ物へ合わせる
+ * （2026-12-01 の決定。テスト計画フェーズ5・設計§8・§9）。
  *
  * # なぜ実物のブラウザでしか確かめられないのか
  *
  * 単体（jsdom）はレイアウトを持たないので、**入れ物の大きさが変わるという出来事
- * そのものを作れない**。「変えても動かない」は、変えられる場所でしか言えない。
+ * そのものを作れない**。収まるか・追従するかは、変えられる場所でしか言えない。
  *
  * # 何が要件の中心か
  *
- * 「PC とスマホで同時に開いても、互いの表示を引っ張らない」。端末の大きさは
- * **最後に届いた指示が勝つ**（初期実装§10）ので、どのブラウザも同じ値を送るように
- * すれば規則を変えずに引っ張り合いだけが消える。**2枚のページで再現できる。**
+ * 1. **横スクロールバーを出さない。** バーを隠すだけでは足りず、**120桁目まで見える**
+ *    ことを同じ試験で対にして確かめる。
+ * 2. **縦いっぱいに使う。** 行数は入れ物の高さから決め、上に空白を残さない。
+ * 3. **列は全画面で 120 のまま。** 引っ張り合いは「行だけ・操作中の区画だけ」に
+ *    限る（2枚のページで再現できる）。
  */
 test.describe('端末の格子', () => {
   /** いま端末が何桁×何行か（画面ではなく端末そのものに聞く）。 */
@@ -515,31 +518,108 @@ test.describe('端末の格子', () => {
     })
   }
 
-  test('入れ物の大きさを変えても、桁行が動かない', async ({ page }) => {
+  /** 入れ物・格子・観測口をまとめて読む。 */
+  async function 寸法(page: Page) {
+    return page.evaluate(() => {
+      const box = document.querySelector('[data-testid="terminal"]') as
+        | (HTMLElement & { __terminal?: { cols: number; rows: number } })
+        | null
+      if (!box) throw new Error('端末の入れ物が無い')
+      const grid = box.querySelector('.xterm') as HTMLElement
+      const boxRect = box.getBoundingClientRect()
+      const gridRect = grid.getBoundingClientRect()
+      const rows = box.__terminal?.rows ?? -1
+      return {
+        cols: box.__terminal?.cols ?? -1,
+        rows,
+        fontSize: Number(box.dataset.fontSize ?? NaN),
+        rowsAttr: Number(box.dataset.rows ?? NaN),
+        はみ出す: box.scrollWidth > box.clientWidth,
+        バーの厚み: box.offsetHeight - box.clientHeight,
+        下端の差: Math.round(boxRect.bottom - gridRect.bottom),
+        上端の差: Math.round(gridRect.top - boxRect.top),
+        右端の差: Math.round(boxRect.right - gridRect.right),
+        clientWidth: box.clientWidth,
+        clientHeight: box.clientHeight,
+        cellH: grid.offsetHeight / (rows > 0 ? rows : 1),
+      }
+    })
+  }
+
+  /** バッファに 120 桁ちょうどの行が在るか（末尾の空白を落として数える）。 */
+  async function 百二十桁の行が在る(page: Page) {
+    return page.evaluate(() => {
+      const box = document.querySelector('[data-testid="terminal"]') as
+        | (HTMLElement & {
+            __terminal?: {
+              buffer: {
+                active: {
+                  length: number
+                  getLine(y: number):
+                    | { translateToString(trim: boolean): string }
+                    | undefined
+                }
+              }
+            }
+          })
+        | null
+      const buffer = box?.__terminal?.buffer?.active
+      if (!buffer) return false
+      for (let y = 0; y < buffer.length; y++) {
+        const line = buffer.getLine(y)
+        if (line && line.translateToString(true).length === 120) return true
+      }
+      return false
+    })
+  }
+
+  /** 擬似 claude の受領行がちょうど 120 桁になる1行を打つ（接頭辞 24 文字＋96）。 */
+  async function 百二十桁を打つ(page: Page) {
+    const 本文 = 'a'.repeat(96)
+    await typeLine(page, 本文)
+    await expectTerminalToContain(page, `[fake-claude] received: ${本文}`)
+  }
+
+  test('入れ物の高さを変えると行数は追従し、列は120のまま', async ({ page }) => {
     await openDashboard(page)
     const tile = await spawnSession(page)
     await openSession(page, tile)
 
-    expect(await 桁行(page)).toEqual({ cols: 120, rows: 40 })
+    const 初め = await 桁行(page)
+    expect(初め.cols, '列は120のまま').toBe(120)
+    expect(初め.rows, '行数は決まっている').toBeGreaterThan(0)
 
-    for (const size of [
-      { width: 390, height: 780 },
-      { width: 1600, height: 1000 },
-      { width: 1280, height: 720 },
-    ]) {
-      await page.setViewportSize(size)
-      // 変わるとしたら変えた直後なので、少し置いてから聞く
-      await page.waitForTimeout(300)
-      expect(await 桁行(page), `${size.width}x${size.height} で動かないこと`).toEqual({
-        cols: 120,
-        rows: 40,
-      })
-    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await expect
+      .poll(async () => (await 寸法(page)).rowsAttr, { timeout: 3_000 })
+      .toBe((await 寸法(page)).rows)
+    const 低い = await 寸法(page)
+    expect(低い.cols).toBe(120)
+
+    await page.setViewportSize({ width: 1280, height: 1580 })
+    await expect
+      .poll(async () => (await 寸法(page)).rows, { timeout: 3_000 })
+      .toBeGreaterThan(低い.rows)
+
+    const 高い = await 寸法(page)
+    expect(高い.cols, '高さを変えても列は動かないこと').toBe(120)
+    expect(高い.rowsAttr, '観測口と実体が一致すること').toBe(高い.rows)
+    // **行数は式から出す**（固定値を書かない）。1行の高さは画面から測る
+    const 期待 = Math.floor((高い.clientHeight - 16) / 高い.cellH)
+    expect(
+      Math.abs(高い.rows - 期待),
+      `行数が入れ物の高さに合うこと（実測 ${高い.rows} / 期待 ${期待}）`,
+    ).toBeLessThanOrEqual(1)
+    // 余白（`p-2`＝8px）に、端数の丸めが乗る（実測 10px）。**大きな空白が残らない**
+    // ことが要件なので、余白＋丸めの幅で見る（旧規則では数百 px 空いていた）
+    expect(高い.上端の差, '上に不要な空白が残らないこと').toBeLessThanOrEqual(12)
+    expect(高い.下端の差, '格子が下端へ貼り付くこと').toBeLessThanOrEqual(8)
   })
 
-  test('入れ物の大きさを変えても、リサイズを頼まない', async ({ page }) => {
-    // **画面を見ても分からない**ので、線の上で数える。頼んでいれば、その値が
-    // そのまま相手の PTY を作り替える
+  test('高さが変わると、操作中の区画はリサイズを頼む（列は120のまま）', async ({
+    page,
+  }) => {
+    // **画面を見ても分からない**ので、線の上で中身まで見る
     await watchSentFrames(page)
     await openDashboard(page)
     const tile = await spawnSession(page)
@@ -547,24 +627,43 @@ test.describe('端末の格子', () => {
 
     await takeSentFrames(page)
 
-    await page.setViewportSize({ width: 390, height: 780 })
-    await page.waitForTimeout(300)
-    await page.setViewportSize({ width: 1600, height: 1000 })
-    await page.waitForTimeout(300)
+    await page.setViewportSize({ width: 1280, height: 1580 })
+
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              (window as unknown as { __sent?: { resizes?: unknown[] } }).__sent
+                ?.resizes?.length ?? 0,
+          ),
+        { message: '行数の追従でリサイズを頼むこと', timeout: 5_000 },
+      )
+      .toBeGreaterThan(0)
+
+    const sent = await takeSentFrames(page)
+    expect(
+      sent.resizes.every((frame) => frame.cols === 120),
+      'どの頼みでも列は120のまま',
+    ).toBe(true)
+    expect(
+      sent.resizes.some((frame) => frame.rows !== 40),
+      '行数は入れ物の高さに応じた値（40のままではない）',
+    ).toBe(true)
 
     // **否定だけでは、線が丸ごと死んでいても通る。** 同じ観測の中で「送れば増える」
-    // ことを見せて初めて、0 に意味が出る（ガイドライン「『流れていないこと』を確かめる
+    // ことを見せて初めて、意味が出る（ガイドライン「『流れていないこと』を確かめる
     // 検査は、空振りしていないかまで見る」）
     await page.getByTestId('terminal').click()
     await page.keyboard.type('x')
-
-    const sent = await takeSentFrames(page)
-    expect(sent.resize, 'リサイズを1回も頼んでいないこと').toBe(0)
-    expect(sent.keys.length, '同じ線でキーは届いていること（0 が空振りでない裏取り）')
+    await expect
+      .poll(async () => (await takeSentFrames(page)).keys.length, {
+        message: '同じ線でキーは届いていること（空振りでない裏取り）',
+      })
       .toBeGreaterThan(0)
   })
 
-  test('2枚のページで開いても、互いの桁行を引っ張らない', async ({ page }) => {
+  test('2枚のページで開いても、互いの列と行を引っ張らない', async ({ page }) => {
     await openDashboard(page)
     const tile = await spawnSession(page)
     const cardId = await tile.getAttribute('data-card-id')
@@ -583,61 +682,105 @@ test.describe('端末の格子', () => {
     )
 
     try {
-      // 片方だけをスマホの幅にする。**以前はこれで、もう片方の表示まで作り替わっていた**
+      const A前 = await 寸法(page)
+
+      // 片方だけをスマホの幅にする（触った側）
       await other.setViewportSize({ width: 390, height: 780 })
       await other.waitForTimeout(300)
 
-      expect(await 桁行(page), '見ていないほうが引っ張られないこと').toEqual({
-        cols: 120,
-        rows: 40,
-      })
-      expect(await 桁行(other), '狭いほうも同じ格子であること').toEqual({
-        cols: 120,
-        rows: 40,
-      })
+      const A後 = await 寸法(page)
+      expect(A後.cols, '見ていないほうの列が引っ張られないこと').toBe(120)
+      expect(A後.rows, '見ていないほうの行も引っ張られないこと').toBe(A前.rows)
+
+      const B = await 寸法(other)
+      expect(B.cols, '狭いほうも列は120のまま').toBe(120)
+      expect(B.rowsAttr, '狭いほうは自分の高さで行数が決まること').toBe(B.rows)
+
+      const sentB = await takeSentFrames(other)
+      expect(
+        sentB.resizes.every((frame) => frame.cols === 120),
+        '触った側が送るのも列は120',
+      ).toBe(true)
+      const sentA = await takeSentFrames(page)
+      expect(sentA.resizes, '触っていない側は行数を送らないこと').toHaveLength(0)
     } finally {
       await other.close()
     }
   })
 
-  test('狭い入れ物では横へスクロールでき、下端が揃う', async ({ page }) => {
+  test('狭い入れ物でも収まり、120桁目が見える', async ({ page }) => {
+    // 旧規則（横へはみ出してスクロールで読む）からの逆転。**バーが無いだけでは
+    // 足りない**——右端が欠けていないことを、120桁の行で対にして見る
     await openDashboard(page)
     const tile = await spawnSession(page)
     await openSession(page, tile)
 
     await page.setViewportSize({ width: 390, height: 780 })
-    await page.waitForTimeout(300)
+    await expect
+      .poll(async () => (await 寸法(page)).はみ出す, { timeout: 3_000 })
+      .toBe(false)
 
-    const 窓 = await page.evaluate(() => {
-      const box = document.querySelector('[data-testid="terminal"]') as HTMLElement
-      const grid = box.querySelector('.xterm') as HTMLElement
-      const boxRect = box.getBoundingClientRect()
-      const gridRect = grid.getBoundingClientRect()
-      return {
-        横へはみ出す: box.scrollWidth > box.clientWidth,
-        // 入れ物には余白（`p-2`）があるので、ぴったり 0 にはならない
-        下端の差: Math.round(boxRect.bottom - gridRect.bottom),
-        縦にはみ出す: gridRect.height > box.clientHeight,
-        上端の差: Math.round(gridRect.top - boxRect.top),
-        // **横スクロールバーは、環境によって場所を取る。** 重ねて出る（オーバーレイの）
-        // 環境では 0、取る環境では十数 px。ここを見込まないと、**同じ実装なのに
-        // 環境で合否が変わる**検査になる
-        バーの厚み: box.offsetHeight - box.clientHeight,
-      }
+    const 窓 = await 寸法(page)
+    expect(窓.バーの厚み, '横スクロールバーが場所を取っていないこと').toBe(0)
+    expect(窓.下端の差, '格子が下端へ貼り付いていること').toBeLessThanOrEqual(8)
+    // 余白（8px）＋丸め（実測 9px）。大きな空白が残らないことを見る
+    expect(窓.上端の差, '上に不要な空白が残らないこと').toBeLessThanOrEqual(12)
+    expect(窓.fontSize, '文字サイズの観測口が在ること').toBeGreaterThan(0)
+    expect(窓.fontSize, '狭い幅では 4〜6px に縮むこと').toBeGreaterThanOrEqual(4)
+    expect(窓.fontSize).toBeLessThanOrEqual(6)
+    test.info().annotations.push({
+      type: 'font-size',
+      description: `幅390px で ${窓.fontSize}px（区画の幅 ${窓.clientWidth}px）`,
     })
 
-    expect(窓.横へはみ出す, '横へはみ出したぶんはスクロールで読めること').toBe(true)
-    // 許容は「入れ物の余白（`p-2` ＝ 8px）＋ 実際に場所を取っているバーの厚み」。
-    // 数字を直に書くと、バーが場所を取る環境で落ちる
-    expect(窓.下端の差, '格子が下端へ貼り付いていること').toBeLessThanOrEqual(
-      8 + 窓.バーの厚み,
-    )
-    if (窓.縦にはみ出す) {
-      // 貼り付けた結果、切り落とされるのは**常に上側**になる
-      expect(窓.上端の差, '切り落とされるのは上側であること').toBeLessThan(0)
-    }
+    await 百二十桁を打つ(page)
+    await expect
+      .poll(async () => 百二十桁の行が在る(page), {
+        message: '120桁の行がバッファに全部あること（右端が欠けていない対）',
+        timeout: 5_000,
+      })
+      .toBe(true)
+    expect((await 寸法(page)).右端の差, '格子の右端が入れ物の内側にあること')
+      .toBeGreaterThanOrEqual(0)
   })
 
+  test('PJT 専用画面の区画（672px）でも収まり、120桁目が見える', async ({
+    page,
+  }) => {
+    // **依頼の症状そのもの**（区画は `42rem` 固定）。セッション専用画面は窓いっぱい
+    // なので、区画の幅を作れるのは PJT 専用画面だけ
+    await openDashboard(page)
+    const group = await addProject(page)
+    const host = (await group.getAttribute('data-host')) ?? 'local'
+    const project = (await group.getAttribute('data-project')) ?? WORK_DIR
+    await spawnSession(page)
+
+    await page.goto(
+      `/p/${encodeURIComponent(host)}/${encodeURIComponent(project)}`,
+    )
+    await expect(page.getByTestId('group-view')).toBeVisible()
+    await setTerminalView(page, true)
+    await expect(page.getByTestId('terminal')).toBeVisible()
+
+    await expect
+      .poll(async () => (await 寸法(page)).clientWidth, { timeout: 5_000 })
+      .toBeGreaterThan(600)
+    const 窓 = await 寸法(page)
+    expect(窓.clientWidth, '区画は 672px のまま').toBeLessThanOrEqual(672)
+    expect(窓.はみ出す, '区画に収まること').toBe(false)
+    expect(窓.バーの厚み, '横スクロールバーが出ないこと').toBe(0)
+    expect(窓.fontSize, 'PC では 8〜10px に収まること').toBeGreaterThanOrEqual(8)
+    expect(窓.fontSize).toBeLessThanOrEqual(10)
+
+    await 百二十桁を打つ(page)
+    await expect
+      .poll(async () => 百二十桁の行が在る(page), {
+        message: '区画に収めても120桁が全部あること',
+        timeout: 5_000,
+      })
+      .toBe(true)
+    expect((await 寸法(page)).右端の差).toBeGreaterThanOrEqual(0)
+  })
 })
 
 /**
@@ -647,8 +790,8 @@ test.describe('端末の格子', () => {
  * 有効にする。ファイル全体へ掛けると、タッチと無関係な既存テストの前提まで変わる。
  *
  * ここを分けてあるのは、**`touch-action: pan-x` の効き目がタッチの有無で変わる**ためである。
- * 入れ物が本当に横スクロールするようになったので、ブラウザへ譲った横パンが遡りと
- * 取り合いうる——**タッチが無効な土台で試すと、その取り合いごと起きない**。
+ * **2026-12-01 からは横スクロールが起きない**（文字サイズを縮めて収める）が、
+ * ブラウザへ譲る横パンと遡りの取り合いは残るので、検査はそのまま置いておく。
  */
 test.describe('端末の窓を指で触る', () => {
   test.use({ hasTouch: true })
@@ -677,7 +820,7 @@ test.describe('端末の窓を指で触る', () => {
         return { scrollLeft: box.scrollLeft, はみ出す: box.scrollWidth > box.clientWidth }
       })
     const 前 = await 窓()
-    expect(前.はみ出す, '横スクロールが出ている状態で試すこと').toBe(true)
+    expect(前.はみ出す, '狭い画面でも横へはみ出さないこと').toBe(false)
     const bottom = await terminalScroll(page)
 
     // **1歩目を横へ大きくブレさせる。** 真っ直ぐな合成なぞりでは作れない状況
@@ -689,9 +832,10 @@ test.describe('端末の窓を指で触る', () => {
     expect(後.scrollLeft, '横へ持っていかれていないこと').toBe(前.scrollLeft)
   })
 
-  test('横へはみ出していても、なぞって遡れる', async ({ page }) => {
+  test('指でなぞると遡れる（横バーは無い）', async ({ page }) => {
     // 横の払いはブラウザ（窓のスクロール）へ、縦は端末の遡りへ。**分担は
-    // `touch-action: pan-x` が最初から持っている**ので、窓にしても変わらない
+    // `touch-action: pan-x` が最初から持っている**ので、収めるようになっても変わらない。
+    // 2026-12-01 からは横へはみ出さないので、**バーが無いことを前提に足した**
     await openDashboard(page)
     const tile = await spawnSession(page)
     await openSession(page, tile)
@@ -699,6 +843,16 @@ test.describe('端末の窓を指で触る', () => {
     await typeLine(page, 'flood 200000')
     await expectTerminalToContain(page, '[fake-claude] flood-end')
     await scrollTerminalToBottom(page)
+
+    const 窓 = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="terminal"]') as HTMLElement
+      return {
+        はみ出す: box.scrollWidth > box.clientWidth,
+        バーの厚み: box.offsetHeight - box.clientHeight,
+      }
+    })
+    expect(窓.はみ出す, '狭い画面でも横へはみ出さないこと').toBe(false)
+    expect(窓.バーの厚み, '横スクロールバーが場所を取っていないこと').toBe(0)
 
     const bottom = await terminalScroll(page)
     await swipeTerminal(page, { dy: 240, steps: 8, gapMs: 120 })

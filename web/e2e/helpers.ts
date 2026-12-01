@@ -234,11 +234,17 @@ export interface SentFrames {
   /**
    * 端末の大きさを変えてくれと頼んだ回数（`resize`）。
    *
-   * 桁行を固定したので、**入れ物の大きさが変わってもここは増えない**のが正しい
-   * （`TerminalPane` の `TERMINAL_GRID`）。増えていれば、どこかがまた入れ物から
-   * 桁行を決めている。**画面を見ても分からない**ので、線の上で数える。
+   * **新規則（2026-12-01）では、操作中の区画は入れ物の高さに合わせて行数を送る。**
+   * 列は全画面で 120 のまま。中身（cols/rows）は [`resizes`] を見る。
    */
   resize: number
+  /**
+   * 送った `resize` の中身（`{card_id, cols, rows}`）。
+   *
+   * **数だけでは「列が揺れていない」「行が追従している」を言えない**ので、
+   * 中身を残す。パースできないフレームは数えるだけにして落とさない。
+   */
+  resizes: { cardId: string; cols: number; rows: number }[]
 }
 
 /** [`SentKey`] の payload（ヘッダ 17 バイトの後ろ）を取り出す。 */
@@ -270,7 +276,12 @@ export function keyPayload(key: SentKey): number[] {
  */
 export async function watchSentFrames(page: Page) {
   await page.addInitScript(() => {
-    const box = { keys: [] as SentKey[], sendInput: 0, resize: 0 }
+    const box = {
+      keys: [] as SentKey[],
+      sendInput: 0,
+      resize: 0,
+      resizes: [] as { cardId: string; cols: number; rows: number }[],
+    }
     ;(window as unknown as { __sent: typeof box }).__sent = box
 
     const original = WebSocket.prototype.send
@@ -283,9 +294,25 @@ export async function watchSentFrames(page: Page) {
           if (data.includes('"t":"send_input"')) {
             box.sendInput += 1
           }
-          // 端末の大きさを変えてくれという頼み。固定したので増えないのが正しい
+          // 端末の大きさを変えてくれという頼み。操作中の区画だけが、行数の追従で送る
           if (data.includes('"t":"resize"')) {
             box.resize += 1
+            try {
+              const frame = JSON.parse(data) as {
+                card_id?: string
+                cols?: number
+                rows?: number
+              }
+              if (typeof frame.cols === 'number' && typeof frame.rows === 'number') {
+                box.resizes.push({
+                  cardId: frame.card_id ?? '',
+                  cols: frame.cols,
+                  rows: frame.rows,
+                })
+              }
+            } catch {
+              // 中身が読めなくても、数える方は残す
+            }
           }
         } else {
           const view =
@@ -310,14 +337,15 @@ export async function takeSentFrames(page: Page): Promise<SentFrames> {
   return page.evaluate(() => {
     const box = (window as unknown as { __sent?: SentFrames }).__sent
     if (!box) {
-      return { keys: [], sendInput: 0, resize: 0 }
+      return { keys: [], sendInput: 0, resize: 0, resizes: [] }
     }
     const keys = box.keys.splice(0, box.keys.length)
+    const resizes = box.resizes.splice(0, box.resizes.length)
     const sendInput = box.sendInput
     const resize = box.resize
     box.sendInput = 0
     box.resize = 0
-    return { keys, sendInput, resize }
+    return { keys, sendInput, resize, resizes }
   })
 }
 
