@@ -302,31 +302,64 @@ function 相手を引く(target: EventTarget | null, ルート: 相手): 相手 
   const name = 印?.dataset.name
   const kind = 印?.dataset.kind
   if (path === undefined || name === undefined || (kind !== 'dir' && kind !== 'file' && kind !== 'symlink')) {
+    const 器 = 要素?.closest<HTMLElement>('[data-testid="folder-browser"]') ?? null
+    /** フォルダの行から、そのフォルダの相手を作る（見出しの名前・書けるか・階層は行の DOM から引く） */
+    const フォルダの相手 = (パス: string): 相手 | undefined => {
+      const 行 = 器?.querySelector<HTMLElement>(`[data-row-path="${CSS.escape(パス)}"]`) ?? null
+      const 印 = 行?.querySelector<HTMLElement>('[data-testid="folder-entry"]')
+      const 名 = 印?.dataset.name
+      if (行 === null || 名 === undefined) {
+        return undefined
+      }
+      return {
+        path: パス,
+        name: 名,
+        kind: 'dir',
+        // **改名は出さない**（余白からフォルダの改名まで出すと、何を触っているか分からない）
+        場所: 'パンくず',
+        writable: 行.dataset.writable === 'true',
+        深さ: Number(行.dataset.depth ?? 0),
+        親: 行.closest<HTMLElement>('ul[data-path]')?.dataset.path,
+      }
+    }
     /*
-      **余白の相手は「見えている最後の行の親フォルダ」。** 常に根にすると、
+      **まず、押した場所がどの一覧の中かをみる。** 空のフォルダの「空のフォルダ」の
+      行は行ではないので、その並びの中の余白を押したときは、その一覧のフォルダが
+      相手になる。最後の行から辿る形だけだと、一覧の末尾が別の枝（根の直下の
+      ファイルなど）になっているときに根へ落ちる（利用者の指摘 2026-12-02）。
+    */
+    const 押した先の一覧 = 要素?.closest<HTMLElement>('ul[data-path]')?.dataset.path
+    if (押した先の一覧 !== undefined && 押した先の一覧 !== ルート.path) {
+      const 相手 = フォルダの相手(押した先の一覧)
+      if (相手 !== undefined) {
+        return 相手
+      }
+    }
+    /*
+      **それ以外の余白は「見えている最後の行」から決める。** 常に根にすると、
       展開したフォルダの子の下の余白から作ったときに、そのフォルダの外（PJT 直下）
       へ作られてしまう（利用者の指摘 2026-12-01）。折りたたまれた枝の行は DOM に
       無いので、文書順の最後の行が「見えている最後の行」になる。
+
+      **最後の行が開いているフォルダなら、そのフォルダ自身。** 空のフォルダを
+      開いているときは、その下の大きな余白を押しても行はそのフォルダ1つなので、
+      親（根）へ落とすと「空のフォルダの下から作ると PJT 直下にできる」に戻る
+      （利用者の指摘 2026-12-02・レビュー）。
     */
-    const 器 = 要素?.closest<HTMLElement>('[data-testid="folder-browser"]') ?? null
     const 行ら = 器?.querySelectorAll<HTMLElement>('[data-row-path]')
     const 末 = 行ら !== undefined && 行ら.length > 0 ? 行ら[行ら.length - 1] : null
-    const 親パス = 末?.closest<HTMLElement>('ul[data-path]')?.dataset.path
-    if (親パス !== undefined && 親パス !== ルート.path) {
-      const 親行 = 器?.querySelector<HTMLElement>(`[data-row-path="${CSS.escape(親パス)}"]`) ?? null
-      const 親印 = 親行?.querySelector<HTMLElement>('[data-testid="folder-entry"]')
-      const 親名 = 親印?.dataset.name
-      if (親行 !== null && 親名 !== undefined) {
-        return {
-          path: 親パス,
-          name: 親名,
-          kind: 'dir',
-          // **改名は出さない**（余白からフォルダの改名まで出すと、何を触っているか分からない）
-          場所: 'パンくず',
-          writable: 親行.dataset.writable === 'true',
-          深さ: Number(親行.dataset.depth ?? 0),
-          親: 親行.closest<HTMLElement>('ul[data-path]')?.dataset.path,
-        }
+    const 末の印 = 末?.querySelector<HTMLElement>('[data-testid="folder-entry"]') ?? null
+    const 末が開いたフォルダ =
+      末 !== null &&
+      末の印?.dataset.kind === 'dir' &&
+      末の印.getAttribute('aria-expanded') === 'true'
+    const 相手パス = 末が開いたフォルダ
+      ? (末?.dataset.rowPath ?? undefined)
+      : 末?.closest<HTMLElement>('ul[data-path]')?.dataset.path
+    if (相手パス !== undefined && 相手パス !== ルート.path) {
+      const 相手 = フォルダの相手(相手パス)
+      if (相手 !== undefined) {
+        return 相手
       }
     }
     return ルート
@@ -420,7 +453,13 @@ function TreeMenu({
         kind={今の相手.kind}
         tabUrl={今の相手.kind === 'file' && onPickFile !== undefined ? rawUrl(host, 今の相手.path) : undefined}
         openIn={openIn}
-        onCopy={(value) => copy(今の相手.path, value, 今の相手.場所)}
+        /*
+          **余白からは、PJT 名の段の下に答えを出す**（設計§51.4）。相手が根より
+          下のフォルダでも、パンくずにはその段が無いので、根の段へ寄せる
+        */
+        onCopy={(value) =>
+          copy(今の相手.場所 === 'パンくず' ? root : 今の相手.path, value, 今の相手.場所)
+        }
         writable={今の相手.writable}
         /* **根（パンくず）の名前は変えない。** 改名できるのは根より下の行だけ（設計§8-5） */
         onCreate={

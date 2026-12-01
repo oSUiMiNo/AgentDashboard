@@ -201,6 +201,63 @@ test.describe("右クリックのメニューから作る・名前を変える",
     await expect(入力).toHaveCount(0);
   });
 
+  test("空のフォルダの知らせの行から作ると、そのフォルダの中にできる（利用者の指摘 2026-12-02）", async ({
+    page,
+  }) => {
+    /*
+      **「最後の行」では届かない形を作る。** 根の直下にファイルを置き、一覧の
+      末尾がそのファイル（根の子）になるようにする——このとき「最後の行の親」で
+      辿ると根に落ちる。押すのは空のフォルダの「空のフォルダ」の行（文字の
+      無い右側）で、利用者が実際に押した所に近づける。
+    */
+    const 空 = path.join(ROOT, "空の入れ物");
+    fs.mkdirSync(空);
+    fs.writeFileSync(path.join(ROOT, "zz-末尾.txt"), "", "utf8");
+
+    const panel = await サイドバーを開く(page);
+    await フォルダを展開した状態にする(panel, "空の入れ物", 空);
+    const 知らせ = panel.locator(
+      `[data-testid="folder-branch-empty"][data-path="${空}"]`,
+    );
+    await expect(知らせ).toBeVisible();
+
+    // **位置が落ち着いてから押す**（読み込みや折り返しで行は動く。動いている最中に
+    // 押すと、押した先が空白になってメニューが出ない。同ファイルの `止まった真ん中`
+    // と同じ作法で、矩形が変わらなくなるまで待つ）
+    await 知らせ.scrollIntoViewIfNeeded();
+    let 矩形 = await 知らせ.boundingBox();
+    for (let i = 0; i < 60 && 矩形 !== null; i++) {
+      await page.waitForTimeout(50);
+      const 次 = await 知らせ.boundingBox();
+      if (
+        次 !== null &&
+        次.x === 矩形.x &&
+        次.y === 矩形.y &&
+        次.width === 矩形.width &&
+        次.height === 矩形.height
+      ) {
+        break;
+      }
+      矩形 = 次;
+    }
+    if (矩形 === null) throw new Error("知らせの行の位置が取れません");
+    await page.mouse.click(矩形.x + 矩形.width - 8, 矩形.y + 矩形.height / 2, {
+      button: "right",
+    });
+    await expect(page.getByTestId("folder-menu")).toBeVisible();
+    await page.getByTestId("folder-menu-new-file").click();
+
+    const 入力 = page.getByTestId("folder-name-input");
+    await expect(入力).toBeVisible();
+    await 入力.fill("中身.md");
+    await 入力.press("Enter");
+
+    const 作った = path.join(空, "中身.md");
+    await expect(行(panel, 作った)).toBeVisible();
+    expect(fs.existsSync(作った), "空のフォルダの実体の中にできること").toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "中身.md")), "根には作らないこと").toBe(false);
+  });
+
   test("空のまま Enter すると何も作られない（TP5-4）", async ({ page }) => {
     const panel = await サイドバーを開く(page);
     await フォルダを展開した状態にする(panel, "MyDocs", MYDOCS);

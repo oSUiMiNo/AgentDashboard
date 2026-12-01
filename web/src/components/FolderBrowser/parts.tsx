@@ -595,24 +595,46 @@ export function PathMenu({
               `window.confirm` は使わない（アプリの見た目と作法が揃わない）
             */
             <>
-              <ContextMenuLabel data-testid="folder-menu-delete-ask">
-                「{name}」を消しますか？
-              </ContextMenuLabel>
-              <ContextMenuItem
-                data-testid="folder-menu-delete-confirm"
-                onSelect={() => onDelete?.()}
+              {/*
+                **確認は、面の色と字の色で他と分ける。** 同じ見た目の項目が並ぶと、
+                押した瞬間に「削除する」がどれか読み飛ばす（利用者の指摘 2026-12-02）。
+                窓を出さずに同じ場所で聞く形はそのまま——マウスを動かさずに答えられ、
+                狭い画面でもメニューの位置と食い違わない（設計§51.5）
+              */}
+              <div
+                role="group"
+                data-testid="folder-menu-delete-box"
+                className="bg-destructive/10 border-destructive/40 mx-1 my-1 rounded-md border p-1"
               >
-                削除する
-              </ContextMenuItem>
-              <ContextMenuItem
-                data-testid="folder-menu-delete-cancel"
-                onSelect={(event) => {
-                  event.preventDefault()
-                  set削除の確認(false)
-                }}
-              >
-                やめる
-              </ContextMenuItem>
+                {/*
+                  **色は `!` で既定を上書きする。** 項目の既定は
+                  `data-[highlighted]:bg-muted data-[highlighted]:text-foreground` で、
+                  同じ強さのクラスを足しても、どちらが後になるかは生成順任せになる
+                  （乗せた瞬間に赤が白へ戻りうる）
+                */}
+                <ContextMenuLabel
+                  data-testid="folder-menu-delete-ask"
+                  className="text-destructive!"
+                >
+                  「{name}」を消しますか？
+                </ContextMenuLabel>
+                <ContextMenuItem
+                  data-testid="folder-menu-delete-confirm"
+                  className="text-destructive! data-[highlighted]:bg-destructive/20! data-[highlighted]:text-destructive!"
+                  onSelect={() => onDelete?.()}
+                >
+                  削除する
+                </ContextMenuItem>
+                <ContextMenuItem
+                  data-testid="folder-menu-delete-cancel"
+                  onSelect={(event) => {
+                    event.preventDefault()
+                    set削除の確認(false)
+                  }}
+                >
+                  やめる
+                </ContextMenuItem>
+              </div>
             </>
           ) : (
             <ContextMenuItem

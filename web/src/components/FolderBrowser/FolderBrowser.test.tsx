@@ -1816,6 +1816,63 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       expect(new URL(作る!.url, "http://x").searchParams.get("path")).toBe(`${ROOT}/docs`);
     });
 
+    it("空のフォルダを開いているときは、そのフォルダの中に作る（利用者の指摘 2026-12-02）", async () => {
+      // **一覧の末尾に根の直下のファイルを置く。** 最後の行から辿る形だけだと、
+      // そのファイルの親（根）へ落ちてしまう並びにする
+      口(
+        [
+          { name: "docs", kind: "dir", writable: true },
+          { name: "z.md", kind: "file", writable: true },
+        ],
+        true,
+        {
+          [`${ROOT}/docs`]: [{ name: "sub", kind: "dir", writable: true }],
+          [`${ROOT}/docs/sub`]: [],
+        },
+      );
+      置く();
+
+      await userEvent.click(await 行の名("docs"));
+      await userEvent.click(await 行の名("sub"));
+      await screen.findByText("空のフォルダ");
+
+      await userEvent.pointer({
+        keys: "[MouseRight]",
+        target: screen.getByTestId("folder-branch-empty"),
+      });
+      await screen.findByTestId("folder-menu");
+      await userEvent.click(screen.getByTestId("folder-menu-new-file"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "b.md{Enter}");
+
+      const 作る = 問い.find((each) => each.method === "POST" && each.url.includes("/entry?"));
+      expect(new URL(作る!.url, "http://x").searchParams.get("path")).toBe(`${ROOT}/docs/sub`);
+    });
+
+    it("空のフォルダを開いたまま大きな余白を押しても、そのフォルダの中に作る（レビュー 2026-12-02）", async () => {
+      // 一覧の末尾は、残りの高さを埋める空の行（root の ul の直下）。行としては
+      // 開いた空フォルダが最後になるので、そのフォルダ自身を相手にする
+      口([{ name: "docs", kind: "dir", writable: true }], true, {
+        [`${ROOT}/docs`]: [],
+      });
+      置く();
+
+      await userEvent.click(await 行の名("docs"));
+      await screen.findByText("空のフォルダ");
+
+      await userEvent.pointer({
+        keys: "[MouseRight]",
+        target: screen.getByTestId("folder-blank"),
+      });
+      await screen.findByTestId("folder-menu");
+      await userEvent.click(screen.getByTestId("folder-menu-new-file"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "b.md{Enter}");
+
+      const 作る = 問い.find((each) => each.method === "POST" && each.url.includes("/entry?"));
+      expect(new URL(作る!.url, "http://x").searchParams.get("path")).toBe(`${ROOT}/docs`);
+    });
+
     it("余白の下に行が無い（根の行が最後）ときは、従来どおり根の中に作る", async () => {
       口([{ name: "a.md", kind: "file", writable: true }]);
       置く();
@@ -1842,6 +1899,14 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
 
       expect(screen.getByTestId("folder-menu-delete-ask")).toHaveTextContent("a.md");
       expect(screen.getByTestId("folder-menu-delete-confirm")).toHaveTextContent("削除する");
+      // **確認は赤系の面で囲み、問いを赤い字にする**（利用者の指摘 2026-12-02。
+      // 同じ見た目の項目に紛れると、押す項目を読み飛ばす）
+      const 確認の面 = screen.getByTestId("folder-menu-delete-box");
+      expect(確認の面).toContainElement(screen.getByTestId("folder-menu-delete-ask"));
+      expect(確認の面).toContainElement(screen.getByTestId("folder-menu-delete-confirm"));
+      expect(screen.getByTestId("folder-menu-delete-ask").className).toContain("text-destructive");
+      expect(確認の面.className).toContain("bg-destructive");
+      expect(確認の面.className).toContain("border-destructive");
       await userEvent.click(screen.getByTestId("folder-menu-delete-cancel"));
       expect(screen.queryByTestId("folder-menu-delete-confirm")).toBeNull();
       expect(問い.some((each) => each.method === "DELETE")).toBe(false);

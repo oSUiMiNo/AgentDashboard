@@ -1010,7 +1010,7 @@ describe("右クリックと長押し", () => {
     expect(await screen.findByTestId("folder-name-full")).toHaveTextContent("src");
   });
 
-  it("押した行が相手になる：別の行を続けて右クリック・長押ししても、見出しと写す値はそのつど押した行で、知らせの行は PJT のルート", async () => {
+  it("押した行が相手になる：別の行を続けて右クリック・長押ししても、見出しと写す値はそのつど押した行で、知らせの行はそのフォルダ", async () => {
     偽の口({ ...基本, [`${ROOT}/src`]: [] });
     const 写した = 写せる();
     置く();
@@ -1034,10 +1034,12 @@ describe("右クリックと長押し", () => {
     expect(await screen.findByTestId("folder-name-full")).toHaveTextContent("sub");
     await メニューを閉じる();
 
+    // **空のフォルダの知らせの行は、そのフォルダが相手**（2026-12-02 に変更。
+    // それまでは PJT のルートだった——空のフォルダから作ると根にできてしまう）
     await 右クリック(空);
-    expect(screen.getByTestId("folder-name-full")).toHaveTextContent("app");
+    expect(screen.getByTestId("folder-name-full")).toHaveTextContent("src");
     await 項目を押す("folder-menu-copy-abs");
-    expect(写した).toEqual([`${ROOT}/MyDocs/メモ.md`, ROOT]);
+    expect(写した).toEqual([`${ROOT}/MyDocs/メモ.md`, `${ROOT}/src`]);
     const 札 = screen.getByTestId("folder-crumb-copy-state");
     expect(札.parentElement).toBe(PJT名の段().parentElement);
     expect(札).toHaveTextContent("コピーしました");
