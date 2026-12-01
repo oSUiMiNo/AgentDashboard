@@ -138,7 +138,17 @@ test('ファイルの上部は1段で、器を持つのは選んだタブだけ'
   await closeSidebar(page)
   const strip = page.getByTestId('file-tabs')
   await expect(strip).toHaveAttribute('data-overflow', /start|both/)
-  expect((await page.getByTestId('file-view').locator('header').boundingBox())!.height).toBeLessThanOrEqual(28)
+  /*
+    **区切り線の1pxは、帯の中身に数えない**（2026-12-02）。`6e21d2e3`（帯を詰める工事）で、
+    区切り線を器の `border-t` から**タブ帯の `header` の `border-b`** へ移したため、
+    `header` の外形は中身28px＋線1px＝29px になる。見たいのは「中身が1段か」なので、
+    線を引いて比べる（帯そのものは次の検査が 28px ちょうどで見ている）。
+  */
+  const 上部 = await page.getByTestId('file-view').locator('header').evaluate((el) => ({
+    外形: el.getBoundingClientRect().height,
+    線: parseFloat(getComputedStyle(el).borderBottomWidth) || 0,
+  }))
+  expect(上部.外形 - 上部.線).toBeLessThanOrEqual(28)
   expect(await strip.evaluate((element) => {
     const style = getComputedStyle(element)
     return element.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
