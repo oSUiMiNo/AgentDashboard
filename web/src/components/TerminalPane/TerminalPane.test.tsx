@@ -1459,3 +1459,235 @@ describe('TerminalPane の文字サイズ', () => {
     await waitFor(() => expect(pane.dataset.fontSize).toBe('9'))
   })
 })
+
+/**
+ * 行数の追従と、resize を送る相手の絞り込み（設計§5・§7）。
+ *
+ * **送るのは操作中の1枚だけ・150ms の trailing。** 列は全画面で 120 のまま。
+ * 旧 describe（格子の固定・窓）が守っている規則はフェーズ4で書き換えるので、
+ * ここでは触らない。
+ */
+describe('TerminalPane の行数', () => {
+  class ObserverStub {
+    static instances: ObserverStub[] = []
+    static original: typeof ResizeObserver | undefined
+    private readonly callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+      ObserverStub.instances.push(this)
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    fire() {
+      this.callback([], this as unknown as ResizeObserver)
+    }
+    static install() {
+      ObserverStub.instances = []
+      ObserverStub.original = globalThis.ResizeObserver
+      globalThis.ResizeObserver = ObserverStub as unknown as typeof ResizeObserver
+    }
+    static restore() {
+      if (ObserverStub.original !== undefined) {
+        globalThis.ResizeObserver = ObserverStub.original
+      }
+      ObserverStub.original = undefined
+    }
+  }
+
+  const CARD_B = '99999999-8888-7777-6666-555555555555'
+  const originalGetContext = HTMLCanvasElement.prototype.getContext
+  const originalSubscribe = useWsStore.getState().subscribeTerminal
+  const originalResize = useWsStore.getState().resize
+  let resize: ReturnType<typeof vi.fn<(cardId: string, cols: number, rows: number) => void>>
+  let 購読: { cardId: string; cols: number; rows: number }[]
+
+  beforeEach(() => {
+    ObserverStub.install()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type !== '2d') {
+        return originalGetContext.call(this, type as '2d') as unknown as
+          | CanvasRenderingContext2D
+          | null
+      }
+      return {
+        font: '',
+        measureText: (text: string) => ({ width: text.length * 6.0205 }),
+      } as unknown as CanvasRenderingContext2D
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    resize = vi.fn<(cardId: string, cols: number, rows: number) => void>()
+    購読 = []
+    useWsStore.setState({
+      resize,
+      subscribeTerminal: (cardId: string, cols: number, rows: number) => {
+        購読.push({ cardId, cols, rows })
+        return () => {}
+      },
+    })
+  })
+
+  afterEach(() => {
+    ObserverStub.restore()
+    vi.restoreAllMocks()
+    useWsStore.setState({ resize: originalResize, subscribeTerminal: originalSubscribe })
+  })
+
+  /**
+   * 入れ物と格子の寸法を仕込む。**格子の1行は12px**（`term.rows` に比例させる——
+   * 行数を変えた後に測り直しても同じ値になる）。
+   */
+  function 寸法(pane: HTMLElement, height: number, width = 672) {
+    Object.defineProperty(pane, 'clientWidth', { configurable: true, value: width })
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: height })
+    const screen = pane.querySelector('.xterm-screen') as HTMLElement
+    Object.defineProperty(screen, 'clientHeight', {
+      configurable: true,
+      get: () => ((pane as HTMLElement & { __terminal: Terminal }).__terminal.rows) * 12,
+    })
+  }
+
+  /** 描いて寸法を仕込み、見張りを1回鳴らして、文字サイズと行数が落ち着くまで待つ。 */
+  async function 当てる(height: number, cardId = CARD) {
+    const { container, unmount } = render(<TerminalPane cardId={cardId} />)
+    const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const term = await 描かれた端末(pane)
+    寸法(pane, height)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    return { pane, term, unmount }
+  }
+
+  it('入れ物の高さに合わせて行数が変わり、列は 120 のままであること', async () => {
+    const { pane, term } = await 当てる(720)
+    // rowsFor(720, 12) = floor((720-16)/12) = 58
+    expect(term.rows).toBe(58)
+    expect(term.cols).toBe(120)
+    expect(pane.dataset.rows).toBe('58')
+  })
+
+  it('高い窓では行数がもっと増えること', async () => {
+    const { term } = await 当てる(1580)
+    expect(term.rows).toBe(130)
+    expect(term.cols).toBe(120)
+  })
+
+  it('文字サイズと行数を一度に決め直すこと', async () => {
+    const { pane } = await 当てる(720, CARD)
+    expect(pane.dataset.fontSize).toBe('9')
+    expect(pane.dataset.rows).toBe('58')
+  })
+
+  it('行数の送信は 150ms 待って1回であること', async () => {
+    ObserverStub.install()
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    await 描かれた端末(pane)
+    寸法(pane, 720)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    // 文字サイズの 100ms だけでは送らない
+    await new Promise((resolve) => setTimeout(resolve, 130))
+    expect(resize).not.toHaveBeenCalled()
+    await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
+    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 58)
+  })
+
+  it('操作中でない区画は行数を送らないこと', async () => {
+    購読 = []
+    const first = render(<TerminalPane cardId={CARD} />)
+    const second = render(<TerminalPane cardId={CARD_B} />)
+    const paneB = second.container.querySelector('[data-testid="terminal"]') as HTMLElement
+    await 描かれた端末(paneB)
+    寸法(paneB, 720)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(resize).not.toHaveBeenCalledWith(CARD_B, expect.anything(), expect.anything())
+    // 先に現れた1枚は操作中（初期の購読は cols 120）
+    expect(購読[0]).toMatchObject({ cardId: CARD, cols: 120 })
+    // 後から現れた1枚は既定40を名乗る
+    expect(購読.find((s) => s.cardId === CARD_B)?.cols).toBe(120)
+    expect(購読.find((s) => s.cardId === CARD_B)?.rows).toBe(40)
+    first.unmount()
+    second.unmount()
+  })
+
+  it('触った区画が操作中になり、その瞬間に1回送ること', async () => {
+    const first = render(<TerminalPane cardId={CARD} />)
+    const second = render(<TerminalPane cardId={CARD_B} />)
+    const paneB = second.container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const termB = await 描かれた端末(paneB)
+    act(() => {
+      paneB.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    })
+    await waitFor(() => expect(resize).toHaveBeenCalledWith(CARD_B, 120, termB.rows))
+    first.unmount()
+    second.unmount()
+  })
+
+  it('指を離しても操作中のままであること', async () => {
+    const first = render(<TerminalPane cardId={CARD} />)
+    const second = render(<TerminalPane cardId={CARD_B} />)
+    const paneB = second.container.querySelector('[data-testid="terminal"]') as HTMLElement
+    const termB = await 描かれた端末(paneB)
+    act(() => {
+      paneB.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+      paneB.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+    })
+    resize.mockClear()
+    寸法(paneB, 720 * 2)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await waitFor(() => expect(resize).toHaveBeenCalledWith(CARD_B, 120, termB.rows), {
+      timeout: 1500,
+    })
+    first.unmount()
+    second.unmount()
+  })
+
+  it('窓から離れると送らなくなり、戻ると操作中の1枚だけ送ること', async () => {
+    const { pane } = await 当てる(720)
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    resize.mockClear()
+    寸法(pane, 1000)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(resize).not.toHaveBeenCalled()
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    寸法(pane, 1580)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await waitFor(() => expect(resize).toHaveBeenCalled(), { timeout: 1500 })
+  })
+
+  it('片付けたら、次の1枚が操作中を名乗れること', async () => {
+    const first = await 当てる(720)
+    first.unmount()
+    resize.mockClear()
+    const { pane } = await 当てる(720, CARD_B)
+    寸法(pane, 1580)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await waitFor(() => expect(resize).toHaveBeenCalledWith(CARD_B, 120, expect.any(Number)), {
+      timeout: 1500,
+    })
+  })
+})

@@ -18,10 +18,14 @@ import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '
 import '@xterm/xterm/css/xterm.css'
 import { createFlowController } from '@/lib/flow'
 import {
+  DEFAULT_ROWS,
   FONT_DEBOUNCE_MS,
+  GRID_COLS,
+  ROWS_DEBOUNCE_MS,
   availableWidth,
   fontSizeFor,
   measureCharWidth,
+  rowsFor,
 } from './fit'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import {
@@ -108,6 +112,18 @@ export const TERMINAL_OPTIONS: ITerminalOptions = {
  */
 export const TERMINAL_GRID: ITerminalInitOnlyOptions = { cols: 120, rows: 40 }
 
+/**
+ * **いま「操作中」の区画はどれか（文書に1枚だけ）。** 設計§5-4。
+ *
+ * 行数は入れ物の高さに追従するので、同じセッションを2枚並べて開くと、互いの行数を
+ * 送り合って引っ張り合う。**送るのは操作中の1枚だけ**に絞る。列は全画面で 120 の
+ * ままなので、元の「桁の引っ張り合いを消す」目的は壊れない。
+ *
+ * 初期値は**この文書で最初に現れた1枚**（`document.hasFocus()` を全員に与えない）。
+ * 後片付けで自分が持ち主なら null に戻す（次の1枚が名乗れるように）。
+ */
+let activePane: object | null = null
+
 export function TerminalPane({ cardId }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   // E2E から観測するための値。React の再レンダリングとは無関係に更新する
@@ -145,6 +161,8 @@ export function TerminalPane({ cardId }: Props) {
     let appliedFont = Number(term.options.fontSize)
     let measuredOnce = false
     let fontsResolved = false
+    // 行数を当てる関数。**定義は `cellHeightOf` の後ろ**（TDZ を避けるため、先に受け皿を置く）
+    let applyRows: () => void = () => {}
 
     const applyFontSize = () => {
       if (disposed) return
@@ -179,7 +197,7 @@ export function TerminalPane({ cardId }: Props) {
       // ここではその契機だけ置き、中身はフェーズ3が足す。
       requestAnimationFrame(() => {
         if (!disposed) {
-          // 行数の当て直しはフェーズ3でここへ足す
+          applyRows()
         }
       })
     }
@@ -199,9 +217,57 @@ export function TerminalPane({ cardId }: Props) {
 
     const fontObserver = new ResizeObserver(() => {
       if (fontTimer !== undefined) clearTimeout(fontTimer)
-      fontTimer = setTimeout(applyFontSize, FONT_DEBOUNCE_MS)
+      // **文字サイズの後に必ず行数も決め直す。** `applyFontSize` は差が小さいと早期に
+      // 戻るが、高さだけ変わったときは行数を決め直す必要がある（設計§5）
+      fontTimer = setTimeout(() => {
+        applyFontSize()
+        applyRows()
+      }, FONT_DEBOUNCE_MS)
     })
     fontObserver.observe(container)
+
+    // --- どの区画が「操作中」か（設計§5-4） -------------------------------
+    //
+    // 行数は入れ物の高さに追従する。2枚並べて開いたとき、**触った1枚だけ**が行数を
+    // 送る。解除は窓の `blur` だけ（`pointerup` では解除しない——指を離した瞬間に
+    // 行数が送れなくなるため）。初期は**この文書で最初に現れた1枚**。
+    const self = {}
+    let isActive = false
+    const sendNow = () => {
+      if (!isActive || disposed) return
+      useWsStore.getState().resize(cardId, GRID_COLS, term.rows)
+    }
+    const switchTo = () => {
+      if (activePane === self && isActive) return
+      activePane = self
+      isActive = true
+      // 真になった瞬間に、いまの行数を1回送る（デバウンスを待たない）
+      sendNow()
+    }
+    if (activePane === null) {
+      activePane = self
+      isActive = true
+    }
+    const onWindowFocus = () => {
+      if (activePane === self) isActive = true
+    }
+    const onWindowBlur = () => {
+      if (activePane === self) isActive = false
+    }
+    // **マウント時の `term.focus()` は名乗りに数えない。** 並べて描くと、最後に
+    // 描いた1枚が焦点を奪って「初期は先に現れた1枚」が崩れる。焦点の出来事で
+    // 名乗るのは、描き終わった後の操作から。
+    let focusReady = false
+    requestAnimationFrame(() => {
+      if (!disposed) focusReady = true
+    })
+    const onFocusIn = () => {
+      if (!focusReady) return
+      switchTo()
+    }
+    window.addEventListener('focus', onWindowFocus)
+    window.addEventListener('blur', onWindowBlur)
+    container.addEventListener('focusin', onFocusIn)
 
     // スマホでソフトキーボードを出す道（設計§12・§13）。
     //
@@ -391,10 +457,11 @@ export function TerminalPane({ cardId }: Props) {
     }
 
     // --- サーバとの接続 ---------------------------------------------------
+    // **cols は常に 120。rows は操作中の画面だけ自分の行数、それ以外は既定40を名乗る**（設計§5-5）
     const unsubscribe = store.subscribeTerminal(
       cardId,
-      term.cols,
-      term.rows,
+      GRID_COLS,
+      isActive ? term.rows : DEFAULT_ROWS,
       (kind, payload) => {
         const snapshot = kind === KIND_PTY_SNAPSHOT
         let restore: (() => void) | null = null
@@ -509,6 +576,25 @@ export function TerminalPane({ cardId }: Props) {
         return 0
       }
       return screen.clientHeight / term.rows
+    }
+
+    /**
+     * 行数を入れ物の高さに合わせる（設計§5-2）。**列は常に 120**（利用者の決定）。
+     *
+     * ここでは送らない。`term.resize` が `onResize` を必ず鳴らすので、**送るかどうかは
+     * `onResize` 側の門（操作中の1枚だけ・150ms）が決める**。
+     */
+    applyRows = () => {
+      if (disposed) return
+      const height = container.clientHeight
+      if (height <= 0) return
+      const cell = cellHeightOf()
+      if (cell <= 0) return
+      const next = rowsFor(height, cell)
+      container.dataset.rows = String(next)
+      if (term.rows !== next) {
+        term.resize(GRID_COLS, next)
+      }
     }
 
     /**
@@ -825,8 +911,20 @@ export function TerminalPane({ cardId }: Props) {
     // **一方、十字の測り直しはここから外した**（設計§14-11）。鳴らないものを契機として
     // 残すと「契機は3つ」と読む人が出る。**生きている契機は2つ**——フレームが届いたときと、
     // 見ている人が現れたとき。
-    const resizeSubscription = term.onResize(({ cols, rows }) => {
-      useWsStore.getState().resize(cardId, cols, rows)
+    // **送るのは操作中の1枚だけ・150ms の trailing**（設計§5-4・§5-6）。
+    // cols は鳴った値をそのまま渡さず GRID_COLS（120）を渡す——全画面で同じ値を
+    // 送ることを1か所で言い切る。
+    let rowsTimer: ReturnType<typeof setTimeout> | undefined
+    let pendingRows = DEFAULT_ROWS
+    const resizeSubscription = term.onResize(({ rows }) => {
+      if (!isActive) return
+      pendingRows = rows
+      if (rowsTimer !== undefined) clearTimeout(rowsTimer)
+      rowsTimer = setTimeout(() => {
+        rowsTimer = undefined
+        if (!isActive || disposed) return
+        useWsStore.getState().resize(cardId, GRID_COLS, pendingRows)
+      }, ROWS_DEBOUNCE_MS)
     })
 
     // **窓の空き地を押しても、端末へ焦点を渡す**（設計§3-4 の余白への手当て）。
@@ -846,6 +944,8 @@ export function TerminalPane({ cardId }: Props) {
     //
     // 主ボタン以外（右クリック）でも移さない。
     const onPointerDown = (event: PointerEvent) => {
+      // **触った区画が操作中になる**（タッチ・右クリックでも「触った」ことは同じ）
+      switchTo()
       if (event.pointerType === 'touch' || event.button !== 0) {
         return
       }
@@ -863,11 +963,20 @@ export function TerminalPane({ cardId }: Props) {
     // マウント時の初期フォーカス。**塞いであるので、起こした直後にキーボードは出ない**
     term.focus()
 
+    // 初期の行数も入れ物の高さから決める（既定40のままにしない）
+    applyRows()
+
     return () => {
       disposed = true
       if (fontTimer !== undefined) clearTimeout(fontTimer)
       fontObserver.disconnect()
       container.removeEventListener('pointerdown', onPointerDown)
+      container.removeEventListener('focusin', onFocusIn)
+      window.removeEventListener('focus', onWindowFocus)
+      window.removeEventListener('blur', onWindowBlur)
+      if (rowsTimer !== undefined) clearTimeout(rowsTimer)
+      // 自分が持っていたら次の1枚が名乗れるように戻す
+      if (activePane === self) activePane = null
       container.removeEventListener('touchstart', onTouchStart)
       container.removeEventListener('touchmove', onTouchMove)
       container.removeEventListener('touchend', onTouchEnd)
