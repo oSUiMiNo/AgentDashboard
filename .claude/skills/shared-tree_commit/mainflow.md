@@ -1,6 +1,6 @@
 # ワークフロー：shared-tree_commit
 
-このツリーは複数の Claude セッションが同時に触る。`git add -A`・`git commit -a`・`git stash` は、他人の未コミット分を巻き込む（実際に複数回起きている）。このスキルは「自分が触ったファイル」をセッションの記録（`~/.claude/projects/<slug>/${CLAUDE_SESSION_ID}.jsonl`）から機械的に引き、それだけを単位ごとに分けてコミットする。
+このツリーは複数の Claude セッションが同時に触る。`git add -A`・`git commit -a`・`git stash` は、他人の未コミット分を巻き込む（実際に複数回起きている）。このスキルは「自分が触ったファイル」をセッションの記録（`~/.claude/projects/<slug>/<セッションID>.jsonl`。ID は `$CLAUDE_CODE_SESSION_ID`、無ければ `$CLAUDE_SESSION_ID`）から機械的に引き、それだけを単位ごとに分けてコミットする。
 
 事前に baseline を取る作法にはしていない。「セッションの最初に打つ」規則は守られないことがある（機械が止める約束だけが守られる）。記録から引く方式なら、コミットのときに初めて呼んでも成り立つ。
 
@@ -13,7 +13,7 @@
 Agent ツールで `subagent_type: "general-purpose"`、`model: "haiku"`・`effort: "xhigh"` を指定してワーカへ委譲する（省くとエラー無しで上位モデルが動き、費用だけ増える）。
 
 ```bash
-.claude/skills/shared-tree_commit/bin/touched-files --session "$CLAUDE_SESSION_ID" --project-dir "$(pwd)" --porcelain
+.claude/skills/shared-tree_commit/bin/touched-files --session "${CLAUDE_CODE_SESSION_ID:-$CLAUDE_SESSION_ID}" --project-dir "$(pwd)" --porcelain
 ```
 
 ワーカは出力の3群をそのままメインへ返す。
@@ -61,7 +61,7 @@ Phase 1 で「触った」と判定したファイルを、自分以外の名前
 - 中止する
 ```
 
-自分の名前で `claim take`／`free` を打つ場合は、`${CLAUDE_SESSION_ID}` の先頭8桁とスキル名を繋いだものを「自分の名前」として渡す（例：セッションIDが `a1b2c3d4-....` なら `a1b2c3d4-shared-tree_commit`）。
+自分の名前で `claim take`／`free` を打つ場合は、`${CLAUDE_CODE_SESSION_ID:-$CLAUDE_SESSION_ID}` の先頭8桁とスキル名を繋いだものを「自分の名前」として渡す（例：セッションIDが `a1b2c3d4-....` なら `a1b2c3d4-shared-tree_commit`）。
 
 ---
 <br/>

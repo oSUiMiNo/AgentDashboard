@@ -7,7 +7,7 @@ usage() {
 使い方：touched-files --session <ID> [--project-dir <path>] [--porcelain]
 
   --session <ID>         セッションの記録（jsonl）を選ぶ ID。
-                          省略時は $CLAUDE_SESSION_ID を見る。どちらも無ければエラー
+                          省略時は $CLAUDE_CODE_SESSION_ID（無ければ $CLAUDE_SESSION_ID）を見る
                           本体（<ID>.jsonl）に加え、配下の subagents/agent-*.jsonl も
                           全て読み、同じ群へ合流させる
   --project-dir <path>   記録のスラッグを作るための作業ディレクトリ（既定：カレント）
@@ -25,7 +25,7 @@ USAGE_EOF
 }
 
 project_dir="$(pwd)"
-session_id="${CLAUDE_SESSION_ID:-}"
+session_id="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}"
 porcelain=0
 
 while [ $# -gt 0 ]; do
@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$session_id" ]; then
-  echo "エラー：--session が要る（\$CLAUDE_SESSION_ID も空だった）" >&2
+  echo "エラー：--session が要る（\$CLAUDE_CODE_SESSION_ID / \$CLAUDE_SESSION_ID も空だった）" >&2
   exit 2
 fi
 
