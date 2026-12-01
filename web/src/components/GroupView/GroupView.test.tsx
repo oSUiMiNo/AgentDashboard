@@ -193,7 +193,7 @@ describe('GroupView のヘッダは、セッション専用画面と揃ってい
   })
 
   it('「+」は名前のすぐ右で、記号になっている', () => {
-    // 右端は「画面に効く」場所。`+` は**その PJT に効く**ので名前の隣（設計§16-4）
+    // `+` は**その PJT に効く**ので名前の隣（設計§16-4）。✕ は 2026-12-02 に無くした
     show()
     const 見出し = screen.getByRole('heading', { level: 2 })
     const 次 = 見出し.nextElementSibling

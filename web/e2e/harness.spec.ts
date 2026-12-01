@@ -64,7 +64,7 @@ test('ハーネスへ足した設定フォルダは、ハーネスの一覧に�
   await expect(groupOf(page, HARNESS_DIR)).toHaveCount(0)
 })
 
-test('ハーネスの枠の画面は読み込み直しても開き、✕ でハーネスの一覧へ戻る', async ({ page }) => {
+test('ハーネスの枠の画面は読み込み直しても開き、ブラウザの戻るでハーネスの一覧へ戻る', async ({ page }) => {
   await openDashboard(page)
   await page.getByTestId('section-link-harness').click()
   await addHarness(page, HARNESS_DIR)
