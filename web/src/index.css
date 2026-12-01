@@ -1109,6 +1109,16 @@
   --scroll-thumb: var(--code-thumb);
   --scroll-thumb-hover: color-mix(in srgb, var(--bubble-ground) 72%, white);
 }
+@supports not selector(::-webkit-scrollbar) {
+  /*
+    **Firefox では、色をもう一度ここで宣言する。** `scrollbar-color` は継承するが、
+    **親（`html`）で解決された値がそのまま子へ渡る**ので、子で `--scroll-thumb` を
+    差し替えただけでは届かない（Chromium は擬似要素なので、この差し替えが効く）。
+  */
+  .speech-bubble {
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
 .speech-bubble .prose-dashboard blockquote {
   border-left-color: color-mix(in oklch, var(--bubble-ground) 40%, white 25%);
   /* 引用の文字だけ沈めない。**青の上では、くすんだ灰は読みにくい** */
