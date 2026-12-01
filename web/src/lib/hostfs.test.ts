@@ -15,12 +15,14 @@ import {
   type FileContent,
   HostFsError,
   childOf,
+  createEntry,
   crumbsOf,
   isUnder,
   readBlob,
   readFileRange,
   readWholeFile,
   relativeOf,
+  renameEntry,
   sameListing,
   uploadAttachment,
   writeFile,
@@ -355,6 +357,129 @@ describe('sameListing', () => {
 
   it('打ち切りの有無が変わったら違う（隠さない）', () => {
     expect(sameListing(並び(['a.md']), { ...並び(['a.md']), truncated: true })).toBe(false)
+  })
+
+  it('「書けるか」が変わったら違う（メニューの出し分けが10秒遅れない）', () => {
+    const 書けない = 並び(['a.md'])
+    const 書ける = { ...並び(['a.md']), writable: true }
+    expect(sameListing(書けない, 書ける)).toBe(false)
+    expect(sameListing(書ける, 書けない)).toBe(false)
+    // 省略と false は同じ扱い
+    expect(sameListing(並び(['a.md']), { ...並び(['a.md']), writable: false })).toBe(true)
+  })
+
+  it('行の「書けるか」が変わったら違う', () => {
+    const 前 = 並び(['a.md'])
+    const 後 = {
+      ...並び(['a.md']),
+      entries: [{ name: 'a.md', kind: 'file' as const, is_project: false, writable: true }],
+    }
+    expect(sameListing(前, 後)).toBe(false)
+  })
+})
+
+describe('作る・名前を変える口', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** 叩かれた URL と、返す答えを差し替えられる `fetch`。 */
+  function 答える(
+    answer: () => Response,
+  ): string[] {
+    const 叩かれた: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        叩かれた.push(url)
+        return answer()
+      }),
+    )
+    return 叩かれた
+  }
+
+  function 成功(body: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(''),
+    } as unknown as Response
+  }
+
+  function 断り(status: number, text: string): Response {
+    return {
+      ok: false,
+      status,
+      json: () => Promise.resolve({}),
+      text: () => Promise.resolve(text),
+    } as unknown as Response
+  }
+
+  it('作る URL は、場所・名前・種別をそのまま載せ、日本語と空白を encode する', async () => {
+    const 叩かれた = 答える(() => 成功({ path: '/p/新しい フォルダ', kind: 'dir' }))
+    const ref = await createEntry('local', '/p/親 フォルダ', '新しい フォルダ', 'dir')
+    expect(ref).toEqual({ path: '/p/新しい フォルダ', kind: 'dir' })
+    const url = 叩かれた[0]
+    expect(url).toContain('/api/hosts/local/entry?')
+    expect(url).toContain(`path=${encodeURIComponent('/p/親 フォルダ')}`)
+    expect(url).toContain(`name=${encodeURIComponent('新しい フォルダ')}`)
+    expect(url).toContain('kind=dir')
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('改名の URL は、元のパスと新しい名前を載せる', async () => {
+    const 叩かれた = 答える(() => 成功({ path: '/p/新.md', kind: 'file' }))
+    const ref = await renameEntry('local', '/p/旧.md', '新.md')
+    expect(ref).toEqual({ path: '/p/新.md', kind: 'file' })
+    const url = 叩かれた[0]
+    expect(url).toContain('/api/hosts/local/entry/rename?')
+    expect(url).toContain(`path=${encodeURIComponent('/p/旧.md')}`)
+    expect(url).toContain(`name=${encodeURIComponent('新.md')}`)
+  })
+
+  it('断りはサーバの日本語をそのまま持ち上げる（409: 既にある）', async () => {
+    for (const run of [
+      () => createEntry('local', '/p', 'a.md', 'file'),
+      () => renameEntry('local', '/p/a.md', 'b.md'),
+    ]) {
+      答える(() => 断り(409, '同じ名前のものが既にあります'))
+      await expect(run()).rejects.toMatchObject({
+        name: 'HostFsError',
+        status: 409,
+        message: '同じ名前のものが既にあります',
+      })
+    }
+  })
+
+  it('本文が空なら、操作に合った既定の文にする', async () => {
+    for (const [run, 文] of [
+      [() => createEntry('local', '/p', 'a', 'dir'), '作れませんでした'],
+      [() => renameEntry('local', '/p/a', 'b'), '名前を変えられませんでした'],
+    ] as const) {
+      答える(() => 断り(403, ''))
+      const error = await run().catch((err: unknown) => err)
+      expect(error).toBeInstanceOf(HostFsError)
+      expect((error as HostFsError).status).toBe(403)
+      expect((error as HostFsError).message).toContain(文)
+    }
+  })
+
+  it('通信が切れたら、英語ではなく日本語で「確かめて」と言う', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    const error = await createEntry('local', '/p', 'a', 'file').catch((err: unknown) => err)
+    expect(error).toBeInstanceOf(HostFsError)
+    expect((error as HostFsError).status).toBe(0)
+    expect((error as HostFsError).message).toContain('通信が途中で切れた')
+    expect((error as HostFsError).message).not.toContain('Failed to fetch')
   })
 })
 

@@ -23,6 +23,14 @@ export interface DirEntry {
   kind: 'dir' | 'file' | 'symlink'
   /** `.git` を持つフォルダ。**深い階層で目的地を1階層ぶん先に教える**（設計§8） */
   is_project: boolean
+  /**
+   * この行の中にフォルダやファイルを**作れるか／名前を変えられるか**。
+   *
+   * **決めるのはサーバ**（`FileContent.writable` と同じ理由——判定が2か所にあると
+   * 食い違う）。付いていないときは `false`（出さない）に倒れる。古い PC は付けずに
+   * 送ってくるので、**省略は偽として扱う**。
+   */
+  writable?: boolean
 }
 
 /** フォルダ1つの中身。 */
@@ -32,6 +40,19 @@ export interface DirListing {
   entries: DirEntry[]
   /** 上限で打ち切ったか。**隠さない**（設計§8） */
   truncated: boolean
+  /**
+   * このフォルダの中に作れるか（パンくずの根のメニュー用）。
+   *
+   * 根そのものは行を持たないので、**行ではなく一覧の側に付ける**。付いていなければ
+   * `false`。
+   */
+  writable?: boolean
+}
+
+/** 作った／名前を変えたあとの1件。Rust 側の `protocol::fs::EntryRef` と同じ綴り。 */
+export interface EntryRef {
+  path: string
+  kind: 'dir' | 'file' | 'symlink'
 }
 
 /**
@@ -54,6 +75,11 @@ export function sameListing(
   if (a.path !== b.path || a.truncated !== b.truncated) {
     return false
   }
+  // **「書けるか」も比べる。** 比べないと、根や能力が変わったときに
+  // メニューが出ないまま10秒後の引き直しまで待つことになる（省略は偽として扱う）
+  if ((a.writable ?? false) !== (b.writable ?? false)) {
+    return false
+  }
   if (a.entries.length !== b.entries.length) {
     return false
   }
@@ -62,7 +88,8 @@ export function sameListing(
     return (
       each.name === 相手.name &&
       each.kind === 相手.kind &&
-      each.is_project === 相手.is_project
+      each.is_project === 相手.is_project &&
+      (each.writable ?? false) === (相手.writable ?? false)
     )
   })
 }
@@ -372,6 +399,74 @@ export interface WrittenFile {
   bytes: number
   /** **書いたあとの**印。次の保存はこれを持っていく */
   stamp: string
+}
+
+/**
+ * フォルダかファイルを1つ作る（`フォルダとファイルを追加できるようにしてほしい` 設計§8-1）。
+ *
+ * # 断り文はそのまま持ち上げる
+ *
+ * 400（名前の規則）・403（許可された場所の外）・404（親が無い）・409（既にある）・
+ * 504（古い PC は作れない）をサーバが言い分けている。ここでまとめて「作れません」に
+ * すると、**利用者が直せるもの（名前を変える・場所を足す）まで直せなくなる。**
+ *
+ * # 名前は1階層だけ
+ *
+ * `/` を入れた名前はサーバが断る（画面の検証に頼らない）。ここでは送るだけで、
+ * 規則は `protocol::name` の1箇所が持つ。
+ */
+export async function createEntry(
+  host: string,
+  parent: string,
+  name: string,
+  kind: 'dir' | 'file',
+): Promise<EntryRef> {
+  let response: Response
+  try {
+    response = await fetch(
+      `/api/hosts/${encodeURIComponent(host)}/entry?path=${encodeURIComponent(parent)}&name=${encodeURIComponent(name)}&kind=${kind}`,
+      { method: 'POST' },
+    )
+  } catch {
+    throw new HostFsError(
+      0,
+      'サーバとの通信が途中で切れたため、作れたかどうか分かりません。一覧を読み直して確かめてください',
+    )
+  }
+  if (!response.ok) {
+    throw new HostFsError(response.status, await reason(response, '作れませんでした'))
+  }
+  return (await response.json()) as EntryRef
+}
+
+/**
+ * フォルダかファイルの名前を変える（設計§8-1）。
+ *
+ * 断りは [`createEntry`] と同じくサーバの文をそのまま出す。**既にある名前へは
+ * 上書きせず断る**（409）。フォルダの名前を変えたときに開いているタブのパスを
+ * 付け替えるのは、呼ぶ側（画面）の仕事。
+ */
+export async function renameEntry(
+  host: string,
+  path: string,
+  name: string,
+): Promise<EntryRef> {
+  let response: Response
+  try {
+    response = await fetch(
+      `/api/hosts/${encodeURIComponent(host)}/entry/rename?path=${encodeURIComponent(path)}&name=${encodeURIComponent(name)}`,
+      { method: 'POST' },
+    )
+  } catch {
+    throw new HostFsError(
+      0,
+      'サーバとの通信が途中で切れたため、変えられたかどうか分かりません。一覧を読み直して確かめてください',
+    )
+  }
+  if (!response.ok) {
+    throw new HostFsError(response.status, await reason(response, '名前を変えられませんでした'))
+  }
+  return (await response.json()) as EntryRef
 }
 
 /**

@@ -1,5 +1,12 @@
 import type { DirListing } from '@/lib/hostfs'
-import { MAX_LISTINGS, putListing, readListing, resetListings } from '@/lib/folderListings'
+import {
+  MAX_LISTINGS,
+  dropListing,
+  dropUnder,
+  putListing,
+  readListing,
+  resetListings,
+} from '@/lib/folderListings'
 
 const P = '/home/me/dev/app/src'
 
@@ -70,5 +77,50 @@ describe('lib/folderListings', () => {
     putListing('local', P, 一覧(P))
     resetListings()
     expect(readListing('local', P)).toBeNull()
+  })
+
+  it('dropListing は、指定の1件だけ捨てる', () => {
+    putListing('local', '/a', 一覧('/a'))
+    putListing('local', '/a/子', 一覧('/a/子'))
+    putListing('pc-2', '/a', 一覧('/a'))
+    dropListing('local', '/a')
+    expect(readListing('local', '/a')).toBeNull()
+    // 内側・別の PC は残る
+    expect(readListing('local', '/a/子')).not.toBeNull()
+    expect(readListing('pc-2', '/a')).not.toBeNull()
+  })
+
+  it('dropUnder は、接頭辞そのものと内側を全部捨てる', () => {
+    putListing('local', '/a', 一覧('/a'))
+    putListing('local', '/a/子', 一覧('/a/子'))
+    putListing('local', '/a/子/孫', 一覧('/a/子/孫'))
+    putListing('local', '/b', 一覧('/b'))
+    dropUnder('local', '/a')
+    expect(readListing('local', '/a')).toBeNull()
+    expect(readListing('local', '/a/子')).toBeNull()
+    expect(readListing('local', '/a/子/孫')).toBeNull()
+    expect(readListing('local', '/b')).not.toBeNull()
+  })
+
+  it('dropUnder の境界は区切りまで見る（/a で /ab や /a-old を消さない）', () => {
+    putListing('local', '/a', 一覧('/a'))
+    putListing('local', '/ab', 一覧('/ab'))
+    putListing('local', '/a-old', 一覧('/a-old'))
+    dropUnder('local', '/a')
+    expect(readListing('local', '/a')).toBeNull()
+    expect(readListing('local', '/ab')).not.toBeNull()
+    expect(readListing('local', '/a-old')).not.toBeNull()
+    // 末尾に区切りが付いた形でも同じ答え
+    dropUnder('local', '/ab/')
+    expect(readListing('local', '/ab')).toBeNull()
+    expect(readListing('local', '/a-old')).not.toBeNull()
+  })
+
+  it('dropUnder は、別の PC の同じパスを消さない', () => {
+    putListing('local', '/a', 一覧('/a'))
+    putListing('pc-2', '/a', 一覧('/a'))
+    dropUnder('local', '/a')
+    expect(readListing('local', '/a')).toBeNull()
+    expect(readListing('pc-2', '/a')).not.toBeNull()
   })
 })

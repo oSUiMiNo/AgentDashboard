@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { putListing, readListing } from '@/lib/folderListings'
+import { dropUnder, putListing, readListing } from '@/lib/folderListings'
 import {
   MAX_EXPANDED,
   branchesToRefresh,
@@ -8,7 +8,7 @@ import {
   visibleBranches,
   type Branch,
 } from '@/lib/folderTree'
-import { HostFsError, listDir, sameListing } from '@/lib/hostfs'
+import { HostFsError, isUnder, listDir, sameListing } from '@/lib/hostfs'
 import { usePoll, 一覧を引き直す間隔 } from '@/lib/poll'
 
 export const 同時に読む数 = 4
@@ -216,5 +216,50 @@ export function useFolderTree({ host, root, loadExpanded, onExpandedChange }: Op
     [root, 並びを変える, 読む],
   )
 
-  return { expanded, branches, toggle }
+  /**
+   * その枝だけを、いますぐ引き直す（10秒の引き直しを待たない）。
+   *
+   * 作成・改名の成功直後に呼ぶ。**見えていない枝を呼ばないこと**——呼ぶと、
+   * その枝が読み込み中として表に載り、次に開いたときに控えより先に使われる。
+   */
+  const refresh = useCallback((path: string): Promise<void> => 読む(path, '人'), [読む])
+
+  /**
+   * 改名したフォルダの**古い名前の痕跡**（控え・枝・展開の記録・飛んでいる読み）を
+   * まとめて捨てる（設計§8-3）。
+   *
+   * # 番号も進める
+   *
+   * 捨てるだけだと、**飛んでいる読みの答えが後から戻ってきて古い枝を復活させる**。
+   * 枝ごとの読みの番号を1つ進めて、その答えを「古い」として捨てさせる。
+   *
+   * 根（`root`）は消さない——改名できるのは根より下だけで、根が消えるとツリーが空になる。
+   */
+  const forgetUnder = useCallback(
+    (prefix: string) => {
+      dropUnder(host, prefix)
+      const next = new Map(表の今.current)
+      let 枝が変わった = false
+      for (const path of [...next.keys()]) {
+        if (!isUnder(prefix, path)) {
+          continue
+        }
+        next.delete(path)
+        番号.current.set(path, (番号.current.get(path) ?? 0) + 1)
+        飛んでいる.current.delete(path)
+        枝が変わった = true
+      }
+      if (枝が変わった) {
+        表の今.current = next
+        setBranches(next)
+      }
+      const 残る = 並びの今.current.filter((each) => each !== root && !isUnder(prefix, each))
+      if (残る.length !== 並びの今.current.length) {
+        並びを変える(残る)
+      }
+    },
+    [host, root, 並びを変える],
+  )
+
+  return { expanded, branches, toggle, refresh, forgetUnder }
 }
