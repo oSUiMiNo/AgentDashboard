@@ -225,7 +225,7 @@ async fn fs_edit_for(state: &AppState, identity: &Identity, host: &str) -> bool 
             {
                 Ok(Some(capabilities)) => capabilities.supports_fs_edit,
                 Ok(None) => {
-                    tracing::warn!(host = %host, "PC が fs_edit を名乗っていません");
+                    警告はホストごとに一度(host, "PC が fs_edit を名乗っていません");
                     false
                 }
                 Err(err) => {
@@ -235,6 +235,23 @@ async fn fs_edit_for(state: &AppState, identity: &Identity, host: &str) -> bool 
             }
         }
         Err(_) => false,
+    }
+}
+
+/// 名乗りの警告を**ホストごとに1回だけ**出す。
+///
+/// 枝の一覧は画面から 10 秒ごとに引かれるので、毎回 `warn!` を出すとログが押し流される
+/// （古い PC を繋いだままにすると、展開枝3つで 1 分に約18件）。**プロセス内で1回**に絞る。
+fn 警告はホストごとに一度(host: &str, message: &str) {
+    static 出した: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let set = 出した.get_or_init(Default::default);
+    let 初めて = set
+        .lock()
+        .map(|mut set| set.insert(host.to_string()))
+        .unwrap_or(true);
+    if 初めて {
+        tracing::warn!(host = %host, "{message}（この警告はホストごとに1回だけ出します）");
     }
 }
 
