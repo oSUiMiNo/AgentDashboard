@@ -45,12 +45,22 @@ export function AuthGate() {
   }
 
   return (
-    <div className="flex flex-1 items-center justify-center">
+    /*
+      **窓が低いときは、送れるようにする**（2026-12-02 のスクロールバー総点検）。
+      前は中央寄せの箱が送れず、**画面の高さがフォームより低いと下端（ログインの
+      ボタン）へ手が届かなかった**——今回の総点検で見つかった中で、スクロールバーが
+      「出るべきなのに出ていない」唯一の場所だった。
+
+      `items-center` のままだと、はみ出した上側が切れたまま送れない（中央寄せは
+      上下へ均等に広げるため）。`m-auto` に替えると、収まるときは中央、収まらない
+      ときは上から送れる。
+    */
+    <div className="flex flex-1 overflow-y-auto">
       <form
         data-testid={isSetup ? 'setup-form' : 'login-form'}
         data-mode={auth.mode}
         onSubmit={submit}
-        className="border-border flex w-80 flex-col gap-3 rounded-xl border p-6"
+        className="border-border m-auto flex w-80 flex-col gap-3 rounded-xl border p-6"
       >
         <h2 className="text-sm font-semibold">
           {isSetup ? '最初の管理者を作る' : 'ログイン'}
