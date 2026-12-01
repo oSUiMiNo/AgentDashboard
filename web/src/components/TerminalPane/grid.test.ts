@@ -12,13 +12,17 @@ import { TERMINAL_GRID } from './TerminalPane'
  *
  * # なぜ台帳にするのか
  *
- * 120×40 を選んだ根拠は「録画・画面のゴールデン・`session screen` の既定と揃うこと」
+ * 120桁を選んだ根拠は「録画・画面のゴールデン・`session screen` の既定と揃うこと」
  * だが、**揃っていることを見ているのは散文だけ**だった。`cli.rs` の既定を直した人は、
  * web 側が置いていかれたことに気づけない。
  *
  * 揃っている必要があるのは、あの口が **`SubPty` の桁行でそのまま PTY をリサイズする**
  * ためである（last-writer-wins）。既定のまま叩いた人が、**ブラウザで開いている人の表示を
  * 作り替えてしまう**のを避けたい。
+ *
+ * **比べるのは列だけ。** 行数は表示中に入れ物の高さへ追従する（2026-12-01 の
+ * イシュー `PJT専用画面の端末が…` で決めた）ので、CLI の既定（40）と揃える対象ではない
+ * ——揃えても、画面では高さで変わる。列は全画面で 120 を送る（引っ張り合いを戻さない）。
  *
  * このリポジトリは、この種の境界の不変条件を**台帳の検査**で守る作法を持っている
  * （`cli_surface.toml` ／ `dependencies.rs` ／ `swallowed.toml`）。同じ扱いにする。
@@ -66,12 +70,10 @@ function 既定値(source: string, 引数: string): number {
 }
 
 describe('端末の格子と CLI の既定', () => {
-  it('`session screen` の既定と、ブラウザの格子が同じであること', () => {
-    // ここが割れると、CLI を**既定のまま叩いただけ**でブラウザの表示が作り替わる
+  it('`session screen` の既定と、ブラウザの格子の列が同じであること', () => {
+    // ここが割れると、CLI を**既定のまま叩いただけ**でブラウザの表示が作り替わる。
+    // 行は入れ物の高さに追従するので比べない（上頭のコメント参照）
     const source = cliSource()
-    expect({
-      cols: 既定値(source, 'cols'),
-      rows: 既定値(source, 'rows'),
-    }).toEqual({ cols: TERMINAL_GRID.cols, rows: TERMINAL_GRID.rows })
+    expect(既定値(source, 'cols')).toBe(TERMINAL_GRID.cols)
   })
 })

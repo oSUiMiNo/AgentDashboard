@@ -163,6 +163,15 @@ export function TerminalPane({ cardId }: Props) {
     let fontsResolved = false
     // 行数を当てる関数。**定義は `cellHeightOf` の後ろ**（TDZ を避けるため、先に受け皿を置く）
     let applyRows: () => void = () => {}
+    // 最後に当てた行数（設計§5-5）。**変わったときだけ**属性と `term.resize` を動かす
+    // ——同じ寸法で見張りが続けて鳴るたびに書くと、見た目が変わらないのに画面を揺らす。
+    let lastRows = -1
+    // 1行の高さの控え。**文字の大きさが変わったときだけ測り直す**。
+    // 毎回 `.xterm-screen` の高さ ÷ いまの行数 で測ると、行数を変えた直後に
+    // 除数が変わって値が揺れ、同じ寸法でも行数が往復する（実測：見張りを続けて
+    // 鳴らすと 39→38→… と動き続けた）。行の高さは文字の大きさで決まるので、
+    // 文字を変えた所で捨てれば足りる。
+    let cellHeightCache = 0
 
     const applyFontSize = () => {
       if (disposed) return
@@ -192,6 +201,8 @@ export function TerminalPane({ cardId }: Props) {
       measuredOnce = true
       appliedFont = next
       term.options.fontSize = next
+      // 文字の大きさを変えたら行の高さも変わる。控えを捨てて測り直させる
+      cellHeightCache = 0
       container.dataset.fontSize = String(next)
       // 文字の大きさが変わると行の高さも変わる。行数の決め直しは1フレーム待ってから行う。
       // ここではその契機だけ置き、中身はフェーズ3が足す。
@@ -579,6 +590,20 @@ export function TerminalPane({ cardId }: Props) {
     }
 
     /**
+     * 行数を決めるための1行の高さ。**ここだけ控える**。
+     *
+     * 触った位置から行を割り出す [`cellHeightOf`] は毎回測る（寸法が変われば
+     * すぐ効かせたい）。一方、行数の決め直しで毎回測ると、行数を変えた直後に
+     * 除数（いまの行数）が変わって値が揺れ、同じ寸法でも行数が往復する。
+     */
+    const cellHeightForRows = () => {
+      if (cellHeightCache > 0) return cellHeightCache
+      const cell = cellHeightOf()
+      if (cell > 0) cellHeightCache = cell
+      return cell
+    }
+
+    /**
      * 行数を入れ物の高さに合わせる（設計§5-2）。**列は常に 120**（利用者の決定）。
      *
      * ここでは送らない。`term.resize` が `onResize` を必ず鳴らすので、**送るかどうかは
@@ -588,9 +613,13 @@ export function TerminalPane({ cardId }: Props) {
       if (disposed) return
       const height = container.clientHeight
       if (height <= 0) return
-      const cell = cellHeightOf()
+      const cell = cellHeightForRows()
       if (cell <= 0) return
       const next = rowsFor(height, cell)
+      // **変わったときだけ書く**（初回は必ず書く）。同じ値で `term.resize` を呼ぶと
+      // `onResize` が鳴り、送信の門が無駄に動く
+      if (next === lastRows) return
+      lastRows = next
       container.dataset.rows = String(next)
       if (term.rows !== next) {
         term.resize(GRID_COLS, next)

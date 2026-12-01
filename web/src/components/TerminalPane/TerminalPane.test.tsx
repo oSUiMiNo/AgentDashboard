@@ -94,29 +94,37 @@ describe('TerminalPane', () => {
  * この値にはならない**——ここが「決めていない」ことの担保になる。
  */
 describe('TerminalPane の格子', () => {
-  it('文字を 0.8倍（10px）にすること', () => {
-    // 実機で読めなければ戻す。**動かすのはこの数字1つ**（設定にはしない）
+  it('文字の大きさの初期値は 10px であること（実際の値は入れ物の幅から決まる）', () => {
+    // 実機で読めなければ戻す。**動かすのはこの数字1つ**（設定にはしない）。
+    // 狭い入れ物ではここから下がる（「TerminalPane の文字サイズ」で見る）
     expect(TERMINAL_OPTIONS.fontSize).toBe(10)
   })
 
-  it('格子は 120桁×40行に固定すること', () => {
-    // 録画・画面のゴールデン・CLI の `session screen` の既定と同じ大きさ
+  it('格子の初期値は 120桁・40行であること（以降は入れ物から決まる）', () => {
+    // 録画・画面のゴールデン・CLI の `session screen` の既定と揃える初期値。
+    // 行数は表示中に入れ物の高さへ追従する（列は常に 120）
     expect(TERMINAL_GRID).toEqual({ cols: 120, rows: 40 })
   })
 
-  it('描いた端末が 120桁×40行であること', async () => {
+  it('描いた端末は 120桁で、行数は入れ物の高さから決まること', async () => {
     const { container } = render(<TerminalPane cardId={CARD} />)
     const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
     // **待つものはコールバックの中で読む。** 外で `const` に閉じ込めると、値は
     // 二度と変わらないので「同じ断言を5秒繰り返して落ちる」だけになる
     const 端末 = await 描かれた端末(pane)
 
-    expect({ cols: 端末.cols, rows: 端末.rows }).toEqual({ cols: 120, rows: 40 })
+    // 列は全画面で 120（利用者の決定）。行数は入れ物の高さに追従するので固定値にしない
+    expect(端末.cols).toBe(120)
+    expect(端末.rows).toBeGreaterThanOrEqual(1)
+    // 観測口と実体がずれていないこと（画面と端末の対）
+    expect(Number(pane.dataset.rows)).toBe(端末.rows)
   })
 
-  it('購読の1通目から 120桁×40行で頼むこと', async () => {
+  it('購読の1通目は 120桁で、行数は操作中なら測った値・そうでなければ 40 であること', async () => {
     // **ここが 80×24 だと、開いた瞬間に CLI がその大きさで描く。** 実測でそうなっていた
-    // （タブを切り替えるまで 80桁のままだった）
+    // （タブを切り替えるまで 80桁のままだった）。
+    // 1枚だけの画面は「文書で最初に現れた1枚」として操作中になるので、
+    // rows は入れ物から測った値（40 とは限らない）。非操作の 40 は2枚並べる試験で見る
     let asked: { cols: number; rows: number } | undefined
     const original = useWsStore.getState().subscribeTerminal
     // **戻すのは `finally` で。** 描く途中で落ちると偽物が残り、以後のテストが
@@ -134,41 +142,50 @@ describe('TerminalPane の格子', () => {
     }
 
     await waitFor(() => expect(asked).toBeDefined())
-    expect(asked).toEqual({ cols: 120, rows: 40 })
+    expect(asked!.cols).toBe(120)
+    expect(asked!.rows).toBeGreaterThanOrEqual(1)
   })
 
-  it('入れ物の大きさを見張らないこと', async () => {
-    // 見張ると、そこから桁行を決め直す道が戻る。**張っていないことで見る**
-    const observed: unknown[] = []
+  it('入れ物の大きさを見張ること（大きさで文字と行を決め直すため）', async () => {
+    // 大きさで文字と行を決めるので、見張りは要る。**張り忘れていないこと**を見る
+    const observed: Element[] = []
+    let disconnected = 0
     const original = globalThis.ResizeObserver
     // **戻すのは `finally` で**（上と同じ理由）。無効化された見張りが残ると、
     // 以後のテストは大きさの変化を一度も受け取らないまま走る
     try {
       globalThis.ResizeObserver = class {
-        constructor(callback: ResizeObserverCallback) {
-          observed.push(callback)
+        constructor(_callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observed.push(element)
         }
-        observe() {}
         unobserve() {}
-        disconnect() {}
+        disconnect() {
+          disconnected += 1
+        }
       } as unknown as typeof ResizeObserver
 
-      const { container } = render(<TerminalPane cardId={CARD} />)
+      const { container, unmount } = render(<TerminalPane cardId={CARD} />)
       const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
       await 描かれた端末(pane)
+
+      // 対：何も見張っていない、では通らない
+      expect(observed.length).toBeGreaterThan(0)
+      expect(observed).toContain(pane)
+
+      unmount()
+      expect(disconnected).toBeGreaterThan(0)
     } finally {
       globalThis.ResizeObserver = original
     }
-
-    expect(observed).toEqual([])
   })
 })
 
 /**
  * 入れ物を「窓」にする（設計§3）。
  *
- * 桁行を固定したので、入れ物のほうが狭ければはみ出す。**横はスクロールで読み、
- * 縦は切り落とす。切り落とすのは常に上側**（読みたいものは必ず下にある）。
+ * 桁は 120 のまま、**文字の大きさを縮めて入れ物に収める**（利用者の決定）。
+ * 縦は切り落とす。切り落とすのは常に上側（読みたいものは必ず下にある）。
  *
  * jsdom は CSS を読まないので、Tailwind のクラス名では効き目も綴り違いも捕まえられない。
  * だから指定は素のスタイルで書いてあり、ここではその値を直接読む。
@@ -179,8 +196,15 @@ describe('TerminalPane の窓', () => {
     return container.querySelector('[data-testid="terminal"]') as HTMLElement
   }
 
-  it('横へはみ出したぶんはスクロールで読ませること', () => {
-    expect(pane().style.overflowX).toBe('auto')
+  it('横へはみ出さないこと（文字の大きさで収める）', () => {
+    expect(pane().style.overflowX).toBe('hidden')
+  })
+
+  it('横スクロールを出さないので、格子を minWidth で押し広げていないこと', () => {
+    // 対：「バーを消しただけで中身が欠ける」を防ぐのは E2E（120桁がバッファにある）。
+    // 単体では、`max-content` が残っていると文字を縮めても格子が容器より広いまま
+    // になってバーが出るので、**その指定が無いこと**を見る
+    expect(pane().style.minWidth).toBe('')
   })
 
   it('縦へはみ出したぶんは切り落とすこと', () => {
@@ -194,15 +218,16 @@ describe('TerminalPane の窓', () => {
     expect(box.style.alignContent).toBe('end')
   })
 
-  it('格子が縮まないことを指定で言い切ること', async () => {
+  it('minWidth で押し広げないこと（外した）', async () => {
     // 縮んだときの症状は「右端が消える」ではなく**「行が折り返す」**なので、
-    // TUI の描画が壊れたように見える。原因が CSS だと気づくまでが遠い
+    // TUI の描画が壊れたように見える。原因が CSS だと気づくまでが遠い。
+    // `max-content` を残すと、文字を縮めても格子が容器より広いままになる
     const box = pane()
     await waitFor(() =>
       expect((box as HTMLElement & { __terminal?: Terminal }).__terminal).toBeDefined(),
     )
     const grid = box.querySelector('.xterm') as HTMLElement
-    expect(grid.style.minWidth).toBe('max-content')
+    expect(grid.style.minWidth).toBe('')
   })
 
 })
