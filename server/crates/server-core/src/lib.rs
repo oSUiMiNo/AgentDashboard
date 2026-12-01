@@ -99,6 +99,13 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
             post(hosts::api_attachment_sweep),
         )
         .route("/api/hosts/{host}/dir", get(hosts::api_dir))
+        // サイドバーからの作成・改名（`フォルダとファイルを追加できるようにしてほしい` 設計§5-1）。
+        // **鍵の内側**——中身を変える口なので、素通しにしてよい理由が無い
+        .route("/api/hosts/{host}/entry", post(hosts::api_create_entry))
+        .route(
+            "/api/hosts/{host}/entry/rename",
+            post(hosts::api_rename_entry),
+        )
         // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
         .route(
             "/api/hosts/{host}/file",

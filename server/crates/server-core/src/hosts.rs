@@ -71,6 +71,24 @@ pub struct WriteQuery {
     pub stamp: String,
 }
 
+/// `?path=<親>&name=<名前>&kind=dir|file`（`フォルダとファイルを追加できるようにしてほしい` 設計§5-1）。
+///
+/// **`kind` は文字列で受ける。** 列挙で受けると、読めない綴りで axum 自身の 400 が出て
+/// [`refuse`] を通らない——同じ失敗が口によって違う言葉になる（[`LogsQuery`] と同じ理由）。
+#[derive(Debug, serde::Deserialize)]
+pub struct CreateEntryQuery {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// `?path=<元>&name=<新しい名前>`（設計§5-1）。
+#[derive(Debug, serde::Deserialize)]
+pub struct RenameEntryQuery {
+    pub path: String,
+    pub name: String,
+}
+
 /// `?card=<カードID>`。**どのカードへの添付か**を決める（設計§3）。
 #[derive(Debug, serde::Deserialize)]
 pub struct CardQuery {
@@ -165,6 +183,25 @@ fn join_path(parent: &str, name: &str) -> String {
     } else {
         format!("{parent}{sep}{name}")
     }
+}
+
+/// パスの親を返す（[`join_path`] の逆。設計§5-2）。
+///
+/// **最後の `/` か `\` の手前まで**を返す。`/a/b` なら `/a`、`/a` なら `/`、
+/// `C:\a\b` なら `C:\a`。区切りが無ければ空文字（相対の1階層）。
+fn parent_of(path: &str) -> &str {
+    let Some(i) = path.rfind(['/', '\\']) else {
+        return "";
+    };
+    if i == 0 {
+        // `/a` の親は根そのもの
+        return &path[..1];
+    }
+    // `C:\a` の親はドライブの根 `C:\`
+    if i == 2 && path.as_bytes().get(1) == Some(&b':') {
+        return &path[..3];
+    }
+    &path[..i]
 }
 
 /// 一覧のフォルダ自身と各行に「書けるか」を入れる（設計§5-3）。
@@ -461,6 +498,129 @@ pub async fn api_write_file(
         .await
         .map_err(refuse)?;
     Ok(Json(written).into_response())
+}
+
+/// `POST /api/hosts/{host}/entry?path=…&name=…&kind=dir|file` — フォルダかファイルを1つ作る
+/// （`フォルダとファイルを追加できるようにしてほしい` 設計§5-1・§5-2）。
+///
+/// # 処理の順
+///
+/// `parse_host` → `kind` → `check_name` → 鍵のファイル → 根 → PC。**名前の規則は
+/// [`protocol::name::check_name`] の1つだけ**で、ここでも PC 側でも同じ関数を通る。
+/// 字句の根の判定は [`書けるか`]、実体は PC 側——[`api_write_file`] と同じ2段である。
+///
+/// **鍵のファイルの判定に渡す根はハーネスの根だけ**（[`harness_roots_for`]）。
+/// 書ける根（[`writable_roots_for`]）を渡すと、プロジェクトが正当に持つ `auth.json` の
+/// 作成まで 403 になる。
+pub async fn api_create_entry(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Path(host): Path<String>,
+    Query(query): Query<CreateEntryQuery>,
+) -> Result<Json<protocol::fs::EntryRef>, (StatusCode, String)> {
+    let target = parse_host(&host)?;
+
+    let kind = match query.kind.as_str() {
+        "dir" => EntryKind::Dir,
+        "file" => EntryKind::File,
+        _ => {
+            return Err(refuse(HostAskError::BadRequest(
+                "kind は dir か file です".to_string(),
+            )));
+        }
+    };
+
+    // **trim 済みの名前を使う**（`check_name` の戻り値）
+    let name = protocol::name::check_name(&query.name)
+        .map_err(|problem| refuse(HostAskError::BadRequest(problem.detail())))?;
+
+    let 宛先 = join_path(&query.path, &name);
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&宛先, &harness_roots) {
+        note_key_refused("create", &host, identity.account_id);
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルは画面から作れません".to_string(),
+        ));
+    }
+
+    let roots = writable_roots_for(&state, &identity, &host).await?;
+    if !書けるか(&query.path, &roots) {
+        return Err(入口の断り::許可の外.応答(&query.path, &roots));
+    }
+
+    let created = state
+        .agent
+        .create_entry(
+            HostAskRequest {
+                account_id: identity.account_id,
+                target,
+            },
+            &query.path,
+            &name,
+            kind,
+            &roots,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(Json(created))
+}
+
+/// `POST /api/hosts/{host}/entry/rename?path=…&name=…` — 名前を変える（設計§5-1・§5-2）。
+///
+/// **元と宛先の両方が根の内側**でなければ断る（設計§5-2 の5）。宛先は「元の親」＋
+/// 新しい名前で、[`parent_of`] と [`join_path`] で組み立てる。
+///
+/// **鍵のファイルは、元・宛先のどちらでも断る。** 設計は宛先の名前しか見ていなかったが、
+/// 元が鍵ファイルのときに別名へ逃がしてから読ませる道を塞ぐため、元も見る
+/// （メインの判断。実行レポートの「設計から変えた所」）。
+pub async fn api_rename_entry(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Path(host): Path<String>,
+    Query(query): Query<RenameEntryQuery>,
+) -> Result<Json<protocol::fs::EntryRef>, (StatusCode, String)> {
+    let target = parse_host(&host)?;
+
+    let name = protocol::name::check_name(&query.name)
+        .map_err(|problem| refuse(HostAskError::BadRequest(problem.detail())))?;
+
+    let 親 = parent_of(&query.path);
+    let 宛先 = if 親.is_empty() {
+        name.clone()
+    } else {
+        join_path(親, &name)
+    };
+
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&query.path, &harness_roots) || 鍵のファイルか(&宛先, &harness_roots)
+    {
+        note_key_refused("rename", &host, identity.account_id);
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルの名前は変えられません".to_string(),
+        ));
+    }
+
+    let roots = writable_roots_for(&state, &identity, &host).await?;
+    if !書けるか(&query.path, &roots) || !書けるか(&宛先, &roots) {
+        return Err(入口の断り::許可の外.応答(&query.path, &roots));
+    }
+
+    let renamed = state
+        .agent
+        .rename_entry(
+            HostAskRequest {
+                account_id: identity.account_id,
+                target,
+            },
+            &query.path,
+            &name,
+            &roots,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(Json(renamed))
 }
 
 /// 入口で断る理由（`ファイルビュアにエディタ機能を追加` 設計§8-1・§8-2）。
@@ -1463,6 +1623,21 @@ mod tests {
         ];
         for (parent, name, expected) in 表 {
             assert_eq!(join_path(parent, name), *expected, "parent = {parent:?}");
+        }
+    }
+
+    #[test]
+    fn パスの親は最後の区切りの手前まで() {
+        let 表: &[(&str, &str)] = &[
+            ("/dev/app/a.md", "/dev/app"),
+            ("/dev/app/", "/dev/app"),
+            ("/a", "/"),
+            ("C:\\Users\\x\\a.md", "C:\\Users\\x"),
+            ("C:\\a", "C:\\"),
+            ("a.md", ""),
+        ];
+        for (path, expected) in 表 {
+            assert_eq!(parent_of(path), *expected, "path = {path:?}");
         }
     }
 

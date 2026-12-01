@@ -18,6 +18,7 @@
 //! | A2S | 自分の接続から**他人の card_id** を報告する |
 //! | 別の PC のログを引く口 | 他人の PC を宛先に `GET /api/hosts/{id}/logs` する（ログ設計§13-1） |
 //! | ファイルの窓読み | 他人の PC を宛先に `GET /api/hosts/{id}/file?as=range` する（ファイル閲覧の上限 設計§12-2） |
+//! | **ファイルの作成・改名** | 他人の PC を宛先に `POST /api/hosts/{id}/entry` と `…/entry/rename` する（`フォルダとファイルを追加できるようにしてほしい` 設計§5-2）。親は**自分の根の内側**を指定して、根の判定で先に落ちないようにする |
 //! | ブラウザのログの受け口 | 他人の card_id を名乗って `POST /api/client-logs` する（ログ設計§12-5） |
 //! | CLI の札（CLI設計§5-2・§5-3） | `cli` の札で REST と `/ws` を通し、見えるのは自分のカードだけ／他人のカードは名指しでも知らないカードと同じ言葉／`agent` の札・失効した札・用途違いの札は通らない／**札が通らないとき Cookie へ落ちない** |
 //!
@@ -1568,6 +1569,234 @@ async fn 他人の_PC_のファイルは生でも引けない() {
             .expect("HTTPスレッドが落ちないこと")
             .expect("応答を読めること");
         assert_eq!(own.status, 200, "[{}] {}", backend.name, own.body);
+
+        backend.finish().await;
+    }
+}
+
+/// `?` に載せる形へ（日本語の名前・パスを渡すため）。
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// **他人の PC には作れず、名前も変えられない**（`フォルダとファイルを追加できるように
+/// してほしい` 設計§5-2・§8-6）。
+///
+/// 親は**自分の根の内側**（`/tmp/project`）を指定する。根の外にすると 403 が先に出て、
+/// 他人の PC の在否を見る門（[`parse_host`] と `guard`）を通らない。
+///
+/// 肯定側では、**サーバが組み立てた根を PC へ運んでいる**ことまで見る——全部断っている
+/// だけの実装でも上の3つは通ってしまうため。
+#[tokio::test]
+async fn 他人の_PC_には作れず名前も変えられず_自分の_PC_なら通る() {
+    for backend in common::backends("tenancy-entry").await {
+        let arena = Arena::start(backend.db.clone()).await;
+        let (mine, mut mine_agent) = arena.tenant("わたし").await;
+        let (theirs, _their_agent) = arena.tenant("よそのひと").await;
+
+        let their_agent_id = arena
+            .registry
+            .list(theirs.account_id)
+            .first()
+            .and_then(|meta| meta.agent_id)
+            .expect("相手の PC が分かること");
+
+        let browser = arena.browser(&mine).await;
+
+        // **親を自分の根の内側にする。** 根の外だと 403 が先に出て、他人の PC の在否を
+        // 見る門を通らない（403 と 404 の区別で存在を探れてしまう）
+        server_core::db::settings::set_writable_roots(
+            &backend.db,
+            mine.account_id,
+            &["/tmp/project".to_string()],
+        )
+        .await
+        .expect("自分の書ける場所を入れられること");
+
+        // ① 他人の PC へ作れない。**知らない PC と同じ言葉**
+        let 作成 = |agent: uuid::Uuid| {
+            format!(
+                "/api/hosts/{agent}/entry?path={}&name={}&kind=dir",
+                escape("/tmp/project"),
+                escape("あたらしい")
+            )
+        };
+        let (status, body) = browser.request("POST", &作成(their_agent_id.0), None).await;
+        assert_eq!(status, 404, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("繋がっていません"),
+            "[{}] 存在が分かる断り方になっている: {body}",
+            backend.name
+        );
+        let (unknown_status, unknown_body) = browser
+            .request("POST", &作成(uuid::Uuid::new_v4()), None)
+            .await;
+        assert_eq!(unknown_status, status, "[{}]", backend.name);
+        assert_eq!(unknown_body, body, "[{}]", backend.name);
+
+        // ② 他人の PC の名前も変えられない。同じ言葉
+        let 改名 = |agent: uuid::Uuid| {
+            format!(
+                "/api/hosts/{agent}/entry/rename?path={}&name={}",
+                escape("/tmp/project/a.md"),
+                escape("b.md")
+            )
+        };
+        let (status, body) = browser.request("POST", &改名(their_agent_id.0), None).await;
+        assert_eq!(status, 404, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("繋がっていません"),
+            "[{}] 存在が分かる断り方になっている: {body}",
+            backend.name
+        );
+
+        // ③ 肯定側：自分の PC なら通る。**根が PC へ運ばれること**も見る
+        let my_agent_id = arena
+            .registry
+            .list(mine.account_id)
+            .first()
+            .and_then(|meta| meta.agent_id)
+            .expect("自分の PC が分かること");
+        server_core::db::projects::add(
+            &backend.db,
+            mine.account_id,
+            Some(my_agent_id),
+            "/tmp/project",
+            1,
+        )
+        .await
+        .expect("自分の枠を作れること");
+
+        let (addr, cookie) = (browser.addr, browser.cookie.clone());
+        let path = 作成(my_agent_id.0);
+        let asking = tokio::task::spawn_blocking(move || {
+            testkit::request(addr, "POST", &path, None, Some(&cookie))
+        });
+        let message = mine_agent
+            .wait_for("作る問い", |message| {
+                matches!(message, protocol::a2s::ServerToAgent::CreateEntry { .. })
+            })
+            .await;
+        let protocol::a2s::ServerToAgent::CreateEntry {
+            request_id,
+            parent,
+            name,
+            kind,
+            roots,
+        } = message
+        else {
+            unreachable!()
+        };
+        assert_eq!(parent, "/tmp/project", "[{}]", backend.name);
+        assert_eq!(name, "あたらしい", "[{}]", backend.name);
+        assert_eq!(kind, protocol::fs::EntryKind::Dir, "[{}]", backend.name);
+        assert!(
+            roots.iter().any(|root| root == "/tmp/project"),
+            "[{}] 根が運ばれていない: {roots:?}",
+            backend.name
+        );
+        mine_agent
+            .send(&AgentMessage::HostReply {
+                request_id,
+                reply: protocol::a2s::HostReply::Created(protocol::fs::EntryRef {
+                    path: "/tmp/project/あたらしい".to_string(),
+                    kind: protocol::fs::EntryKind::Dir,
+                }),
+            })
+            .await;
+        let own = asking
+            .await
+            .expect("HTTPスレッドが落ちないこと")
+            .expect("応答を読めること");
+        assert_eq!(own.status, 200, "[{}] {}", backend.name, own.body);
+        assert!(
+            own.body.contains("/tmp/project/あたらしい"),
+            "[{}] 作った後のパスを返すこと: {}",
+            backend.name,
+            own.body
+        );
+
+        backend.finish().await;
+    }
+}
+
+/// **作る口を名乗らない PC は 409 で断り、問いを投げない**（設計§6）。
+///
+/// 投げると PC は黙って無視するので、利用者には時間切れ（504）として現れる——
+/// 「古い版だから」という直せる理由が、回線のせいに化ける。
+#[tokio::test]
+async fn 作る口を名乗らない_PC_は四〇九で断られる() {
+    for backend in common::backends("tenancy-entry-old").await {
+        let arena = Arena::start(backend.db.clone()).await;
+        let (mine, mut mine_agent) = arena.tenant("ふるい").await;
+
+        let my_agent_id = arena
+            .registry
+            .list(mine.account_id)
+            .first()
+            .and_then(|meta| meta.agent_id)
+            .expect("自分の PC が分かること");
+
+        // 保存済みの名乗りを「作る口を持たない」へ書き換える（古い PC を模す）
+        let rows = pairing::capabilities_of(&backend.db, mine.account_id)
+            .await
+            .expect("名乗りを読めること");
+        let (_, mut value) = rows
+            .into_iter()
+            .find(|(agent_id, _)| *agent_id == my_agent_id)
+            .expect("自分の PC の名乗りが在ること");
+        value["supports_fs_edit"] = serde_json::json!(false);
+        pairing::save_capabilities(&backend.db, my_agent_id, value)
+            .await
+            .expect("名乗りを書き換えられること");
+
+        // 根の外で先に 403 にならないよう、書ける枠を用意する
+        server_core::db::projects::add(
+            &backend.db,
+            mine.account_id,
+            Some(my_agent_id),
+            "/tmp/project",
+            1,
+        )
+        .await
+        .expect("自分の枠を作れること");
+
+        let browser = arena.browser(&mine).await;
+        let (status, body) = browser
+            .request(
+                "POST",
+                &format!(
+                    "/api/hosts/{}/entry?path={}&name={}&kind=dir",
+                    my_agent_id.0,
+                    escape("/tmp/project"),
+                    escape("あたらしい")
+                ),
+                None,
+            )
+            .await;
+
+        assert_eq!(status, 409, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("この PC は版が古い"),
+            "[{}] 直せる理由を言うこと: {body}",
+            backend.name
+        );
+
+        // **問いは投げない**（投げると 504 になり、理由が回線のせいに化ける）
+        mine_agent
+            .expect_none_of(Duration::from_millis(300), "作る問い", |message| {
+                matches!(message, protocol::a2s::ServerToAgent::CreateEntry { .. })
+            })
+            .await;
 
         backend.finish().await;
     }
