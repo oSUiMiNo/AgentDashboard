@@ -1586,6 +1586,160 @@
 }
 
 /*
+  **構造化ビューの展開表示：項目名と値の組**（`構造化ビューの展開表示を項目ごとに
+  読める形に整える` 設計§3）。
+
+  **線も枠も新しい色も足さない**（`ui_design` の 1・45）。段は余白と、既にある2つの
+  濃さだけで作る——名前は `--fold-muted`（地に対して 5.44:1）、値は
+  `--muted-foreground`（8:1 前後）。どちらも画面の他の所で使っているトークンである。
+
+  **折り返すこと。** 以前は `white-space: pre` の `<pre>` で、実測では1件の横スクロールが
+  26,735px（表示幅の約22倍）になっていた。`pre-wrap` ＋ `anywhere` で、ハッシュのような
+  切れ目の無い値も窓の幅で折り返す（`ui_design` の 65）。
+
+  **値の列は `minmax(0, 1fr)`。** `1fr` だけだと内容の最小幅で押し広げられ、
+  折り返しが効かない。名前の列は記録の語（`requestDigest` など）の幅に合わせる。
+
+  **`dd` の既定の字下げ（40px）を必ず消す。** 消し忘れると、入れ子の段ごとに
+  40px ずつ右へ流れて、深い記録が窓の外へ出る。
+*/
+.record-fields {
+  display: grid;
+  /* **名前の列は 40% で頭打ち。** `max-content` だけだと、URL や長いパスをキーに持つ
+     記録で格子が容器の外へ広がり、折り返しを入れても横スクロールが出る */
+  grid-template-columns: minmax(3rem, 40%) minmax(0, 1fr);
+  column-gap: 0.75rem;
+  row-gap: 0.125rem;
+  margin: 0;
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
+  font-size: 0.75rem;
+  line-height: 1.15rem;
+}
+
+/*
+  **狭い所では、名前と値を縦に積む**（構造化ビューの展開表示を整えるイシュー）。
+
+  格子は入れ子の段ごとに名前の列を食うので、スマホの幅（390px）では4段目の値の列が
+  90px ほどまで細り、2〜3語で折り返して読めなくなる（実測）。**窓の幅ではなく、
+  置かれた所の幅で決める**——この画面は1つの窓でも PJT 専用画面では列の中に入り、
+  同じ窓幅でも使える幅が違うためである（`container-type`）。
+
+  積むときは、名前の行の下に値の行を置き、段ごとに 0.75rem だけ字下げする。
+  名前の列が消えるぶん、深い値も幅いっぱいまで使える。
+*/
+.record-field {
+  display: contents;
+}
+
+.record-scope {
+  container: record / inline-size;
+}
+
+@container record (max-width: 26rem) {
+  .record-fields {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .record-field {
+    display: block;
+  }
+
+  .record-field-key {
+    padding-block-start: 0.125rem;
+  }
+
+  .record-field-value {
+    padding-inline-start: 0.75rem;
+  }
+}
+
+/*
+  **入れ子は名前の行を分ける。** `display: contents` のままだと、オブジェクトの値が
+  親の名前と同じ行に始まり、`message content text` と3つの名前が横に続いて
+  3つの項目に見える（実物で確認）。名前の下へ字下げして積む。
+*/
+.record-field-block {
+  display: block;
+  /* **格子の行を丸ごと使う。** 1列目に置くと、値の列が空いたまま名前の下へ積まれ、
+      入れ子のぶんだけ右へはみ出す */
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.record-field-block > .record-field-value {
+  padding-inline-start: 0.75rem;
+}
+
+.record-field-key {
+  margin: 0;
+  color: var(--fold-muted);
+  overflow-wrap: anywhere;
+}
+
+.record-field-value {
+  margin: 0;
+  min-width: 0;
+}
+
+.record-string {
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.record-literal,
+.record-separator {
+  color: var(--fold-muted);
+}
+
+.record-array {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.record-array-item {
+  min-width: 0;
+}
+
+/* オブジェクトの並びは、順番の札と値の2列にする（素の値の並びには札を出さない） */
+.record-array-item-indexed {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 0.5rem;
+}
+
+.record-array-value {
+  min-width: 0;
+}
+
+.record-array-index {
+  color: var(--fold-muted);
+}
+
+.record-array-inline {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/*
+  **上限を超えた配列は JSON のまま出す**（`RecordFields` の `MAX_STRUCTURED_ITEMS`）。
+  数千件を1件ずつ要素にすると開いた瞬間に画面が固まるため。値は落とさない。
+  **折り返しは他の値と同じ**（`pre-wrap` ＋ `anywhere`）——規模が大きいからといって、
+  この枝だけ横スクロールへ戻さない（このイシューで直した症状そのものになる）。
+*/
+.record-json-fallback {
+  max-width: 100%;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/*
   **パネルの縁に紙の厚み**（`DESIGN.md` §12.3「パネルの縁＝紙の厚み・段差・弱」）。
 
   §12.3 は「物質は画面に数個しか無い面に置く」と言う。**スクロールの器は画面に1つ**しか

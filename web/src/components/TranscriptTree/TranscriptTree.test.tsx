@@ -328,7 +328,8 @@ describe('本文を整形して出す', () => {
   })
 
   it('ツールコールの中身は整形しない', async () => {
-    // 入力・結果・差分は本文ではない。ここまで整形すると、JSON の記号が消えて読めなくなる
+    // 入力・結果・差分は本文ではない。ここまで整形すると、JSON の記号が消えて読めなくなる。
+    // **組で出すのは「項目名と値に分ける」だけで、マークダウンは掛けない**
     appendNodes(CARD, [
       node('t1', null, {
         kind: 'tool_call',
@@ -346,10 +347,56 @@ describe('本文を整形して出す', () => {
 
     await userEvent.click(within(rowByKind('tool_call')).getByRole('button'))
     const row = rowByKind('tool_call')
-    // 整形する本文には `row-body` の器が付く。ツールの中身は素の `<pre>` のまま
+    // 整形する本文には `row-body` の器が付く。ツールの中身は素の値のまま
     expect(within(row).queryByTestId('row-body')).toBeNull()
-    expect(row.querySelector('pre')).not.toBeNull()
+    // 項目名と値の組で出る（記号はそのまま）
+    expect(row.querySelector('.record-fields')).not.toBeNull()
+    expect(row.textContent).toContain('command')
     expect(row.textContent).toContain('## echo **hi**')
+    // マークダウンの見出しになっていない
+    expect(within(row).queryByRole('heading')).toBeNull()
+    // 字面をそのまま確かめたいときのために、生の JSON も開ける（値を削らない）
+    expect(within(row).getByTestId('raw-json-toggle')).toBeInTheDocument()
+    await userEvent.click(within(row).getByTestId('raw-json-toggle'))
+    expect(rowByKind('tool_call').querySelector('pre')?.textContent).toContain(
+      '"command": "## echo **hi**"',
+    )
+  })
+
+  it('未知のレコードは、開くと項目名と値の組で出て、生の JSON も全文で読める', async () => {
+    const raw = {
+      type: 'mystery',
+      hash: 'abcdef',
+      message: { role: 'user' },
+      tail: ['x', 'y'],
+    }
+    appendNodes(CARD, [node('x1', null, { kind: 'unknown', record_type: 'mystery', raw })])
+    renderTree()
+    await waitForRows(1)
+    // 未知のレコードもまとめ行へ束ねられる。開くと中の行が出る
+    await userEvent.click(within(rowByKind('activity')).getByRole('button'))
+    // 行そのものも開く（中身は開いたときだけ出る）
+    await userEvent.click(within(rowByKind('unknown')).getByRole('button'))
+
+    const row = rowByKind('unknown')
+    // 高さの上限を持つ箱に入れる（1件の記録が画面を丸ごと占有しない）
+    expect(row.querySelector('.max-h-64')).not.toBeNull()
+    // 種別名は見出しの札として残る
+    expect(within(row).getByTestId('record-type').textContent).toBe('mystery')
+    // 項目名と値
+    expect(within(row).getByText('hash')).toBeInTheDocument()
+    expect(within(row).getByText('abcdef')).toBeInTheDocument()
+    expect(within(row).getByText('role')).toBeInTheDocument()
+    expect(within(row).getByText('user')).toBeInTheDocument()
+    // 生の JSON は畳んであり、押すと全文が出る（開いた状態はストアが持つ）
+    expect(row.textContent).not.toContain('"tail"')
+    await userEvent.click(within(row).getByTestId('raw-json-toggle'))
+    const opened = rowByKind('unknown')
+    expect(within(opened).getByTestId('raw-json-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    expect(opened.querySelector('pre')?.textContent).toBe(JSON.stringify(raw, null, 2))
   })
 })
 

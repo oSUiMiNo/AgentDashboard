@@ -325,7 +325,10 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
     expect(ROW).toContain('speech-bubble row-shell')
     expect(ROW).toContain('body-shell row-shell')
     expect(ROW).toContain('row-shell mt-1 ml-6 space-y-2')
-    expect(ROW).toMatch(/row-shell[^"]*max-h-64/)
+    // **器ごとに名指しで見る。** 以前は `row-shell[^"]*max-h-64` という緩い並びで
+    // 見ていたが、コメント中の語をまたいで一致し、**器を消しても緑**になっていた
+    expect(ROW).toContain('record-scope row-shell mt-1 ml-6 text-xs')
+    expect(ROW).toContain('max-h-64 overflow-auto')
   })
 
   it('Hover と Pressed はそのまま残っている', () => {

@@ -67,12 +67,13 @@ import {
   originOf,
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
-import { toggleCommand } from '@/stores/transcript'
+import { toggleCommand, toggleRaw } from '@/stores/transcript'
 import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
 import { SlashCommandLine } from './SlashCommandLine'
 import { CopyMessageButton } from './CopyMessageButton'
+import { RecordFields } from './RecordFields'
 
 interface Props {
   cardId: CardId
@@ -116,8 +117,12 @@ function heading(node: Node): { label: string; tone: string } {
     case 'image':
       return { label: '画像', tone: 'text-sky-300' }
     case 'unknown':
-      // 同上。**未知のレコードは、いちばん静かでよい**（読む相手が居ないことのほうが多い）
-      return { label: `未知のレコード（${node.record_type}）`, tone: 'text-orange-300/60' }
+      // 同上。**未知のレコードは、いちばん静かでよい**（読む相手が居ないことのほうが多い）。
+      //
+      // **種別名は見出しの文へ混ぜない。** 括弧でくくって1本の文にすると、種別名が
+      // 本文の字の流れに沈む（`ui_design` の 26）。描く側が等幅の札として別に出す
+      // （[`recordTypeTag`]）。ここは名前だけを返す
+      return { label: '未知のレコード', tone: 'text-orange-300/60' }
   }
 }
 
@@ -137,6 +142,29 @@ function showsHeading(node: Node): boolean {
     node.kind !== 'user_message' &&
     node.kind !== 'assistant_text' &&
     node.kind !== 'queued_message'
+  )
+}
+
+/**
+ * 未知のレコードの種別名を、等幅の札として見出しの横へ出す。
+ *
+ * **読み手が知りたいのは「何の記録か」**で、種別名（`api-request-blob`・`cost-state` など）
+ * はその唯一の手がかりになる。括弧で見出しの文へ詰めると、飾りの補足に見えて沈むので、
+ * 等幅にして「記録の語」だと分かる形で分ける。
+ *
+ * 未知のレコード以外では何も描かない（[`heading`] が名前を持つのはここだけ）。
+ */
+function recordTypeTag(node: Node) {
+  if (node.kind !== 'unknown') {
+    return null
+  }
+  return (
+    <span
+      data-testid="record-type"
+      className="shrink-0 font-mono text-xs leading-5 text-orange-300/70"
+    >
+      {node.record_type}
+    </span>
   )
 }
 
@@ -429,6 +457,9 @@ function NodeRowView({
           className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left disabled:cursor-default"
         >
           <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
+          {/* **種別名は等幅の札で分ける**（未知のレコード）。
+              括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
+          {recordTypeTag(row.node)}
           {mark && (
             <span
               data-testid="tool-status"
@@ -713,18 +744,86 @@ function RowBody({
         />
       )
     case 'tool_call':
-      return <ToolCallBody input={node.input} result={node.result} />
+      return <ToolCallBody input={node.input} result={node.result} cardId={cardId} row={row} />
     case 'image':
       return <ImageBody node={node} cardId={cardId} />
     case 'unknown':
-      return (
-        <pre className="row-shell text-muted-foreground mt-1 ml-6 max-h-64 overflow-auto text-xs">
-          {JSON.stringify(node.raw, null, 2)}
-        </pre>
-      )
+      return <UnknownRecordBody cardId={cardId} row={row} raw={node.raw} />
     default:
       return null
   }
+}
+
+/**
+ * 「生の JSON」の開け閉め（構造化ビューの展開表示を整えるイシュー）。
+ *
+ * **開いた状態はストアに持つ**（`stores/transcript.ts` の `rawOpen`）。仮想化で
+ * 画面の外へ出た行は DOM ごと消えるので、部品の `useState` や `<details>` の状態では
+ * 上へ送って戻るたびに閉じてしまう——大きな記録では毎回開き直すことになる。
+ */
+function RawJsonToggle({
+  cardId,
+  row,
+  value,
+}: {
+  cardId: CardId
+  row: NodeRow
+  value: unknown
+}) {
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        data-testid="raw-json-toggle"
+        aria-expanded={row.rawOpen}
+        onClick={() => toggleRaw(cardId, row.id)}
+        className="text-muted-foreground hover:text-foreground cursor-pointer text-xs"
+      >
+        生の JSON を表示
+        {/* **行の開閉の記号は使わない。** あちらは「この行を開く」の印で、行が開くと
+            シアンになる。ここは記録の中の別の開閉なので、同じ印を借りるとどちらの
+            状態を指しているか読めなくなる */}
+        <span aria-hidden className="ml-1 text-[10px]">
+          {chevron(row.rawOpen)}
+        </span>
+      </button>
+      {row.rawOpen && (
+        <pre className="text-muted-foreground mt-1 max-h-64 overflow-auto font-mono text-xs">
+          {JSON.stringify(value, null, 2)}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 未知のレコードの中身（項目名と値の組＋生の JSON）。
+ *
+ * **生の JSON を消さない。** 組は最上位から葉まで全部を出すが、記録の形をそのまま
+ * 確かめたい場面（パーサの直し・記録の照合）のために、全文を開ける道を残す。
+ * ここを外すと、以前より読める情報が減る。
+ */
+function UnknownRecordBody({
+  cardId,
+  row,
+  raw,
+}: {
+  cardId: CardId
+  row: NodeRow
+  raw: unknown
+}) {
+  return (
+    <div
+      data-testid="unknown-record-body"
+      className="record-scope row-shell mt-1 ml-6 text-xs"
+    >
+      {/* **縦の上限は前と同じ**（16rem）。1件の記録が画面を丸ごと占有しない */}
+      <div className="max-h-64 overflow-auto">
+        <RecordFields value={raw} />
+      </div>
+      <RawJsonToggle cardId={cardId} row={row} value={raw} />
+    </div>
+  )
 }
 
 /**
@@ -983,6 +1082,19 @@ function MarkdownBody({
   return <div className={inset ? 'row-shell mt-1 ml-6' : 'row-shell mt-1'}>{inner}</div>
 }
 
+function showsAsFields(value: unknown): boolean {
+  return typeof value === 'object' && value !== null
+}
+
+/** オブジェクトでない値を、これまでどおり素のまま出す。 */
+function PlainValue({ value }: { value: unknown }) {
+  return (
+    <pre className="text-muted-foreground max-h-64 overflow-auto text-xs">
+      {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+    </pre>
+  )
+}
+
 /**
  * ツールコールの中身（設計§7-1）。
  *
@@ -992,33 +1104,62 @@ function MarkdownBody({
  * **外すともう1つ直る。** `<details>` はブラウザが持つ状態なので、仮想化で画面外へ出て
  * DOM が消えると開閉が失われる。畳まなければ、その食い違いも消える。
  *
+ * **入力は項目名と値の組で出す**（構造化ビューの展開表示を整えるイシュー）。生の JSON を
+ * そのまま置くと、折り返さないので横へ長く送ることになり、項目名と値も見分けが付かない。
+ * **整形（マークダウン）はしない**——記号が消えると値を照合できなくなる。組は文字を
+ * そのまま並べるだけである。**字面をそのまま確かめたいときのために、末尾に
+ * 「生の JSON を表示」を置く**（以前は入力・結果を JSON のまま出していたので、
+ * ここを外すと以前より読める情報が減る）。
+ *
  * 長い出力は**箱の中でスクロールさせる**（`max-h-64`）。外へ伸びないので行の高さが
  * 暴れず、文字数そのものの上限は要らない（パーサ側が既に 256KB で切り詰めている）。
  */
-function ToolCallBody({ input, result }: { input: unknown; result: unknown }) {
+function ToolCallBody({
+  input,
+  result,
+  cardId,
+  row,
+}: {
+  input: unknown
+  result: unknown
+  cardId: CardId
+  row: NodeRow
+}) {
   const diff = toDiffSource(result)
 
   return (
     <div className="row-shell mt-1 ml-6 space-y-2">
-      <div>
+      <div className="record-scope">
         <div className="text-muted-foreground text-xs">入力</div>
-        <pre className="text-muted-foreground max-h-64 overflow-auto text-xs">
-          {JSON.stringify(input, null, 2)}
-        </pre>
+        {showsAsFields(input) ? (
+          <div className="max-h-64 overflow-auto">
+            <RecordFields value={input} />
+          </div>
+        ) : (
+          <PlainValue value={input} />
+        )}
       </div>
 
       {diff ? (
         <DiffView diff={diff} />
       ) : (
         result != null && (
-          <div>
+          <div className="record-scope">
             <div className="text-muted-foreground text-xs">結果</div>
-            <pre className="text-muted-foreground max-h-64 overflow-auto text-xs">
-              {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
-            </pre>
+            {showsAsFields(result) ? (
+              <div className="max-h-64 overflow-auto">
+                <RecordFields value={result} />
+              </div>
+            ) : (
+              <PlainValue value={result} />
+            )}
           </div>
         )
       )}
+
+      {/* **字面をそのまま確かめたいときの道**（以前は入力・結果を JSON のまま出していた）。
+          組は値をそのまま並べるので、引用符や `\n` の表記は元の JSON と一致しない */}
+      <RawJsonToggle cardId={cardId} row={row} value={{ input, result }} />
     </div>
   )
 }

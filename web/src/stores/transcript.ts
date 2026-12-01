@@ -55,6 +55,14 @@ export interface NodeRow {
    * すると、続きを読んだだけで毎回ファイルを読みに行くことになる。
    */
   commandOpen: boolean
+  /**
+   * 「生の JSON」を開いているか（構造化ビューの展開表示を整えるイシュー）。
+   *
+   * **コンポーネントの `useState` に置けない。** 構造化ビューは仮想化しているので、
+   * 画面の外へ出た行は DOM ごと消える——開いた状態が失われ、上へ送って戻るたびに
+   * 開き直すことになる。[`bodyOpen`] と同じ理由で、ここに持つ。
+   */
+  rawOpen: boolean
 }
 
 /**
@@ -186,6 +194,8 @@ interface CardState {
    * こちらは合成ID——意味が違うものを同じ集合へ入れると、どちらの由来か分からなくなる。
    */
   expandedActivity: Set<string>
+  /** 「生の JSON」を開いている行（鍵は実ノードのID） */
+  rawOpen: Set<string>
   /** 巻き戻し前の枝を開いているか */
   showRewound: boolean
   /** 平らにした結果。変化したら捨てて作り直す */
@@ -209,6 +219,7 @@ function stateOf(cardId: CardId): CardState {
       bodyOpen: new Set(),
       commandOpen: new Set(),
       expandedActivity: new Set(),
+      rawOpen: new Set(),
       showRewound: false,
       flat: null,
     }
@@ -590,6 +601,7 @@ function flatten(state: CardState): FlatRow[] {
       foldable,
       bodyOpen: state.bodyOpen.has(id),
       commandOpen: state.commandOpen.has(id),
+      rawOpen: state.rawOpen.has(id),
     })
     if (expanded && hasChildren) {
       walkFrom(id, depth + 1)
@@ -724,6 +736,24 @@ export function toggleCommand(cardId: CardId, nodeId: NodeId) {
     state.commandOpen.delete(nodeId)
   } else {
     state.commandOpen.add(nodeId)
+  }
+  state.flat = null
+  notify(cardId)
+}
+
+/**
+ * 「生の JSON」の開け閉めを切り替える（構造化ビューの展開表示を整えるイシュー）。
+ *
+ * **行が画面外へ出ても開いたままにする。** 仮想化で DOM が消えるので、部品の
+ * `useState` や `<details>` の状態では失われる（`ToolCallBody` が畳みをやめたのと
+ * 同じ理由）。[`toggleBody`] とは別の集合——あちらは本文、こちらは記録そのもの。
+ */
+export function toggleRaw(cardId: CardId, nodeId: NodeId) {
+  const state = stateOf(cardId)
+  if (state.rawOpen.has(nodeId)) {
+    state.rawOpen.delete(nodeId)
+  } else {
+    state.rawOpen.add(nodeId)
   }
   state.flat = null
   notify(cardId)
