@@ -123,6 +123,11 @@ interface Props {
   dragging: boolean
   onPickFile: (path: string) => void
   current?: string
+  /**
+   * サイドバーでファイル・フォルダの名前が変わった（設計§8-6）。
+   * **開いているタブのパスを付け替えるのは受け取った側**（`useFilesParts`）
+   */
+  onRenamed?: (from: string, to: string) => void
   /** 切り替えボタンと同じ手。狭い窓ではあちらが隠れる位置に来るので、ここにも出す */
   onClose: () => void
   onGrab: () => void
@@ -139,6 +144,7 @@ export function Sidebar({
   dragging,
   onPickFile,
   current,
+  onRenamed,
   onClose,
   onGrab,
   onMove,
@@ -217,6 +223,7 @@ export function Sidebar({
             onExpandedChange={onExpandedChange}
             onPickFile={onPickFile}
             current={current}
+            onRenamed={onRenamed}
             openIn={
               開く口.view === null
                 ? undefined

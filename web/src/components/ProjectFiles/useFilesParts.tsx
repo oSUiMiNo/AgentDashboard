@@ -337,6 +337,30 @@ export function useFilesParts({
     [覚える],
   )
 
+  /**
+   * **名前が変わったら、開いているタブのパスを付け替える**（設計§8-6）。
+   *
+   * 畳んだタブ（`隠す: true`）も運ぶ——**閉じない**。閉じると、名前を変えただけで
+   * 読んでいたものが消える。境界は `isUnder` に任せる（`/a` と `/ab` を取り違えない）。
+   */
+  const 名前が変わった = useCallback(
+    (from: string, to: string) => {
+      const now = 最新.current
+      const 付け替え = (path: string) =>
+        path === from ? to : isUnder(from, path) ? to + path.slice(from.length) : path
+      const tabs = now.tabs.map((tab) => ({ ...tab, path: 付け替え(tab.path) }))
+      const 選択 = now.選択 === null ? null : 付け替え(now.選択)
+      if (!tabs.some((tab, i) => tab.path !== now.tabs[i].path)) {
+        return
+      }
+      const 次の状態 = { tabs, 選択 }
+      最新.current = 次の状態
+      set開いている(次の状態)
+      覚える(tabs, 選択)
+    },
+    [覚える],
+  )
+
   const タブを並べ替える = useCallback(
     (path: string, to: number) => {
       const now = 最新.current
@@ -466,6 +490,7 @@ export function useFilesParts({
               ファイルを開けるようにするため（設計§2）
             */
             current={現在?.path}
+            onRenamed={名前が変わった}
             onPickFile={ファイルを選ぶ}
             onClose={onToggle}
             {...grip}

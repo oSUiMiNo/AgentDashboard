@@ -16,13 +16,23 @@ import {
   CopyFallback,
   CrumbCopyState,
   FolderRow,
+  NameInput,
   PathMenu,
   type OpenInProp,
 } from '@/components/FolderBrowser/parts'
 import { useCopyAnswer } from '@/components/FolderBrowser/useCopyAnswer'
 import { useFolderTree } from '@/components/FolderBrowser/useFolderTree'
 import { branchesSettled, listingOf, rowScrollFor, 送り直しを見張る間, type Branch } from '@/lib/folderTree'
-import { childOf, crumbsOf, rawUrl, type DirEntry } from '@/lib/hostfs'
+import { dropListing } from '@/lib/folderListings'
+import {
+  childOf,
+  createEntry,
+  crumbsOf,
+  HostFsError,
+  rawUrl,
+  renameEntry,
+  type DirEntry,
+} from '@/lib/hostfs'
 import { isOpenedIn } from '@/lib/openIn'
 
 interface Props {
@@ -33,6 +43,11 @@ interface Props {
   onPickFile?: (path: string) => void
   current?: string
   openIn?: OpenInProp
+  /**
+   * ファイル・フォルダの名前が変わった（設計§8-6）。**開いているタブのパスを
+   * 付け替えるのは受け取った側の仕事**——ツリーはタブを知らない。
+   */
+  onRenamed?: (from: string, to: string) => void
 }
 
 const 器のクラス = 'flex h-full min-h-0 flex-col gap-2'
@@ -265,6 +280,12 @@ interface 相手 {
   name: string
   kind: DirEntry['kind']
   場所: '行' | 'パンくず'
+  /** この行の中に作れる・名前を変えられるか。**行の DOM の `data-writable` から引く** */
+  writable: boolean
+  /** 行の階層（入力行の字下げに使う） */
+  深さ: number
+  /** 行が入っている一覧のパス（改名後の引き直し先） */
+  親?: string
 }
 
 function 相手を引く(target: EventTarget | null, ルート: 相手): 相手 {
@@ -276,30 +297,65 @@ function 相手を引く(target: EventTarget | null, ルート: 相手): 相手 
   if (path === undefined || name === undefined || (kind !== 'dir' && kind !== 'file' && kind !== 'symlink')) {
     return ルート
   }
-  return { path, name, kind, 場所: '行' }
+  return {
+    path,
+    name,
+    kind,
+    場所: '行',
+    writable: 行?.dataset.writable === 'true',
+    深さ: Number(行?.dataset.depth ?? 0),
+    親: 行?.closest<HTMLElement>('ul[data-path]')?.dataset.path,
+  }
 }
 
 function TreeMenu({
   host,
   root,
   根の名,
+  根の書けるか,
   onPickFile,
   openIn,
   copy,
+  onCreate,
+  onRename,
   children,
 }: {
   host: string
   root: string
   根の名: string
+  /** 根の一覧が「書ける」と言っているか（パンくずの根のメニュー用） */
+  根の書けるか: boolean
   onPickFile: ((path: string) => void) | undefined
   openIn: OpenInProp | undefined
   copy: (at: string, value: string, 場所?: '行' | 'パンくず') => void
+  onCreate: (相手: 相手, kind: 'dir' | 'file') => void
+  onRename: (相手: 相手) => void
   children: ReactElement
 }) {
-  const ルート = useMemo<相手>(() => ({ path: root, name: 根の名, kind: 'dir', 場所: 'パンくず' }), [root, 根の名])
+  const ルート = useMemo<相手>(
+    () => ({
+      path: root,
+      name: 根の名,
+      kind: 'dir',
+      場所: 'パンくず',
+      writable: 根の書けるか,
+      深さ: 0,
+    }),
+    [root, 根の名, 根の書けるか],
+  )
   const [開いている, set開いている] = useState(false)
   const [今の相手, set今の相手] = useState<相手>(ルート)
   const 候補 = useRef<相手>(ルート)
+  /**
+   * メニューの項目から**入力欄を開く操作**を選んだか。
+   * 閉じたときにフォーカスをトリガーへ戻すと、出した入力欄が blur で消える
+   */
+  const 入力を開く = useRef(false)
+  // **根が変わったら、次に開くときの既定も作り直す。** 相手を握ったままだと、
+  // 別の PJT へ移った直後に前の根のパスで作れてしまう
+  if (候補.current.場所 === 'パンくず' && 候補.current.path !== root) {
+    候補.current = ルート
+  }
   return (
     <ContextMenu
       open={開いている}
@@ -329,13 +385,49 @@ function TreeMenu({
         tabUrl={今の相手.kind === 'file' && onPickFile !== undefined ? rawUrl(host, 今の相手.path) : undefined}
         openIn={openIn}
         onCopy={(value) => copy(今の相手.path, value, 今の相手.場所)}
+        writable={今の相手.writable}
+        /* **根（パンくず）の名前は変えない。** 改名できるのは根より下の行だけ（設計§8-5） */
+        onCreate={
+          今の相手.kind === 'dir'
+            ? (kind) => {
+                入力を開く.current = true
+                onCreate(今の相手, kind)
+              }
+            : undefined
+        }
+        onRename={
+          今の相手.場所 === '行'
+            ? () => {
+                入力を開く.current = true
+                onRename(今の相手)
+              }
+            : undefined
+        }
+        onCloseAutoFocus={(event) => {
+          if (入力を開く.current) {
+            入力を開く.current = false
+            event.preventDefault()
+          }
+        }}
       />
     </ContextMenu>
   )
 }
 
-function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current, openIn }: Props) {
-  const { expanded, branches, toggle } = useFolderTree({ host, root, loadExpanded, onExpandedChange })
+/**
+ * 作る・名前を変えるの入力欄の状態（設計§8-5）。**1つだけ持つ**——2行を同時に
+ * 編集させる意味が無く、断り文をどの行へ出すかも1つに定まる。
+ */
+type 編集 =
+  | { 親: string; kind: 'dir' | 'file'; 深さ: number; busy?: boolean; 断り?: string }
+  | {
+      名前変更: { path: string; 親: string; 元の名前: string; 深さ: number; kind: 'dir' | 'file' }
+      busy?: boolean
+      断り?: string
+    }
+
+function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current, openIn, onRenamed }: Props) {
+  const { expanded, branches, toggle, refresh, forgetUnder } = useFolderTree({ host, root, loadExpanded, onExpandedChange })
   const 展開 = useMemo(() => new Set(expanded), [expanded])
   const { copied, copy, dismiss } = useCopyAnswer()
   const 開く口 = useSteadyOpenIn(openIn)
@@ -344,6 +436,93 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
   const 外側 = 段.length >= 2 ? 段[段.length - 2] : undefined
   const 器 = useRef<HTMLUListElement>(null)
   useRevealCurrent(器, current, () => branchesSettled(root, expanded, branches))
+  const [編集, set編集] = useState<編集 | null>(null)
+  // 根のメニューから作成を選んだときも、フォーカスを戻さない（行のメニューと同じ理由）
+  const 根で作成 = useRef(false)
+
+  /**
+   * 断り文。**`HostFsError` はサーバの文をそのまま出す**（設計§5-4。画面で言い換えると、
+   * 直せる理由〈名前の規則・根の外・既にある〉が消える）。
+   */
+  const 断りの文 = (err: unknown, 既定: string) =>
+    err instanceof HostFsError ? err.message : 既定
+
+  /**
+   * 入力欄は**次のフレームで出す**。
+   *
+   * メニューを閉じる処理は、押された項目（フォーカスを持っている要素）を取り除き、
+   * フォーカスをトリガーへ戻そうとする。**先に入力欄を出すと、その処理にフォーカスを
+   * 奪われて blur し、「外れたら取り消す」で自分から消える**（実際に踏んだ）。
+   * 1フレーム待てば、フォーカスが落ち着いてから `autoFocus` が通る。
+   */
+  const 入力を開く = (次: 編集) => {
+    requestAnimationFrame(() => set編集(次))
+  }
+
+  /** 押したフォルダの子の先頭に入力行を出す。折りたたんでいれば、まず開く */
+  const 作成を始める = (相手: 相手, kind: 'dir' | 'file') => {
+    if (相手.場所 === '行' && !展開.has(相手.path)) {
+      toggle(相手.path)
+    }
+    入力を開く({ 親: 相手.path, kind, 深さ: 相手.場所 === '行' ? 相手.深さ + 1 : 0 })
+  }
+
+  const 改名を始める = (相手: 相手) => {
+    if (相手.場所 !== '行' || (相手.kind !== 'dir' && 相手.kind !== 'file')) {
+      return
+    }
+    入力を開く({
+      名前変更: {
+        path: 相手.path,
+        親: 相手.親 ?? root,
+        元の名前: 相手.name,
+        深さ: 相手.深さ,
+        kind: 相手.kind,
+      },
+    })
+  }
+
+  const 作成を確定する = async (名前: string) => {
+    if (編集 === null || !('親' in 編集)) {
+      return
+    }
+    const 今 = 編集
+    set編集({ ...今, busy: true, 断り: undefined })
+    try {
+      await createEntry(host, 今.親, 名前, 今.kind)
+      /*
+        **控えを先に捨ててから引き直す。** 逆にすると、引き直しが書いた新しい控えを
+        捨てることになり、次に開き直したとき古い一覧が出る
+      */
+      dropListing(host, 今.親)
+      await refresh(今.親)
+      set編集(null)
+    } catch (err) {
+      set編集({ ...今, busy: false, 断り: 断りの文(err, '作成できませんでした') })
+    }
+  }
+
+  const 改名を確定する = async (名前: string) => {
+    if (編集 === null || !('名前変更' in 編集)) {
+      return
+    }
+    const 今 = 編集
+    set編集({ ...今, busy: true, 断り: undefined })
+    try {
+      const 後 = await renameEntry(host, 今.名前変更.path, 名前)
+      if (今.名前変更.kind === 'dir') {
+        // **古い名前の枝・控え・展開の記録をまとめて捨てる**（設計§8-3）
+        forgetUnder(今.名前変更.path)
+      } else {
+        dropListing(host, 今.名前変更.親)
+      }
+      await refresh(今.名前変更.親)
+      onRenamed?.(今.名前変更.path, 後.path)
+      set編集(null)
+    } catch (err) {
+      set編集({ ...今, busy: false, 断り: 断りの文(err, '名前を変えられませんでした') })
+    }
+  }
 
   const 札 = (at: string) => (
     <CrumbCopyState show={copied?.場所 === 'パンくず' && copied.path === at && copied.state === 'done'} />
@@ -396,28 +575,64 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
   const 中身 = (path: string, depth: number): ReactNode => {
     const 枝 = branches.get(path)
     const 一覧 = listingOf(枝)
+    const 作成中 = 編集 !== null && '親' in 編集 && 編集.親 === path ? 編集 : null
     return (
       <>
         {知らせ(path, depth, 枝)}
+        {/*
+          **作った後の入力行は子の先頭。** 一覧の先頭に置くことで、確定した名前が
+          すぐ下に現れる（並びの規則を仮に決めない）
+        */}
+        {作成中 !== null && (
+          <li data-testid="folder-create-row">
+            <NameInput
+              initial=""
+              depth={depth}
+              busy={作成中.busy}
+              error={作成中.断り}
+              onCommit={(名前) => void 作成を確定する(名前)}
+              onCancel={() => set編集(null)}
+            />
+          </li>
+        )}
         {一覧?.entries.map((entry) => {
           const full = childOf(path, entry.name)
           const 開いている = entry.kind === 'dir' && 展開.has(full)
+          const 改名中 =
+            編集 !== null && '名前変更' in 編集 && 編集.名前変更.path === full ? 編集 : null
           return (
             <li key={entry.name}>
-              <TreeRow
-                entry={entry}
-                full={full}
-                depth={depth}
-                開いている={開いている}
-                current={current === full}
-                copyState={copied?.場所 === '行' && copied.path === full ? copied.state : 'idle'}
-                host={host}
-                root={root}
-                開いている印={開く口 !== undefined && isOpenedIn(開く口.view, full)}
-                onToggle={toggle}
-                onPickFile={onPickFile}
-                onCopy={copy}
-              />
+              {改名中 !== null ? (
+                /*
+                  **行そのものを入力に差し替える。** 名前行だけを入力にすると、入力が
+                  行の押しボタン（フォルダ）やリンク（ファイル）の**中に入れ子**になり、
+                  押す・辿るの意味とキー操作が食い違う（入れ子の操作要素は HTML としても
+                  成立しない）
+                */
+                <NameInput
+                  initial={改名中.名前変更.元の名前}
+                  depth={depth}
+                  busy={改名中.busy}
+                  error={改名中.断り}
+                  onCommit={(名前) => void 改名を確定する(名前)}
+                  onCancel={() => set編集(null)}
+                />
+              ) : (
+                <TreeRow
+                  entry={entry}
+                  full={full}
+                  depth={depth}
+                  開いている={開いている}
+                  current={current === full}
+                  copyState={copied?.場所 === '行' && copied.path === full ? copied.state : 'idle'}
+                  host={host}
+                  root={root}
+                  開いている印={開く口 !== undefined && isOpenedIn(開く口.view, full)}
+                  onToggle={toggle}
+                  onPickFile={onPickFile}
+                  onCopy={copy}
+                />
+              )}
               {開いている && (
                 <ul
                   data-testid="folder-children"
@@ -463,6 +678,32 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
             kind="dir"
             openIn={開く口}
             onCopy={(value) => copy(root, value, 'パンくず')}
+            /*
+              **根でも作れる。** 空のフォルダの直下に作る導線は、行が1つも無いので
+              パンくずの根のメニューにしか無い。**名前の変更は出さない**——根は
+              その枠の起点で、改名の対象ではない（設計§8-5）
+            */
+            writable={listingOf(branches.get(root))?.writable === true}
+            onCreate={(kind) => {
+              根で作成.current = true
+              作成を始める(
+                {
+                  path: root,
+                  name: 根.label,
+                  kind: 'dir',
+                  場所: 'パンくず',
+                  writable: true,
+                  深さ: 0,
+                },
+                kind,
+              )
+            }}
+            onCloseAutoFocus={(event) => {
+              if (根で作成.current) {
+                根で作成.current = false
+                event.preventDefault()
+              }
+            }}
           />
         </ContextMenu>
         {札(root)}
@@ -481,7 +722,17 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         </div>
       )}
       {copied?.state === 'failed' && <CopyFallback value={copied.value} onDismiss={dismiss} />}
-      <TreeMenu host={host} root={root} 根の名={根.label} onPickFile={onPickFile} openIn={開く口} copy={copy}>
+      <TreeMenu
+        host={host}
+        root={root}
+        根の名={根.label}
+        根の書けるか={listingOf(branches.get(root))?.writable === true}
+        onPickFile={onPickFile}
+        openIn={開く口}
+        copy={copy}
+        onCreate={作成を始める}
+        onRename={改名を始める}
+      >
         <ul
           ref={器}
           data-testid="folder-children"

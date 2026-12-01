@@ -1421,3 +1421,80 @@ describe('タブ', () => {
     expect(覚え.pick).toBe(`${ROOT}/MyDocs/計画.md`)
   })
 })
+
+describe('名前が変わったときのタブ（設計§8-6。TP4-5）', () => {
+  it('フォルダの名前を変えると、その下のタブのパスが付け替わり、選択も付いてくる（閉じない・境界は越えない）', async () => {
+    覚えさせる({
+      picks: [
+        `${ROOT}/MyDocs/x.md`,
+        `${ROOT}/MyDocs/y.md`,
+        `${ROOT}/MyDocs2/z.md`,
+      ],
+      pick: `${ROOT}/MyDocs/x.md`,
+    })
+    /*
+      **この試験だけ口を差し替える。** `writable` を返し、改名の POST に答える
+      必要があるため（下の `beforeEach` の口は一覧を固定で返す）
+    */
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = new URL(url, 'http://x')
+        if (url.includes('/entry/rename')) {
+          const 元 = u.searchParams.get('path') ?? ''
+          const 名前 = u.searchParams.get('name') ?? ''
+          const 後 = 元.slice(0, 元.lastIndexOf('/') + 1) + 名前
+          return new Response(JSON.stringify({ path: 後, kind: 'dir' }), {
+            status: 200,
+          })
+        }
+        if (url.includes('/file?')) {
+          const path = u.searchParams.get('path') ?? ''
+          return new Response(
+            JSON.stringify({ path, text: '# 中身\n', truncated: false, bytes: 8 }),
+            { status: 200 },
+          )
+        }
+        const at = u.searchParams.get('path') ?? ROOT
+        return new Response(
+          JSON.stringify({
+            path: at,
+            entries:
+              at === ROOT
+                ? [
+                    { name: 'MyDocs', kind: 'dir', is_project: false, writable: true },
+                    { name: '計画.md', kind: 'file', is_project: false, writable: true },
+                  ]
+                : [],
+            truncated: false,
+            writable: at === ROOT,
+          }),
+          { status: 200 },
+        )
+      }),
+    )
+    置く()
+    await screen.findByTestId('file-view')
+
+    await userEvent.pointer({ keys: '[MouseRight]', target: 行(`${ROOT}/MyDocs`) })
+    await userEvent.click(await screen.findByTestId('folder-menu-rename'))
+    const 入力 = (await screen.findByTestId('folder-name-input')) as HTMLInputElement
+    await userEvent.clear(入力)
+    await userEvent.type(入力, 'MyDev{Enter}')
+
+    await waitFor(() =>
+      expect(覚えている().picks).toEqual([
+        `${ROOT}/MyDev/x.md`,
+        `${ROOT}/MyDev/y.md`,
+        // **頭が同じ兄弟（`MyDocs2`）は巻き込まない**
+        `${ROOT}/MyDocs2/z.md`,
+      ]),
+    )
+    expect(覚えている().pick).toBe(`${ROOT}/MyDev/x.md`)
+    // **閉じない**（2枚のまま）・選んでいる1枚の中身も付け替わる
+    expect(screen.getByTestId('file-view')).toHaveAttribute(
+      'data-path',
+      `${ROOT}/MyDev/x.md`,
+    )
+  })
+})

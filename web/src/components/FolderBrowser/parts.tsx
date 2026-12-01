@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -21,6 +21,88 @@ export interface OpenInProp {
   view: OpenInView
   open: (app: OpenApp, path: string) => void
   busy: boolean
+}
+
+/**
+ * 新しいフォルダ・ファイルの名前／変えた後の名前を、その場で打つ入力（設計§8-4）。
+ *
+ * # IME の変換中の Enter は確定にしない
+ *
+ * 日本語の入力では、変換の確定と「入力の確定」が同じ Enter で来る。`isComposing` を
+ * 見ないと、**変換のつもりの Enter で名前が1つ作られる**。React の合成イベントには
+ * 無いので `nativeEvent` 側を見る（`lib/keys.ts` と同じ作法）。`keyCode === 229` は
+ * 古いブラウザの保険。
+ *
+ * # 空で確定したら作らない
+ *
+ * 空の名前は `check_name` が断るが、**断り文を見せるより、何も起きないほうが早い**
+ * （取り消しと同じ扱い。設計§8-4）。
+ */
+export function NameInput({
+  initial,
+  depth,
+  onCommit,
+  onCancel,
+  busy = false,
+  error,
+}: {
+  initial: string
+  depth: number
+  onCommit: (name: string) => void
+  onCancel: () => void
+  busy?: boolean
+  error?: string
+}) {
+  /**
+   * **Enter で確定した直後の blur で、二重に取り消さない。**
+   *
+   * 確定すると入力は消える（または `busy` で `disabled` になる）ので、ブラウザは
+   * 必ず blur を投げる。ここで印を立てないと、**作った直後に取り消しが走る**。
+   */
+  const 確定した = useRef(false)
+  return (
+    <span className="flex min-w-0 flex-col">
+      <input
+        data-testid="folder-name-input"
+        defaultValue={initial}
+        autoFocus
+        disabled={busy}
+        aria-label={initial === '' ? '新しい名前' : '名前'}
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        className="bg-muted/40 h-7 min-w-0 rounded px-2 text-sm"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              return
+            }
+            const v = event.currentTarget.value.trim()
+            確定した.current = true
+            if (v === '') {
+              onCancel()
+              return
+            }
+            onCommit(v)
+            return
+          }
+          if (event.key === 'Escape') {
+            確定した.current = true
+            onCancel()
+          }
+        }}
+        onBlur={() => {
+          if (確定した.current) {
+            return
+          }
+          onCancel()
+        }}
+      />
+      {error !== undefined && (
+        <div data-testid="folder-name-error" className="px-2 pb-1 text-xs text-red-400">
+          {error}
+        </div>
+      )}
+    </span>
+  )
 }
 
 export function CopyFallback({
@@ -270,6 +352,13 @@ export function FolderRow({
     <Outer
       className={ツリー ? "folder-tree-row flex items-center gap-1" : "flex items-center gap-1"}
       data-row-path={menu === "outside" ? full : undefined}
+      /*
+        **書けるかと深さは行の側に載せる。** メニューは `ContextMenu` の trigger から
+        相手を引き直すので（`FolderTree.tsx` の `相手を引く`）、行の DOM に無いと
+        「どの行を右クリックしたか」から能力と階層が分からない。
+      */
+      data-writable={entry.writable === true ? "true" : undefined}
+      data-depth={ツリー ? depth : undefined}
     >
       {linkable ? (
         <Button asChild variant="ghost" className={行のクラス}>
@@ -362,6 +451,10 @@ export function PathMenu({
   tabUrl,
   openIn,
   onCopy,
+  writable = false,
+  onCreate,
+  onRename,
+  onCloseAutoFocus,
 }: {
   name: string
   path: string
@@ -369,9 +462,23 @@ export function PathMenu({
   tabUrl?: string
   openIn?: OpenInProp
   onCopy: (value: string) => void
+  /** この行の中に作れる・名前を変えられるか。**決めるのはサーバ**（`DirEntry.writable`） */
+  writable?: boolean
+  onCreate?: (kind: "dir" | "file") => void
+  onRename?: () => void
+  /**
+   * メニューが閉じたとき、フォーカスを呼び出し元へ戻す前に呼ばれる。
+   *
+   * **作る・名前を変えるときは戻してはいけない。** 閉じた瞬間にトリガーへ
+   * フォーカスが戻ると、直後に出す入力欄が blur し、「外れたら取り消す」で
+   * 自分から消える（実際に踏んだ）。呼び出し側が `preventDefault` する。
+   */
+  onCloseAutoFocus?: (event: Event) => void
 }) {
+  const 作れる = writable && kind === "dir" && onCreate !== undefined
+  const 改名できる = writable && (kind === "dir" || kind === "file") && onRename !== undefined
   return (
-    <ContextMenuContent data-testid="folder-menu">
+    <ContextMenuContent data-testid="folder-menu" onCloseAutoFocus={onCloseAutoFocus}>
       {/*
         **指で触る画面では、名前の全体を読む唯一の道である。** 乗せたら出す指定は
         マウスのある環境でしか効かず、**幅が狭くていちばん見切れるのはスマホ**——
@@ -387,6 +494,30 @@ export function PathMenu({
         {name}
       </ContextMenuLabel>
       <ContextMenuSeparator />
+      {/*
+        **作る・名前を変える**（設計§8-4）。VS Code の並びに合わせ、既存の項目より上へ
+        置く。フォルダの行は「新しいフォルダ」「新しいファイル」「名前を変更」、ファイルの
+        行は「名前を変更」だけ（中に入れ子は作れない）。
+
+        **`writable` が偽なら1本も出さない。** 根の外・古い PC・能力を名乗らない PC では
+        メニューを出さず、押して断られる形にしない（`hosts.rs` の `writable` の作法）。
+      */}
+      {作れる && (
+        <>
+          <ContextMenuItem data-testid="folder-menu-new-dir" onSelect={() => onCreate?.("dir")}>
+            新しいフォルダ
+          </ContextMenuItem>
+          <ContextMenuItem data-testid="folder-menu-new-file" onSelect={() => onCreate?.("file")}>
+            新しいファイル
+          </ContextMenuItem>
+        </>
+      )}
+      {改名できる && (
+        <ContextMenuItem data-testid="folder-menu-rename" onSelect={() => onRename?.()}>
+          名前を変更
+        </ContextMenuItem>
+      )}
+      {(作れる || 改名できる) && <ContextMenuSeparator />}
       {/*
         **指で触る画面では、これが唯一の道である。** 中クリックも Ctrl＋クリックも
         スマホには無いので、ここに置かないと**ブラウザの新しいタブへ出る道が1本も

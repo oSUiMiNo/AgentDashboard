@@ -10,10 +10,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FolderBrowser, コピー表示を畳むまで } from "@/components/FolderBrowser/FolderBrowser";
+import { FolderTree } from "@/components/FolderBrowser/FolderTree";
+import { NameInput } from "@/components/FolderBrowser/parts";
 import {
-  FolderBrowser,
-  コピー表示を畳むまで,
-} from "@/components/FolderBrowser/FolderBrowser";
+  putListing,
+  readListing,
+  resetListings,
+} from "@/lib/folderListings";
 import { 一覧を引き直す間隔 } from "@/lib/poll";
 import { TOAST_LIFE_MS } from "@/stores/appNotices";
 
@@ -1528,5 +1532,382 @@ describe("名前をコピー（追加の要望 2026-11-23）", () => {
         "MyDocs",
       ),
     );
+  });
+});
+
+describe("フォルダとファイルを作る・名前を変える（設計§8-4〜§8-6）", () => {
+  type 項目 = {
+    name: string;
+    kind: "dir" | "file" | "symlink";
+    writable?: boolean;
+  };
+
+  let 問い: { url: string; method: string }[] = [];
+  let 作る応答: { status: number; body: string } | null = null;
+  let 変える応答: { status: number; body: string } | null = null;
+
+  function 口(entries: 項目[], 根の書けるか = true) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = new URL(url, "http://x");
+        const method = init?.method ?? "GET";
+        問い.push({ url, method });
+        if (url.includes("/entry/rename")) {
+          if (変える応答 !== null) {
+            return new Response(変える応答.body, { status: 変える応答.status });
+          }
+          const 元 = u.searchParams.get("path") ?? "";
+          const 名前 = u.searchParams.get("name") ?? "";
+          const 後 = 元.slice(0, 元.lastIndexOf("/") + 1) + 名前;
+          return new Response(JSON.stringify({ path: 後, kind: "file" }), {
+            status: 200,
+          });
+        }
+        if (u.pathname.endsWith("/entry")) {
+          if (作る応答 !== null) {
+            return new Response(作る応答.body, { status: 作る応答.status });
+          }
+          const 親 = u.searchParams.get("path") ?? "";
+          const 名前 = u.searchParams.get("name") ?? "";
+          return new Response(
+            JSON.stringify({
+              path: `${親}/${名前}`,
+              kind: u.searchParams.get("kind") ?? "dir",
+            }),
+            { status: 200 },
+          );
+        }
+        const at = u.searchParams.get("path") ?? ROOT;
+        const 出す = at === ROOT ? entries : [];
+        return new Response(
+          JSON.stringify({
+            path: at,
+            entries: 出す.map((e) => ({ is_project: false, ...e })),
+            truncated: false,
+            writable: at === ROOT ? 根の書けるか : false,
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+  }
+
+  function 置く() {
+    // **作る・名前を変えるのはツリー（サイドバー）の機能。** `FolderBrowser` は
+    // PJT を足すときのフォルダ選びで、作成の対象外である（設計§8-5）
+    render(
+      <FolderTree
+        host="local"
+        root={ROOT}
+        loadExpanded={() => []}
+        onExpandedChange={() => {}}
+        onPickFile={() => {}}
+      />,
+    );
+  }
+
+  function ツリーを置く(onRenamed?: (from: string, to: string) => void) {
+    render(
+      <FolderTree
+        host="local"
+        root={ROOT}
+        loadExpanded={() => []}
+        onExpandedChange={() => {}}
+        onPickFile={() => {}}
+        onRenamed={onRenamed}
+      />,
+    );
+  }
+
+  async function 行の名(name: string) {
+    const 行 = (await screen.findAllByTestId("folder-entry")).find(
+      (each) => each.dataset.name === name,
+    );
+    if (行 === undefined) throw new Error(`行が無い：${name}`);
+    return 行;
+  }
+
+  async function メニューを開く(target: HTMLElement) {
+    await userEvent.pointer({ keys: "[MouseRight]", target });
+    return await screen.findByTestId("folder-menu");
+  }
+
+  function 項目の並び(): (string | undefined)[] {
+    return screen.getAllByRole("menuitem").map((each) => each.dataset.testid);
+  }
+
+  beforeEach(() => {
+    問い = [];
+    作る応答 = null;
+    変える応答 = null;
+    resetListings();
+    globalThis.localStorage.clear();
+  });
+
+  describe("メニューの項目（TP4-1）", () => {
+    it("フォルダの行に「新しいフォルダ」「新しいファイル」「名前を変更」が、既存の項目より上に並ぶ", async () => {
+      口([
+        { name: "MyDocs", kind: "dir", writable: true },
+        { name: "計画.md", kind: "file", writable: true },
+      ]);
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+
+      expect(screen.getByTestId("folder-menu-new-dir")).toBeInTheDocument();
+      expect(screen.getByTestId("folder-menu-new-file")).toBeInTheDocument();
+      expect(screen.getByTestId("folder-menu-rename")).toBeInTheDocument();
+      const 並び = 項目の並び();
+      const 位置 = (id: string) => 並び.indexOf(id);
+      expect(位置("folder-menu-new-dir")).toBeLessThan(
+        位置("folder-menu-new-file"),
+      );
+      expect(位置("folder-menu-new-file")).toBeLessThan(
+        位置("folder-menu-rename"),
+      );
+      expect(位置("folder-menu-rename")).toBeLessThan(
+        位置("folder-menu-copy-abs"),
+      );
+    });
+
+    it("ファイルの行には「名前を変更」だけ（中に入れ子は作れない）", async () => {
+      口([
+        { name: "MyDocs", kind: "dir", writable: true },
+        { name: "計画.md", kind: "file", writable: true },
+      ]);
+      置く();
+
+      await メニューを開く(await 行の名("計画.md"));
+
+      expect(screen.getByTestId("folder-menu-rename")).toBeInTheDocument();
+      expect(screen.queryByTestId("folder-menu-new-dir")).toBeNull();
+      expect(screen.queryByTestId("folder-menu-new-file")).toBeNull();
+    });
+
+    it("書けるとサーバが言っていなければ、3項目とも出ない（根の外・古い PC）", async () => {
+      口(
+        [
+          { name: "MyDocs", kind: "dir" },
+          { name: "計画.md", kind: "file" },
+        ],
+        false,
+      );
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+
+      expect(screen.queryByTestId("folder-menu-new-dir")).toBeNull();
+      expect(screen.queryByTestId("folder-menu-new-file")).toBeNull();
+      expect(screen.queryByTestId("folder-menu-rename")).toBeNull();
+      // **既存の項目は消さない**（見た目を1pxも変えない）
+      expect(screen.getByTestId("folder-menu-copy-abs")).toBeInTheDocument();
+    });
+
+    it("リンク（symlink）の行には、作るも名前を変えるも出ない", async () => {
+      口([{ name: "近道", kind: "symlink", writable: true }]);
+      置く();
+
+      // **リンクの行は押せない（`disabled`）**ので、指の右クリックは届かない。
+      // メニュー自体はツリーのどこででも開く（押せない行でも、名前は読めるべき）
+      fireEvent.contextMenu(await 行の名("近道"));
+      await screen.findByTestId("folder-menu");
+
+      expect(screen.queryByTestId("folder-menu-new-dir")).toBeNull();
+      expect(screen.queryByTestId("folder-menu-rename")).toBeNull();
+    });
+  });
+
+  describe("作る（TP4-2）", () => {
+    it("「新しいフォルダ」で入力行が出て、Enter でそのフォルダの中に作られ、一覧が引き直される", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-dir"));
+
+      const 入力 = (await screen.findByTestId(
+        "folder-name-input",
+      )) as HTMLInputElement;
+      await userEvent.type(入力, "新しいフォルダ{Enter}");
+
+      const 作成 = 問い.find((each) => each.method === "POST");
+      expect(作成).toBeDefined();
+      const u = new URL(作成!.url, "http://x");
+      expect(u.pathname).toBe("/api/hosts/local/entry");
+      expect(u.searchParams.get("path")).toBe(`${ROOT}/MyDocs`);
+      expect(u.searchParams.get("name")).toBe("新しいフォルダ");
+      expect(u.searchParams.get("kind")).toBe("dir");
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("folder-name-input")).toBeNull(),
+      );
+      // **作った後に、そのフォルダの一覧を引き直す**（10秒待たない）
+      const 引き直し = 問い.filter(
+        (each) =>
+          each.method === "GET" &&
+          new URL(each.url, "http://x").searchParams.get("path") ===
+            `${ROOT}/MyDocs`,
+      );
+      expect(引き直し.length).toBeGreaterThan(1);
+    });
+
+    it("空のまま Enter すると、何も作らずに入力行が消える", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-file"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "{Enter}");
+
+      expect(問い.some((each) => each.method === "POST")).toBe(false);
+      await waitFor(() =>
+        expect(screen.queryByTestId("folder-name-input")).toBeNull(),
+      );
+    });
+
+    it("Esc で取り消すと、何も作らずに入力行が消える", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-dir"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "やめる{Escape}");
+
+      expect(問い.some((each) => each.method === "POST")).toBe(false);
+      await waitFor(() =>
+        expect(screen.queryByTestId("folder-name-input")).toBeNull(),
+      );
+    });
+
+    it("サーバが断ったら、入力は残したまま、断り文をそのまま出す", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      作る応答 = { status: 409, body: "同じ名前が既にあります" };
+      置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-dir"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "MyDocs{Enter}");
+
+      expect(await screen.findByTestId("folder-name-error")).toHaveTextContent(
+        "同じ名前が既にあります",
+      );
+      // **入力を残す**（やり直せる）
+      expect(screen.getByTestId("folder-name-input")).toBeInTheDocument();
+    });
+  });
+
+  describe("名前を変える（TP4-3）", () => {
+    it("ファイルの名前を変えると、口を叩き、新しい名前を知らせる", async () => {
+      口([
+        { name: "MyDocs", kind: "dir", writable: true },
+        { name: "計画.md", kind: "file", writable: true },
+      ]);
+      const 知らせ = vi.fn();
+      ツリーを置く(知らせ);
+
+      await メニューを開く(await 行の名("計画.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-rename"));
+      const 入力 = (await screen.findByTestId(
+        "folder-name-input",
+      )) as HTMLInputElement;
+      expect(入力.value).toBe("計画.md");
+      await userEvent.clear(入力);
+      await userEvent.type(入力, "新しい計画.md{Enter}");
+
+      const 改名 = 問い.find((each) => each.url.includes("/entry/rename"));
+      expect(改名).toBeDefined();
+      const u = new URL(改名!.url, "http://x");
+      expect(u.searchParams.get("path")).toBe(`${ROOT}/計画.md`);
+      expect(u.searchParams.get("name")).toBe("新しい計画.md");
+      await waitFor(() =>
+        expect(知らせ).toHaveBeenCalledWith(
+          `${ROOT}/計画.md`,
+          `${ROOT}/新しい計画.md`,
+        ),
+      );
+    });
+
+    it("フォルダの名前を変えると、古い名前の下の控えを捨てる", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      const 古い枝 = {
+        path: `${ROOT}/MyDocs/deep`,
+        entries: [],
+        truncated: false,
+      };
+      putListing("local", `${ROOT}/MyDocs/deep`, 古い枝);
+      ツリーを置く();
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-rename"));
+      const 入力 = (await screen.findByTestId(
+        "folder-name-input",
+      )) as HTMLInputElement;
+      await userEvent.clear(入力);
+      await userEvent.type(入力, "MyDev{Enter}");
+
+      await waitFor(() =>
+        expect(readListing("local", `${ROOT}/MyDocs/deep`)).toBeNull(),
+      );
+    });
+  });
+
+  describe("入力欄（TP4-6）", () => {
+    it("IME の変換中の Enter では確定しない", () => {
+      const 確定 = vi.fn();
+      const 取り消し = vi.fn();
+      render(
+        <NameInput
+          initial=""
+          depth={0}
+          onCommit={確定}
+          onCancel={取り消し}
+        />,
+      );
+      const 入力 = screen.getByTestId("folder-name-input") as HTMLInputElement;
+      入力.value = "へんかん";
+
+      const 合成中 = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+      });
+      Object.defineProperty(合成中, "isComposing", { value: true });
+      fireEvent(入力, 合成中);
+      expect(確定).not.toHaveBeenCalled();
+
+      // **古いブラウザは `keyCode 229` で来る**
+      const 古い = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+      Object.defineProperty(古い, "keyCode", { value: 229 });
+      fireEvent(入力, 古い);
+      expect(確定).not.toHaveBeenCalled();
+
+      // 変換が終わった Enter は、前後の空白を落として確定する
+      入力.value = "  名前  ";
+      fireEvent.keyDown(入力, { key: "Enter" });
+      expect(確定).toHaveBeenCalledWith("名前");
+    });
+
+    it("変換中の Enter で取り消しは走らない", () => {
+      const 取り消し = vi.fn();
+      render(
+        <NameInput
+          initial=""
+          depth={0}
+          onCommit={() => {}}
+          onCancel={取り消し}
+        />,
+      );
+      const 入力 = screen.getByTestId("folder-name-input");
+      const 合成中 = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+      });
+      Object.defineProperty(合成中, "isComposing", { value: true });
+      fireEvent(入力, 合成中);
+      expect(取り消し).not.toHaveBeenCalled();
+    });
   });
 });
