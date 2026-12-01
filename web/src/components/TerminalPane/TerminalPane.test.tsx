@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Terminal as TerminalClass } from '@xterm/xterm'
 import type { IBufferLine, Terminal } from '@xterm/xterm'
 import { TERMINAL_GRID, TERMINAL_OPTIONS, TerminalPane } from './TerminalPane'
@@ -1298,5 +1298,164 @@ describe('TerminalPane の文字幅', () => {
     expect(セル).toMatchObject({ 幅: 1, 次のセルの幅: 2 })
     expect(素.unicode.activeVersion).toBe('6')
     素.dispose()
+  })
+})
+
+/**
+ * 文字の大きさを入れ物の幅から決めて当てる（設計§5・§6。フェーズ2）。
+ *
+ * **旧試験（格子固定・ResizeObserver を張らない・overflowX: auto）はこのフェーズでは
+ * 赤になってよい**——新しい規則へ書き換えるのはフェーズ4。ここでは足した道だけを見る。
+ *
+ * jsdom は canvas の 2D 文脈を返さず、要素の幅も 0 なので、**測る口と幅を差し替えて**
+ * 「与えた寸法から決めた値が当たるか」だけを確かめる。決める式そのものは `fit.test.ts`。
+ */
+describe('TerminalPane の文字サイズ', () => {
+  /** 鳴らせる ResizeObserver の差し替え。`afterEach` で必ず戻す。 */
+  class ResizeObserverStub {
+    static instances: ResizeObserverStub[] = []
+    static original: typeof ResizeObserver | undefined
+    private readonly callback: ResizeObserverCallback
+    disconnected = false
+
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+      ResizeObserverStub.instances.push(this)
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {
+      this.disconnected = true
+    }
+    fire() {
+      this.callback([], this as unknown as ResizeObserver)
+    }
+
+    static install() {
+      ResizeObserverStub.instances = []
+      ResizeObserverStub.original = globalThis.ResizeObserver
+      globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
+    }
+    static restore() {
+      if (ResizeObserverStub.original !== undefined) {
+        globalThis.ResizeObserver = ResizeObserverStub.original
+      }
+      ResizeObserverStub.original = undefined
+    }
+    static last(): ResizeObserverStub | undefined {
+      return ResizeObserverStub.instances.at(-1)
+    }
+  }
+
+  const originalGetContext = HTMLCanvasElement.prototype.getContext
+
+  /** 1文字の幅が `charW`（10px のとき）になる canvas を仕込む。`null` で測れない環境。 */
+  function 文字幅を仕込む(charW: number | null) {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type !== '2d' || charW === null) {
+        return originalGetContext.call(this, type as '2d') as unknown as
+          | CanvasRenderingContext2D
+          | null
+      }
+      const context = {
+        font: '',
+        measureText: (text: string) => ({ width: text.length * charW }),
+      }
+      return context as unknown as CanvasRenderingContext2D
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+  }
+
+  afterEach(() => {
+    ResizeObserverStub.restore()
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(document, 'fonts')
+  })
+
+  /** 描いて、幅を教えて、見張りを1回鳴らし、当たるまで待つ。 */
+  async function 当てる(width: number, charW: number | null) {
+    ResizeObserverStub.install()
+    文字幅を仕込む(charW)
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    await 描かれた端末(pane)
+    Object.defineProperty(pane, 'clientWidth', { configurable: true, value: width })
+    act(() => {
+      ResizeObserverStub.last()?.fire()
+    })
+    // 待ちは「付いたこと」ではなく「**落ち着いたこと**」。描いた直後は試験環境の
+    // 既定幅（HTMLElement.prototype.clientWidth）で一度当たるので、属性はもう在る
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await waitFor(() => expect(pane.dataset.fontSize).toBeDefined())
+    return { pane }
+  }
+
+  it('広い区画では上限の 10px のままであること', async () => {
+    const { pane } = await 当てる(1000, 6.0205)
+    expect(pane.dataset.fontSize).toBe('10')
+  })
+
+  it('区画 672px では、120桁が収まる 9px になること', async () => {
+    const { pane } = await 当てる(672, 6.0205)
+    expect(pane.dataset.fontSize).toBe('9')
+  })
+
+  it('幅 390px では 5.1px まで縮むこと', async () => {
+    const { pane } = await 当てる(390, 6.0205)
+    expect(pane.dataset.fontSize).toBe('5.1')
+  })
+
+  it('下限 4px より小さくならないこと', async () => {
+    const { pane } = await 当てる(100, 6.0205)
+    expect(pane.dataset.fontSize).toBe('4')
+  })
+
+  it('文字幅を測れない環境では 6px とみなし、控えの印を付けること', async () => {
+    const { pane } = await 当てる(672, null)
+    expect(pane.dataset.fontSizeFallback).toBe('1')
+    expect(pane.dataset.fontSize).toBe('9')
+  })
+
+  it('同じ寸法のまま見張りが続けて鳴っても、大きさを書き換えないこと', async () => {
+    const { pane } = await 当てる(672, 6.0205)
+    const changes: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const record of records) changes.push(record.attributeName ?? '')
+    })
+    observer.observe(pane, { attributes: true })
+
+    await act(async () => {
+      ResizeObserverStub.last()?.fire()
+      ResizeObserverStub.last()?.fire()
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    })
+
+    observer.disconnect()
+    expect(changes).toEqual([])
+  })
+
+  it('Web フォントを待っている間は当てず、読めてから当てること', async () => {
+    ResizeObserverStub.install()
+    文字幅を仕込む(6.0205)
+    let resolveFonts: (() => void) | undefined
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: new Promise<void>((resolve) => (resolveFonts = resolve)) },
+    })
+
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
+    await 描かれた端末(pane)
+    Object.defineProperty(pane, 'clientWidth', { configurable: true, value: 672 })
+    act(() => {
+      ResizeObserverStub.last()?.fire()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(pane.dataset.fontSize).toBeUndefined()
+
+    act(() => resolveFonts?.())
+    await waitFor(() => expect(pane.dataset.fontSize).toBe('9'))
   })
 })

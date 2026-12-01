@@ -17,6 +17,12 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { createFlowController } from '@/lib/flow'
+import {
+  FONT_DEBOUNCE_MS,
+  availableWidth,
+  fontSizeFor,
+  measureCharWidth,
+} from './fit'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import {
   inputBoxRows,
@@ -126,18 +132,76 @@ export function TerminalPane({ cardId }: Props) {
 
     term.open(container)
 
-    // **格子が縮まないことを、指定で言い切る**（設計§3-3）。
+    // 文字の大きさを、入れ物の幅から決めて当てる（設計§5・§6）。
     //
-    // xterm は `.xterm-screen` に桁行から計算した実寸を書き込み、`.xterm` 自身には
-    // 寸法を持たない。したがって `.xterm` の幅は中身から決まる——のだが、その決まり方は
-    // 暗黙の規則（grid の子の自動最小サイズ）に乗っている。そこへ寄りかからない。
+    // **桁は 120 のまま固定し、文字を縮めて幅に収める**（利用者の決定・2026-12-01）。
+    // 1文字の幅は環境で変わる（5.5〜6.0px）ので、定数で持たず**測る**。測れない環境
+    // （jsdom など）では 6px とみなし、`data-font-size-fallback` を付けて分かるようにする。
     //
-    // 縮んだときの症状は「右端が消える」ではなく**「行が折り返す」**——つまり TUI の
-    // 描画が崩れた形に見えるので、原因が CSS 側にあると気づくまでが遠い。
-    const grid = container.querySelector('.xterm')
-    if (grid instanceof HTMLElement) {
-      grid.style.minWidth = 'max-content'
+    // **`devicePixelRatio` は使わない**——CSS px で測り、xterm も CSS px で描くため。
+    const FONT_FAMILY = String(TERMINAL_OPTIONS.fontFamily)
+    let disposed = false
+    let fontTimer: ReturnType<typeof setTimeout> | undefined
+    let appliedFont = Number(term.options.fontSize)
+    let measuredOnce = false
+    let fontsResolved = false
+
+    const applyFontSize = () => {
+      if (disposed) return
+      // Web フォントを待っている間は測らない（測ると控えの 6px で縮めてしまう）
+      if (!fontsResolved) return
+      // 隠れている・まだ配置されていない入れ物は幅が 0。ここで縮めると、
+      // 見えるようになった瞬間に縮んだ字で一瞬描かれる
+      const width = container.clientWidth
+      if (width <= 0) return
+      const measured = measureCharWidth(FONT_FAMILY)
+      let charWidthAt10 = measured
+      if (measured < 0) {
+        charWidthAt10 = 6
+        container.dataset.fontSizeFallback = '1'
+      } else {
+        delete container.dataset.fontSizeFallback
+      }
+      const next = fontSizeFor(availableWidth(width), charWidthAt10)
+      if (Math.abs(next - appliedFont) < 0.05) {
+        // 大きさは変えない。ただし最初の測定だけは「測った」ことと結果を残す
+        if (!measuredOnce) {
+          measuredOnce = true
+          container.dataset.fontSize = String(next)
+        }
+        return
+      }
+      measuredOnce = true
+      appliedFont = next
+      term.options.fontSize = next
+      container.dataset.fontSize = String(next)
+      // 文字の大きさが変わると行の高さも変わる。行数の決め直しは1フレーム待ってから行う。
+      // ここではその契機だけ置き、中身はフェーズ3が足す。
+      requestAnimationFrame(() => {
+        if (!disposed) {
+          // 行数の当て直しはフェーズ3でここへ足す
+        }
+      })
     }
+
+    // Web フォントの遅延読込に備え、読めてから最初の測定をする
+    const fontsReady = (document as Document & { fonts?: FontFaceSet }).fonts?.ready
+    if (fontsReady === undefined) {
+      fontsResolved = true
+      applyFontSize()
+    } else {
+      void fontsReady.then(() => {
+        if (disposed) return
+        fontsResolved = true
+        applyFontSize()
+      })
+    }
+
+    const fontObserver = new ResizeObserver(() => {
+      if (fontTimer !== undefined) clearTimeout(fontTimer)
+      fontTimer = setTimeout(applyFontSize, FONT_DEBOUNCE_MS)
+    })
+    fontObserver.observe(container)
 
     // スマホでソフトキーボードを出す道（設計§12・§13）。
     //
@@ -800,6 +864,9 @@ export function TerminalPane({ cardId }: Props) {
     term.focus()
 
     return () => {
+      disposed = true
+      if (fontTimer !== undefined) clearTimeout(fontTimer)
+      fontObserver.disconnect()
       container.removeEventListener('pointerdown', onPointerDown)
       container.removeEventListener('touchstart', onTouchStart)
       container.removeEventListener('touchmove', onTouchMove)
@@ -838,14 +905,15 @@ export function TerminalPane({ cardId }: Props) {
         className="sr-only"
       />
       {/*
-        **入れ物は「格子を覗く窓」である**（設計§3）。桁行を 120×40 に固定したので、
-        入れ物のほうが狭ければはみ出す。見せ方は横と縦で違う。
+        **入れ物は「格子を覗く窓」である**（設計§3）。桁（120）は全画面で固定したまま、
+        文字の大きさを入れ物の幅から決めて縮めるので、**横にはみ出さない**（2026-12-01 の
+        利用者の決定）。見せ方は横と縦で違う。
 
         | 指定 | 何のためか |
         |---|---|
-        | `overflowX: auto` | 横にはみ出したぶんを読む道を**残す**ため。**PJT 画面ではホイールで読めない**——レールの横送りに横取りされる（`lib/useRailPan.ts`）。残るのは**指で払う・ドラッグ・スクロールバー**の3つ |
+        | `overflowX: hidden` | 文字を縮めて収めるので、横にはみ出さない。**横スクロールバーを出さない**（利用者の指摘の1つ目） |
         | `overflowY: hidden` | 縦にはみ出したぶんは**切り落とす** |
-        | `display: grid` ＋ `alignContent: end` | 格子を**下端へ貼り付ける**。切り落とすのは常に上側 |
+        | `display: grid` ＋ `alignContent: end` | 格子を**下端へ貼り付ける**。行数が入れ物より少ない間（初期の40行）は、切り落とす側を上に寄せる |
 
         下端に貼り付けてよいのは、**読みたいものが必ず下にある**ため——選択肢は末尾5行に
         出るし、プロンプトも権限モードのフッタも下端にある。上へ押し出された行は、
@@ -854,7 +922,8 @@ export function TerminalPane({ cardId }: Props) {
         **`touchAction` は見た目ではなく、握れるかどうかを決める指定である。**
         未指定のままだと、1回目の `touchmove` で握っても3回目から `cancelable` が
         落ちて遡れなくなる（十字ボタン設計フェーズ1 の実測）。`none` ではなく `pan-x`
-        にして、**横へ払う操作はブラウザに残す**——その払いが、そのまま窓の横スクロールになる。
+        にして、**横へ払う操作はブラウザに残す**——端末の面はもう横へはみ出さないが、
+        払いを端末が握り潰さないことで、スマホの読み方の選択肢を残す。
 
         Tailwind のクラスではなく**素のスタイル**で書いてあるのは、綴りを間違えても
         黙って効かなくなる指定だからで、こうしておけば単体テストから実際の値を読める
@@ -867,7 +936,7 @@ export function TerminalPane({ cardId }: Props) {
           touchAction: 'pan-x',
           display: 'grid',
           alignContent: 'end',
-          overflowX: 'auto',
+          overflowX: 'hidden',
           overflowY: 'hidden',
         }}
         className="bg-background min-h-0 min-w-0 flex-1 rounded-md p-2"
