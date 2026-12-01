@@ -223,6 +223,7 @@ pub fn list_dir(path: &Path) -> Result<DirListing, HostFsError> {
             name,
             kind,
             is_project,
+            writable: false,
         });
     }
 
@@ -230,6 +231,7 @@ pub fn list_dir(path: &Path) -> Result<DirListing, HostFsError> {
         path: path.display().to_string(),
         entries,
         truncated,
+        writable: false,
     })
 }
 

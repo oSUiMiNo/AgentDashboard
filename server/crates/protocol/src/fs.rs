@@ -148,6 +148,12 @@ pub struct DirListing {
     ///
     /// 黙って切ると「あるはずのフォルダが無い」という、原因まで辿れない形になる。
     pub truncated: bool,
+    /// このフォルダ自身が書けるか（`フォルダとファイルを追加できるようにしてほしい` 設計§4-2）。
+    ///
+    /// パンくずの根から作るときに使う（ツリーの根は行を持たない）。**決めるのはサーバ**で、
+    /// 古い PC の一覧はこの欄を付けないため既定の false（＝出さない）に倒れる。
+    #[serde(default)]
+    pub writable: bool,
 }
 
 /// フォルダの中の1件。
@@ -163,6 +169,14 @@ pub struct DirEntry {
     /// 深い階層を掘るときに「どれが目的地なのか」を1階層ぶん先に教えるための印で、
     /// スマホでは1タップの重みが大きい（設計§8）。
     pub is_project: bool,
+    /// この行の中へ作れるか・この行の名前を変えられるか
+    /// （`フォルダとファイルを追加できるようにしてほしい` 設計§4-1）。**決めるのはサーバ**。
+    ///
+    /// [`EntryKind::Dir`] なら「中へ作れる」かつ「名前を変えられる」、
+    /// [`EntryKind::File`]・[`EntryKind::Symlink`] なら「名前を変えられる」。
+    /// 古い PC の一覧はこの欄を付けないので、既定の false（＝出さない）に倒れる。
+    #[serde(default)]
+    pub writable: bool,
 }
 
 /// 中身の種別。
@@ -175,6 +189,18 @@ pub enum EntryKind {
     Dir,
     File,
     Symlink,
+}
+
+/// 作った・名前を変えた後の1件（`フォルダとファイルを追加できるようにしてほしい` 設計§4-3）。
+///
+/// 画面はこれを受けて、親の枝を引き直し、名前を変えたタブのパスを付け替える。
+/// **一覧の1件（[`DirEntry`]）とは別の型にする。** 一覧の1件は「中で何ができるか」を
+/// 持つが、作った直後には一覧を読んでいないので、その情報が無い。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryRef {
+    /// 作った・変えた後の絶対パス。
+    pub path: String,
+    pub kind: EntryKind,
 }
 
 /// ファイル1つの中身（設計§9）。
@@ -503,6 +529,35 @@ mod tests {
     #![allow(non_snake_case)]
 
     use super::*;
+
+    #[test]
+    fn 書けるかの欄が無い一覧も読める() {
+        // 古い PC・古い保存物はこの欄を付けない。既定の false（＝出さない）に倒れること
+        let listing: DirListing = serde_json::from_str(
+            r#"{"path":"/p","entries":[{"name":"a","kind":"dir","is_project":false}],"truncated":false}"#,
+        )
+        .unwrap();
+        assert!(!listing.writable);
+        assert!(!listing.entries[0].writable);
+    }
+
+    #[test]
+    fn 書けるかは往復する() {
+        let listing = DirListing {
+            path: "/p".to_string(),
+            entries: vec![DirEntry {
+                name: "a".to_string(),
+                kind: EntryKind::Dir,
+                is_project: false,
+                writable: true,
+            }],
+            truncated: false,
+            writable: true,
+        };
+        let json = serde_json::to_string(&listing).unwrap();
+        assert!(json.contains(r#""writable":true"#));
+        assert_eq!(serde_json::from_str::<DirListing>(&json).unwrap(), listing);
+    }
 
     #[test]
     fn 種別はスネークケースで表される() {

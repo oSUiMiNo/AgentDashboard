@@ -1870,8 +1870,10 @@ async fn 跨いだ配置でもフォルダの答えが問うた側へ戻る() {
                         name: "src".to_string(),
                         kind: protocol::fs::EntryKind::Dir,
                         is_project: false,
+                        writable: false,
                     }],
                     truncated: false,
+                    writable: false,
                 }),
             })
             .await;

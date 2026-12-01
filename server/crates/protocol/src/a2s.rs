@@ -941,14 +941,17 @@ mod tests {
                     name: ".claude".to_string(),
                     kind: crate::fs::EntryKind::Dir,
                     is_project: false,
+                    writable: false,
                 },
                 crate::fs::DirEntry {
                     name: "計画.md".to_string(),
                     kind: crate::fs::EntryKind::File,
                     is_project: false,
+                    writable: false,
                 },
             ],
             truncated: false,
+            writable: false,
         }
     }
 

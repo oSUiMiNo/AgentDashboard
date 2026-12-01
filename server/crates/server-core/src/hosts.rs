@@ -1330,9 +1330,11 @@ mod tests {
                     name: (*name).to_string(),
                     kind: *kind,
                     is_project: false,
+                    writable: false,
                 })
                 .collect(),
             truncated: false,
+            writable: false,
         }
     }
 
