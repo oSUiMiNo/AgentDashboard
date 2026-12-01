@@ -55,7 +55,7 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
       // セルフホスト構成のぶんは別のサーバ（4174）、2台構成のぶんは compose（4175）、
       // PC 3台のぶんはさらに別のサーバ（4177）
-      testIgnore: /(remote|account|compose|fleet|revive|versions|handover)\.spec\.ts/,
+      testIgnore: /(remote|account|compose|fleet|revive|versions|handover|folder-create-remote)\.spec\.ts/,
     },
     {
       // 版の切替が**使える**構成（CICD設計§14）。既定の土台は版の機能ごと塞いで
@@ -88,7 +88,7 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:4174' },
       // 入口の鍵とアカウント画面も、**この構成にしか存在しない**（ローカルは鍵が無く、
       // 繋いでくる PC も居ない）
-      testMatch: /(remote|account)\.spec\.ts/,
+      testMatch: /(remote|account|folder-create-remote)\.spec\.ts/,
     },
     {
       // インスタンスを2台並べた構成（セルフホスト化設計§9）。**ブラウザが繋がった側に
