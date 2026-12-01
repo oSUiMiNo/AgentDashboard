@@ -533,8 +533,6 @@ async fn harness_roots_for(
     Ok(ハーネスの根(&rows, host))
 }
 
-const 鍵のファイル名: &[&str] = &[".credentials.json", "auth.json"];
-
 fn ハーネスの根(rows: &[crate::db::entity::projects::Model], host: &str) -> Vec<String> {
     rows.iter()
         .filter(|row| ProjectKind::from_column(&row.kind) == ProjectKind::Harness)
@@ -548,7 +546,7 @@ fn 鍵のファイルか(path: &str, roots: &[String]) -> bool {
     let Some(name) = folded.rsplit('/').next() else {
         return false;
     };
-    if !鍵のファイル名.contains(&name) {
+    if !protocol::name::is_key_file_name(name) {
         return false;
     }
     (path.starts_with('~') && !roots.is_empty())
@@ -565,7 +563,7 @@ fn 鍵を伏せる(listing: &mut DirListing, roots: &[String]) {
         return;
     }
     listing.entries.retain(|entry| {
-        entry.kind == EntryKind::Dir || !鍵のファイル名.contains(&entry.name.as_str())
+        entry.kind == EntryKind::Dir || !protocol::name::is_key_file_name(&entry.name)
     });
 }
 
