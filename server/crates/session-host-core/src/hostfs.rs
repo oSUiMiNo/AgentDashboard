@@ -836,8 +836,11 @@ pub fn create_entry(
     };
     made.map_err(|err| creation_error(&err, &target))?;
 
+    // **返す綴りは呼び出し側のもの**（設計§7-1）。`target` は `canonicalize` した
+    // 実体なので、親がリンクの綴りだと画面が持つパスと食い違う。画面は返ってきた
+    // パスでタブや選択を付け替えるため、**実体を返すと「いま開いている」の印が外れる**。
     Ok(EntryRef {
-        path: target.display().to_string(),
+        path: protocol::path::join(&parent.display().to_string(), &name),
         kind,
     })
 }
@@ -905,8 +908,14 @@ pub fn rename_entry(path: &Path, name: &str, roots: &[String]) -> Result<EntryRe
     } else {
         EntryKind::File
     };
+    // **返す綴りは呼び出し側のもの**（設計§7-2）。実体パスを返すと、親がリンクの綴りの
+    // ときに画面のパスと食い違い、タブの付け替えが実体側へ移って印が外れる。
+    let 綴りの親 = path
+        .parent()
+        .map(|parent| parent.display().to_string())
+        .unwrap_or_default();
     Ok(EntryRef {
-        path: target.display().to_string(),
+        path: protocol::path::join(&綴りの親, &name),
         kind,
     })
 }

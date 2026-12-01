@@ -98,6 +98,40 @@ fn prefix_of(root: &str) -> String {
     }
 }
 
+/// 親のパスへ子の名前を足す。**区切りは親の最後の区切りを真似る**（設計§5-3）。
+///
+/// # なぜ規則をここに置くか
+///
+/// サーバ（REST の宛先の組み立て）と PC（作った・変えた後の `EntryRef` の綴り）の
+/// **両方が同じ規則を要る**。画面が持っているパスの綴りを崩さないためで、片方に
+/// 書くと必ず食い違う。`is_under` と同じく、**規則はここに1つだけ置く**。
+pub fn join(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        return name.to_string();
+    }
+    let sep = match (parent.rfind('/'), parent.rfind('\\')) {
+        (Some(f), Some(b)) if f > b => '/',
+        (Some(_), Some(_)) => '\\',
+        (Some(_), None) => '/',
+        (None, Some(_)) => '\\',
+        (None, None) => '/',
+    };
+    if parent.ends_with(sep) {
+        format!("{parent}{name}")
+    } else {
+        format!("{parent}{sep}{name}")
+    }
+}
+
+/// `path` が**根そのもの**か（根の内側ではなく、根と同一か）。
+///
+/// 改名で「プロジェクトや設定の根そのもの」を動かすと、登録が指す実体が消えて
+/// 一覧が開けなくなる。内側か（[`is_writable`]）とは別の問いなので、別に置く。
+pub fn is_root(roots: &[String], path: &str) -> bool {
+    let path = trim_end(path);
+    roots.iter().any(|root| trim_end(root) == path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +245,24 @@ mod tests {
         let effective = effective_roots(&roots(&["/home/u/notes"]), &[]);
         assert_eq!(effective, roots(&["/home/u/notes"]));
         assert!(!is_writable(&effective, "/dev/app/src/main.rs"));
+    }
+
+    #[test]
+    fn 子の名前は親の区切りを真似て足す() {
+        assert_eq!(join("/tmp/x", "あ.md"), "/tmp/x/あ.md");
+        assert_eq!(join("/tmp/x/", "あ.md"), "/tmp/x/あ.md");
+        assert_eq!(join("C:\\work", "a.txt"), "C:\\work\\a.txt");
+        // 親が空なら名前だけ（区切りを勝手に足さない）
+        assert_eq!(join("", "a.txt"), "a.txt");
+    }
+
+    #[test]
+    fn 根そのものかは内側かとは別に答える() {
+        let roots = roots(&["/dev/app/"]);
+        assert!(is_root(&roots, "/dev/app"));
+        assert!(is_root(&roots, "/dev/app/"));
+        assert!(!is_root(&roots, "/dev/app/src"));
+        // 頭が同じ兄弟は根ではない（`is_under` の区切り判定と同じ厳しさ）
+        assert!(!is_root(&roots, "/dev/app-old"));
     }
 }

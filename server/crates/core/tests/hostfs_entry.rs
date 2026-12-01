@@ -368,3 +368,23 @@ async fn 鍵のファイルは元でも宛先でも名前を変えられない()
         "断ったときは動かさないこと"
     );
 }
+
+#[tokio::test]
+async fn 書ける根そのものの改名は四〇九で断る() {
+    // 画面は根の名前変更を出さないが、API では通る。通すと、プロジェクトの登録が
+    // 指す実体が消えて一覧が開けなくなる（コードレビューの指摘への対応）
+    let server = common::TestServer::start_with(config_for("renameroot")).await;
+    let sandbox = Sandbox::new("renameroot");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let (status, body) = server
+        .request("POST", &改名の道(&sandbox.path(), "あたらしい根"), None)
+        .await;
+
+    assert_eq!(status, 409, "根そのものの改名は断ること：{body}");
+    assert!(body.contains("根は名前を変えられません"), "{body}");
+    assert!(
+        std::path::Path::new(&sandbox.path()).is_dir(),
+        "断ったときは動かさないこと"
+    );
+}

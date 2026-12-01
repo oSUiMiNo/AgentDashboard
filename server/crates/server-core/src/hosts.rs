@@ -170,19 +170,11 @@ pub async fn api_dir(
 }
 
 /// 親のパスに子の名前を足す。**区切りは親の最後の区切りを真似る**（設計§5-3）。
+///
+/// 規則の実体は `protocol::path::join` に置いた——**PC 側も同じ規則を要る**
+/// （作った・変えた後の `EntryRef` の綴り）。ここは名前だけ残して委ねる。
 fn join_path(parent: &str, name: &str) -> String {
-    let sep = match (parent.rfind('/'), parent.rfind('\\')) {
-        (Some(f), Some(b)) if f > b => '/',
-        (Some(_), Some(_)) => '\\',
-        (Some(_), None) => '/',
-        (None, Some(_)) => '\\',
-        (None, None) => '/',
-    };
-    if parent.ends_with(sep) {
-        format!("{parent}{name}")
-    } else {
-        format!("{parent}{sep}{name}")
-    }
+    protocol::path::join(parent, name)
 }
 
 /// パスの親を返す（[`join_path`] の逆。設計§5-2）。
@@ -603,6 +595,18 @@ pub async fn api_rename_entry(
     }
 
     let roots = writable_roots_for(&state, &identity, &host).await?;
+
+    // **根そのものは動かせない。** 画面は根の名前変更を出さないが、API では通る。
+    // 動かすとプロジェクトの登録が指す実体が消え、一覧が開けなくなる
+    // （コードレビューの指摘への対応。設計§5-2）。**宛先の可否より先に見る**——
+    // 根の親は根の外なので、後に置くと「許可の外」の 403 になって理由が伝わらない。
+    if protocol::path::is_root(&roots, &fold_parents(&query.path)) {
+        return Err((
+            StatusCode::CONFLICT,
+            "プロジェクトや設定の根は名前を変えられません".to_string(),
+        ));
+    }
+
     if !書けるか(&query.path, &roots) || !書けるか(&宛先, &roots) {
         return Err(入口の断り::許可の外.応答(&query.path, &roots));
     }
