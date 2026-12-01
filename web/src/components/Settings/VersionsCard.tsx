@@ -162,7 +162,9 @@ export function VersionsCard() {
         <span className="text-muted-foreground">いま動いている版</span>{' '}
         {running === '' ? '不明' : running}
         {runningPath !== null && (
-          <span className="text-muted-foreground ml-2">{runningPath}</span>
+          /* **折り返す。** 折り返さないと、長いパス1本で設定の面が横にはみ出し、
+             ページに横スクロールバーが出る（2026-12-02 のスクロールバー総点検） */
+          <span className="text-muted-foreground ml-2 break-all">{runningPath}</span>
         )}
       </p>
 
@@ -262,7 +264,9 @@ export function VersionsCard() {
             。いま入れ替えられます。
           </p>
           {versions.next_path != null && (
-            <p className="text-muted-foreground text-xs">{versions.next_path}</p>
+            /* **折り返す**（2026-12-02 のスクロールバー総点検）。下の「いま動いている版」と
+               同じ理由——長いパス1本で、設定の面に横スクロールバーが出ていた */
+            <p className="text-muted-foreground text-xs break-all">{versions.next_path}</p>
           )}
           {restartControls}
         </div>

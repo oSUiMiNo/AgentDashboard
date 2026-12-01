@@ -161,7 +161,15 @@ function Shell() {
       */
       className="flex h-dvh flex-col gap-2 p-3 pt-2 md:gap-4 md:p-6 md:pt-4"
     >
-      <header className="flex items-center gap-2">
+      {/*
+        **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。右の操作列
+        （アカウント・ベル・LAN のアドレス・メモ・歯車）が折り返さず、
+        **幅 447px を下回る所でページ全体に横スクロールバーが出ていた**（実測：
+        360px で 87px、390px で 57px はみ出した。`flex` の既定は `nowrap`）。
+        `DESIGN.md` §15.2 は「5個を超えるなら畳む」だが、いまは 5個ちょうどなので、
+        畳まずに2段目へ送る。
+      */}
+      <header className="flex flex-wrap items-center gap-2">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>

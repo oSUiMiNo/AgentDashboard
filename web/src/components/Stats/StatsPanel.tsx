@@ -106,7 +106,13 @@ export function StatsPanel({ stats }: { stats: Stats | null }) {
               key={model}
               data-testid="stats-model"
               data-model={model}
-              className="flex items-center gap-2 text-xs"
+              /*
+                **狭い幅では折り返す。** 名前（`w-40`）と3つの数が1行に収まらず、
+                設定の面が横にはみ出し、**この面の中に横スクロールバー**が出ていた
+                （2026-12-02 のスクロールバー総点検。幅390pxで面が 419px）。段を
+                分ければ、数はそれぞれ欠けずに読める。
+              */
+              className="flex flex-wrap items-center gap-2 text-xs"
             >
               <span className="w-40 shrink-0 truncate" title={model}>
                 {modelLabel(model)}
