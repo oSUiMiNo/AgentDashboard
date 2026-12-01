@@ -1031,7 +1031,7 @@ export function FileView({
         （`FileTabs.tsx`・`DESIGN.md` §48.18）。**ここを詰めると、はみ出した箱が
         下の本文へ被さる**——帯は `onPointerMove` を持つので、当たり判定も一緒に降りる。
       */
-      className="file-zoom border-border relative flex h-full min-h-0 flex-col gap-2 border-t pt-2"
+      className="file-zoom relative flex h-full min-h-0 flex-col gap-2 pt-2"
     >
       {/*
         **1行に保つ**（`flex-nowrap`）。3つの工事（タブ・探す・文字の大きさ）が同じ帯へ
@@ -1050,7 +1050,7 @@ export function FileView({
         **`items-center` を外さないこと。** 伸ばす（既定の `items-stretch`）に変えると、
         タブ帯の負の余白が「外形を戻す」意味を失い、帯だけが段から溢れる（§48.18）。
       */}
-      <header className="flex items-center gap-1.5">
+      <header className="border-border flex items-center gap-1.5 border-b">
         {/*
           **タブ帯が、もとの相対パスの chip を置き換える**（`FileTabs`）。
           役目が同じ（いま何を見ているか）で、`title` も引き継いでいるので、

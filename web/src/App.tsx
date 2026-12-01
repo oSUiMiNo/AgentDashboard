@@ -161,8 +161,8 @@ function Shell() {
       */
       className="flex h-dvh flex-col gap-2 p-3 pt-2 md:gap-4 md:p-6 md:pt-4"
     >
-      <header className="flex items-center gap-3">
-        <Link to={HOME} className="text-xl font-semibold tracking-tight">
+      <header className="flex items-center gap-2">
+        <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>
         {/*

@@ -34,9 +34,6 @@
  */
 
 import { useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router'
-import { Button } from '@/components/ui/button'
-import { CloseGlyph } from '@/components/ui/glyphs'
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
@@ -45,8 +42,6 @@ import { SessionView } from '@/components/SessionView/SessionView'
 import { useFilesPanel } from '@/lib/filesPanel'
 import { useSnapToFile } from '@/lib/snapToFile'
 import { projectDisplayName } from '@/lib/path'
-import { backTargetFor } from '@/lib/routes'
-import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
@@ -120,9 +115,6 @@ export function GroupView({ host, project }: Props) {
   useRailPanes(railRef)
   const [filesOpen, toggleFiles] = useFilesPanel()
   const projects = useProjects()
-  const goHome = useGoHome(useHomeFor(host, project))
-  const navigate = useNavigate()
-  const location = useLocation()
   /*
     **セッション専用画面と同じ関数で出す**（設計§16-2）。同じ規則で同じ番号が付く
     ことが「揃える」の中身で、**別々に実装すると、同じ PJT が画面によって違う名前で出る**。
@@ -165,18 +157,21 @@ export function GroupView({ host, project }: Props) {
         | 左端 | サイドバーの開閉 |
         | その右 | **PJT の名前**（どちらも `projectDisplayName`） |
         | 続けて | **その画面に効く操作**（ここでは `+`） |
-        | `ml-auto` の右端 | **✕**（画面を閉じる） |
 
-        **右端が「画面に効く」場所**なのは §15-2 で決めた分け方。`+` は**その PJT に
-        効く**ので、名前の隣に置く——何に対する操作かが位置で分かる。
+        **`+` は「その PJT に効く」ので、名前の隣に置く**（§15-2）——何に対する
+        操作かが位置で分かる。
+
+        **✕（画面を閉じる）は置かない**（利用者の要望 2026-12-02）。一覧へはアプリの
+        帯のロゴとブラウザの戻るで戻る。**帯を詰めて、その分をセッションと
+        ファイルビュアの高さへ回す**（同じ要望）。
       */}
-      <header className="flex items-center gap-2">
+      <header className="flex items-center gap-1.5">
         <FilesToggle open={filesOpen} onToggle={toggleFiles} />
 
         {/* **画面の主題**なので見出しのまま。フルパスは `title` に残す（設計§16-2）。
             **大きさは §13.2 の Section Title**——セッション専用画面と揃える（§39.2）。
             構造化ビューの「履歴」の帯を外したぶん、§8 の床の見出しはここが引き受ける */}
-        <h2 className="min-w-0 truncate text-base font-semibold tracking-wide" title={project}>
+        <h2 className="min-w-0 truncate text-[15px] font-semibold tracking-wide" title={project}>
           {名前}
         </h2>
 
@@ -189,35 +184,6 @@ export function GroupView({ host, project }: Props) {
         <span className="text-muted-foreground shrink-0 text-xs">
           {cards.length}セッション
         </span>
-
-        {/*
-          **「一覧へ戻る」をやめて ✕ にする**（設計§16-3）。振る舞いはセッション
-          専用画面と同じ——開いた画面なので「戻る」でよく、**いきなり `/p/...` を
-          開いたときだけ一覧へ落とす**。
-
-          **目印は `close-session` と別にする。** 同じにすると、テストが
-          どちらの画面の ✕ を掴んでいるのか読めなくなる。
-        */}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          data-testid="close-group"
-          aria-label="閉じる"
-          title="閉じる"
-          className="ml-auto shrink-0"
-          onClick={() => {
-            // **三項演算子で1つにまとめない**（`navigate` の2つのオーバーロードに
-            // `string | number` は当たらず、`tsc -b` で落ちる。§7 で踏んでいる）
-            if (backTargetFor(location.key) === 'back') {
-              navigate(-1)
-              return
-            }
-            goHome()
-          }}
-        >
-          <CloseGlyph />
-        </Button>
       </header>
 
       {/*
