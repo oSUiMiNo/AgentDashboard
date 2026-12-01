@@ -1636,6 +1636,48 @@ describe('TerminalPane の行数', () => {
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
   })
 
+  it('文字サイズが確定するまで、初期の行数を送らないこと（レビュー 2026-12-01）', async () => {
+    購読 = []
+    // **Web フォントを待たせる**（この試験環境は要素に幅があるので、幅 0 では作れない）
+    let resolveFonts: (() => void) | undefined
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: new Promise<void>((resolve) => (resolveFonts = resolve)) },
+    })
+    try {
+      const first = render(<TerminalPane cardId={CARD} />)
+      const second = render(<TerminalPane cardId={CARD_B} />)
+      const paneB = second.container.querySelector('[data-testid="terminal"]') as HTMLElement
+      const termB = await 描かれた端末(paneB)
+
+      // 高さだけ与えて見張りを鳴らす。文字サイズはまだ確定していないので、
+      // この時点の行数（既定 10px で計算した値）を初期の1通にしてはいけない
+      Object.defineProperty(paneB, 'clientHeight', { configurable: true, value: 720 })
+      const screenB = paneB.querySelector('.xterm-screen') as HTMLElement
+      Object.defineProperty(screenB, 'clientHeight', {
+        configurable: true,
+        get: () => termB.rows * 12,
+      })
+      act(() => {
+        ObserverStub.instances.at(-1)?.fire()
+      })
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(resize.mock.calls.filter((call) => call[0] === CARD_B)).toHaveLength(0)
+
+      // 文字サイズが確定したら、その行数で1回だけ送る
+      act(() => resolveFonts?.())
+      await waitFor(
+        () => expect(resize.mock.calls.filter((call) => call[0] === CARD_B)).toHaveLength(1),
+        { timeout: 1500 },
+      )
+      expect(resize.mock.calls.filter((call) => call[0] === CARD_B)[0][1]).toBe(120)
+      first.unmount()
+      second.unmount()
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
   it('操作中でない区画も、最初に測れた行数だけは1回送ること（そのあとは送らない）', async () => {
     購読 = []
     const first = render(<TerminalPane cardId={CARD} />)

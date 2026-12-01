@@ -163,6 +163,10 @@ export function TerminalPane({ cardId }: Props) {
     let fontsResolved = false
     // 行数を当てる関数。**定義は `cellHeightOf` の後ろ**（TDZ を避けるため、先に受け皿を置く）
     let applyRows: () => void = () => {}
+    // 文字サイズが確定したことを、初期行数の担当へ知らせる受け皿（同じく TDZ を避ける）。
+    // **測る前の行数を初期の1通として送らない**——10px のままの行数で送ると、
+    // フォント確定後に行数が変わっても操作中でない区画は門で送られず、ずれが残る
+    let notifyInitialRows: () => void = () => {}
     // 最後に当てた行数（設計§5-5）。**変わったときだけ**属性と `term.resize` を動かす
     // ——同じ寸法で見張りが続けて鳴るたびに書くと、見た目が変わらないのに画面を揺らす。
     let lastRows = -1
@@ -195,6 +199,8 @@ export function TerminalPane({ cardId }: Props) {
         if (!measuredOnce) {
           measuredOnce = true
           container.dataset.fontSize = String(next)
+          // 文字サイズが確定した。初期の行数はここから送ってよい
+          notifyInitialRows()
         }
         return
       }
@@ -209,6 +215,9 @@ export function TerminalPane({ cardId }: Props) {
       requestAnimationFrame(() => {
         if (!disposed) {
           applyRows()
+          // **行数を当てた後**に知らせる（行の高さが変わって行数が動いた場合、
+          // その値で初期の1通を作る）
+          notifyInitialRows()
         }
       })
     }
@@ -266,11 +275,16 @@ export function TerminalPane({ cardId }: Props) {
       }, ROWS_DEBOUNCE_MS)
     }
     const sendInitialRows = () => {
-      if (disposed || sentInitialRows || !measuredRows) return
+      // **文字サイズが確定するまで送らない**（2026-12-01 のレビュー）。測る前の行数は
+      // 既定 10px で計算した値で、フォント確定後に行数が変わっても、操作中でない区画は
+      // 門で送られないため、ずれが残る
+      if (disposed || sentInitialRows || !measuredRows || !measuredOnce) return
       sentInitialRows = true
       // 文字サイズの確定途中の一瞬の行数を送らないよう、同じ 150ms の待ちに乗せる
       scheduleRows(term.rows, true)
     }
+    // 文字サイズの確定（`applyFontSize`）から呼べるようにする
+    notifyInitialRows = sendInitialRows
     const sendNow = () => {
       if (!isActive || disposed) return
       useWsStore.getState().resize(cardId, GRID_COLS, term.rows)
@@ -985,7 +999,7 @@ export function TerminalPane({ cardId }: Props) {
       // **最初に測れた行数は、操作中でなくても1回だけ送る**（2026-12-01 の利用者の指摘）。
       // 開いた直後に内容が上へ寄るのは、この1通が無いと PTY が既定の 40 行のままで、
       // claude が 40 行ぶんだけ描くため。2通目からは下の門（操作中の1枚だけ）に任せる
-      if (measuredRows && !sentInitialRows) {
+      if (measuredRows && measuredOnce && !sentInitialRows) {
         sentInitialRows = true
         scheduleRows(rows, true)
         return
