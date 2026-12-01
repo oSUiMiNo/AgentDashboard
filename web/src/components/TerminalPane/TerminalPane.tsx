@@ -244,6 +244,33 @@ export function TerminalPane({ cardId }: Props) {
     // 行数が送れなくなるため）。初期は**この文書で最初に現れた1枚**。
     const self = {}
     let isActive = false
+    // **最初に測れた行数は、操作中かどうかに関わらず1回だけ送る**（2026-12-01 の利用者の指摘）。
+    // 送らないと、操作中でない区画は PTY が既定の 40 行のまま claude が描き、開いた直後に
+    // 内容が上へ寄って下が黒く空く（その区画をクリックすると `switchTo` で送られて直る）。
+    let measuredRows = false
+    let sentInitialRows = false
+    // 行数を送る待ち合わせ（150ms の trailing）。**初期の1通だけは操作中でなくても送る**
+    let rowsTimer: ReturnType<typeof setTimeout> | undefined
+    let pendingRows = DEFAULT_ROWS
+    let initialPending = false
+    const scheduleRows = (rows: number, initial: boolean) => {
+      pendingRows = rows
+      if (initial) initialPending = true
+      if (rowsTimer !== undefined) clearTimeout(rowsTimer)
+      rowsTimer = setTimeout(() => {
+        rowsTimer = undefined
+        if (disposed) return
+        if (!isActive && !initialPending) return
+        initialPending = false
+        useWsStore.getState().resize(cardId, GRID_COLS, pendingRows)
+      }, ROWS_DEBOUNCE_MS)
+    }
+    const sendInitialRows = () => {
+      if (disposed || sentInitialRows || !measuredRows) return
+      sentInitialRows = true
+      // 文字サイズの確定途中の一瞬の行数を送らないよう、同じ 150ms の待ちに乗せる
+      scheduleRows(term.rows, true)
+    }
     const sendNow = () => {
       if (!isActive || disposed) return
       useWsStore.getState().resize(cardId, GRID_COLS, term.rows)
@@ -601,6 +628,8 @@ export function TerminalPane({ cardId }: Props) {
       // `onResize` が鳴り、送信の門が無駄に動く
       if (next === lastRows) return
       lastRows = next
+      // ここから先は「測った行数」（高さも行の高さも読めていた）
+      measuredRows = true
       container.dataset.rows = String(next)
       if (term.rows !== next) {
         term.resize(GRID_COLS, next)
@@ -635,6 +664,9 @@ export function TerminalPane({ cardId }: Props) {
         })
       },
     )
+    // 購読より前の `applyRows()` で測れていた場合（テストなど、最初から寸法がある環境）は、
+    // 購読が既定の 40 を名乗った直後に、測った行数で上書きする
+    sendInitialRows()
 
     /**
      * 触った高さが、いま画面の何行目に当たるか（可視領域の 0 起点）。読めなければ `null`。     *
@@ -949,17 +981,17 @@ export function TerminalPane({ cardId }: Props) {
     // **送るのは操作中の1枚だけ・150ms の trailing**（設計§5-4・§5-6）。
     // cols は鳴った値をそのまま渡さず GRID_COLS（120）を渡す——全画面で同じ値を
     // 送ることを1か所で言い切る。
-    let rowsTimer: ReturnType<typeof setTimeout> | undefined
-    let pendingRows = DEFAULT_ROWS
     const resizeSubscription = term.onResize(({ rows }) => {
+      // **最初に測れた行数は、操作中でなくても1回だけ送る**（2026-12-01 の利用者の指摘）。
+      // 開いた直後に内容が上へ寄るのは、この1通が無いと PTY が既定の 40 行のままで、
+      // claude が 40 行ぶんだけ描くため。2通目からは下の門（操作中の1枚だけ）に任せる
+      if (measuredRows && !sentInitialRows) {
+        sentInitialRows = true
+        scheduleRows(rows, true)
+        return
+      }
       if (!isActive) return
-      pendingRows = rows
-      if (rowsTimer !== undefined) clearTimeout(rowsTimer)
-      rowsTimer = setTimeout(() => {
-        rowsTimer = undefined
-        if (!isActive || disposed) return
-        useWsStore.getState().resize(cardId, GRID_COLS, pendingRows)
-      }, ROWS_DEBOUNCE_MS)
+      scheduleRows(rows, false)
     })
 
     // **窓の空き地を押しても、端末へ焦点を渡す**（設計§3-4 の余白への手当て）。

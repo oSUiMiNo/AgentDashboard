@@ -1613,7 +1613,7 @@ describe('TerminalPane の行数', () => {
     expect(pane.dataset.rows).toBe('58')
   })
 
-  it('行数の送信は 150ms 待って1回であること', async () => {
+  it('最初に測れた行数はすぐ1回送り、そのあとの変化は 150ms 待って1回であること', async () => {
     ObserverStub.install()
     const { container } = render(<TerminalPane cardId={CARD} />)
     const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
@@ -1622,14 +1622,21 @@ describe('TerminalPane の行数', () => {
     act(() => {
       ObserverStub.instances.at(-1)?.fire()
     })
-    // 文字サイズの 100ms だけでは送らない
+    // 最初に測れた行数は、開いた直後の食い違いを直すため**すぐ**送る
+    await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
+    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 58)
+    // 2回目からの変化は 150ms 待って1回（文字サイズの 100ms だけでは送らない）
+    resize.mockClear()
+    寸法(pane, 1000)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
     await new Promise((resolve) => setTimeout(resolve, 130))
     expect(resize).not.toHaveBeenCalled()
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
-    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 58)
   })
 
-  it('操作中でない区画は行数を送らないこと', async () => {
+  it('操作中でない区画も、最初に測れた行数だけは1回送ること（そのあとは送らない）', async () => {
     購読 = []
     const first = render(<TerminalPane cardId={CARD} />)
     const second = render(<TerminalPane cardId={CARD_B} />)
@@ -1639,8 +1646,21 @@ describe('TerminalPane の行数', () => {
     act(() => {
       ObserverStub.instances.at(-1)?.fire()
     })
+    // 開いた直後に claude が既定の40行で描いたままになるのを防ぐため、初期だけは送る
+    // （jsdom は行の高さが実寸と違うので、行数の値は縛らず「1回送ること」を見る）
+    await waitFor(
+      () => expect(resize.mock.calls.filter((call) => call[0] === CARD_B)).toHaveLength(1),
+      { timeout: 1500 },
+    )
+    expect(resize.mock.calls.filter((call) => call[0] === CARD_B)[0][1]).toBe(120)
+    // そのあと、操作中でないまま行数が変わっても送らない（2画面の引っ張り合いを戻さない）
+    resize.mockClear()
+    寸法(paneB, 1580)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
     await new Promise((resolve) => setTimeout(resolve, 400))
-    expect(resize).not.toHaveBeenCalledWith(CARD_B, expect.anything(), expect.anything())
+    expect(resize.mock.calls.filter((call) => call[0] === CARD_B)).toHaveLength(0)
     // 先に現れた1枚は操作中（初期の購読は cols 120）
     expect(購読[0]).toMatchObject({ cardId: CARD, cols: 120 })
     // 後から現れた1枚は既定40を名乗る
