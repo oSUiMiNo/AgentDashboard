@@ -181,8 +181,8 @@ export function InputDock({
         **縦でも端末へ重ねる**（設計§10 の訂正。実機で3度踏んだ輪の対処 ＋ 利用者判断）。
 
         十字が出入りするたびに帯の高さが変われば、端末が縮み／伸びし、
-        `ResizeObserver → fit.fit() → resize` が PTY まで飛んでいた（**この経路は
-        桁行を固定した工事で無くなった**。`TerminalPane` の `TERMINAL_GRID`）。すると
+        `ResizeObserver → fit.fit() → resize` が PTY まで飛ぶ（2026-12-01 から
+        **行数が高さに追従するので、この resize は実際に鳴る**）。すると
         TUI が描き直し、その画面がまた判定へ戻ってくる——**出す条件が、出したことで
         変わる輪**になる。
 

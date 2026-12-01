@@ -260,7 +260,11 @@ export function TerminalPane({ cardId }: Props) {
       isActive = true
     }
     const onWindowFocus = () => {
-      if (activePane === self) isActive = true
+      if (activePane !== self) return
+      isActive = true
+      // **戻った瞬間に、いまの行数を送り直す**（2026-12-01 のレビュー）。窓を離れている間に
+      // 高さが変わっていたら、次の resize まで古い行数のまま claude が描き続ける
+      sendNow()
     }
     const onWindowBlur = () => {
       if (activePane === self) isActive = false
@@ -467,29 +471,6 @@ export function TerminalPane({ cardId }: Props) {
       return () => term.scrollLines(-distance)
     }
 
-    // --- サーバとの接続 ---------------------------------------------------
-    // **cols は常に 120。rows は操作中の画面だけ自分の行数、それ以外は既定40を名乗る**（設計§5-5）
-    const unsubscribe = store.subscribeTerminal(
-      cardId,
-      GRID_COLS,
-      isActive ? term.rows : DEFAULT_ROWS,
-      (kind, payload) => {
-        const snapshot = kind === KIND_PTY_SNAPSHOT
-        let restore: (() => void) | null = null
-        if (snapshot) {
-          // 「ここまでの画面はこれで正しい」という指示。作り直してから書く。
-          // **控えるのは作り直しの前**——あとから読むと、遡っていた距離が消えている
-          restore = keepScrollback()
-          term.reset()
-        }
-        write(payload, () => {
-          restore?.()
-          if (snapshot) {
-            snapshots += 1
-          }
-        })
-      },
-    )
 
     // Enter まわりを読み替える（[`terminalKeyOverride`]）。
     // Shift+Enter は改行、Ctrl+Enter が送信。素の Enter は**画面次第**で、
@@ -626,9 +607,37 @@ export function TerminalPane({ cardId }: Props) {
       }
     }
 
+    // --- サーバとの接続 ---------------------------------------------------
+    // **cols は常に 120。rows は操作中の画面だけ自分の行数、それ以外は既定40を名乗る**（設計§5-5）
+    //
+    // **購読より先に行数を決める**（2026-12-01 のレビュー）。以前は購読が先だったので、
+    // 1通目が測る前の 40 を名乗り、claude がその大きさで描き始めていた。順序を入れ替え、
+    // 測った行数を1通目から渡す（測れない環境では 40 のまま=正しい既定）。
+    applyRows()
+    const unsubscribe = store.subscribeTerminal(
+      cardId,
+      GRID_COLS,
+      isActive ? term.rows : DEFAULT_ROWS,
+      (kind, payload) => {
+        const snapshot = kind === KIND_PTY_SNAPSHOT
+        let restore: (() => void) | null = null
+        if (snapshot) {
+          // 「ここまでの画面はこれで正しい」という指示。作り直してから書く。
+          // **控えるのは作り直しの前**——あとから読むと、遡っていた距離が消えている
+          restore = keepScrollback()
+          term.reset()
+        }
+        write(payload, () => {
+          restore?.()
+          if (snapshot) {
+            snapshots += 1
+          }
+        })
+      },
+    )
+
     /**
-     * 触った高さが、いま画面の何行目に当たるか（可視領域の 0 起点）。読めなければ `null`。
-     *
+     * 触った高さが、いま画面の何行目に当たるか（可視領域の 0 起点）。読めなければ `null`。     *
      * **基準は `.xterm-screen` の上端**で、`cellHeightOf` と同じ場所から引く。外側の
      * 入れ物を使うと、格子より入れ物が大きいぶんの余白（設計§3-4）が混ざって1行ずれる。
      * 格子は下端へ貼り付けてあり上が切り落とされる（`alignContent: end`）ので、**上端は
@@ -930,16 +939,13 @@ export function TerminalPane({ cardId }: Props) {
     const dataSubscription = term.onData((data) => {
       useWsStore.getState().sendPtyInput(cardId, encoder.encode(data))
     })
-    // **格子を固定したので、いまここは鳴らない**（桁行を変えるものが1つも無い。設計§14-1）。
+    // **行数が高さに追従するので、いまここは鳴る**（2026-12-01 から。桁は 120 のまま、
+    // 行数だけが変わる。設計§5-2・§14-1）。
     //
-    // それでも**送る側は残す**。これは `ClientMessage::Resize` をブラウザから送る
-    // 唯一の実装で、消すと**型はあるのに送り手が居ない**状態になる（台帳
-    // `cli_surface.toml` は Rust の enum から導くので落ちないが、「ブラウザが叩ける口」
-    // という台帳の前提のほうが嘘になる）。
-    //
-    // **一方、十字の測り直しはここから外した**（設計§14-11）。鳴らないものを契機として
-    // 残すと「契機は3つ」と読む人が出る。**生きている契機は2つ**——フレームが届いたときと、
-    // 見ている人が現れたとき。
+    // 十字の測り直しはここから外したまま（設計§14-11）。**輪の対策は「十字を端末へ
+    // 重ねる」こと**（`InputDock` の絶対配置）で、resize を契機にしない理由は変わっていない
+    // ——鳴るたびに測定すると、出し入れと判定が結び付いて輪になる。生きている契機は
+    // **フレームが届いたときと、見ている人が現れたときの2つ**。
     // **送るのは操作中の1枚だけ・150ms の trailing**（設計§5-4・§5-6）。
     // cols は鳴った値をそのまま渡さず GRID_COLS（120）を渡す——全画面で同じ値を
     // 送ることを1か所で言い切る。

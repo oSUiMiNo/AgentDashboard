@@ -120,15 +120,17 @@ describe('TerminalPane の格子', () => {
     expect(Number(pane.dataset.rows)).toBe(端末.rows)
   })
 
-  it('購読の1通目は 120桁で、行数は操作中なら測った値・そうでなければ 40 であること', async () => {
+  it('購読の1通目は 120桁で、行数は測った値であること（測れない環境では既定40）', async () => {
     // **ここが 80×24 だと、開いた瞬間に CLI がその大きさで描く。** 実測でそうなっていた
     // （タブを切り替えるまで 80桁のままだった）。
     // 1枚だけの画面は「文書で最初に現れた1枚」として操作中になるので、
-    // rows は入れ物から測った値（40 とは限らない）。非操作の 40 は2枚並べる試験で見る
+    // rows は**購読の時点の `term.rows`**（測れていれば測った行数、測れなければ 40）。
+    // 2026-12-01 のレビューで、購読より先に行数を決める順序へ変えた
     let asked: { cols: number; rows: number } | undefined
     const original = useWsStore.getState().subscribeTerminal
     // **戻すのは `finally` で。** 描く途中で落ちると偽物が残り、以後のテストが
     // **何も届かない購読**を掴んだまま走る——1件の失敗が連鎖に化ける
+    let 端末: Terminal | undefined
     try {
       useWsStore.setState({
         subscribeTerminal: (_cardId, cols, rows) => {
@@ -136,14 +138,17 @@ describe('TerminalPane の格子', () => {
           return () => {}
         },
       })
-      render(<TerminalPane cardId={CARD} />)
+      const { container } = render(<TerminalPane cardId={CARD} />)
+      const pane = container.querySelector('[data-testid="terminal"]') as HTMLElement
+      端末 = await 描かれた端末(pane)
     } finally {
       useWsStore.setState({ subscribeTerminal: original })
     }
 
     await waitFor(() => expect(asked).toBeDefined())
     expect(asked!.cols).toBe(120)
-    expect(asked!.rows).toBeGreaterThanOrEqual(1)
+    // **「1以上」ではなく、端末がそのとき持っている行数と一致**を見る（以前は 40 でも通った）
+    expect(asked!.rows).toBe(端末!.rows)
   })
 
   it('入れ物の大きさを見張ること（大きさで文字と行を決め直すため）', async () => {
@@ -1700,6 +1705,29 @@ describe('TerminalPane の行数', () => {
       ObserverStub.instances.at(-1)?.fire()
     })
     await waitFor(() => expect(resize).toHaveBeenCalled(), { timeout: 1500 })
+  })
+
+  it('窓に戻った瞬間、離れている間に変わった行数を送り直すこと', async () => {
+    // 2026-12-01 のレビュー。窓を離れている間に高さが変わると、行数は更新されるが
+    // 送る門が閉じている。**戻った瞬間に送らないと、次の resize まで古い行数のまま**になる
+    const { pane, term } = await 当てる(720)
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    resize.mockClear()
+    // 離れている間に高くする（行数は決め直されるが、送らない）
+    寸法(pane, 1580)
+    act(() => {
+      ObserverStub.instances.at(-1)?.fire()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(resize).not.toHaveBeenCalled()
+
+    // 戻った瞬間に、いまの行数を送る（デバウンスを待たない）
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(resize).toHaveBeenCalledWith(CARD, 120, term.rows)
   })
 
   it('片付けたら、次の1枚が操作中を名乗れること', async () => {

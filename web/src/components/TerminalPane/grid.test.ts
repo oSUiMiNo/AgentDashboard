@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TERMINAL_GRID } from './TerminalPane'
+import { DEFAULT_ROWS, GRID_COLS } from './fit'
 
 /**
  * 端末の格子と、CLI の既定が離れていないこと（コードレビュー対応9）。
@@ -75,5 +76,14 @@ describe('端末の格子と CLI の既定', () => {
     // 行は入れ物の高さに追従するので比べない（上頭のコメント参照）
     const source = cliSource()
     expect(既定値(source, 'cols')).toBe(TERMINAL_GRID.cols)
+  })
+
+  it('決める側の定数（`fit.ts`）と、初期値の `TERMINAL_GRID` が同じ値であること', () => {
+    // **二重定義の見張り**（2026-12-01 のコードレビュー）。`fit.ts` の `GRID_COLS`・
+    // `DEFAULT_ROWS` と `TerminalPane.tsx` の `TERMINAL_GRID` は別々に書いてある。
+    // 片方だけ動かすと、開いた瞬間の桁行と、追従した後の桁行が食い違う。
+    // **値を1か所へ寄せる改修はしない**（初期値と規則で意味が違う）ので、一致だけを見る。
+    expect(TERMINAL_GRID.cols).toBe(GRID_COLS)
+    expect(TERMINAL_GRID.rows).toBe(DEFAULT_ROWS)
   })
 })
