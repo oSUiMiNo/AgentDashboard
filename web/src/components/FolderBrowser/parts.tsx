@@ -97,7 +97,10 @@ export function NameInput({
         }}
       />
       {error !== undefined && (
-        <div data-testid="folder-name-error" className="px-2 pb-1 text-xs text-red-400">
+        <div
+          data-testid="folder-name-error"
+          className="min-w-0 px-2 pb-1 text-xs text-red-400 [overflow-wrap:anywhere]"
+        >
           {error}
         </div>
       )}
