@@ -240,15 +240,11 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-@supports not selector(::-webkit-scrollbar) {
-  .markdown-block-editor .md-source-text {
-    scrollbar-width: thin;
-    scrollbar-color: var(--md-border) transparent;
-  }
-}
-.markdown-block-editor .md-source-text::-webkit-scrollbar { width: 10px; height: 10px; }
-.markdown-block-editor .md-source-text::-webkit-scrollbar-track { background: transparent; }
-.markdown-block-editor .md-source-text::-webkit-scrollbar-thumb { background: var(--md-border); border: 3px solid transparent; border-radius: 99px; background-clip: content-box; }
+/*
+  **ソースブロックのスクロールバーも、全体の作法に任せる**（index.css の
+  「アプリ全体で1つの作法に揃える」）。ここだけ 10px・別色にすると、同じ
+  編集画面の中に太さの違うバーが並ぶ（2026-12-02 の総点検）。
+*/
 .markdown-block-editor .milkdown img { max-width: 100%; height: auto; border-radius: .35rem; }
 .markdown-block-editor .milkdown .image-resize-handle,
 .markdown-block-editor .milkdown .image-edit .uploader,

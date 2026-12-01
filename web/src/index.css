@@ -429,6 +429,63 @@
   color: var(--muted-foreground);
   white-space: pre;
 }
+/*
+  **スクロールバーは、アプリ全体で1つの作法に揃える**（ui_design §78・`DESIGN.md` §40.5・§40.6・§48.19）。
+
+  | 決め | 値 |
+  |---|---|
+  | 帯 | 12px（縦も横も） |
+  | 見えるつまみ | 6px（縁を3px透かして、帯の中央へ置く） |
+  | 溝（`-track`） | **透明。** 地と別の色の帯を立てない |
+  | 矢印のボタン | **出さない** |
+  | 色 | `--scroll-thumb`（地＋白19%）・載せると `--scroll-thumb-hover`（地＋白30%） |
+
+  **ここで全体に当てる。** 前は `.file-scroll`・`.slash-card`・Markdown のソースブロックだけが
+  自前の寸法を持ち、**それ以外の箱（一覧・会話・サイドバー・設定・ダイアログ・メモ）は
+  ブラウザの既定のまま**だった。同じ画面に太さの違うバーが並び、OS によっては矢印の
+  ボタンまで出ていた（2026-12-02 の総点検）。
+
+  **標準プロパティ（`scrollbar-width` / `scrollbar-color`）は、`::-webkit-scrollbar` を
+  持たないブラウザにだけ渡す**（§40.6）。ここ以外の場所に素で書くと、その要素では
+  擬似要素の指定が丸ごと無視される（`session-screen.test.ts` が数を数えている）。
+
+  **横にだけ送る箱は、下のより強い規則でバーを消す**（コード・表・タブ・`[data-edge-fade]`）。
+  消した箱は、続きがあることを端のぼかしで示す（§40.8）。
+*/
+:root {
+  --scroll-band: 12px;
+  --scroll-thumb: rgb(255 255 255 / 19%);
+  --scroll-thumb-hover: rgb(255 255 255 / 30%);
+}
+::-webkit-scrollbar {
+  width: var(--scroll-band);
+  height: var(--scroll-band);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-thumb-hover);
+}
+@supports not selector(::-webkit-scrollbar) {
+  /* `scrollbar-width` は継承しないので箱ごとに渡す。色（`scrollbar-color`）は継承するので根に1回 */
+  * {
+    scrollbar-width: thin;
+  }
+  html {
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
 .prose-dashboard pre > code::-webkit-scrollbar,
 .prose-dashboard table::-webkit-scrollbar,
 .markdown-block-editor .cm-scroller::-webkit-scrollbar,
@@ -505,31 +562,18 @@
 .open-in-opened:hover {
   background-color: color-mix(in srgb, var(--accent-solid) 30%, var(--background));
 }
-@supports not selector(::-webkit-scrollbar) {
-  .file-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 19%) transparent;
-  }
-}
-.file-scroll::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-.file-scroll::-webkit-scrollbar-track,
-.file-scroll::-webkit-scrollbar-corner {
-  background: transparent;
-}
-.file-scroll::-webkit-scrollbar-button {
-  display: none;
-}
-.file-scroll::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 19%);
-  border-radius: 99px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-.file-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgb(255 255 255 / 30%);
+/*
+  `.file-scroll` は、寸法も色も**上の全体の作法に任せる。** ここで上書きすると、
+  同じ画面に太さの違うバーがまた並ぶ（2026-12-02）。
+*/
+/*
+  **読み取り専用の生テキストは、横に送らせない。** `whitespace-pre-wrap` で折り返すが、
+  区切りの無い長い塊（ハッシュ・長い URL）は折れずにはみ出し、**この箱だけブラウザ既定の
+  横バー**が出ていた（2026-12-02 の総点検）。`pre-wrap` の折り返しは残したまま、
+  折れない塊だけを割る。
+*/
+.file-raw {
+  overflow-wrap: anywhere;
 }
 .file-editor-stack > .file-editor-marks {
   z-index: 0;
@@ -1057,6 +1101,13 @@
 .speech-bubble {
   --code-ground: color-mix(in srgb, var(--bubble-ground) 90%, white);
   --code-thumb: color-mix(in srgb, var(--bubble-ground) 81%, white);
+  /*
+    **吹き出しの中のスクロールバーは、地の青に合わせる。** 全体の作法（地＋白19%）は
+    暗い地の上でしか合わない——青の上では灰色のつまみが沈む。色だけを差し替え、
+    帯の太さ・溝の透明・矢印を消すは全体の作法のまま使う。
+  */
+  --scroll-thumb: var(--code-thumb);
+  --scroll-thumb-hover: color-mix(in srgb, var(--bubble-ground) 72%, white);
 }
 .speech-bubble .prose-dashboard blockquote {
   border-left-color: color-mix(in oklch, var(--bubble-ground) 40%, white 25%);
@@ -1297,29 +1348,10 @@
   overflow: auto;
 }
 /*
-  スクロールバーはコードブロックと**同じ寸法に揃える**（2026-09-06）。
-  分け方の理由は上の「参考そのままを再現する」に書いた——**ここで
-  `scrollbar-width` を Chromium へ書くと、下の寸法が効かなくなる。**
+  スクロールバーは、**全体の作法に任せる**（上部の「アプリ全体で1つの作法に揃える」）。
+  吹き出しの中だけは、地の青に合わせたつまみへ差し替える（`.speech-bubble` が
+  `--scroll-thumb` を上書きしている）。
 */
-@supports not selector(::-webkit-scrollbar) {
-  .slash-card {
-    scrollbar-width: thin;
-    scrollbar-color: var(--code-thumb, rgb(255 255 255 / 22%)) transparent;
-  }
-}
-.slash-card::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-.slash-card::-webkit-scrollbar-track {
-  background: transparent;
-}
-.slash-card::-webkit-scrollbar-thumb {
-  background: var(--code-thumb, rgb(255 255 255 / 22%));
-  border-radius: 99px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
 
 
 /*
