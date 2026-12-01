@@ -148,6 +148,9 @@ async fn 枝分かれを頼む(target: &client::Target, card_id: CardId) {
     ws.send(&ClientMessage::BranchSession { card_id })
         .await
         .expect("送れること");
+    // **送った直後に閉じない。** サーバが受け取る前に切れると、頼みが処理されず
+    // 断りも来ない（`make ci` のように他のテストと並ぶと起きやすい）
+    tokio::time::sleep(Duration::from_millis(50)).await;
     ws.close().await;
 }
 
