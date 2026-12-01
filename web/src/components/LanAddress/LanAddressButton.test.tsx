@@ -395,31 +395,28 @@ describe('置き場所を知らない（要件の完了条件8）', () => {
 
 describe('帯のボタンの大きさと見た目', () => {
   /*
-    **大きくした**（2026-09-05・利用者の指定）。ベル・IP・設定の3つを揃えている。
-    **一度 48px にしたが 40px へ戻した**（2026-09-06）——サイドバーの段と共有しており、
-    あちらが「大きすぎた」と指摘されたため。3つは同じ帯のアイコンボタンなので、
-    **片方だけ残すと段が2つに割れる**。
+    **帯を詰めた**（レイアウト修正_2026-1202・利用者の要望「帯を0.7倍くらいに」）。
+    ベル・IP・設定の3つは揃えている。**40px の `icon-xl` から 28px の `icon-sm` へ**。
+    3つは同じ帯のアイコンボタンなので、**片方だけ残すと段が2つに割れる**。
 
-    見張り方は `FilesToggle.test.tsx` と同じ——**器だけを大きくすると絵が中で泳ぐ**ので、
-    `icon-xl`（器 40px・絵 20px）の段をそのまま使っていることを見る。個別の
-    `className` で当て直すと、次に同じ大きさが要るときにまた書くことになる。
+    見張り方は `FilesToggle.test.tsx` と同じ——器と絵の比は段が持っているので、
+    個別の `className` で当て直していないことを見る。
   */
-  it('器は 40px の段を使う（個別に上書きしていない）', () => {
+  it('器は 28px の段を使う（個別に上書きしていない）', () => {
     useLanAddressStore.setState({ view: view(), loaded: true })
     render(<LanAddressButton />)
 
     const 押す = screen.getByTestId('lan-address-copy')
-    // `size-10` = 40px。**28px の `size-7` に戻ると落ちる**
-    expect(押す.className).toContain('size-10')
-    expect(押す.className).not.toContain('size-7')
+    // `size-7` = 28px。**40px の `size-10` に戻ると落ちる**
+    expect(押す.className).toContain('size-7')
+    expect(押す.className).not.toContain('size-10')
   })
 
-  it('絵も一緒に大きくなる（20px）', () => {
+  it('絵の大きさは段に任せ、呼ぶ側で当てない', () => {
     useLanAddressStore.setState({ view: view(), loaded: true })
     render(<LanAddressButton />)
 
     const 押す = screen.getByTestId('lan-address-copy')
-    expect(押す.className).toContain("[&_svg:not([class*='size-'])]:size-5")
     // 呼ぶ側が大きさを当てていないこと（当てると段が効かなくなる）
     expect(押す.querySelector('svg')?.getAttribute('class')).toBeNull()
   })

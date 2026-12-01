@@ -46,7 +46,7 @@ export function FilesToggle({ open, onToggle }: Props) {
     <Button
       type="button"
       variant="ghost"
-      size="icon-xl"
+      size="icon-sm"
       data-testid="project-files-toggle"
       aria-expanded={open}
       aria-label="サイドバー"
@@ -54,7 +54,7 @@ export function FilesToggle({ open, onToggle }: Props) {
       className="shrink-0"
       onClick={onToggle}
     >
-      {/* 寸法はボタン側が当てる（`icon-xl` は `size-5`＝20px を当てる） */}
+      {/* 寸法はボタン側が当てる（`icon-sm` は器を28pxにする） */}
       <svg
         aria-hidden
         viewBox="0 0 24 24"

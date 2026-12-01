@@ -269,7 +269,7 @@ function Shell() {
                 <PopoverTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-xl"
+                    size="icon-sm"
                     data-testid="global-memo-toggle"
                     aria-label="全体のメモ"
                     title="全体のメモ"
@@ -313,7 +313,7 @@ function Shell() {
                   />
                 </PopoverContent>
               </Popover>
-              <Button asChild variant="ghost" size="icon-xl">
+              <Button asChild variant="ghost" size="icon-sm">
                 <Link
                   to={SETTINGS}
                   data-testid="settings-link"

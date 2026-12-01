@@ -244,7 +244,7 @@ export function SessionView({
           */}
           <h2
             data-testid="project-name"
-            className="min-w-0 truncate text-base font-semibold tracking-wide"
+            className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
             title={session.project}
           >
             {名前}

@@ -262,10 +262,10 @@ describe('「履歴」の帯（§5-2）', () => {
   })
 
   it('床の見出しは、画面の帯が引き受けている', () => {
-    // §13.2 の Section Title（15〜18px / Semibold）。`text-base` = 16px
+    // §13.2 の Section Title（15〜18px / Semibold）。`text-[15px]`
     const h2 = /data-testid="project-name"\s*\n\s*className="([^"]*)"/.exec(SESSION)
     expect(h2, 'project-name の見出しが見つからない').not.toBeNull()
-    expect(h2![1]).toContain('text-base')
+    expect(h2![1]).toContain('text-[15px]')
     expect(h2![1]).toContain('font-semibold')
   })
 
