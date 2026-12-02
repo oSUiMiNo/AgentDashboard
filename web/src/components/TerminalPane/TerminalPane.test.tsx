@@ -1427,14 +1427,14 @@ describe('TerminalPane の文字サイズ', () => {
     expect(pane.dataset.fontSize).toBe('10')
   })
 
-  it('区画 672px では、120桁が収まる 9px になること', async () => {
+  it('区画 672px では、120桁が収まる 9.1px になること', async () => {
     const { pane } = await 当てる(672, 6.0205)
-    expect(pane.dataset.fontSize).toBe('9')
+    expect(pane.dataset.fontSize).toBe('9.1')
   })
 
-  it('幅 390px では 5.1px まで縮むこと', async () => {
+  it('幅 390px では 5.2px まで縮むこと', async () => {
     const { pane } = await 当てる(390, 6.0205)
-    expect(pane.dataset.fontSize).toBe('5.1')
+    expect(pane.dataset.fontSize).toBe('5.2')
   })
 
   it('下限 4px より小さくならないこと', async () => {
@@ -1445,7 +1445,7 @@ describe('TerminalPane の文字サイズ', () => {
   it('文字幅を測れない環境では 6px とみなし、控えの印を付けること', async () => {
     const { pane } = await 当てる(672, null)
     expect(pane.dataset.fontSizeFallback).toBe('1')
-    expect(pane.dataset.fontSize).toBe('9')
+    expect(pane.dataset.fontSize).toBe('9.1')
   })
 
   it('同じ寸法のまま見張りが続けて鳴っても、大きさを書き換えないこと', async () => {
@@ -1486,7 +1486,7 @@ describe('TerminalPane の文字サイズ', () => {
     expect(pane.dataset.fontSize).toBeUndefined()
 
     act(() => resolveFonts?.())
-    await waitFor(() => expect(pane.dataset.fontSize).toBe('9'))
+    await waitFor(() => expect(pane.dataset.fontSize).toBe('9.1'))
   })
 })
 
@@ -1595,22 +1595,22 @@ describe('TerminalPane の行数', () => {
 
   it('入れ物の高さに合わせて行数が変わり、列は 120 のままであること', async () => {
     const { pane, term } = await 当てる(720)
-    // rowsFor(720, 12) = floor((720-16)/12) = 58
-    expect(term.rows).toBe(58)
+    // rowsFor(720, 12) = floor((720-8)/12) = 59
+    expect(term.rows).toBe(59)
     expect(term.cols).toBe(120)
-    expect(pane.dataset.rows).toBe('58')
+    expect(pane.dataset.rows).toBe('59')
   })
 
   it('高い窓では行数がもっと増えること', async () => {
     const { term } = await 当てる(1580)
-    expect(term.rows).toBe(130)
+    expect(term.rows).toBe(131)
     expect(term.cols).toBe(120)
   })
 
   it('文字サイズと行数を一度に決め直すこと', async () => {
     const { pane } = await 当てる(720, CARD)
-    expect(pane.dataset.fontSize).toBe('9')
-    expect(pane.dataset.rows).toBe('58')
+    expect(pane.dataset.fontSize).toBe('9.1')
+    expect(pane.dataset.rows).toBe('59')
   })
 
   it('最初に測れた行数はすぐ1回送り、そのあとの変化は 150ms 待って1回であること', async () => {
@@ -1624,7 +1624,7 @@ describe('TerminalPane の行数', () => {
     })
     // 最初に測れた行数は、開いた直後の食い違いを直すため**すぐ**送る
     await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
-    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 58)
+    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 59)
     // 2回目からの変化は 150ms 待って1回（文字サイズの 100ms だけでは送らない）
     resize.mockClear()
     寸法(pane, 1000)

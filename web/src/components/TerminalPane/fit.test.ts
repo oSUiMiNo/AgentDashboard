@@ -29,11 +29,11 @@ afterEach(() => {
 describe('availableWidth', () => {
   it('区画 672px から余白と端数の余裕を引く', () => {
     expect(availableWidth(672)).toBe(672 - CONTAINER_PADDING * 2 - WIDTH_SLACK)
-    expect(availableWidth(672)).toBe(654)
+    expect(availableWidth(672)).toBe(662)
   })
 
   it('狭い入れ物でも余白のぶんを引く', () => {
-    expect(availableWidth(100)).toBe(82)
+    expect(availableWidth(100)).toBe(90)
   })
 
   it('0 は 0', () => {
@@ -95,7 +95,7 @@ describe('rowsFor', () => {
   })
 
   it('窓が高い（1580px）なら 130行', () => {
-    expect(rowsFor(1580, 12)).toBe(130)
+    expect(rowsFor(1580, 12)).toBe(131)
   })
 
   it('入れ物が行の高さより小さくても最低1行', () => {
@@ -118,7 +118,7 @@ describe('定数', () => {
     expect(DEFAULT_ROWS).toBe(40)
     expect(MIN_FONT_SIZE).toBe(4)
     expect(MAX_FONT_SIZE).toBe(10)
-    expect(CONTAINER_PADDING).toBe(8)
+    expect(CONTAINER_PADDING).toBe(4)
     expect(WIDTH_SLACK).toBe(2)
     expect(FONT_DEBOUNCE_MS).toBe(100)
     expect(ROWS_DEBOUNCE_MS).toBe(150)

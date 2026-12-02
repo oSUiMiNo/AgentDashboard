@@ -32,8 +32,8 @@ export const MIN_FONT_SIZE = 4
 /** 文字の大きさの上限（px）。広い区画で字を大きくしない。 */
 export const MAX_FONT_SIZE = 10
 
-/** 入れ物の内側の余白（`p-2` の一辺）。 */
-export const CONTAINER_PADDING = 8
+/** 入れ物の内側の余白（`p-1` の一辺）。 */
+export const CONTAINER_PADDING = 4
 
 /** 端数で横へ 1px はみ出すのを避ける余裕。 */
 export const WIDTH_SLACK = 2

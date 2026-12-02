@@ -197,10 +197,14 @@ export function Sidebar({
         exit={{ x: '-100%' }}
         transition={スライド}
         style={{ '--files-folder-w': `${width}px` } as CSSProperties}
-        /* **広い窓では右の余白を足さない**（利用者の要望 2026-12-02「この3か所、
-           余白多すぎ」）。ここに `pr-3` があると、取り合いの器の `gap-4` と二重になって
-           フォルダとファイルの間に 28px 空いていた。器の gap だけに任せる */
-        className="bg-background fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 md:absolute md:w-[var(--files-folder-w,20rem)] md:p-0"
+        /* **広い窓では余白を詰める**（利用者の要望 2026-12-02「この3か所、
+           余白多すぎ」）。`pr-3`（12px）があると、取り合いの器の `gap-4` と二重になって
+           フォルダとファイルの間に 28px 空いていた。
+
+           **ただし右へ 4px だけ残す**（`FileColumn` と同じ）。縁（`FilesResizer`）の
+           当たり判定は 8px を半分ずつ跨ぐので、**0 にすると一覧のスクロールバーの
+           右端 4px が縁に取られる**（2026-12-02 のレビュー対応）。 */
+        className="bg-background fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 md:absolute md:w-[var(--files-folder-w,20rem)] md:p-0 md:pr-1"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>
