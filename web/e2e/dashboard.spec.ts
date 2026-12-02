@@ -364,6 +364,37 @@ test('アプリの帯は 25px（中身24＋線1）で、下端に1px の線が�
   expect(押す!.height).toBeCloseTo(24, 0)
 })
 
+test('地の余白は左12・右0で、帯のボタンだけ 8px 戻す', async ({ page }) => {
+  /*
+    **利用者の要望「右の余白はゼロにして」「ビューの見える範囲はぎちぎちに右に伸ばして」
+    「歯車は少しだけ寄せて」**（レイアウト修正_2026-1202）。右を 0 にすると、いちばん右の
+    セッション・ファイルビュアの面が窓の端まで届く。**帯の操作だけは端に貼り付かない**。
+  */
+  await page.setViewportSize({ width: 1000, height: 780 })
+  await openDashboard(page)
+
+  const 地 = page.locator('main').first()
+  const [左, 右] = await 地.evaluate((el) => {
+    const s = getComputedStyle(el)
+    return [s.paddingLeft, s.paddingRight]
+  })
+  expect(左, '左の余白').toBe('12px')
+  expect(右, '右の余白は 0').toBe('0px')
+
+  const 帯 = page.locator('header').first()
+  expect(
+    await 帯.evaluate((el) => getComputedStyle(el).paddingRight),
+    '帯の操作は端から 8px 戻す',
+  ).toBe('8px')
+
+  // **横へはみ出さない**（右を 0 にしたぶん、狭い窓でバーが出やすい）
+  const はみ出す = await page.evaluate(() => {
+    const de = document.documentElement
+    return de.scrollWidth > de.clientWidth
+  })
+  expect(はみ出す).toBe(false)
+})
+
 test('帯の高さは、最終活動の表記が変わっても変わらない', async ({ page }) => {
   /*
     **このイシューの3件目そのもの。** 最終活動は「放っておくだけで文字数が変わる」
