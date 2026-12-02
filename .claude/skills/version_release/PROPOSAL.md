@@ -122,7 +122,7 @@
 担当イシュー：構造化ビューの展開表示を項目ごとに読める形に整える（0.1.178 の版上げ）
 背景：2026-12-02、0.1.178 の版上げで、Haiku の作業役が `rate_limit, HTTP 429`（週の上限、翌 1:00 に回復）で開始2分で止まった。SKILL.md は「作業役はローワーカ」を前提にしているため、止まったときの代行手順が無く、呼び出し側が mainflow を読みながら手で全段（preflight・gate1・bump・changelog-set・check-version・gate3・ship・build-live・release-check・state-doc-update）を流した
 特記事項：代行すると、版のコミットの署名行が「Claude Haiku 5.5」のままになる（実際に作ったのは別のモデル）。署名行をどうするかも決める。上限は作業役だけでなく、その回のサブエージェント全部に効く
-クローズ：—
+クローズ：反映（2026-12-02、0.1.179 の版上げ）。同じ週の上限でまた止まった（Haiku は翌 1:00 まで回復しない）。呼び出し側が mainflow をそのまま代行し、署名行は実際に作った側の `Claude Code <noreply@anthropic.com>` にした。代行の実測は memory_improvement/2026-12-02_haiku-weekly-limit-caller-takes-over.md
 
 <!-- proposal_submit:detail-sections -->
 
