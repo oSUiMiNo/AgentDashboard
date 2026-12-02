@@ -804,6 +804,27 @@ pub async fn api_move_entry(
         ));
     }
 
+    /*
+      **ハーネスの根の中のものは、その根の外へ移せない**
+      （`フォルダやファイルをドラッグで移動できるようにする` のレビュー指摘）。
+
+      名前だけを見る [`鍵のファイルか`] では、**フォルダごと**運ぶ道が抜ける——
+      `~/.claude/profiles/.credentials.json` のような「鍵の名前でない入れ物の中の鍵」を、
+      フォルダをプロジェクトへ移すだけで根の外へ出せてしまう。削除は空でないフォルダを
+      断り、改名は親を変えられないので、この口だけが部分木を運べる
+    */
+    if let Some(根) = harness_roots
+        .iter()
+        .find(|根| protocol::path::is_under(根, &query.path))
+    {
+        if !protocol::path::is_under(根, &query.to) {
+            return Err((
+                StatusCode::CONFLICT,
+                "設定フォルダ（ハーネス）の根の中は、その根の外へは移せません".to_string(),
+            ));
+        }
+    }
+
     let roots = writable_roots_for(&state, &identity, &host).await?;
 
     // **根そのものは動かせない。** 改名・削除と同じ理由（設計§5-2）
@@ -814,8 +835,13 @@ pub async fn api_move_entry(
         ));
     }
 
-    if !書けるか(&query.path, &roots) || !書けるか(&query.to, &roots) {
+    // **外れたほうのパスを名指しする。** 移す先だけが外れているのに元を名指しすると、
+    // 直せる場所とは違う所を直しに行く
+    if !書けるか(&query.path, &roots) {
         return Err(入口の断り::許可の外.応答(&query.path, &roots));
+    }
+    if !書けるか(&query.to, &roots) {
+        return Err(入口の断り::許可の外.応答(&query.to, &roots));
     }
 
     let moved = state

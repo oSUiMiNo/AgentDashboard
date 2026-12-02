@@ -1615,7 +1615,10 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
     );
   }
 
-  function 置く(onDeleted?: (path: string) => void) {
+  function 置く(
+    onDeleted?: (path: string) => void,
+    onPickFile?: (path: string) => void,
+  ) {
     // **作る・名前を変える・消すのはツリー（サイドバー）の機能。** `FolderBrowser` は
     // PJT を足すときのフォルダ選びで、作成・削除の対象外である（設計§8-5）
     render(
@@ -1624,7 +1627,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
         root={ROOT}
         loadExpanded={() => []}
         onExpandedChange={() => {}}
-        onPickFile={() => {}}
+        onPickFile={onPickFile ?? (() => {})}
         onDeleted={onDeleted}
       />,
     );
@@ -1673,9 +1676,9 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
 
   async function 運んで落とす(元: HTMLElement, 先: HTMLElement) {
     const 入れ物 = データ転送();
-    const 元の行 = 元.closest("li");
-    const 先の行 = 先.closest("li");
-    if (元の行 === null || 先の行 === null) throw new Error("行の器が無い");
+    // パンくずの段は `li` の中に無いので、その要素自身を的にする
+    const 元の行 = 元.closest("li") ?? 元;
+    const 先の行 = 先.closest("li") ?? 先;
     fireEvent.dragStart(元の行, { dataTransfer: 入れ物 });
     fireEvent.dragOver(先の行, { dataTransfer: 入れ物 });
     fireEvent.drop(先の行, { dataTransfer: 入れ物 });
@@ -2093,6 +2096,48 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       });
     });
 
+    it("パンくずの根の段へ落としても、PJT の直下へ移せる", async () => {
+      口([{ name: "docs", kind: "dir", writable: true }], true, {
+        [`${ROOT}/docs`]: [{ name: "a.md", kind: "file", writable: true }],
+      });
+      置く();
+      await userEvent.click(await 行の名("docs"));
+      await 行の名("a.md");
+
+      await 運んで落とす(await 行の名("a.md"), screen.getByTitle(ROOT));
+
+      await waitFor(() => {
+        const 動き = 問い.find(
+          (each) => each.method === "POST" && each.url.includes("/entry/move"),
+        );
+        expect(動き).toBeTruthy();
+        const url = new URL(動き!.url, "http://x");
+        expect(url.searchParams.get("path")).toBe(`${ROOT}/docs/a.md`);
+        expect(url.searchParams.get("to")).toBe(ROOT);
+      });
+    });
+
+    it("移動先を選んでいる間に根の段を押すと、PJT の直下へ移る", async () => {
+      口([{ name: "docs", kind: "dir", writable: true }], true, {
+        [`${ROOT}/docs`]: [{ name: "a.md", kind: "file", writable: true }],
+      });
+      置く();
+      await userEvent.click(await 行の名("docs"));
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-move"));
+      await screen.findByTestId("folder-move-hint");
+
+      await userEvent.click(screen.getByTitle(ROOT));
+
+      await waitFor(() => {
+        const 動き = 問い.find(
+          (each) => each.method === "POST" && each.url.includes("/entry/move"),
+        );
+        expect(動き).toBeTruthy();
+        expect(new URL(動き!.url, "http://x").searchParams.get("to")).toBe(ROOT);
+      });
+    });
+
     it("フォルダを自分の中へは落とせない", async () => {
       口([{ name: "docs", kind: "dir", writable: true }], true, {
         [`${ROOT}/docs`]: [{ name: "sub", kind: "dir", writable: true }],
@@ -2150,6 +2195,24 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       expect(問い.some((each) => each.method === "POST" && each.url.includes("/entry/move"))).toBe(
         false,
       );
+    });
+
+    it("移動先を選んでいる間は、ファイルの行を押しても開かない（レビュー 2026-12-03）", async () => {
+      口([
+        { name: "a.md", kind: "file", writable: true },
+        { name: "b.md", kind: "file", writable: true },
+      ]);
+      const 開いた: string[] = [];
+      置く(undefined, (path) => 開いた.push(path));
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-move"));
+      await screen.findByTestId("folder-move-hint");
+
+      // **狙いが外れて別のファイルを押しても、ビューアは開かない**（移動の知らせも残る）
+      await userEvent.click(await 行の名("b.md"));
+      expect(開いた).toEqual([]);
+      expect(screen.getByTestId("folder-move-hint")).toBeTruthy();
     });
 
     it("移せなかったときは、サーバの断り文をその場に出す", async () => {

@@ -18,7 +18,7 @@
 //! | A2S | 自分の接続から**他人の card_id** を報告する |
 //! | 別の PC のログを引く口 | 他人の PC を宛先に `GET /api/hosts/{id}/logs` する（ログ設計§13-1） |
 //! | ファイルの窓読み | 他人の PC を宛先に `GET /api/hosts/{id}/file?as=range` する（ファイル閲覧の上限 設計§12-2） |
-//! | **ファイルの作成・改名・削除** | 他人の PC を宛先に `POST /api/hosts/{id}/entry`・`…/entry/rename`・`DELETE …/entry` する（`フォルダとファイルを追加できるようにしてほしい` 設計§5-2・追記 2026-12-01）。親は**自分の根の内側**を指定して、根の判定で先に落ちないようにする |
+//! | **ファイルの作成・改名・削除・移動** | 他人の PC を宛先に `POST /api/hosts/{id}/entry`・`…/entry/rename`・`…/entry/move`・`DELETE …/entry` する（`フォルダとファイルを追加できるようにしてほしい` 設計§5-2・追記 2026-12-01、移動は 2026-12-03）。親は**自分の根の内側**を指定して、根の判定で先に落ちないようにする |
 //! | ブラウザのログの受け口 | 他人の card_id を名乗って `POST /api/client-logs` する（ログ設計§12-5） |
 //! | CLI の札（CLI設計§5-2・§5-3） | `cli` の札で REST と `/ws` を通し、見えるのは自分のカードだけ／他人のカードは名指しでも知らないカードと同じ言葉／`agent` の札・失効した札・用途違いの札は通らない／**札が通らないとき Cookie へ落ちない** |
 //!
@@ -1676,6 +1676,22 @@ async fn 他人の_PC_には作れず名前も変えられず_自分の_PC_な�
             backend.name
         );
 
+        // ②-3 他人の PC のファイルも移せない。同じ言葉（追記 2026-12-03）
+        let 移動 = |agent: uuid::Uuid| {
+            format!(
+                "/api/hosts/{agent}/entry/move?path={}&to={}",
+                escape("/tmp/project/a.md"),
+                escape("/tmp/project/sub")
+            )
+        };
+        let (status, body) = browser.request("POST", &移動(their_agent_id.0), None).await;
+        assert_eq!(status, 404, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("繋がっていません"),
+            "[{}] 存在が分かる断り方になっている: {body}",
+            backend.name
+        );
+
         // ③ 肯定側：自分の PC なら通る。**根が PC へ運ばれること**も見る
         let my_agent_id = arena
             .registry
@@ -1772,6 +1788,7 @@ async fn 作る口を名乗らない_PC_は四〇九で断られる() {
             .find(|(agent_id, _)| *agent_id == my_agent_id)
             .expect("自分の PC の名乗りが在ること");
         value["supports_fs_edit"] = serde_json::json!(false);
+        value["supports_fs_move"] = serde_json::json!(false);
         pairing::save_capabilities(&backend.db, my_agent_id, value)
             .await
             .expect("名乗りを書き換えられること");
@@ -1812,6 +1829,31 @@ async fn 作る口を名乗らない_PC_は四〇九で断られる() {
         mine_agent
             .expect_none_of(Duration::from_millis(300), "作る問い", |message| {
                 matches!(message, protocol::a2s::ServerToAgent::CreateEntry { .. })
+            })
+            .await;
+
+        // 移す口も名乗らない PC は 409。**問いは投げない**（追記 2026-12-03）
+        let (status, body) = browser
+            .request(
+                "POST",
+                &format!(
+                    "/api/hosts/{}/entry/move?path={}&to={}",
+                    my_agent_id.0,
+                    escape("/tmp/project/a.md"),
+                    escape("/tmp/project/sub")
+                ),
+                None,
+            )
+            .await;
+        assert_eq!(status, 409, "[{}] {body}", backend.name);
+        assert!(
+            body.contains("この PC は版が古い"),
+            "[{}] 直せる理由を言うこと: {body}",
+            backend.name
+        );
+        mine_agent
+            .expect_none_of(Duration::from_millis(300), "移す問い", |message| {
+                matches!(message, protocol::a2s::ServerToAgent::MoveEntry { .. })
             })
             .await;
 

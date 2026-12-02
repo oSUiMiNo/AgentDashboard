@@ -666,13 +666,16 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
   }, [移動の相手])
 
   /** 移したあと、古いパスに残った枝・控え・展開の記録を片付ける */
-  const 移した跡を片付ける = (元: string, 先: string, kind: 'dir' | 'file') => {
-    dropListing(host, 元)
-    dropListing(host, 先)
-    if (kind === 'dir') {
-      forgetUnder(元)
-    }
-  }
+  const 移した跡を片付ける = useCallback(
+    (元: string, 先: string, kind: 'dir' | 'file') => {
+      dropListing(host, 元)
+      dropListing(host, 先)
+      if (kind === 'dir') {
+        forgetUnder(元)
+      }
+    },
+    [host, forgetUnder],
+  )
 
   const 移す = useCallback(
     async (
@@ -697,7 +700,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         set移動の断り(err instanceof HostFsError ? err.message : '移せませんでした')
       }
     },
-    [host, refresh, forgetUnder, onRenamed],
+    [host, refresh, 移した跡を片付ける, onRenamed],
   )
 
   /** 行を押したとき。**移動先を選んでいる間だけ、フォルダを移す先として受け取る** */
@@ -753,6 +756,12 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
     if (元 === null) {
       return
     }
+    /*
+      **受け付けない場所でも、外の一覧へは渡さない。** 渡すと、運んでいるフォルダの
+      中の余白に乗せただけで、外側の一覧（根など）が「ここへ落とせます」と名乗り、
+      **落とすつもりのない所へ動く**（入れ子の `ul` を全部たどると起きる）
+    */
+    event.stopPropagation()
     if (!書ける先 || !移せる先か(元, 先)) {
       if (落とし先 !== null) {
         set落とし先(null)
@@ -761,7 +770,6 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
       return
     }
     event.preventDefault()
-    event.stopPropagation()
     event.dataTransfer.dropEffect = 'move'
     if (落とし先 !== 先) {
       set落とし先(先)
@@ -788,6 +796,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
       return
     }
     event.preventDefault()
+    // **受け付けない場所でも外へ渡さない**（`上に乗った` と同じ理由）
     event.stopPropagation()
     運びを片付ける()
     if (!書ける先 || !移せる先か(元, 先)) {
@@ -960,7 +969,9 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
                   root={root}
                   開いている印={開く口 !== undefined && isOpenedIn(開く口.view, full)}
                   onToggle={行を押した}
-                  onPickFile={onPickFile}
+                  // **移動先を選んでいる間、ファイルの行は押せなくする。** 押すと
+                  // ビューアが開き、移動の知らせだけが残る（指の狙いが外れたとき）
+                  onPickFile={移動の相手 === null ? onPickFile : undefined}
                   onCopy={copy}
                   dropTarget={entry.kind === 'dir' && 落とし先 === full}
                 />
@@ -1013,6 +1024,18 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
               // contextmenu だけ止めても**外側のツリーのメニューが同時に開く**
               onPointerDown={(event) => event.stopPropagation()}
               onContextMenu={(event) => event.stopPropagation()}
+              // **根の段も落とし先にする。** 一覧の外の余白の代わりに、ここへ落としても
+              // PJT の直下へ移せる（狭い画面で余白が少ないときの道）
+              onDragOver={(event) => 上に乗った(root, 根の書けるか, event)}
+              onDrop={(event) => 落とした(root, 根の書けるか, event)}
+              onClick={() => {
+                // **移動先を選んでいる間だけ**、押したら根へ移す（ふだんは何もしない）
+                const 元 = 移動の相手
+                if (元 === null || (元.kind !== 'dir' && 元.kind !== 'file')) {
+                  return
+                }
+                void 移す({ path: 元.path, name: 元.name, kind: 元.kind, 親: 元.親 ?? root }, root)
+              }}
             >
               {根.label}
             </span>
@@ -1081,7 +1104,22 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
       }}
       onDelete={(相手) => void 削除する(相手)}
     >
-      <div data-testid="folder-browser" data-mode="tree" data-path={root} className={器のクラス}>
+      <div
+        data-testid="folder-browser"
+        data-mode="tree"
+        data-path={root}
+        className={器のクラス}
+        // **ツリーの外へ出たら、開く時計を止める。** 止めないと、フォルダに乗せてから
+        // 余白へ移っただけで勝手に開き、行がずれて別の所へ落ちる
+        onDragLeave={(event) => {
+          const 次 = event.relatedTarget
+          if (次 instanceof Node && event.currentTarget.contains(次)) {
+            return
+          }
+          開く時計を止める()
+          set落とし先(null)
+        }}
+      >
         {開く口 === undefined ? (
           パンくず
         ) : (

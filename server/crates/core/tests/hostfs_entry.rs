@@ -634,3 +634,60 @@ async fn 鍵のファイルは移せない() {
     assert!(body.contains("鍵のファイルは画面から移せません"), "{body}");
     assert!(std::path::Path::new(&宛先).exists(), "移さないこと");
 }
+
+#[tokio::test]
+async fn ハーネスの根の中は根の外へ移せず_断りは外れたほうのパスを言う() {
+    let server = common::TestServer::start_with(config_for("moveharness")).await;
+    let harness = Sandbox::new("moveharness-harness");
+    let project = Sandbox::new("moveharness-project");
+    let outside = Sandbox::new("moveharness-outside");
+
+    server_core::db::projects::add_with_kind(
+        server.registry.db(),
+        server_core::db::LOCAL_ACCOUNT_ID,
+        None,
+        &harness.path(),
+        protocol::ws::ProjectKind::Harness,
+        0,
+    )
+    .await
+    .expect("ハーネスの根を足せること");
+    server_core::db::settings::set_writable_roots(
+        server.registry.db(),
+        server_core::db::LOCAL_ACCOUNT_ID,
+        &[harness.path(), project.path()],
+    )
+    .await
+    .expect("書ける場所を入れられること");
+
+    // 鍵の名前でない入れ物の中に鍵を置く（名前だけを見る判定をすり抜ける形）
+    let 入れ物 = format!("{}/profiles", harness.path());
+    std::fs::create_dir_all(&入れ物).expect("入れ物を作れること");
+    std::fs::write(format!("{入れ物}/.credentials.json"), "{\"token\":\"x\"}")
+        .expect("鍵を置けること");
+
+    let (status, body) = server
+        .request("POST", &移動の道(&入れ物, &project.path()), None)
+        .await;
+
+    assert_eq!(status, 409, "ハーネスの根の外へは移せないこと：{body}");
+    assert!(body.contains("根の外へは移せません"), "{body}");
+    assert!(
+        std::path::Path::new(&入れ物)
+            .join(".credentials.json")
+            .exists(),
+        "断ったときは動かさないこと"
+    );
+
+    // **移す先だけが根の外のときは、移す先を名指しする**
+    let 中身 = format!("{}/a.md", project.path());
+    std::fs::write(&中身, "中身").expect("置けること");
+    let (status, body) = server
+        .request("POST", &移動の道(&中身, &outside.path()), None)
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert!(
+        body.contains(&outside.path()),
+        "外れたほう（移す先）を名指しすること：{body}"
+    );
+}
