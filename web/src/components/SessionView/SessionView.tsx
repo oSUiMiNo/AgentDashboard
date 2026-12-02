@@ -18,6 +18,7 @@
  */
 
 import {
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -162,6 +163,44 @@ export function SessionView({
   })
   const railRef = useRef<HTMLDivElement>(null)
   useSnapToFile(railRef, 選んだ回数)
+
+  /*
+    **浮かせた入力欄の高さを、履歴の末尾の余白（`--dock-h`）へ写す**（利用者の指定・
+    2026-12-02）。これが無いと、いちばん読みたい最新の行が入力欄の裏に入る。
+
+    高さは**入力欄が伸びるたびに変わる**ので、ResizeObserver で追随する。浮かせていない
+    とき（端末・メモを開いている間）も同じ値を書くが、履歴は隠れているので害は無い。
+  */
+  /**
+   * **構造化ビューでは、入力欄を本文の上に浮かせる**（利用者の指定・2026-12-02。手本は
+   * ChatGPT のスマホアプリ）。端末では浮かせない——端末は最上部の行が読む対象で、
+   * 重ねると隠れる。メモを開いている間も浮かせない（メモは入力欄の上に出る面なので
+   * 重なる）。
+   *
+   * **操作の行は浮かせない**（2026-12-02 に一度やって戻した）。浮かせると本文の
+   * 最上部の帯が押せる面に覆われ、**本文をドラッグで選べなくなる**（通し試験
+   * `本文を選んでも、行が開いてしまわない` が落ちた）。上の行の操作は、今までどおり
+   * 場所を取る。
+   */
+  const 浮かせる = view === 'transcript' && !メモを開いている
+
+  /*
+    **浮かせた入力欄の高さを、履歴の末尾の余白（`--dock-h`）へ写す。** これが無いと、
+    いちばん読みたい最新の行が入力欄の裏に入る。高さは入力欄が伸びるたびに変わるので、
+    ResizeObserver で追随する。
+  */
+  const dockLayerRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const dock = dockLayerRef.current
+    const 列 = dock?.parentElement
+    if (!dock || !列) return
+    const 写す = () => 列.style.setProperty('--dock-h', `${dock.offsetHeight}px`)
+    写す()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(写す)
+    observer.observe(dock)
+    return () => observer.disconnect()
+  }, [])
 
   if (!session) {
     // 消えた直後の一瞬。単独表示のときは呼び出し側が「見つかりません」を出す
@@ -787,13 +826,33 @@ export function SessionView({
           </div>
         )}
 
-        <InputDock
-          cardId={session.card_id}
-          status={session.status}
-          host={host}
-          compact={compact}
-          terminalShown={view === 'terminal'}
-        />
+        {/*
+          **構造化ビューでは、入力欄を履歴の上に浮かせる**（利用者の指定・2026-12-02。
+          手本は ChatGPT のスマホアプリ——入力欄と操作が本文の上に浮き、背後を本文が
+          通り抜け、縁が地の色へ薄れる）。
+
+          **端末では浮かせない。** 端末は最後の行（プロンプト）がそのまま読む対象で、
+          入力欄を重ねると、いま打っている行が隠れる。あちらは今までどおり場所を取る。
+
+          **メモを開いている間も浮かせない。** メモは入力欄の上に出る面で、浮かせると
+          重なる（メモ設計§6-5）。
+
+          浮かせた分、履歴の末尾には**入力欄の高さぶんの余白**を足す（`--dock-h`）。
+          これが無いと、いちばん読みたい最新の行が入力欄の裏に入る。
+        */}
+        <div
+          ref={dockLayerRef}
+          data-dock-layer=""
+          className={浮かせる ? 'session-dock-float' : 'relative shrink-0'}
+        >
+          <InputDock
+            cardId={session.card_id}
+            status={session.status}
+            host={host}
+            compact={compact}
+            terminalShown={view === 'terminal'}
+          />
+        </div>
         </div>
         </SessionRail>
       </div>

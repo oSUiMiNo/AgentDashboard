@@ -1364,6 +1364,44 @@ test('開いたら、いちばん下（最新）から見せる', async ({ page 
   await expect(status).toHaveAttribute('data-at-end', 'true')
 })
 
+test('入力欄は履歴の上に浮き、末尾まで送ると最後の行が隠れない', async ({ page }) => {
+  /*
+    **利用者の指定（2026-12-02）**「メッセージ入力欄や上のタイトルやメニューやボタンの
+    背面にセッションの内容が表示される…まさにこれを目指してほしい」（手本は ChatGPT の
+    スマホアプリ）。要件の「⚠ 最重要」は**末尾まで送ったとき、最後の行が入力欄の裏に
+    入らないこと**——浮かせる前に必ず見る。
+  */
+  await loadMarkdownBodies(page)
+  const tree = page.getByTestId('transcript-tree')
+  const dock = page.getByTestId('input-dock')
+  const layer = page.locator('[data-dock-layer]')
+
+  // **浮いている**（流れの中に居ない）。区画の下端に貼り付き、履歴の面と縦に重なる
+  await expect(layer).toHaveClass(/session-dock-float/)
+  const 箱 = await layer.boundingBox()
+  const 履歴 = await tree.boundingBox()
+  expect(箱, '入力欄の層が画面に出ていること').not.toBeNull()
+  expect(履歴, '履歴の面が画面に出ていること').not.toBeNull()
+  expect(箱!.y + 箱!.height, '層は区画の下端に居ること').toBeGreaterThan(履歴!.y + 履歴!.height - 40)
+
+  // **末尾まで送ると、最後の行が入力欄の上で止まる**（`--dock-h` の余白が効いている）
+  await tree.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  await page.waitForTimeout(300)
+  const 入力 = await dock.boundingBox()
+  const 最後 = await page
+    .locator('[data-testid="transcript-row"]')
+    .last()
+    .boundingBox()
+  expect(入力, '入力欄が画面に出ていること').not.toBeNull()
+  expect(最後, '最後の行が画面に出ていること').not.toBeNull()
+  expect(
+    最後!.y + 最後!.height,
+    '最後の行の下端が、入力欄の上端より上にあること（裏に入らない）',
+  ).toBeLessThanOrEqual(入力!.y + 1)
+})
+
 test('別のページへ行って戻ってきても、最新から始まる', async ({ page }) => {
   await loadMarkdownBodies(page)
   const tree = page.getByTestId('transcript-tree')
