@@ -1897,7 +1897,9 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       await メニューを開く(await 行の名("a.md"));
       await userEvent.click(screen.getByTestId("folder-menu-delete"));
 
-      expect(screen.getByTestId("folder-menu-delete-ask")).toHaveTextContent("a.md");
+      // **名前に鍵括弧を付けない**（利用者の指摘 2026-12-02）
+      expect(screen.getByTestId("folder-menu-delete-ask")).toHaveTextContent("a.md を消しますか？");
+      expect(screen.getByTestId("folder-menu-delete-ask").textContent).not.toContain("「");
       expect(screen.getByTestId("folder-menu-delete-confirm")).toHaveTextContent("削除する");
       // **確認は赤系の面で囲み、問いを赤い字にする**（利用者の指摘 2026-12-02。
       // 同じ見た目の項目に紛れると、押す項目を読み飛ばす）
@@ -1927,6 +1929,26 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       // 開き直したら、確認ではなく通常の項目から始まる
       await メニューを開く(await 行の名("a.md"));
       expect(screen.queryByTestId("folder-menu-delete-confirm")).toBeNull();
+      expect(screen.getByTestId("folder-menu-delete")).toBeTruthy();
+    });
+
+    it("消した直後に別の行を右クリックしても、確認から始まらない（利用者の指摘 2026-12-02）", async () => {
+      口([
+        { name: "a.md", kind: "file", writable: true },
+        { name: "b.md", kind: "file", writable: true },
+      ]);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete"));
+      await userEvent.click(screen.getByTestId("folder-menu-delete-confirm"));
+      await waitFor(() => expect(screen.queryByTestId("folder-menu")).toBeNull());
+
+      // **確認ではなく「削除」から始まる。** メニューは閉じても消えない1つの部品
+      // なので、確認の状態を閉じる道で戻さないと、次に開いた行の確認が出てしまう
+      await メニューを開く(await 行の名("b.md"));
+      expect(screen.queryByTestId("folder-menu-delete-confirm")).toBeNull();
+      expect(screen.queryByTestId("folder-menu-delete-ask")).toBeNull();
       expect(screen.getByTestId("folder-menu-delete")).toBeTruthy();
     });
 

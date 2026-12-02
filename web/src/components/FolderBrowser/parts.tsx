@@ -489,9 +489,19 @@ export function PathMenu({
   return (
     <ContextMenuContent
       data-testid="folder-menu"
-      onCloseAutoFocus={onCloseAutoFocus}
-      // **閉じたら確認の状態を戻す**（2026-12-01 のレビュー）。開き直したときに
-      // 「削除しますか？」が最初から出ていると、押した覚えのない確認に当たる
+      /*
+        **閉じる道がどれでも、確認の状態を戻す**（2026-12-01 のレビュー。12-02 に
+        「削除する」の道が抜けていたのを直した）。`onEscapeKeyDown` と
+        `onInteractOutside` だけでは、**項目を選んで閉じたとき**（「削除する」を
+        押したとき）が残る。この `PathMenu` はツリーに1つだけ居て閉じても消えない
+        ので、状態が残ったまま次に別の行を右クリックすると、**押してもいない確認
+        から始まる**（利用者の指摘 2026-12-02）。`onCloseAutoFocus` は閉じる道の
+        どれでも通る
+      */
+      onCloseAutoFocus={(event) => {
+        set削除の確認(false)
+        onCloseAutoFocus?.(event)
+      }}
       onEscapeKeyDown={() => set削除の確認(false)}
       onInteractOutside={() => set削除の確認(false)}
     >
@@ -616,7 +626,7 @@ export function PathMenu({
                   data-testid="folder-menu-delete-ask"
                   className="text-destructive!"
                 >
-                  「{name}」を消しますか？
+                  {name} を消しますか？
                 </ContextMenuLabel>
                 <ContextMenuItem
                   data-testid="folder-menu-delete-confirm"
