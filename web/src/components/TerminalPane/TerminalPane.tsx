@@ -150,11 +150,29 @@ export function TerminalPane({ cardId }: Props) {
 
     /*
       **端末の面も、上下の端を地へぼかす**（利用者の指定・2026-12-02）。
-      端末が送るのは xterm の中の `.xterm-viewport` なので、印はそちらへ付ける
-      （外側の入れ物は溢れていない）。**あとから作られる要素**なので、見張り
-      （`installEdgeFades`）の DOM の見張りが拾う。
+
+      **汎用の見張り（`data-edge-fade-y`）には任せられない。** xterm 6 は DOM を
+      スクロールさせない——`.xterm-viewport` は空で、`scrollTop` も `scrollHeight` も
+      動かない（100行書いても 180/180。2026-12-02 に実測）。送りを握っているのは
+      自前の `ScrollableElement` で、DOM の `scroll` も鳴らない。`.xterm-viewport` に
+      印を付けても、溢れていないので何も起きない。
+
+      **だからバッファの位置（`viewportY` と `baseY`）で決め、印は `.xterm` へ付ける。**
+      文字を描く `.xterm-screen` は `.xterm-viewport` の兄弟なので、そちらへ mask を
+      当てても文字は薄れない。`.xterm` は文字を描く層の親なので、mask が届く。
     */
-    container.querySelector<HTMLElement>('.xterm-viewport')?.setAttribute('data-edge-fade-y', '')
+    const 端 = term.element
+    const 縁を写す = () => {
+      if (!端) return
+      const buffer = term.buffer.active
+      const 上に = buffer.viewportY > 0
+      const 下に = buffer.viewportY < buffer.baseY
+      const edge = 上に && 下に ? 'both' : 上に ? 'start' : 下に ? 'end' : null
+      if (edge === null) 端.removeAttribute('data-edge-y')
+      else if (端.getAttribute('data-edge-y') !== edge) 端.setAttribute('data-edge-y', edge)
+    }
+    縁を写す()
+    const 縁の購読 = term.onScroll(縁を写す)
 
     // 文字の大きさを、入れ物の幅から決めて当てる（設計§5・§6）。
     //
@@ -494,6 +512,7 @@ export function TerminalPane({ cardId }: Props) {
         // まだバッファが作り直されていない（設計§9）
         afterWritten?.()
         updateFlowIndicator()
+        if (!disposed) 縁を写す()
       })
       updateFlowIndicator()
     }
@@ -656,6 +675,8 @@ export function TerminalPane({ cardId }: Props) {
       if (term.rows !== next) {
         term.resize(GRID_COLS, next)
       }
+      // 行数が変わると、同じ出力でも送れる余地が変わる
+      縁を写す()
     }
 
     // --- サーバとの接続 ---------------------------------------------------
@@ -1073,6 +1094,8 @@ export function TerminalPane({ cardId }: Props) {
       // 滑っている最中に捨てられることがある。止めないと、消えた端末を触り続ける
       scroller.stop()
       parsed.dispose()
+      // 端の印を追う購読（`term` より先に外す）
+      縁の購読.dispose()
       // 受け口・送信待ちの列・選択待ちの値の3つとも片付く
       unregisterKeys()
       unregisterKeyboard()

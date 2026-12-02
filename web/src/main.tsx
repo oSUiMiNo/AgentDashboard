@@ -11,7 +11,12 @@ import { installScrollHot } from '@/lib/scrollHot'
 installClientLogs()
 
 const root = document.getElementById('root')!
-installEdgeFades(root)
+/*
+  **見張るのは `#root` ではなく `body`。** メモなどの面はポータルで `body` の直下へ
+  出るので、`#root` だけを見ていると、**あとから出た面の端**が拾われない
+  （2026-12-02 のレビュー対応。メモは `PopoverContent` の中でも繰る）。
+*/
+installEdgeFades(document.body)
 installScrollHot()
 
 createRoot(root, reactErrorHandlers()).render(

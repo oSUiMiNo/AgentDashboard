@@ -362,7 +362,11 @@ export function MemoPane({ target, readOnly = false, label, 保存先 }: Props) 
         もの）も同じカードなので、**両方を同じ値にする**。片方だけ変えると、
         畳みを開いた瞬間に詰まって見える。
       */}
-      <div data-testid="memo-list" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div
+        data-testid="memo-list"
+        data-edge-fade-y=""
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+      >
         {隠れている数 > 0 && !下段を全部 && (
           <button
             type="button"

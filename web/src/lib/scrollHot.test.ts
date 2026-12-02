@@ -43,6 +43,24 @@ describe('スクロールバーの印（data-scroll-hot）', () => {
     expect(document.getElementById('a')!.hasAttribute('data-scroll-hot')).toBe(false)
   })
 
+  it('指を離したら印を外す（ホバーの無い機械で、出たままにならない）', () => {
+    /*
+      **スマホ・タブレットには `pointerleave` が来ない**（次のタップまで来ない）。
+      指を離した時点で外さないと、タップした箱の帯が出たままになる
+      （2026-12-02 のレビュー対応）。マウスは離した後も載っているので外さない。
+    */
+    document.body.innerHTML = `<div id="touch">中</div>`
+    const box = document.getElementById('touch')!
+    box.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }))
+    expect(box.hasAttribute('data-scroll-hot')).toBe(true)
+
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+    expect(box.hasAttribute('data-scroll-hot')).toBe(true)
+
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }))
+    expect(box.hasAttribute('data-scroll-hot')).toBe(false)
+  })
+
   it('窓の外へ出たら、印は全部外れる', () => {
     document.body.innerHTML = `<div id="only">中</div>`
     const only = document.getElementById('only')!

@@ -12,10 +12,21 @@ export const EDGE_FADE_SELECTOR = [
  * **縦の端**（上下）をぼかす箱（2026-12-02 の利用者の指定「スクロールされうる全ての
  * ビューの上端と下端…をフェードアウトさせる」）。
  *
- * 横は `mask-image` を1枚当てていたが、**縦と横が同じ箱に要る**ときは2枚を
- * `mask-composite: intersect` で重ねる（`index.css`）。
+ * **`data-edge-fade-y` を持つ箱に加え、次の2つも縦に送る。**
+ *
+ * | 箱 | なぜ属性だけで足りないか |
+ * |---|---|
+ * | `.file-editor` | 透明な打つ層（`<textarea>`）である。見えているのは下の色付きの層なので、印は親（`.file-editor-stack`）へ付ける（[`対象`]） |
+ * | `.markdown-block-editor .cm-scroller` | CodeMirror が作る箱で、JSX からは属性を足せない（横の `data-edge` と同じ箱） |
+ *
+ * **端末（xterm）はここに居ない。** xterm 6 は DOM を送らない（`.xterm-viewport` は空）ので、
+ * この見張りでは端を決められない。端末は `TerminalPane` がバッファの位置から決める。
  */
-export const EDGE_FADE_Y_SELECTOR = '[data-edge-fade-y]'
+export const EDGE_FADE_Y_SELECTOR = [
+  '[data-edge-fade-y]',
+  '.file-editor',
+  '.markdown-block-editor .cm-scroller',
+].join(', ')
 
 export type Edge = 'start' | 'end' | 'both'
 
@@ -25,14 +36,19 @@ export function edgeYOf(box: { scrollTop: number; clientHeight: number; scrollHe
   return 上に && 下に ? 'both' : 上に ? 'start' : 下に ? 'end' : null
 }
 
-/** 縦の印を付け替える。**溢れていない箱は印を外す**（ぼかす端が無い）。 */
+/** 縦の印を付け替える。**溢れていない箱は印を外す**（ぼかす端が無い）。
+ *
+ * 印を付ける先は、横と同じ [`対象`] に任せる——**透明な打つ層（`.file-editor`）は
+ * 親の見えている層へ**付ける必要がある（`対象` の説明を見ること）。
+ */
 export function measureEdgeY(element: HTMLElement): void {
   const edge = edgeYOf(element)
+  const 塗る先 = 対象(element)
   if (edge === null) {
-    element.removeAttribute('data-edge-y')
+    塗る先.removeAttribute('data-edge-y')
     return
   }
-  if (element.getAttribute('data-edge-y') !== edge) element.setAttribute('data-edge-y', edge)
+  if (塗る先.getAttribute('data-edge-y') !== edge) 塗る先.setAttribute('data-edge-y', edge)
 }
 
 export function edgeOf(box: { scrollLeft: number; clientWidth: number; scrollWidth: number }): Edge | null {

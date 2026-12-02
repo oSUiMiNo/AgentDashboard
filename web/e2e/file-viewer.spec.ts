@@ -206,6 +206,45 @@ test('テキストのエディタも、横に長い行は横スクロールバ�
   await expect(stack).toHaveAttribute('data-edge', 'start')
 })
 
+test('テキストのエディタも、縦に長ければ上下の端をぼかす（横と重なるときは2枚重ねる）', async ({ page }) => {
+  /*
+    **2026-12-02 の利用者の指定**（「スクロールされうる全てのビューの上端と下端…」）。
+
+    ファイルのエディタは**文字が透明な `<textarea>`** で、見えているのは下の色付きの層。
+    だから印は親（`.file-editor-stack`）へ付ける。**横にも長い行があると、横と縦の
+    2枚が同じ箱に要る**——`mask-image` は1枚しか効かないので、重ねて交差させる。
+  */
+  const 行 = Array.from({ length: 120 }, (_, i) => `${'z'.repeat(300)} ${i}`).join('\n')
+  fs.writeFileSync(path.join(projectDir, '縦長.txt'), `${行}\n`, 'utf8')
+  const sidebar = await openProject(page)
+  await sidebar.getByTestId('folder-entry').filter({ hasText: '縦長.txt' }).click()
+  await closeSidebar(page)
+  const editor = page.getByTestId('file-editor')
+  await expect(editor).toBeVisible()
+  const stack = page.locator('.file-editor-stack')
+
+  // **先頭に居る**（上へは送れない）→ 下端だけ。横にも長いので横の印も付く
+  await expect(stack).toHaveAttribute('data-edge-y', 'end')
+  await expect(stack).toHaveAttribute('data-edge', 'end')
+
+  // 横と縦の2枚が、交差で重なっていること
+  const 見た目 = await stack.evaluate((element) => ({
+    mask: getComputedStyle(element).maskImage,
+    composite: getComputedStyle(element).maskComposite,
+  }))
+  expect(
+    見た目.mask.split('linear-gradient').length - 1,
+    '横と縦の2枚が当たること',
+  ).toBeGreaterThanOrEqual(2)
+  expect(見た目.composite).toMatch(/intersect|source-in/)
+
+  // 少し下げると両端、いちばん下で上端だけ
+  await editor.evaluate((element) => { element.scrollTop = 20 })
+  await expect(stack).toHaveAttribute('data-edge-y', 'both')
+  await editor.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(stack).toHaveAttribute('data-edge-y', 'start')
+})
+
 test('開いているファイルが外で書き換わると、見に行って読み直し、そのことを知らせる', async ({ page }) => {
   const sidebar = await openProject(page)
   await sidebar.getByTestId('folder-entry').filter({ hasText: 'app.py' }).click()

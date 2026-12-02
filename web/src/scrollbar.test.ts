@@ -96,6 +96,21 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     expect(全部.length, '箱ごとのつまみの色が戻っている').toBe(3)
   })
 
+  it('端末（xterm）自身の帯も、触れている間だけ見える', () => {
+    /*
+      **xterm 6 は `::-webkit-scrollbar` ではなく自前の帯を描く**（`.xterm-scrollable-element >
+      .scrollbar.vertical`）。そのままだと、書いた直後に見せて800msかけて消えるので、
+      **触れていないのに見える時間**ができる。全体の作法へ合わせる（2026-12-02 の
+      レビュー対応）。触る端末（hover の無い機械）は、そのままだと帯を一度も見せられない
+      ので除く。
+    */
+    expect(素).toContain('.xterm .xterm-scrollable-element > .scrollbar.vertical')
+    expect(素).toContain(
+      '.xterm[data-scroll-hot][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical',
+    )
+    expect(素).toMatch(/\.xterm\[data-scroll-hot\]\[data-edge-y\][\s\S]{0,180}opacity: 1 !important/)
+  })
+
   it('標準プロパティは、擬似要素を持たないブラウザにだけ渡す', () => {
     /*
       **Chromium は `scrollbar-width` を見た瞬間に `::-webkit-scrollbar` を捨てる**

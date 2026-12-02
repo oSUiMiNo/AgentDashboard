@@ -194,8 +194,12 @@ describe('コードの見せ方（2026-09-06・参考へそっくり寄せた）
     expect(INDEX).toMatch(/\.prose-dashboard pre code \{[^}]*display: block; overflow-x: auto;/)
     const 隠す = /\.prose-dashboard pre > code::-webkit-scrollbar,\n\.prose-dashboard table::-webkit-scrollbar,[\s\S]*?\{\n\s*display: none;\n\}/.exec(INDEX)
     expect(隠す, 'コードと表のスクロールバーを隠す規則が見つからない').not.toBeNull()
-    expect(INDEX).toMatch(/\[data-edge='end'\] \{\n\s*mask-image: linear-gradient\(to right/)
-    expect(INDEX).toMatch(/\[data-edge='start'\] \{\n\s*mask-image: linear-gradient\(to right/)
+    expect(INDEX).toMatch(/\[data-edge='end'\] \{\n\s*--edge-x-mask: linear-gradient\(to right/)
+    expect(INDEX).toMatch(/\[data-edge='start'\] \{\n\s*--edge-x-mask: linear-gradient\(to right/)
+    // **横と縦が同じ箱に要るときは、2枚を交差させる**（エディタの横送りと縦送り）
+    expect(INDEX).toMatch(
+      /\[data-edge\]\[data-edge-y\] \{\n\s*mask-image: var\(--edge-x-mask\), var\(--edge-y-mask\);/,
+    )
     expect(INDEX).not.toMatch(/\.prose-dashboard pre::-webkit-scrollbar/)
   })
 

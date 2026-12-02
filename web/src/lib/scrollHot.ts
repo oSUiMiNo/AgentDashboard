@@ -49,4 +49,20 @@ export function installScrollHot(): void {
   document.documentElement.addEventListener('pointerleave', () => 付け替える(null), {
     passive: true,
   })
+  /*
+    **指を離したら外す。** ホバーの無い機械（スマホ・タブレット）では `pointerleave` が
+    次のタップまで来ないので、**触れたまま印が残り、帯が出たままになる**（2026-12-02 の
+    レビュー対応で気づいた）。マウスは離した後もポインタが載っているので外さない
+    ——`pointerType` で分ける。
+
+    `pointercancel` も同じ（ブラウザがスクロール操作に切り替えたとき）。
+  */
+  document.addEventListener(
+    'pointerup',
+    (event) => {
+      if (event.pointerType !== 'mouse') 付け替える(null)
+    },
+    { passive: true },
+  )
+  document.addEventListener('pointercancel', () => 付け替える(null), { passive: true })
 }

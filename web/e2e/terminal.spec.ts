@@ -590,9 +590,22 @@ test.describe('端末の格子', () => {
     expect(初め.rows, '行数は決まっている').toBeGreaterThan(0)
 
     await page.setViewportSize({ width: 1280, height: 720 })
+    /*
+      **観測口と実体を、同じ瞬間に読んで比べる**（2026-12-02 のレビュー対応）。
+
+      以前は期待値を `expect` の組み立て時に1回だけ読み、届く前の既定40と一致した
+      ことで通っていた。**余白を `p-2` → `p-1` に詰めた**いまは実測が41以上になり、
+      その当てが外れて落ちる——試験の側が、測り終わる前に値を掴んでいたのが原因。
+    */
     await expect
-      .poll(async () => (await 寸法(page)).rowsAttr, { timeout: 3_000 })
-      .toBe((await 寸法(page)).rows)
+      .poll(
+        async () => {
+          const d = await 寸法(page)
+          return d.rowsAttr === d.rows
+        },
+        { timeout: 3_000 },
+      )
+      .toBe(true)
     const 低い = await 寸法(page)
     expect(低い.cols).toBe(120)
 
@@ -610,9 +623,13 @@ test.describe('端末の格子', () => {
       Math.abs(高い.rows - 期待),
       `行数が入れ物の高さに合うこと（実測 ${高い.rows} / 期待 ${期待}）`,
     ).toBeLessThanOrEqual(1)
-    // 余白（`p-2`＝8px）に、端数の丸めが乗る（実測 10px）。**大きな空白が残らない**
-    // ことが要件なので、余白＋丸めの幅で見る（旧規則では数百 px 空いていた）
-    expect(高い.上端の差, '上に不要な空白が残らないこと').toBeLessThanOrEqual(12)
+    // **余白（`p-1`＝4px）＋行の端数（1セル未満）まで許す。** 決め打ちの12pxでは、
+    // 行の高さが変わっただけで落ちる（実測14px）。要件は「数百px空かない」ことなので、
+    // 構造から出る上限で見る
+    expect(
+      高い.上端の差,
+      '上に不要な空白が残らないこと（余白＋1セル未満）',
+    ).toBeLessThanOrEqual(Math.ceil(高い.cellH) + 4)
     expect(高い.下端の差, '格子が下端へ貼り付くこと').toBeLessThanOrEqual(8)
   })
 
@@ -1039,4 +1056,64 @@ test('起こし直したあと、読み直さずに端末へ文字が出る', as
   await expectTerminalToContain(page, '[fake-claude] received: ただいま')
 
   expect(cardId).toBeTruthy()
+})
+
+test('端末の上下の端は、遡れる側だけ地の色へぼける', async ({ page }) => {
+  /*
+    **2026-12-02 の利用者の指定**（「スクロールされうる全てのビューの上端と下端…を
+    フェードアウトさせる」）。
+
+    **xterm 6 は DOM を送らない。** `.xterm-viewport` は空で `scrollHeight` も
+    `scrollTop` も動かず（実測）、`scroll` イベントも鳴らない——汎用の
+    `data-edge-fade-y` では一度も印が付かなかった。**バッファの位置**
+    （`viewportY` と `baseY`）で決め、`.xterm` へ印を付ける経路を実物で通す。
+  */
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+  await setTerminalView(page, true)
+
+  // スクロールバックを作る（`flood` は擬似 claude がまとめて吐く命令）
+  await typeLine(page, 'flood 4000')
+  await expect
+    .poll(async () => (await terminalScroll(page)).baseY, { timeout: 20_000 })
+    .toBeGreaterThan(0)
+
+  const 端 = page.locator('[data-testid="terminal"] .xterm')
+  // **いちばん下**（下へは送れない）→ 上端だけ
+  await expect(端).toHaveAttribute('data-edge-y', 'start')
+
+  // 少し遡る（上にも下にも送れる）→ 両端
+  await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="terminal"]') as
+      | (HTMLElement & { __terminal?: { scrollLines(n: number): void } })
+      | null
+    box?.__terminal?.scrollLines(-5)
+  })
+  await expect(端).toHaveAttribute('data-edge-y', 'both')
+
+  // いちばん上（上へは送れない）→ 下端だけ
+  await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="terminal"]') as
+      | (HTMLElement & { __terminal?: { scrollToTop(): void } })
+      | null
+    box?.__terminal?.scrollToTop()
+  })
+  await expect(端).toHaveAttribute('data-edge-y', 'end')
+
+  /*
+    **xterm 自身の帯も、触れている間だけ見える**（2026-12-02 のレビュー対応）。
+
+    xterm 6 は自前の帯を描き、書いた直後に見せてしばらくすると消す。全体の作法
+    （触れた箱だけ）へ合わせた規則が効いていることを、計算値で見る。**触れていない
+    ときは `0`、端末に載せると `1`**——xterm の `visible` / `invisible` の切り替えに
+    関係なく、こちらが上書きしていることを確かめる。
+  */
+  const 帯 = page.locator(
+    '[data-testid="terminal"] .xterm-scrollable-element > .scrollbar.vertical',
+  )
+  await page.mouse.move(5, 5)
+  await expect(帯).toHaveCSS('opacity', '0')
+  await page.getByTestId('terminal').hover()
+  await expect(帯).toHaveCSS('opacity', '1')
 })

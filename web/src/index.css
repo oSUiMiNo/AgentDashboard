@@ -506,6 +506,29 @@
     scrollbar-color: var(--scroll-ink) transparent;
   }
 }
+/*
+  **端末（xterm 6）の帯も、触れている間だけ見える。** xterm 6 は `::-webkit-scrollbar`
+  ではなく自前の帯（`.xterm-scrollable-element > .scrollbar.vertical`）を描き、
+  書いた直後に見せて、しばらくすると自分で消す。**触れていないのに出る時間**ができるので、
+  全体の作法（`data-scroll-hot` の箱だけ見せる）へ合わせる。
+
+  **触る端末（hover の無い機械）は除く。** あちらはホバーが無いので、そのままだと
+  帯を一度も見せられない——指を離した後に見えている方がよい。
+
+  **`transition: none` を付ける。** xterm 自身が `invisible.fade` で800msかけて消すので、
+  そのままだと、触れていないのに見えている時間が残る。
+*/
+@media (hover: hover) and (pointer: fine) {
+  .xterm .xterm-scrollable-element > .scrollbar.vertical {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transition: none !important;
+  }
+  .xterm[data-scroll-hot][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+}
 .prose-dashboard pre > code::-webkit-scrollbar,
 .prose-dashboard table::-webkit-scrollbar,
 .markdown-block-editor .cm-scroller::-webkit-scrollbar,
@@ -526,13 +549,16 @@
   }
 }
 [data-edge='start'] {
-  mask-image: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px));
+  --edge-x-mask: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px));
+  mask-image: var(--edge-x-mask);
 }
 [data-edge='end'] {
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--edge-end, 0px) - 24px), transparent calc(100% - var(--edge-end, 0px)), #000 calc(100% - var(--edge-end, 0px)));
+  --edge-x-mask: linear-gradient(to right, #000 calc(100% - var(--edge-end, 0px) - 24px), transparent calc(100% - var(--edge-end, 0px)), #000 calc(100% - var(--edge-end, 0px)));
+  mask-image: var(--edge-x-mask);
 }
 [data-edge='both'] {
-  mask-image: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px), #000 calc(100% - var(--edge-end, 0px) - 24px), transparent calc(100% - var(--edge-end, 0px)), #000 calc(100% - var(--edge-end, 0px)));
+  --edge-x-mask: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px), #000 calc(100% - var(--edge-end, 0px) - 24px), transparent calc(100% - var(--edge-end, 0px)), #000 calc(100% - var(--edge-end, 0px)));
+  mask-image: var(--edge-x-mask);
 }
 .file-tabs::-webkit-scrollbar {
   display: none;
@@ -1150,7 +1176,7 @@
 /*
   **Firefox 用の書き直しは要らなくなった**（2026-12-02）。前は親（`html`）で解決された
   `scrollbar-color` がそのまま子へ渡るため、ここで色をもう一度宣言していた。いまは
-  色が `*:hover` の側にあり、`--scroll-ink` は要素ごとに解決される——**ここで宣言すると
+  色が `[data-scroll-hot]` の側にあり、`--scroll-ink` は要素ごとに解決される——**ここで宣言すると
   「触れていないときも見える」に戻る**ので、足さないこと。
 */
 .speech-bubble .prose-dashboard blockquote {
@@ -1838,23 +1864,38 @@
   付けないと2枚が足し合わされ、ぼかしが消える。
 */
 [data-edge-y='start'] {
-  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--edge-y, 32px));
+  --edge-y-mask: linear-gradient(to bottom, transparent 0, #000 var(--edge-y, 32px));
+  mask-image: var(--edge-y-mask);
 }
 [data-edge-y='end'] {
-  mask-image: linear-gradient(to top, transparent 0, #000 var(--edge-y, 32px));
+  --edge-y-mask: linear-gradient(to top, transparent 0, #000 var(--edge-y, 32px));
+  mask-image: var(--edge-y-mask);
 }
 [data-edge-y='both'] {
-  mask-image:
+  --edge-y-mask:
     linear-gradient(to bottom, transparent 0, #000 var(--edge-y, 32px)),
     linear-gradient(to top, transparent 0, #000 var(--edge-y, 32px));
+  mask-image: var(--edge-y-mask);
   mask-composite: intersect;
   -webkit-mask-composite: source-in;
 }
 /*
-  **同じ箱に横と縦の両方を付けない。** `mask-image` は1つの宣言しか効かないので、
-  両方の印が付くと後から書いた縦だけになる。いまのところ、縦を付ける箱（履歴・端末・
-  ファイルの面・サイドバー）は横に送らないので、重ならない。**将来重ねるときは、
-  ここに2枚を並べた規則を足すこと**（`mask-composite: intersect`）。
+  **横と縦が同じ箱に要るときは、2枚を交差させる。** `mask-image` は1つの宣言しか
+  効かないので、両方の印が付くと片方だけになる——2枚を並べ、`mask-composite: intersect`
+  で重ねる（`-webkit-` は `source-in` が交差にあたる）。
+
+  いま重なるのは**ファイルのエディタ**（`.file-editor` の横送りと縦送り）と
+  **Markdown のソース**（`.cm-scroller`）である。`--edge-x-mask`・`--edge-y-mask` は
+  上の規則が箱ごとに決める。
+*/
+[data-edge][data-edge-y] {
+  mask-image: var(--edge-x-mask), var(--edge-y-mask);
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+/*
+  **横と縦は、同じ箱に重ねてよい**（`[data-edge][data-edge-y]` が2枚を交差させる）。
+  片方だけの箱は、その向きの1枚だけを当てる。
 */
 
 /*

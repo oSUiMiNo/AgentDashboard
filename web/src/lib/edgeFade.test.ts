@@ -81,6 +81,24 @@ describe('上下の端のぼかし', () => {
     expect(box).toHaveAttribute('data-edge-y', 'start')
   })
 
+  it('透明な打つ層（ファイルのエディタ）は、親の見えている層へ印を付ける', () => {
+    /*
+      **`.file-editor` は文字が透明な `<textarea>`** で、見えているのは下の色付きの層。
+      印を打つ層へ付けても、ぼけるのは透明な字なので何も見えない——横の `data-edge` と
+      同じく、親（`.file-editor-stack`）へ付ける（2026-12-02 のレビュー対応）。
+    */
+    document.body.innerHTML =
+      '<div class="file-editor-stack"><textarea class="file-editor"></textarea></div>'
+    const stack = document.querySelector<HTMLElement>('.file-editor-stack')!
+    const editor = document.querySelector<HTMLElement>('.file-editor')!
+    Object.defineProperty(editor, 'scrollHeight', { configurable: true, value: 900 })
+    Object.defineProperty(editor, 'clientHeight', { configurable: true, value: 300 })
+    editor.scrollTop = 0
+    measureEdgeY(editor)
+    expect(editor).not.toHaveAttribute('data-edge-y')
+    expect(stack).toHaveAttribute('data-edge-y', 'end')
+  })
+
   it('見張りが、あとから足された縦の箱にも印を付ける', async () => {
     const root = document.createElement('div')
     document.body.append(root)

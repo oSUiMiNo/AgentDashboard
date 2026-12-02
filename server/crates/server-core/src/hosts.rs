@@ -179,7 +179,8 @@ html{--ad-scroll-ink:rgb(128 128 128/45%);--ad-scroll-ink-hover:rgb(128 128 128/
 /// プレビューの中の箱に、ポインタが載っている間だけ帯を出す印を付ける係
 /// （`web/src/lib/scrollHot.ts` と同じ理屈を、箱の中だけで動く小さな形にしたもの）。
 ///
-/// **`:hover` では駄目**な理由は [`PREVIEW_CHROME_CSS`] の注記のとおり。
+/// **`:hover` では駄目**な理由は [`PREVIEW_CHROME_CSS`] の注記のとおり。**指を離したら
+/// 外す**のも本体と同じ——ホバーの無い機械では `pointerout` が次のタップまで来ない。
 const PREVIEW_HOT_JS: &str = "(function(){\
 var 印='data-scroll-hot',付けている=[];\
 function 付ける(的){\
@@ -189,6 +190,8 @@ for(var el=的;el&&el.setAttribute;el=el.parentElement){el.setAttribute(印,'');
 }\
 document.addEventListener('pointerover',function(e){付ける(e.target)},true);\
 document.addEventListener('pointerout',function(e){if(e.relatedTarget===null)付ける(null)},true);\
+document.addEventListener('pointerup',function(e){if(e.pointerType!=='mouse')付ける(null)},true);\
+document.addEventListener('pointercancel',function(){付ける(null)},true);\
 })()";
 
 /// プレビューの HTML の末尾へ継ぐ1塊。**丸ごと返す道と流して返す道で同じもの**を使う。
