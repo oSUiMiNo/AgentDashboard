@@ -126,11 +126,15 @@ export function FileColumn({
 
         # 右の余白は `md` 以上だけ
 
-        `pr-3` は**縁（`FilesResizer`）の場所取り**で、縁は `md` 未満では出ない
-        （`hidden md:block`）。狭い窓に残すと、**中身の右端に 12px の地が見える**
-        （追加要望2）。だから `md:pr-3` にしてある。
+        `pr` は**縁（`FilesResizer`）の場所取り**で、縁は `md` 未満では出ない
+        （`hidden md:block`）。狭い窓に残すと、**中身の右端に地が見える**（追加要望2）。
+
+        **12 → 4px に詰めた**（利用者の要望 2026-12-02「この3か所、余白多すぎ」）。
+        ここが 12px あると、レールの `gap-4`（16px）と足されて、ファイルとセッションの
+        間に 28px 空いていた。**縁の当たり判定（8px を半分ずつ）はまだ収まる**——
+        右端から 4px 内側までしか重ならない。
       */
-      className="relative flex w-full min-h-0 shrink-0 snap-start snap-always flex-col gap-2 md:w-[var(--files-file-w,42rem)] md:pr-3"
+      className="relative flex w-full min-h-0 shrink-0 snap-start snap-always flex-col gap-2 md:w-[var(--files-file-w,42rem)] md:pr-1"
     >
       {/*
         **高さの鎖の最後の輪**（設計§7）。`FileView` の `h-full` はこの段に対して

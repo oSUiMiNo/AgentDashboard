@@ -197,7 +197,10 @@ export function Sidebar({
         exit={{ x: '-100%' }}
         transition={スライド}
         style={{ '--files-folder-w': `${width}px` } as CSSProperties}
-        className="bg-background fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 md:absolute md:w-[var(--files-folder-w,20rem)] md:p-0 md:pr-3"
+        /* **広い窓では右の余白を足さない**（利用者の要望 2026-12-02「この3か所、
+           余白多すぎ」）。ここに `pr-3` があると、取り合いの器の `gap-4` と二重になって
+           フォルダとファイルの間に 28px 空いていた。器の gap だけに任せる */
+        className="bg-background fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 md:absolute md:w-[var(--files-folder-w,20rem)] md:p-0"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>

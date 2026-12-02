@@ -164,10 +164,14 @@ function Shell() {
         16 → 4px、下を 24 → 12px にした。**内側も同じ比で詰め直す**（`GroupView` は
         4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
 
-        **左右は動かさない。** `md:p-6` の左右は `lib/panelWidth.ts` の
-        `PAGE_PADDING_PX` が前提にしている（狭い窓のレールの `-mx-3` も同じ）。
+        **左右は別扱い**（利用者の要望「右の余白はゼロにして」「ビューの見える範囲は
+        ぎちぎちに右に伸ばして」「歯車は少しだけ寄せて」）。**左は 24 → 12px、右は 0**。
+        右を 0 にすると、いちばん右のセッション・ファイルビュアの面が窓の端まで届く。
+        帯の右端のボタンだけは、端に貼り付かないよう `header` 側で少し戻す。
+        **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（12）** が前提にしている
+        （狭い窓のレールの `-mx-3` は `p-3` のまま）。
       */
-      className="flex h-dvh flex-col gap-1 p-3 pt-1 md:gap-2 md:p-6 md:pt-1 md:pb-3"
+      className="flex h-dvh flex-col gap-1 p-3 pt-1 md:gap-2 md:pt-1 md:pb-3 md:pl-3 md:pr-0"
     >
       {/*
         **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。
@@ -187,7 +191,9 @@ function Shell() {
         ——下に余白（`pb`）を足すと帯が高くなる。**0.9倍の指示と両立させるため、
         線は帯の器の縁そのものに持たせる**（中身24px＋線1px＝25px。前の28pxの0.89倍）。
       */}
-      <header className="border-border/60 flex flex-wrap items-center gap-2 border-b">
+      {/* **右端のボタンは端に貼り付けない**（利用者の要望「歯車は少しだけ寄せて」）。
+          ビューは右端まで伸ばす（`main` の `md:pr-0`）が、帯の操作だけは 8px 戻す */}
+      <header className="border-border/60 flex flex-wrap items-center gap-2 border-b md:pr-2">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>
