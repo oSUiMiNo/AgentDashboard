@@ -87,12 +87,14 @@ export function AppNoticeBell() {
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           data-testid="app-notice-bell"
           aria-label={`アプリ全体の知らせ ${notices.length}件`}
           title={`アプリ全体の知らせ ${notices.length}件`}
           className="relative"
         >
+          {/* **帯のボタンは 24px の段**（レイアウト修正_2026-1202・要望6「更に0.9倍」）。
+              絵の大きさは段に任せる（呼ぶ側で当てない） */}
           <BellGlyph />
           {/*
             **未読が無いときはバッジを出さない。** ベル自体は出したまま——

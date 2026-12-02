@@ -154,9 +154,10 @@ export function LanAddressButton() {
     // **`relative` は位置を持つことにならない。** 浮かせる知らせの基準点であって、
     // この部品が帯のどこに置かれるかは親が決めたまま（設計§8-1）
     <span className="relative flex items-center gap-1">
+      {/* **帯のボタンは 24px の段**（レイアウト修正_2026-1202・要望6「更に0.9倍」） */}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon-xs"
         data-testid="lan-address-copy"
         // **押せるのに何も起きない、を作らない**（設計§8-2）
         disabled={候補たち.length === 0}

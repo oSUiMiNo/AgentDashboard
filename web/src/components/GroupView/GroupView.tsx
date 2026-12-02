@@ -147,7 +147,12 @@ export function GroupView({ host, project }: Props) {
       data-testid="group-view"
       data-project={project}
       data-host={host}
-      className="flex min-h-0 flex-1 flex-col gap-1 md:gap-2"
+      /*
+        **帯と中身の間も詰めた**（利用者の要望 2026-12-02「各ビューももっと上に伸ばして」）。
+        外側（`<main>` の `md:gap-2`＝8px）の半分の 4px にする（`DESIGN.md` §39.4 の
+        「内側は外側の半分以下」）。狭い窓は外側 4px なので 2px。
+      */
+      className="flex min-h-0 flex-1 flex-col gap-0.5 md:gap-1"
     >
       {/*
         **セッション専用画面の1行目と同じ骨格にする**（設計§16-1）。

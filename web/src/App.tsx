@@ -158,8 +158,16 @@ function Shell() {
         **外周と段の間隔**（帯設計§17-2・`DESIGN.md` §39.4）。ここが**いちばん外**なので、
         内側はここから半分以下に細くしていく。**上だけ更に詰めてある**——利用者の言葉が
         「**セッションの真上**が広すぎる」だったため。
+
+        **2026-12-02 に、さらに詰めた**（利用者の要望「上部に余白が多い。帯も各ビューも
+        サイドバーも、もっと上に詰められるはず」）。段の間隔を 16 → 8px（`md`）、上を
+        16 → 4px、下を 24 → 12px にした。**内側も同じ比で詰め直す**（`GroupView` は
+        4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
+
+        **左右は動かさない。** `md:p-6` の左右は `lib/panelWidth.ts` の
+        `PAGE_PADDING_PX` が前提にしている（狭い窓のレールの `-mx-3` も同じ）。
       */
-      className="flex h-dvh flex-col gap-2 p-3 pt-2 md:gap-4 md:p-6 md:pt-4"
+      className="flex h-dvh flex-col gap-1 p-3 pt-1 md:gap-2 md:p-6 md:pt-1 md:pb-3"
     >
       {/*
         **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。
@@ -173,7 +181,13 @@ function Shell() {
         （LAN の案内文・アカウントの導線）に、同じ所で戻る**ため。`DESIGN.md` §15.2 は
         「5個を超えるなら畳む」だが、いまは 5個ちょうどなので、畳まずに2段目へ送る。
       */}
-      <header className="flex flex-wrap items-center gap-2">
+      {/*
+        **帯の下に極細の線を引く**（利用者の要望 2026-12-02）。参考にした
+        ProjectContext の帯（`topbar`）と同じ作法で、`border-b` の1pxだけにする
+        ——下に余白（`pb`）を足すと帯が高くなる。**0.9倍の指示と両立させるため、
+        線は帯の器の縁そのものに持たせる**（中身24px＋線1px＝25px。前の28pxの0.89倍）。
+      */}
+      <header className="border-border/60 flex flex-wrap items-center gap-2 border-b">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>
@@ -281,12 +295,12 @@ function Shell() {
                 <PopoverTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-xs"
                     data-testid="global-memo-toggle"
                     aria-label="全体のメモ"
                     title="全体のメモ"
                   >
-                    <NoteGlyph className="size-5" />
+                    <NoteGlyph />
                   </Button>
                 </PopoverTrigger>
                 {/*
@@ -325,7 +339,7 @@ function Shell() {
                   />
                 </PopoverContent>
               </Popover>
-              <Button asChild variant="ghost" size="icon-sm">
+              <Button asChild variant="ghost" size="icon-xs">
                 <Link
                   to={SETTINGS}
                   data-testid="settings-link"
@@ -574,7 +588,9 @@ function HomePage({ section }: { section: ProjectKind }) {
         **スクロールする入れ物の直下ではいけない。** あそこの絶対配置は
         **パディングボックス**に対して解決される＝層の高さが可視1画面ぶんになる。
       */}
-      <div data-roam-field className="relative flex flex-col gap-4">
+      {/* **段の間隔を外側に揃えた**（2026-12-02・要望5「各ビューももっと上に」）。
+          16 → 8px。切り替えの行と小窓の並びが1つのまとまりに見える */}
+      <div data-roam-field className="relative flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <SectionSwitch />
           <div className="ml-auto">

@@ -468,11 +468,17 @@ describe('全体メモの入口', () => {
     expect(メモ.getAttribute('aria-label')).not.toBe('このセッションのメモ')
   })
 
-  it('隣の3つと同じ段（28px）を使っている', async () => {
+  it('隣の3つと同じ段（24px）を使っている', async () => {
     render(<App />)
     const メモ = await screen.findByTestId('global-memo-toggle')
-    // **揃っていることが要件**（帯の押しボタンは同じ大きさ）。この帯の5つ目もそれに乗る
-    expect(メモ.className).toContain('size-7')
+    /*
+      **揃っていることが要件**（帯の押しボタンは同じ大きさ）。この帯の5つ目もそれに乗る。
+
+      **28px → 24px**（レイアウト修正_2026-1202・要望6「帯は更に0.9倍してOK」）。
+      帯の高さを決めているのはこの押しボタンの段である（§13.2 のロゴを縮めても
+      帯は細くならなかった）。
+    */
+    expect(メモ.className).toContain('size-6')
   })
 })
 
@@ -482,9 +488,9 @@ describe('帯の押しボタンは3つとも同じ大きさ', () => {
 
     **1つずつ見張ると、揃っていないことに気づけない。** 3つまとめて数えるのは、
     片方だけ戻されたときに落とすためである——**揃っていることが要件**であって、
-    それぞれが 28px であることは結果にすぎない。
+    それぞれが 24px であることは結果にすぎない。
   */
-  it('ベル・IP・設定が同じ段（28px）を使っている', async () => {
+  it('ベル・IP・設定が同じ段（24px）を使っている', async () => {
     render(<App />)
     // **聞いてから描く。** 帯の中身はサーバの構成で決まる
     await screen.findByTestId('project-add-open')
@@ -500,7 +506,7 @@ describe('帯の押しボタンは3つとも同じ大きさ', () => {
       // `settings-link` は `<Link>` なので、器は親のボタン側にある
       const 器 = el.className.includes('size-') ? el : (el.closest('a,button') ?? el)
       const 全部 = `${器.className} ${器.parentElement?.className ?? ''}`
-      expect(全部).toContain('size-7')
+      expect(全部).toContain('size-6')
     }
   })
 })

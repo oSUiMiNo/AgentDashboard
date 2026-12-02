@@ -396,19 +396,21 @@ describe('置き場所を知らない（要件の完了条件8）', () => {
 describe('帯のボタンの大きさと見た目', () => {
   /*
     **帯を詰めた**（レイアウト修正_2026-1202・利用者の要望「帯を0.7倍くらいに」）。
-    ベル・IP・設定の3つは揃えている。**40px の `icon-xl` から 28px の `icon-sm` へ**。
+    ベル・IP・設定の3つは揃えている。**40px の `icon-xl` → 28px の `icon-sm` →
+    24px の `icon-xs`**（要望「帯は更に0.9倍」）。
     3つは同じ帯のアイコンボタンなので、**片方だけ残すと段が2つに割れる**。
 
     見張り方は `FilesToggle.test.tsx` と同じ——器と絵の比は段が持っているので、
     個別の `className` で当て直していないことを見る。
   */
-  it('器は 28px の段を使う（個別に上書きしていない）', () => {
+  it('器は 24px の段を使う（個別に上書きしていない）', () => {
     useLanAddressStore.setState({ view: view(), loaded: true })
     render(<LanAddressButton />)
 
     const 押す = screen.getByTestId('lan-address-copy')
-    // `size-7` = 28px。**40px の `size-10` に戻ると落ちる**
-    expect(押す.className).toContain('size-7')
+    // `size-6` = 24px。**40px の `size-10` や 28px の `size-7` に戻ると落ちる**
+    expect(押す.className).toContain('size-6')
+    expect(押す.className).not.toContain('size-7')
     expect(押す.className).not.toContain('size-10')
   })
 
