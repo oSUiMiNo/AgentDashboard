@@ -1790,6 +1790,39 @@
 }
 
 /*
+  **スクロールする面の上下の端を、地の色へぼかす**（利用者の指定・2026-12-02
+  「スクロールされうる全てのビューの上端と下端…をフェードアウトさせることで、
+  スクロールできるのだという事を視覚的に分かりやすくする」）。
+
+  **印は `lib/edgeFade.ts` が付ける。** 送れる余地が上にあるとき `start`、下にあるとき
+  `end`、両方なら `both`。**溢れていない箱には付かない**（ぼかす端が無い）。
+  手本（ChatGPT のスマホアプリ）と同じく、**色は地そのもの**——別の色で覆うと、
+  ぼかしが新しい飾りになる。
+
+  **横の `data-edge` と重なるときは2枚を交差させる。** `mask-composite: intersect` を
+  付けないと2枚が足し合わされ、ぼかしが消える。
+*/
+[data-edge-y='start'] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--edge-y, 32px));
+}
+[data-edge-y='end'] {
+  mask-image: linear-gradient(to top, transparent 0, #000 var(--edge-y, 32px));
+}
+[data-edge-y='both'] {
+  mask-image:
+    linear-gradient(to bottom, transparent 0, #000 var(--edge-y, 32px)),
+    linear-gradient(to top, transparent 0, #000 var(--edge-y, 32px));
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+/*
+  **同じ箱に横と縦の両方を付けない。** `mask-image` は1つの宣言しか効かないので、
+  両方の印が付くと後から書いた縦だけになる。いまのところ、縦を付ける箱（履歴・端末・
+  ファイルの面・サイドバー）は横に送らないので、重ならない。**将来重ねるときは、
+  ここに2枚を並べた規則を足すこと**（`mask-composite: intersect`）。
+*/
+
+/*
   **構造化ビューの器の縁は、もう無い**（利用者の指定・2026-12-02「個の枠線要らない。
   消す分、内容の表示を少し広くして」）。
 

@@ -859,6 +859,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
           ref={器}
           data-testid="folder-children"
           data-path={root}
+          data-edge-fade-y=""
           className="flex min-h-0 flex-1 flex-col overflow-y-auto text-sm"
         >
           {中身(root, 0)}

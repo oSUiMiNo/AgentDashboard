@@ -1493,7 +1493,7 @@ export function FileView({
       )}
 
       {!loading && picture !== null && (
-        <div data-testid="file-body" className="file-scroll min-h-0 flex-1 overflow-auto">
+        <div data-testid="file-body" data-edge-fade-y="" className="file-scroll min-h-0 flex-1 overflow-auto">
           {/*
             **既定は入れ物の幅まで縮める**（設計§8）。原寸で出すと横スクロールが二重に
             なる——ただし**倍率と原寸の切り替えでそこを越えられる**（`index.css` の
@@ -1622,6 +1622,7 @@ export function FileView({
           <div
             ref={bodyRef}
             data-testid="file-body"
+            data-edge-fade-y=""
             /* **窓で読むときはブラウザの錨を切る**（`overflow-anchor: none`）。窓で読む面が
                残る窓を基準に自分で位置を保つので、Chromium の錨と二重に動かさない */
             className={`file-scroll min-h-0 flex-1 overflow-auto${窓で読む ? ' [overflow-anchor:none]' : ''}`}

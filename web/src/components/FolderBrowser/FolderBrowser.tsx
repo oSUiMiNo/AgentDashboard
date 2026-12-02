@@ -376,7 +376,7 @@ export function FolderBrowser({
         <CopyFallback value={copied.value} onDismiss={dismiss} />
       )}
 
-      <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto text-sm">
+      <ul data-edge-fade-y="" className="flex min-h-0 flex-1 flex-col overflow-y-auto text-sm">
         {loading && (
           <li className="text-muted-foreground px-2 py-1.5 text-xs">
             読み込み中…

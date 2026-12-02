@@ -359,6 +359,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
           前は `rounded-md border border-border/60` と `.transcript-panel` の影で
           4辺を囲っていた。囲むと、読む面の左右が細るうえ、区画の区切り線と二重になる。
         */
+        data-edge-fade-y=""
         className="transcript-panel min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {rows.length === 0 ? (

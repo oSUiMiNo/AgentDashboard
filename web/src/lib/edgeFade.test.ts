@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { edgeOf, installEdgeFades, measureEdge } from './edgeFade'
+import { edgeOf, edgeYOf, installEdgeFades, measureEdge, measureEdgeY } from './edgeFade'
 
 function 寸法(element: HTMLElement, 中身: number, 見える: number, いま = 0) {
   Object.defineProperty(element, 'scrollWidth', { configurable: true, value: 中身 })
@@ -45,6 +45,53 @@ describe('端のぼかし', () => {
     code.dispatchEvent(new Event('scroll'))
     await new Promise((done) => requestAnimationFrame(() => done(null)))
     expect(code).toHaveAttribute('data-edge', 'start')
+    止める()
+  })
+})
+
+describe('上下の端のぼかし', () => {
+  /*
+    **2026-12-02 の利用者の指定**（「スクロールされうる全てのビューの上端と下端…を
+    フェードアウトさせることで、スクロールできるのだという事を視覚的に分かりやすく」）。
+    横の `data-edge` と同じ理屈で、**送れる余地がある端にだけ**印を付ける。
+  */
+  it('送れる余地がある端だけを言い、あふれていなければ何も言わない', () => {
+    expect(edgeYOf({ scrollTop: 0, clientHeight: 200, scrollHeight: 600 })).toBe('end')
+    expect(edgeYOf({ scrollTop: 100, clientHeight: 200, scrollHeight: 600 })).toBe('both')
+    expect(edgeYOf({ scrollTop: 400, clientHeight: 200, scrollHeight: 600 })).toBe('start')
+    expect(edgeYOf({ scrollTop: 0, clientHeight: 200, scrollHeight: 200 })).toBeNull()
+  })
+
+  it('溢れていない箱には印を付けず、溢れたら付け直す', () => {
+    document.body.innerHTML = '<div data-edge-fade-y></div>'
+    const box = document.querySelector<HTMLElement>('[data-edge-fade-y]')!
+    const 縦 = (中身: number, 見える: number, いま = 0) => {
+      Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 中身 })
+      Object.defineProperty(box, 'clientHeight', { configurable: true, value: 見える })
+      box.scrollTop = いま
+    }
+    縦(200, 200)
+    measureEdgeY(box)
+    expect(box).not.toHaveAttribute('data-edge-y')
+    縦(600, 200, 0)
+    measureEdgeY(box)
+    expect(box).toHaveAttribute('data-edge-y', 'end')
+    縦(600, 200, 400)
+    measureEdgeY(box)
+    expect(box).toHaveAttribute('data-edge-y', 'start')
+  })
+
+  it('見張りが、あとから足された縦の箱にも印を付ける', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const 止める = installEdgeFades(root)
+    root.innerHTML = '<div data-testid="late" data-edge-fade-y></div>'
+    const box = root.querySelector<HTMLElement>('[data-testid="late"]')!
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 300 })
+    box.scrollTop = 0
+    await new Promise((done) => requestAnimationFrame(() => done(null)))
+    expect(box).toHaveAttribute('data-edge-y', 'end')
     止める()
   })
 })

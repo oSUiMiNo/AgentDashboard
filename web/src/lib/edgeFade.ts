@@ -8,7 +8,32 @@ export const EDGE_FADE_SELECTOR = [
   '[data-edge-fade]',
 ].join(', ')
 
+/**
+ * **縦の端**（上下）をぼかす箱（2026-12-02 の利用者の指定「スクロールされうる全ての
+ * ビューの上端と下端…をフェードアウトさせる」）。
+ *
+ * 横は `mask-image` を1枚当てていたが、**縦と横が同じ箱に要る**ときは2枚を
+ * `mask-composite: intersect` で重ねる（`index.css`）。
+ */
+export const EDGE_FADE_Y_SELECTOR = '[data-edge-fade-y]'
+
 export type Edge = 'start' | 'end' | 'both'
+
+export function edgeYOf(box: { scrollTop: number; clientHeight: number; scrollHeight: number }): Edge | null {
+  const 上に = box.scrollTop > 1
+  const 下に = box.scrollTop + box.clientHeight < box.scrollHeight - 1
+  return 上に && 下に ? 'both' : 上に ? 'start' : 下に ? 'end' : null
+}
+
+/** 縦の印を付け替える。**溢れていない箱は印を外す**（ぼかす端が無い）。 */
+export function measureEdgeY(element: HTMLElement): void {
+  const edge = edgeYOf(element)
+  if (edge === null) {
+    element.removeAttribute('data-edge-y')
+    return
+  }
+  if (element.getAttribute('data-edge-y') !== edge) element.setAttribute('data-edge-y', edge)
+}
 
 export function edgeOf(box: { scrollLeft: number; clientWidth: number; scrollWidth: number }): Edge | null {
   const 左に = box.scrollLeft > 1
@@ -46,11 +71,16 @@ export function measureEdge(element: HTMLElement): void {
 
 export function installEdgeFades(root: HTMLElement): () => void {
   const 見ている = new Set<HTMLElement>()
+  const 全部 = `${EDGE_FADE_SELECTOR}, ${EDGE_FADE_Y_SELECTOR}`
+  const 測る = (element: HTMLElement) => {
+    if (element.matches(EDGE_FADE_SELECTOR)) measureEdge(element)
+    if (element.matches(EDGE_FADE_Y_SELECTOR)) measureEdgeY(element)
+  }
   const 待ち = new Set<HTMLElement>()
   let 予約 = 0
   const 測り直す = () => {
     予約 = 0
-    for (const element of 待ち) if (element.isConnected) measureEdge(element)
+    for (const element of 待ち) if (element.isConnected) 測る(element)
     待ち.clear()
   }
   const 頼む = (element: HTMLElement) => {
@@ -60,7 +90,7 @@ export function installEdgeFades(root: HTMLElement): () => void {
   const 大きさ = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
     for (const entry of entries) {
       const element = entry.target as HTMLElement
-      頼む(element.matches(EDGE_FADE_SELECTOR) ? element : (element.parentElement?.closest<HTMLElement>(EDGE_FADE_SELECTOR) ?? element))
+      頼む(element.matches(全部) ? element : (element.parentElement?.closest<HTMLElement>(全部) ?? element))
     }
   })
   const 送った = (event: Event) => {
@@ -83,8 +113,8 @@ export function installEdgeFades(root: HTMLElement): () => void {
   }
   const 探す = (node: Node, 見つけた: (element: HTMLElement) => void) => {
     if (!(node instanceof HTMLElement)) return
-    if (node.matches(EDGE_FADE_SELECTOR)) 見つけた(node)
-    for (const element of node.querySelectorAll<HTMLElement>(EDGE_FADE_SELECTOR)) 見つけた(element)
+    if (node.matches(全部)) 見つけた(node)
+    for (const element of node.querySelectorAll<HTMLElement>(全部)) 見つけた(element)
   }
   探す(root, 付ける)
   const 変化 = new MutationObserver((records) => {
@@ -92,7 +122,7 @@ export function installEdgeFades(root: HTMLElement): () => void {
       for (const node of record.removedNodes) 探す(node, 外す)
       for (const node of record.addedNodes) 探す(node, 付ける)
       const 場所 = record.target instanceof HTMLElement ? record.target : record.target.parentElement
-      const 近く = 場所?.closest<HTMLElement>(EDGE_FADE_SELECTOR)
+      const 近く = 場所?.closest<HTMLElement>(全部)
       if (近く && 見ている.has(近く)) 頼む(近く)
     }
   })

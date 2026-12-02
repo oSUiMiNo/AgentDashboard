@@ -148,6 +148,14 @@ export function TerminalPane({ cardId }: Props) {
 
     term.open(container)
 
+    /*
+      **端末の面も、上下の端を地へぼかす**（利用者の指定・2026-12-02）。
+      端末が送るのは xterm の中の `.xterm-viewport` なので、印はそちらへ付ける
+      （外側の入れ物は溢れていない）。**あとから作られる要素**なので、見張り
+      （`installEdgeFades`）の DOM の見張りが拾う。
+    */
+    container.querySelector<HTMLElement>('.xterm-viewport')?.setAttribute('data-edge-fade-y', '')
+
     // 文字の大きさを、入れ物の幅から決めて当てる（設計§5・§6）。
     //
     // **桁は 120 のまま固定し、文字を縮めて幅に収める**（利用者の決定・2026-12-01）。
