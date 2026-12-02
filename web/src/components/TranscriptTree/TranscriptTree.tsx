@@ -349,10 +349,17 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
       <div
         ref={scrollRef}
         data-testid="transcript-tree"
-        // `transcript-panel` は縁の紙の厚み（`DESIGN.md` §12.3「パネルの縁＝弱」）。
-        // **物質を持たせるのは画面に数個しか無い面だけ**で、§12.3 は「一覧の行には
-        // 持たせない」と名指ししている——この器は画面に1つしか無いので条件に合う
-        className="transcript-panel min-h-0 flex-1 overflow-auto rounded-md border border-border/60 bg-background"
+        // `transcript-panel` は、区画の中で読む面であることを示す名前だけ
+        // （縁は持たない。2026-12-02 に利用者の指定で外した）
+        /*
+          **内側の四角い枠は付けない**（利用者の指定・2026-12-02「個の枠線を消す分
+          内容の表示を少し広くして」）。**隣り合う区画どうしの区切り線はここではない**
+          ——あちらは区画の器が持つので、消すのはこの面の縁だけである。
+
+          前は `rounded-md border border-border/60` と `.transcript-panel` の影で
+          4辺を囲っていた。囲むと、読む面の左右が細るうえ、区画の区切り線と二重になる。
+        */
+        className="transcript-panel min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {rows.length === 0 ? (
           <p className="text-muted-foreground p-3 text-sm">

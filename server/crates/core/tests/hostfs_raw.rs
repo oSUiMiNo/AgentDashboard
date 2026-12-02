@@ -185,7 +185,24 @@ async fn プレビューにだけ探す係が足される() {
     // 描き方そのものが変わる——プレビューは見た目を写す面なので、そこを動かさない
     assert!(中身.starts_with(body), "本文はそのまま先頭に残ること");
     assert!(中身.contains("__fileFind"), "探す係が足されていること");
+    /*
+      **箱の中のスクロールバーも、アプリの作法に揃える**（2026-12-02 の利用者の指定）。
+      箱は別の出自なので親の CSS が届かない——中の文書へ1枚だけ入れる。
+      触れている間だけ見えることが、この1枚の肝である。
+    */
+    assert!(
+        中身.contains("[data-scroll-hot]::-webkit-scrollbar-thumb"),
+        "触れたときだけ出るスクロールバーの作法が足されていること"
+    );
+    assert!(
+        中身.contains("rgb(128 128 128/45%)"),
+        "色は中性の灰で、地が明るくても暗くても沈まないこと"
+    );
     assert!(中身.contains("<script>"), "係は本文の末尾へ継ぐこと");
+    assert!(
+        !String::from_utf8_lossy(&素.body).contains("::-webkit-scrollbar"),
+        "「ブラウザで開く」（raw）にはバーの作法を足さないこと"
+    );
 
     // 鍵は `as=raw` と同じものが付く（緩めていないことの担保）
     for r in [&素, &係つき] {
@@ -629,7 +646,20 @@ async fn htmlは画像の上限ではなくテキストの道を通る() {
         "先頭が元のままであること"
     );
     let rest = &response.body[text.len()..];
-    assert!(rest.starts_with(b"\n<script>"), "末尾に探す係が継がること");
+    assert!(
+        rest.starts_with(b"<style>"),
+        "末尾にスクロールバーの作法が継がること"
+    );
+    assert!(
+        rest.windows(b"[data-scroll-hot]::-webkit-scrollbar-thumb".len())
+            .any(|window| window == b"[data-scroll-hot]::-webkit-scrollbar-thumb"),
+        "触れたときだけ出る作法が入っていること"
+    );
+    assert!(
+        rest.windows(b"<script>".len())
+            .any(|window| window == b"<script>"),
+        "探す係も継がること"
+    );
     assert!(rest.ends_with(b"</script>\n"));
     // **丸ごと返す道と同じ係が、ちょうど1つ**継がっていること。小さい HTML の
     // プレビューで付く末尾と、バイト単位で一致することで見る（係の本文自体が

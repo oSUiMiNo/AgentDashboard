@@ -1129,7 +1129,12 @@ export function TerminalPane({ cardId }: Props) {
           overflowX: 'hidden',
           overflowY: 'hidden',
         }}
-        className="bg-background min-h-0 min-w-0 flex-1 rounded-md p-2"
+        /*
+          **内側の四角い枠は付けない**（利用者の指定・2026-12-02）。前は `rounded-md` が
+          角を丸め、`p-2` が四辺から8pxずつ削っていた——**区画の区切り線と二重**に見え、
+          端末の桁がその分だけ減っていた。区画どうしの区切り線は区画の器が持つので残る。
+        */
+        className="bg-background min-h-0 min-w-0 flex-1 overflow-x-hidden p-1"
       />
       {/*
         実機からタッチの数字を読む口（`?touchdebug=1` のときだけ中身が入る）。

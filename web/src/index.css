@@ -438,7 +438,8 @@
   | 見えるつまみ | 6px（縁を3px透かして、帯の中央へ置く） |
   | 溝（`-track`） | **透明。** 地と別の色の帯を立てない |
   | 矢印のボタン | **出さない** |
-  | 色 | `--scroll-thumb`（地＋白19%）・載せると `--scroll-thumb-hover`（地＋白30%） |
+  | 色 | `--scroll-ink`（地＋白19%）・つまみに載せると `--scroll-ink-hover`（地＋白30%） |
+  | 見えるとき | **その箱の上にポインタが載っている間だけ**（素は透明。帯の幅は常に取る） |
 
   **ここで全体に当てる。** 前は `.file-scroll`・`.slash-card`・Markdown のソースブロックだけが
   自前の寸法を持ち、**それ以外の箱（一覧・会話・サイドバー・設定・ダイアログ・メモ）は
@@ -454,8 +455,10 @@
 */
 :root {
   --scroll-band: 12px;
-  --scroll-thumb: rgb(255 255 255 / 19%);
-  --scroll-thumb-hover: rgb(255 255 255 / 30%);
+  /* **帯は常にあるが、つまみは触れている間だけ見える**（2026-12-02 の利用者の指定）。
+     素の値は透明で、色は「触れたとき」の2つだけを持つ */
+  --scroll-ink: rgb(255 255 255 / 19%);
+  --scroll-ink-hover: rgb(255 255 255 / 30%);
 }
 ::-webkit-scrollbar {
   width: var(--scroll-band);
@@ -469,21 +472,38 @@
   display: none;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
+  background: transparent;
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scroll-thumb-hover);
+/*
+  **つまみは、その箱の上にポインタが載っている間だけ見える。** 印（`data-scroll-hot`）は
+  `lib/scrollHot.ts` が、載っている箱とその祖先に付ける（入れ子の箱でも、外側の箱が
+  「いま触れている範囲」であることに変わりはない）。
+
+  **`:hover` では駄目だった。** Chromium は帯を合成器の側で描くので、`:hover` が
+  変わっても描き直さない——計算値だけが変わり、画素は1つも変わらなかった
+  （2026-12-02 に実測）。印なら描き直る。
+*/
+[data-scroll-hot]::-webkit-scrollbar-thumb {
+  background: var(--scroll-ink);
+}
+[data-scroll-hot]::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-ink-hover);
 }
 @supports not selector(::-webkit-scrollbar) {
-  /* `scrollbar-width` は継承しないので箱ごとに渡す。色（`scrollbar-color`）は継承するので根に1回 */
+  /*
+    **Firefox は擬似要素を持たないので、色を箱ごとに渡す。** `scrollbar-color` は
+    継承するが、**`*` で全要素に宣言しておく**ので継承は効かない（宣言の無い要素だけが
+    親から受け取る）。触れていない箱は透明、印の付いた箱だけ色が付く。
+  */
   * {
     scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
   }
-  html {
-    scrollbar-color: var(--scroll-thumb) transparent;
+  [data-scroll-hot] {
+    scrollbar-color: var(--scroll-ink) transparent;
   }
 }
 .prose-dashboard pre > code::-webkit-scrollbar,
@@ -863,6 +883,24 @@
 .prose-dashboard a { text-decoration: underline; }
 /* 長いパスと URL は折り返す。折り返さないと、会話の箱全体に横スクロールバーが出る（コードブロックと表は、自分の横スクロールを持つので対象外） */
 .prose-dashboard { overflow-wrap: break-word; }
+/*
+  **本文の長い語も折り返す**（2026-12-02 の利用者の指定「構造化ビューで下に横のスクロールバーが
+  出るタイミングが時々ある…横スクロールしなくてよい仕組みにして」）。
+
+  パス・ハッシュ・`<span className="…">` のような**切れ目の無い長い字**は、既定の
+  折り返しでは1つの塊のまま横へ伸びる。器は `overflow-x: hidden` にしたが、**隠すだけでは
+  端の字が読めなくなる**——字の側を折る。
+
+  **コードブロック（`pre`）は外す。** あちらは行を折らずに横へ送る決め（§40.8）で、
+  ぼかしで続きを示す。
+*/
+.prose-dashboard {
+  overflow-wrap: anywhere;
+}
+.prose-dashboard pre,
+.prose-dashboard pre code {
+  overflow-wrap: normal;
+}
 .prose-dashboard :not(pre) > code { box-decoration-break: clone; }
 .prose-dashboard table { border-collapse: collapse; display: block; overflow-x: auto; }
 .prose-dashboard th, .prose-dashboard td {
@@ -1106,19 +1144,15 @@
     暗い地の上でしか合わない——青の上では灰色のつまみが沈む。色だけを差し替え、
     帯の太さ・溝の透明・矢印を消すは全体の作法のまま使う。
   */
-  --scroll-thumb: var(--code-thumb);
-  --scroll-thumb-hover: color-mix(in srgb, var(--bubble-ground) 72%, white);
+  --scroll-ink: var(--code-thumb);
+  --scroll-ink-hover: color-mix(in srgb, var(--bubble-ground) 72%, white);
 }
-@supports not selector(::-webkit-scrollbar) {
-  /*
-    **Firefox では、色をもう一度ここで宣言する。** `scrollbar-color` は継承するが、
-    **親（`html`）で解決された値がそのまま子へ渡る**ので、子で `--scroll-thumb` を
-    差し替えただけでは届かない（Chromium は擬似要素なので、この差し替えが効く）。
-  */
-  .speech-bubble {
-    scrollbar-color: var(--scroll-thumb) transparent;
-  }
-}
+/*
+  **Firefox 用の書き直しは要らなくなった**（2026-12-02）。前は親（`html`）で解決された
+  `scrollbar-color` がそのまま子へ渡るため、ここで色をもう一度宣言していた。いまは
+  色が `*:hover` の側にあり、`--scroll-ink` は要素ごとに解決される——**ここで宣言すると
+  「触れていないときも見える」に戻る**ので、足さないこと。
+*/
 .speech-bubble .prose-dashboard blockquote {
   border-left-color: color-mix(in oklch, var(--bubble-ground) 40%, white 25%);
   /* 引用の文字だけ沈めない。**青の上では、くすんだ灰は読みにくい** */
@@ -1360,7 +1394,7 @@
 /*
   スクロールバーは、**全体の作法に任せる**（上部の「アプリ全体で1つの作法に揃える」）。
   吹き出しの中だけは、地の青に合わせたつまみへ差し替える（`.speech-bubble` が
-  `--scroll-thumb` を上書きしている）。
+  `--scroll-ink` を上書きしている）。
 */
 
 
@@ -1756,16 +1790,13 @@
 }
 
 /*
-  **パネルの縁に紙の厚み**（`DESIGN.md` §12.3「パネルの縁＝紙の厚み・段差・弱」）。
+  **構造化ビューの器の縁は、もう無い**（利用者の指定・2026-12-02「個の枠線要らない。
+  消す分、内容の表示を少し広くして」）。
 
-  §12.3 は「物質は画面に数個しか無い面に置く」と言う。**スクロールの器は画面に1つ**しか
-  無いので、ここが最も条件に合う。**弱く**——縁の段差だけで、中身には一切かけない。
+  前はここで `DESIGN.md` §12.3 の「紙の厚み」を4辺に置いていた（`inset` の1px と落ち影）。
+  **区画どうしの区切り線と二重になり**、読む面の左右も細っていたので外した。
+  **区画のあいだの区切り線はここではない**——あちらは区画の器が持つので残る。
 */
-.transcript-panel {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 6%),
-    0 1px 3px rgb(0 0 0 / 30%);
-}
 
 /*
   **構造化ビューの見出し帯**（`DESIGN.md` §8 の床・§12.3・§13.2）。

@@ -28,8 +28,8 @@ function 規則(セレクタ: string): string | null {
 describe('スクロールバーは、アプリ全体で1つの作法', () => {
   it('帯の太さ・つまみの色は :root の変数に1つだけ置く', () => {
     expect(素).toMatch(/--scroll-band:\s*12px;/)
-    expect(素).toMatch(/--scroll-thumb:\s*rgb\(255 255 255 \/ 19%\);/)
-    expect(素).toMatch(/--scroll-thumb-hover:\s*rgb\(255 255 255 \/ 30%\);/)
+    expect(素).toMatch(/--scroll-ink:\s*rgb\(255 255 255 \/ 19%\);/)
+    expect(素).toMatch(/--scroll-ink-hover:\s*rgb\(255 255 255 \/ 30%\);/)
   })
 
   it('全体のスクロールバーは、つまみだけで、矢印を出さない', () => {
@@ -48,12 +48,39 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
 
     const つまみ = 規則('::-webkit-scrollbar-thumb')
     expect(つまみ).not.toBeNull()
-    expect(つまみ!).toMatch(/background:\s*var\(--scroll-thumb\)/)
+    expect(つまみ!).toMatch(/background:\s*transparent/)
     expect(つまみ!).toContain('background-clip: content-box')
+  })
 
-    const 載せた = 規則('::-webkit-scrollbar-thumb:hover')
-    expect(載せた).not.toBeNull()
-    expect(載せた!).toMatch(/background-color:\s*var\(--scroll-thumb-hover\)/)
+  it('つまみは、その箱に触れている間だけ見える', () => {
+    /*
+      **2026-12-02 の利用者の指定。** 「スクロール対象の範囲にマウスオーバーしたときだけ
+      表示し、他の時は見えないように」。
+
+      **印（`data-scroll-hot`）で切り替える。** `:hover` では駄目だった——Chromium は
+      帯を合成器の側で描き、`:hover` の変化では描き直さない（この日、画素で実測）。
+      印は `lib/scrollHot.ts` が、載っている箱とその祖先に付ける。
+    */
+    const 触れた = 規則('[data-scroll-hot]::-webkit-scrollbar-thumb')
+    expect(触れた, '触れた箱だけつまみを出す規則が見つからない').not.toBeNull()
+    expect(触れた!).toMatch(/background:\s*var\(--scroll-ink\)/)
+
+    const 深く = 規則('[data-scroll-hot]::-webkit-scrollbar-thumb:hover')
+    expect(深く, 'つまみに載せたときの色の規則が見つからない').not.toBeNull()
+    expect(深く!).toMatch(/background-color:\s*var\(--scroll-ink-hover\)/)
+  })
+
+  it('擬似要素を持たないブラウザも、触れたときだけ見える', () => {
+    /*
+      **Firefox は擬似要素の `:hover` が使えない**ので、`scrollbar-color` を箱ごとに
+      渡し直す。`*` で全要素に透明を宣言しておくのが肝で、宣言を抜くと
+      **親から色を受け継いで、触れていない箱まで見える**。
+    */
+    const 門の中 = /@supports not selector\(::-webkit-scrollbar\) \{\n([\s\S]*?)\n\}/
+      .exec(素)
+    expect(門の中, '標準プロパティの門が見つからない').not.toBeNull()
+    expect(門の中![1]).toMatch(/scrollbar-color:\s*transparent transparent;/)
+    expect(門の中![1]).toMatch(/\[data-scroll-hot\] \{\n\s*scrollbar-color:\s*var\(--scroll-ink\) transparent;/)
   })
 
   it('つまみの色を、箱ごとに直書きしない', () => {
@@ -65,8 +92,8 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     */
     const 全部 = [...素.matchAll(/::-webkit-scrollbar-thumb/g)]
     expect(全部.length, '較正が外れている（つまみの規則が0件）').toBeGreaterThan(0)
-    // 全体の2つ（通常・hover）だけ。増やすなら、色は変数で差し替えること
-    expect(全部.length, '箱ごとのつまみの色が戻っている').toBe(2)
+    // 全体の3つ（素・触れた箱・つまみに載せた）だけ。増やすなら、色は変数で差し替えること
+    expect(全部.length, '箱ごとのつまみの色が戻っている').toBe(3)
   })
 
   it('標準プロパティは、擬似要素を持たないブラウザにだけ渡す', () => {

@@ -300,9 +300,37 @@ describe('「履歴」の帯（§5-2）', () => {
     expect(h2![1]).toContain('font-semibold')
   })
 
-  it('履歴の器は、縁の紙の厚みを持ったまま', () => {
-    // 物質感の受け皿の1つ（§12.3「パネルの縁＝弱」）。帯を外したぶん、ここは残す
-    expect(INDEX).toMatch(/\.transcript-panel \{[\s\S]*?box-shadow:/)
+  it('履歴の器は、四角い枠を持たない', () => {
+    /*
+      **2026-12-02 に利用者の指定で外した**（「個の枠線要らない。消す分、内容の表示を
+      少し広くして」「隣り合ってるターミナルどうし（構造化ビューどうし）の区切り線は
+      残しといてね」）。前は §12.3 の「紙の厚み」として `border` と影を4辺へ置いていたが、
+      区画の区切り線と二重になり、読む面の左右も細っていた。
+
+      **区画どうしの区切り線は、ここの話ではない**——あちらは区画の器が持つ。
+    */
+    const 器 = /className="(transcript-panel[^"]*)"/.exec(TREE)
+    expect(器, '履歴の器の class が見つからない').not.toBeNull()
+    expect(器![1]).not.toMatch(/\b(border|rounded)\b/)
+    expect(INDEX).not.toMatch(/\.transcript-panel \{[\s\S]*?box-shadow:/)
+  })
+
+  it('構造化ビューと端末は、横に送らない', () => {
+    /*
+      **2026-12-02 の利用者の指定**（「構造化ビューで下に横のスクロールバーが出るタイミングが
+      時々ある…横スクロールしなくてよい仕組みにして。構造化ビューとターミナルビューの
+      横スクロールは撤廃して」）。
+
+      帯だけ消すと**端の字が読めなくなる**ので、両方やる——器は `overflow-x: hidden`、
+      長い語は `overflow-wrap: anywhere`（`pre` は除く。あちらは折らずに横へ送る §40.8）。
+    */
+    const 器 = /className="(transcript-panel[^"]*)"/.exec(TREE)![1]
+    expect(器).toContain('overflow-x-hidden')
+    expect(器).toContain('overflow-y-auto')
+    expect(器).not.toMatch(/\boverflow-auto\b/)
+    expect(TERMINAL).toContain('overflow-x-hidden')
+    expect(INDEX).toMatch(/\.prose-dashboard \{\n\s*overflow-wrap: anywhere;/)
+    expect(INDEX).toMatch(/\.prose-dashboard pre,[\s\S]{0,60}\{?[\s\S]{0,40}overflow-wrap: normal;/)
   })
 })
 
