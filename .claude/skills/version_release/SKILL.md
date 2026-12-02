@@ -32,7 +32,7 @@ argument-hint: "[--now | --tick | --stop | --restart]"
 | 入口 | 呼び出し側がすること |
 |---|---|
 | **`--now`**（人が頼んだ） | §2 → §3。終わったら §4（後始末に「`periodic tick` を1回」を含む） |
-| **`--tick`**（periodic の cron から） | `/home/osuim/Dev/AgentDashboard/.claude/skills/_shared/bin/periodic tick version_release` を流す。出力が `run` のときだけ §2 → §3 → §4。それ以外は何もしない |
+| **`--tick`**（periodic の cron から） | `/home/osuim/Dev/AgentDashboard/.claude/skills/_shared/bin/periodic tick version_release` を流す。出力が `run` のときだけ §2 → §3 → §4。それ以外は何もしない。**`run` でも、`since-tag` が `コード: 0件` なら配らない**（§2-1）——そのときは §4-2 の arm だけして終わる |
 | **引数なし** | `/home/osuim/Dev/AgentDashboard/.claude/skills/_shared/bin/periodic status version_release` を流す。`run-now` なら `--now` と同じ。`wait <時刻>` ならその時刻を言って終わる。`unarmed` なら §4 の arm だけ行う |
 | **`--stop`** | `/home/osuim/Dev/AgentDashboard/.claude/skills/_shared/bin/periodic stop version_release` を流すだけ。人が止めるよう頼んだときだけ使う |
 | **`--restart`**（人が「入れ替えて」と頼んだ） | 作業役を入口 `--restart` で起こす（`mainflow.md` §R）。入力は入口と `<版>`（実機ツリーに建ててある版）だけでよい。作業役は実機の実行ファイルの版を確かめてから入れ替える |
@@ -51,6 +51,7 @@ git -C /home/osuim/Dev/AgentDashboard status --short -- server/ web/
 - `unpushed:` に並ぶコミットは、版と一緒に配られる。他のセッションの作りかけが混ざっていないかを見て、区切りと判断した HEAD を渡す。混ざっていたら、相手のセッションに区切りを聞いてから起こす
 - `server/`・`web/` の書きかけは門1に混ざらない（門1は測る用ツリーで `<HEAD>` を測る）。ただし相手が門1の途中でコミットすると HEAD が動き、作業役は段3の ship で止まる（終了6）。そのときは HEAD を決め直して起こし直す
 - `コード: 0件` なら配るものが無い。起こさない
+- **他のセッションが版上げの途中でないかを見る**（札の台帳 `/home/osuim/.claude/coord/*/台帳.md` の末尾と、`claim status`、測る用ツリーの `gate1` の有無）。**同じ版の番号を2つのセッションが同時に選ぶと、先に着いた側だけが配れ、後から来た側は門1（7〜15分）を丸ごと捨てて ship のタグ衝突で止まる。** 途中のセッションがあれば、そのセッションの HEAD と版を見て、**こちらは待つ**（相手が `<HEAD>` を配り終えてから、こちらの HEAD で次の版を起こす）
 
 ### 2-2. 版の番号
 既定は今の版のパッチを +1。`/home/osuim/Dev/AgentDashboard/.claude/skills/version_release/bin/bump --dry-run` の `[server/Cargo.toml]` の下の `+ version = "…"` の行が、その値。リモートにもう同じ版のタグがあれば（`git ls-remote --tags origin v<版>`）、作業役は段0で止まる
