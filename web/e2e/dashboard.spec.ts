@@ -339,6 +339,31 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
+test('アプリの帯は 25px（中身24＋線1）で、下端に1px の線がある', async ({ page }) => {
+  /*
+    **レイアウト修正_2026-1202 の要望6・7。** 帯の高さを決めていたのは押しボタンの段
+    なので、ロゴを縮めても細くならなかった（28px のまま）。`icon-xs`（24px）へ下げ、
+    下の線は器の縁に持たせて、中身24px＋線1px＝25px にした。
+
+    **jsdom では測れない**（CSS を1バイトも当てない）。実ブラウザでしか確かめられない。
+  */
+  await page.setViewportSize({ width: 1000, height: 780 })
+  await openDashboard(page)
+
+  const 帯 = page.locator('header').first()
+  const 箱 = await 帯.boundingBox()
+  expect(箱, 'アプリの帯が見えていること').not.toBeNull()
+  expect(箱!.height).toBeCloseTo(25, 0)
+
+  const 線 = await 帯.evaluate((el) => getComputedStyle(el).borderBottomWidth)
+  expect(線, '帯の下に極細の線があること').toBe('1px')
+
+  // **高さを決めているのは押しボタンの段。** 24px の段から 28px へ戻すと帯が伸びる
+  const 押す = await page.getByTestId('settings-link').boundingBox()
+  expect(押す, '設定の導線が見えていること').not.toBeNull()
+  expect(押す!.height).toBeCloseTo(24, 0)
+})
+
 test('帯の高さは、最終活動の表記が変わっても変わらない', async ({ page }) => {
   /*
     **このイシューの3件目そのもの。** 最終活動は「放っておくだけで文字数が変わる」

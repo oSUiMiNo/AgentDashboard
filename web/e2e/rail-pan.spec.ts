@@ -367,7 +367,7 @@ test('画面いちばん上の余白の上で横へ回すと、レールが動�
   const rail = await 三本並べて開く(page)
   const 前 = await rail.evaluate((el) => el.scrollLeft)
 
-  // **`<main>` の上パディング**（`pt-2` ／ `md:pt-4`）。帯より更に上の細い帯状の領域
+  // **`<main>` の上パディング**（`pt-1`）。帯より更に上の細い帯状の領域
   await page.mouse.move(200, 2)
   await page.mouse.wheel(200, 0)
 
