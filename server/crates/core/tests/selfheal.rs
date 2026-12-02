@@ -1633,3 +1633,92 @@ async fn 変えるものが無ければゲートもコミットも走らない()
     assert_eq!(ops.count("commit"), 0);
     assert_eq!(ops.count("discard"), 0, "触っていないものを戻す必要はない");
 }
+
+/// カードを1枚起こす（`start_watched` は SessionStart の ID が固定なので、
+/// 2枚目を起こすときはカードごとに違う ID を渡せるこちらを使う）。
+async fn start_card(
+    server: &TestServer,
+    dir: &Path,
+    session_id: &str,
+) -> (Arc<session_host_core::session::Session>, PathBuf) {
+    let session = server
+        .manager
+        .spawn(&dir.to_string_lossy())
+        .expect("セッションを起動できること");
+    let transcript = dir.join("session.jsonl");
+    let payload = serde_json::json!({
+        "session_id": session_id,
+        "transcript_path": transcript.to_string_lossy(),
+        "hook_event_name": "SessionStart",
+    });
+    let status = server
+        .post_hook(session.token(), "SessionStart", &payload.to_string())
+        .await;
+    assert_eq!(status, 204);
+    (session, transcript)
+}
+
+/// 待ちの間の知らせが増えないこと（2026-12-02）。
+///
+/// 実機では、**版の違うカードの集計が数秒おきに交互に届き**、1件ずつ文を組み立てると
+/// 版の名前だけが入れ替わって「直前と同じなら黙る」をすり抜け、同じ事情の知らせが
+/// トーストとベルへ積まれ続けた（`イシューグループ_2026-1126-0424`）。
+mod 待ちの間の知らせは増えない {
+    use super::*;
+    use protocol::ws::{SelfhealPhase, ServerMessage};
+
+    #[tokio::test]
+    async fn 版の違うカードの集計が交互に届いても知らせは積まれ続けない() {
+        let dir_a = work_dir("cooldown-a");
+        let dir_b = work_dir("cooldown-b");
+        let ops = FakeOps::new(&dir_a);
+        // 待ちに入れておく（修復は走らせない。カナリアも外の世界も呼ばれない）
+        let mut state = session_host_core::selfheal::state::SelfhealState::default();
+        state.hold_off(session_host_core::session::now_ms(), 24);
+        state.save(&dir_a.join("state"));
+
+        let server = TestServer::start_with_selfheal(config_for(&dir_a), ops.clone()).await;
+        let mut events = common::EventWatcher::attach(&server.manager);
+        let (_a, transcript_a) =
+            start_card(&server, &dir_a, "aaaaaaaa-1111-2222-3333-444444444444").await;
+        let (_b, transcript_b) =
+            start_card(&server, &dir_b, "bbbbbbbb-1111-2222-3333-444444444444").await;
+
+        // 2枚が、それぞれ違う版の記録を持つ。追記のたびに集計が出るので、
+        // **版の違う集計が交互に届く**（実機と同じ形）
+        for index in 0..6 {
+            append_records(&transcript_a, 1, "9.9.9", index);
+            append_records(&transcript_b, 1, "9.9.10", index);
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+
+        let notices = events
+            .collect_for(Duration::from_millis(400), |message| {
+                matches!(
+                    message,
+                    ServerMessage::Selfheal {
+                        phase: SelfhealPhase::Cooldown,
+                        ..
+                    }
+                )
+            })
+            .await;
+
+        // 知らない版が1つ増えるたびに文が変わるので、**最初に版が2つ揃うまでの
+        // 2件は許す**。それ以降は同じ事情なので増えてはいけない
+        assert!(
+            notices.len() <= 2,
+            "同じ事情の知らせが {} 件積まれた（2件までのはず）",
+            notices.len()
+        );
+        assert!(
+            !notices.is_empty(),
+            "待ちに入っていることが一度も伝わっていない"
+        );
+        assert_eq!(
+            ops.calls(),
+            Vec::<String>::new(),
+            "待ちなのに外の世界へ出た"
+        );
+    }
+}

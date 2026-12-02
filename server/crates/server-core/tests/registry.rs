@@ -3937,3 +3937,42 @@ async fn 起こし直しの成功の答えは記録の状態に番号を添え�
         backend.finish().await;
     }
 }
+
+#[tokio::test]
+async fn 同じ段階の自己修復の知らせは短い間に積み直さない() {
+    // カードごとに違う版の集計が交互に届くと、文が少しずつ違って「直前と同じ」を
+    // すり抜ける。記録側でも同じ段階は畳む（2026-12-02）。
+    for backend in common::backends("notice-selfheal-dedupe").await {
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+
+        for version in ["2.1.332", "2.1.334", "2.1.332"] {
+            registry
+                .apply(
+                    &local(),
+                    ServerMessage::Selfheal {
+                        phase: SelfhealPhase::Cooldown,
+                        detail: Some(format!(
+                            "知らない Claude Code の版を見つけました: {version}。\
+                             直前の修復から間を置いています"
+                        )),
+                    },
+                )
+                .await;
+        }
+
+        let rows = 記録の件数(&backend).await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "[{}] 同じ段階の知らせが {} 件積まれた",
+            backend.name,
+            rows.len()
+        );
+        assert_eq!(rows[0].kind, "cooldown", "[{}]", backend.name);
+
+        backend.finish().await;
+    }
+}

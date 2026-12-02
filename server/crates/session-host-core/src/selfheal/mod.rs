@@ -40,6 +40,7 @@ use ops::SelfhealOps;
 use protocol::ws::{SelfhealPhase, ServerMessage};
 use protocol::{CardId, SessionStatus};
 use state::SelfhealState;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,6 +119,18 @@ pub struct Selfheal {
     unavailable_notified: AtomicBool,
     /// 直前に伝えた進み具合。同じ内容を繰り返さないための控え
     last_notice: Mutex<Option<(SelfhealPhase, Option<String>)>>,
+    /// いま記録に見えている「知らない版」。
+    ///
+    /// **修復が通ったら、まとめて「扱える版」へ足すために持つ**（2026-12-02）。
+    /// 足さないと、古い版の claude で始めた会話を持つカードの集計が届くたびに
+    /// 知らない版の検知が繰り返され、カナリア（本物の claude を起こす）が何度も走る。
+    unknown_versions: Mutex<BTreeSet<String>>,
+    /// 待ちの間に出す文の控え（版の集まりと再開時刻 → 文）。
+    ///
+    /// 健康状態は数秒おきに届くので、待ちの間は同じ判断へ何度も辿り着く。毎回
+    /// 文を組み立てると `date` を何度も起こすうえ、版の集まりが変わらないのに
+    /// 文が揺れると「直前と違う」で知らせが積まれる。**同じ事情なら同じ文**にする。
+    cooldown_notice: Mutex<Option<(BTreeSet<String>, i64, String)>>,
 }
 
 impl Selfheal {
@@ -152,6 +165,8 @@ impl Selfheal {
             ratio_at_trigger: Mutex::new(0.0),
             unavailable_notified: AtomicBool::new(false),
             last_notice: Mutex::new(None),
+            unknown_versions: Mutex::new(BTreeSet::new()),
+            cooldown_notice: Mutex::new(None),
         });
 
         let (sink, reports) = mpsc::channel(STATS_QUEUE);
@@ -206,7 +221,22 @@ impl Selfheal {
 /// 健康状態を受け取り続け、発報したら1本だけ修復を走らせる。
 async fn watch(selfheal: Arc<Selfheal>, mut reports: mpsc::Receiver<StatsReport>) {
     while let Some(report) = reports.recv().await {
-        let known = SelfhealState::load(&selfheal.state_dir).known_versions;
+        let state = SelfhealState::load(&selfheal.state_dir);
+        let known = state.known_versions.clone();
+        // **知らない版を控える。** カードごとに版が違っても、修復が通ったときに
+        // まとめて「扱える」に足せるようにする（足さないとカナリアが繰り返し走る）
+        {
+            let mut unknown = selfheal
+                .unknown_versions
+                .lock()
+                .expect("ロックが壊れていない");
+            unknown.retain(|version| !known.contains(version));
+            for version in &report.versions {
+                if !known.contains(version) {
+                    unknown.insert(version.clone());
+                }
+            }
+        }
         let card = report.card_id.to_string();
         let trigger = selfheal
             .watchdog
@@ -244,6 +274,29 @@ async fn watch(selfheal: Arc<Selfheal>, mut reports: mpsc::Receiver<StatsReport>
                 .expect("ロックが壊れていない")
                 .forget(&card);
             continue;
+        }
+
+        // **待ちの間は、検知のたびに修復を起こさず、変わらない1つの知らせに畳む。**
+        //
+        // 健康状態は数秒おきに届く。素直に `run_cycle` へ流すと、カードごとに違う版の
+        // 集計が交互に届くたびに「知らない版」の文が入れ替わり、直前との比較をすり抜けて
+        // 同じ事情の知らせが数秒おきに積まれる（2026-12-02 に実機で確認）。
+        // 待ちが明ければ、次の集計でまた検知して挑戦する——**自動の再挑戦は失わない**。
+        if selfheal.config.selfheal_enabled && selfheal.ops.is_some() {
+            let now = now_ms();
+            let version_blocked = match &trigger {
+                Trigger::UnknownVersion { version } => state.in_cooldown(version, now),
+                _ => false,
+            };
+            if !state.can_start(now) || version_blocked {
+                selfheal
+                    .watchdog
+                    .lock()
+                    .expect("ロックが壊れていない")
+                    .forget(&card);
+                note_cooldown(&selfheal, &state);
+                continue;
+            }
         }
 
         // 走っている最中の発報は捨てる。同じ理由で何本も修復を起こしても混ざるだけ
@@ -383,9 +436,101 @@ fn rollback(selfheal: &Arc<Selfheal>, reason: &str) {
     );
 }
 
+/// 待ちの間の知らせを1回だけ出す。**同じ事情の間は黙る。**
+///
+/// 健康状態は数秒おきに届き、カードごとに違う版の集計が交互に来る。1件ずつ文を
+/// 組み立てると、版の名前だけが入れ替わって「直前と同じ」の比較をすり抜け、同じ
+/// 事情の知らせが数秒おきにトーストとベルへ積まれる（2026-12-02 に実機で確認）。
+///
+/// ここでは**版の集まりと再開時刻の両方が変わったときだけ**文を作り直す。出来上がる
+/// 文は並び順に依らないので、届く順が変わっても同じ1件に畳まれる。
+fn note_cooldown(selfheal: &Arc<Selfheal>, state: &SelfhealState) {
+    let unknown = selfheal
+        .unknown_versions
+        .lock()
+        .expect("ロックが壊れていない")
+        .clone();
+    let resume_at = state.resume_at();
+    let detail = {
+        let mut cache = selfheal
+            .cooldown_notice
+            .lock()
+            .expect("ロックが壊れていない");
+        if let Some((cached_unknown, cached_resume, _)) = cache.as_ref()
+            && *cached_unknown == unknown
+            && *cached_resume == resume_at
+        {
+            return;
+        }
+        let detail = cooldown_detail(&unknown, resume_at);
+        *cache = Some((unknown, resume_at, detail.clone()));
+        detail
+    };
+    selfheal.notify(SelfhealPhase::Cooldown, Some(detail));
+}
+
+/// 待ちの間に出す文。**同じ事情なら同じ文**になるように組み立てる。
+fn cooldown_detail(unknown: &BTreeSet<String>, resume_at: i64) -> String {
+    let mut detail = String::new();
+    if !unknown.is_empty() {
+        detail.push_str(&format!(
+            "知らない Claude Code の版があります（{}）。",
+            version_list(unknown)
+        ));
+    }
+    detail.push_str(&format!(
+        "自動修復は {} ごろ再開します。それまでは何もしなくてかまいません",
+        resume_label(resume_at)
+    ));
+    detail
+}
+
+/// 版の名前を、多すぎない範囲で1行にする。
+fn version_list(versions: &BTreeSet<String>) -> String {
+    const MAX: usize = 5;
+    let shown: Vec<&str> = versions.iter().take(MAX).map(String::as_str).collect();
+    let rest = versions.len().saturating_sub(shown.len());
+    let mut text = shown.join("・");
+    if rest > 0 {
+        text.push_str(&format!(" ほか{rest}件"));
+    }
+    text
+}
+
+/// 再開の時刻を、その PC の地方時で書く。
+///
+/// **`time` crate では地方時を取れない**（workspace の `time` は `local-offset` を
+/// 持たず、`current_local_offset()` は多スレッドで失敗する）。`date` を1回だけ起こす。
+/// 読めない環境では、当て推量の時刻ではなく UTC の RFC3339 をそのまま出す。
+fn resume_label(epoch_ms: i64) -> String {
+    if epoch_ms <= 0 {
+        return "しばらくして".to_string();
+    }
+    let secs = epoch_ms / 1000;
+    let mut command = std::process::Command::new("date");
+    command
+        .env("LC_ALL", "C")
+        .arg("-d")
+        .arg(format!("@{secs}"))
+        .arg("+%-m月%-d日 %-H:%M");
+    let outcome = crate::proc::run(&mut command, Duration::from_secs(2));
+    if outcome.success {
+        let text = outcome.output.trim();
+        if !text.is_empty() {
+            return text.to_string();
+        }
+    }
+    crate::compact::時刻を書く(epoch_ms).unwrap_or_else(|| "しばらくして".to_string())
+}
+
 /// 検知から差し替えまでの1本道（設計§9 のシーケンス）。
 async fn run_cycle(selfheal: &Arc<Selfheal>, trigger: Trigger) {
     let reason = trigger.detail();
+    // 修復が通ったときに「扱える」へ足す、きっかけの版
+    let trigger_version = match &trigger {
+        Trigger::UnknownVersion { version } => Some(version.clone()),
+        _ => None,
+    };
 
     // **何もしないと決まっているなら「検知しました」は出さない。**
     // 健康状態は数秒おきに届くので、出してから断ると「検知」と「断り」が交互に並び、
@@ -418,27 +563,18 @@ async fn run_cycle(selfheal: &Arc<Selfheal>, trigger: Trigger) {
         return;
     };
 
-    let state = SelfhealState::load(&selfheal.state_dir);
     // 直前に諦めた／戻したあとは、版に関わらずしばらく始めない。
     // これが無いと、どのパーサでも読めないデータが混ざっているときに
-    // 「直す → 戻す → また直す」が止まらず、クォータを使い切る
-    if !state.can_start(now_ms()) {
-        selfheal.notify(
-            SelfhealPhase::Cooldown,
-            Some(format!("{reason}。直前の修復から間を置いています")),
-        );
-        return;
-    }
-    // 版が分かっている検知なら、その版のクールダウンも見る
-    if let Trigger::UnknownVersion { version } = &trigger
-        && state.in_cooldown(version, now_ms())
+    // 「直す → 戻す → また直す」が止まらず、クォータを使い切る。
+    //
+    // **文は版に依らない1つに畳む**（`note_cooldown`）。ここへ来る道は `watch` が
+    // 先に塞いでいるが、塞ぎ漏らしても知らせが増えないようにしておく
+    let state = SelfhealState::load(&selfheal.state_dir);
+    let now = now_ms();
+    if !state.can_start(now)
+        || matches!(&trigger, Trigger::UnknownVersion { version } if state.in_cooldown(version, now))
     {
-        selfheal.notify(
-            SelfhealPhase::Cooldown,
-            Some(format!(
-                "{version} は先に失敗しているため、しばらく再挑戦しません"
-            )),
-        );
+        note_cooldown(selfheal, &state);
         return;
     }
 
@@ -499,7 +635,7 @@ async fn run_cycle(selfheal: &Arc<Selfheal>, trigger: Trigger) {
     if gate.passed {
         // 直す必要が無かった。採ったサンプルはフィクスチャとして残す（設計 安全条件2）
         let mut state = SelfhealState::load(&selfheal.state_dir);
-        state.record_success(&version);
+        mark_handled(selfheal, &mut state, &version, trigger_version.as_deref());
         state.save(&selfheal.state_dir);
         commit(
             &ops,
@@ -530,10 +666,65 @@ async fn run_cycle(selfheal: &Arc<Selfheal>, trigger: Trigger) {
         &baseline,
         &reason,
         &version,
+        trigger_version.as_deref(),
         gate.output,
         sample,
     )
     .await;
+}
+
+/// 検証が通った版と、それまでに見えていた知らない版をまとめて「扱える」に足す。
+///
+/// **足さないと、古い版の記録を持つカードの集計が届くたびに知らない版の検知が
+/// 繰り返され、カナリア（本物の claude を起こす）が何度も走る。** 待ちが明けた途端に
+/// 輪が回り始めるのを防ぐ。
+///
+/// 足すのは「きっかけの版」と「検証した版以下」に限る。**検証した版より新しい版は
+/// 足さない**——確かめていない新しい形式を「扱える」と偽らないため。ただしきっかけの
+/// 版は、それより新しくても足す（足さないと同じ版で検知が終わらない）。
+fn mark_handled(
+    selfheal: &Arc<Selfheal>,
+    state: &mut SelfhealState,
+    verified: &str,
+    trigger_version: Option<&str>,
+) {
+    if let Some(version) = trigger_version {
+        state.record_success(version);
+    }
+    let pending = selfheal
+        .unknown_versions
+        .lock()
+        .expect("ロックが壊れていない")
+        .clone();
+    for version in pending {
+        if Some(version.as_str()) == trigger_version || version_at_most(&version, verified) {
+            state.record_success(&version);
+        }
+    }
+}
+
+/// `a` が `b` 以下か（`2.1.332` の形）。読めない形は偽——勝手に「扱える」にしない。
+fn version_at_most(a: &str, b: &str) -> bool {
+    match (version_key(a), version_key(b)) {
+        (Some(a), Some(b)) => a <= b,
+        _ => false,
+    }
+}
+
+/// `2.1.332` のような版を数として読む。読めなければ `None`。
+fn version_key(text: &str) -> Option<(u64, u64, u64)> {
+    fn number(part: &str) -> Option<u64> {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        digits.parse().ok()
+    }
+    let mut parts = text.trim().split('.');
+    let major = number(parts.next()?)?;
+    let minor = number(parts.next()?)?;
+    let patch = parts.next().and_then(number).unwrap_or(0);
+    Some((major, minor, patch))
 }
 
 /// 修復が終わったあとも、そのまま残っていなければならないサンプル。
@@ -577,6 +768,7 @@ async fn repair_loop(
     baseline: &str,
     reason: &str,
     version: &str,
+    trigger_version: Option<&str>,
     mut gate_output: String,
     sample: Sample,
 ) {
@@ -678,7 +870,7 @@ async fn repair_loop(
             return;
         }
 
-        if swap_parser(selfheal, ops, worktree, version).await {
+        if swap_parser(selfheal, ops, worktree, version, trigger_version).await {
             close_session(selfheal, card);
             return;
         }
@@ -740,6 +932,7 @@ async fn swap_parser(
     ops: &Arc<dyn SelfhealOps>,
     worktree: &Path,
     version: &str,
+    trigger_version: Option<&str>,
 ) -> bool {
     let worktree_owned = worktree.to_path_buf();
     let built = match blocking(ops, move |ops| ops.build_parser(&worktree_owned)).await {
@@ -767,7 +960,7 @@ async fn swap_parser(
 
     let mut state = SelfhealState::load(&selfheal.state_dir);
     state.previous_parser = read_pointer(&selfheal.state_dir);
-    state.record_success(version);
+    mark_handled(selfheal, &mut state, version, trigger_version);
     state.save(&selfheal.state_dir);
     write_pointer(&selfheal.state_dir, Some(&destination));
 
@@ -1045,17 +1238,7 @@ async fn discard(ops: &Arc<dyn SelfhealOps>, worktree: &Path) {
 
 /// 修復セッションを起動し、入力を受け付ける状態まで待つ。
 async fn start_repair_session(selfheal: &Arc<Selfheal>, worktree: &Path) -> anyhow::Result<CardId> {
-    let mut args = vec![
-        // 無人で走りきらせる（利用者の判断）
-        "--permission-mode".to_string(),
-        "bypassPermissions".to_string(),
-        // バイパスと必ず組で使う。これが無いと利用者のグローバル設定のフックやスキルまで
-        // 自動承認で走ってしまい、爆発半径がパーサ修復の外へ広がる
-        "--setting-sources".to_string(),
-        "project,local".to_string(),
-    ];
-    args.push("--model".to_string());
-    args.push(selfheal.config.repair_model.clone());
+    let args = repair_session_args(&selfheal.config);
 
     let session = selfheal
         .manager
@@ -1065,13 +1248,40 @@ async fn start_repair_session(selfheal: &Arc<Selfheal>, worktree: &Path) -> anyh
     // 起動直後に入力待ちへ入らない場合、フォルダ信頼の確認のような確定待ちの画面で
     // 止まっている可能性がある。状態を見たうえで1回だけ確定を送る
     if !wait_ready(selfheal, &session, card_id).await {
-        anyhow::bail!("修復セッションが指示を受け付ける状態になりませんでした");
+        // **どの画面で止まったかを知らせに載せる。** 以前は「指示を受け付ける状態に
+        // なりませんでした」だけで、ログの警告を読まないと原因（確認の画面かどうか）が
+        // 分からなかった
+        anyhow::bail!(
+            "修復セッションが指示を受け付ける状態になりませんでした（画面: {}）",
+            screen_tail(&session.rendered_screen())
+        );
     }
     // フックが「入力待ち」を告げても、TUI がまだ描画中のことがある。そこへ貼り付けを
     // 流し込むと、括弧付き貼り付けの合図がただの文字として解釈され、**指示が送られない
     // まま静かに終わる**（実測。画面には出ているのに会話が始まらない）
     wait_until_settled(&session).await;
     Ok(card_id)
+}
+
+/// 修復セッション（と別名表の見直し）を起こすときの引数。
+///
+/// | 引数 | なぜ要るか |
+/// |---|---|
+/// | `--permission-mode bypassPermissions` | 無人で走りきらせる（利用者の判断） |
+/// | `--setting-sources project,local` | バイパスと**組で**使う。利用者のグローバル設定のフックやスキルまで自動承認で走らせない |
+/// | `--settings {"skipDangerousModePermissionPrompt":true}` | **責任の受諾を尋ねる画面を出さない。** `--setting-sources` で利用者の設定を読まないので、普段のセッションでは利用者の同じキーが消している確認が、ここだけ毎回出ていた（答える人が居ないので180秒で諦める）。画面を読んで答える道も残すが、**出さないのが本筋** |
+/// | `--model <repair_model>` | 修復は読み書きと推論の両方を要する |
+fn repair_session_args(config: &SessionHostConfig) -> Vec<String> {
+    vec![
+        "--permission-mode".to_string(),
+        "bypassPermissions".to_string(),
+        "--setting-sources".to_string(),
+        "project,local".to_string(),
+        "--settings".to_string(),
+        r#"{"skipDangerousModePermissionPrompt":true}"#.to_string(),
+        "--model".to_string(),
+        config.repair_model.clone(),
+    ]
 }
 
 /// 端末の描画が落ち着くまで待つ。
@@ -1232,11 +1442,10 @@ fn screen_tail(screen: &str) -> String {
 /// # 全承認スキップの確認は、ここでは答えない
 ///
 /// 続けて出る全承認スキップの確認（`Yes, I accept`）に答える処理は別にある
-/// （`session/mod.rs` の `answer_bypass_notice`）。**そちらを同じ部品へ寄せるのは、
-/// 修復が通ったあとに知らない版の検知が繰り返されないようにする直し（イシューグループ
-/// `自己修復の無人セッションが全承認スキップの確認で止まり、新しい版に追随できない`）と
-/// 同じ版で入れる。** 起動だけ直すと、24時間の待ちが外れて本物の claude を起こす
-/// カナリアが繰り返し走るおそれがある。
+/// （`session/mod.rs` の `answer_bypass_notice`）。**そちらは同じ部品
+/// （`permission::next_confirm_step`）で読む。** さらに本来は画面を出さないよう、
+/// 修復セッションの起動引数で `skipDangerousModePermissionPrompt` を渡している
+/// （[`start_repair_session`]）。
 async fn wait_ready(
     selfheal: &Arc<Selfheal>,
     session: &Arc<crate::session::Session>,
@@ -1669,5 +1878,102 @@ mod trust_tests {
         let t0 = Instant::now();
         assert!(matches!(answer.next(画面, t0), TrustAction::Unreadable(_)));
         assert_eq!(answer.next(画面, t0), TrustAction::Wait);
+    }
+
+    /// 待ちの間の知らせが、カードごとの集計の順で揺れないこと（2026-12-02）。
+    ///
+    /// 実機では、版の違うカードの集計が数秒おきに交互に届き、1件ずつ文を作ると
+    /// 「直前と違う」をすり抜けて同じ事情の知らせがトーストとベルへ積まれた。
+    mod 待ちの間の知らせ {
+        use crate::selfheal::{cooldown_detail, version_at_most};
+        use std::collections::BTreeSet;
+
+        fn versions(items: &[&str]) -> BTreeSet<String> {
+            items.iter().map(|item| item.to_string()).collect()
+        }
+
+        #[test]
+        fn 版の集まりが同じなら届く順に依らず同じ文になる() {
+            let resume = 1_796_220_000_000;
+            let a = cooldown_detail(&versions(&["2.1.332", "9.9.9"]), resume);
+            let b = cooldown_detail(&versions(&["9.9.9", "2.1.332"]), resume);
+            assert_eq!(a, b, "同じ事情なのに文が揺れている");
+        }
+
+        #[test]
+        fn 版が増えれば文が変わる() {
+            let resume = 1_796_220_000_000;
+            let a = cooldown_detail(&versions(&["2.1.332"]), resume);
+            let b = cooldown_detail(&versions(&["2.1.332", "2.1.334"]), resume);
+            assert_ne!(a, b);
+        }
+
+        #[test]
+        fn いつまで待つかと_利用者がすることの両方が書いてある() {
+            let text = cooldown_detail(&versions(&["2.1.332"]), 1_796_220_000_000);
+            assert!(text.contains("2.1.332"), "版が書かれていない: {text}");
+            assert!(
+                text.contains("ごろ再開します"),
+                "再開の時刻が書かれていない: {text}"
+            );
+            assert!(
+                text.contains("何もしなくてかまいません"),
+                "利用者がすることが書かれていない: {text}"
+            );
+        }
+
+        #[test]
+        fn 版が多すぎるときは件数にまとめる() {
+            let many = versions(&[
+                "2.1.320", "2.1.321", "2.1.322", "2.1.323", "2.1.324", "2.1.325", "2.1.326",
+            ]);
+            let text = cooldown_detail(&many, 1_796_220_000_000);
+            assert!(text.contains("ほか2件"), "まとめていない: {text}");
+        }
+
+        #[test]
+        fn 版の大小は数の並びで比べる() {
+            assert!(version_at_most("2.1.9", "2.1.10"));
+            assert!(version_at_most("2.1.332", "2.1.334"));
+            assert!(!version_at_most("2.1.335", "2.1.334"));
+            // 読めない形は勝手に「扱える」にしない
+            assert!(!version_at_most("unknown", "2.1.334"));
+            assert!(!version_at_most("2.1.334", "unknown"));
+        }
+    }
+
+    /// 修復セッションの起動引数（2026-12-02）。
+    ///
+    /// **責任の受諾を尋ねる画面を出さない**ことが要点。`--setting-sources` で利用者の
+    /// 設定を読まないため、利用者の `skipDangerousModePermissionPrompt` が効かず、
+    /// 無人セッションが確認の画面で180秒止まっていた。
+    mod 修復セッションの起動 {
+        use crate::config::SessionHostConfig;
+        use crate::selfheal::repair_session_args;
+
+        #[test]
+        fn 確認の画面を出さない設定を渡す() {
+            let args = repair_session_args(&SessionHostConfig::default());
+
+            let pair = |name: &str| {
+                args.windows(2)
+                    .find(|window| window[0] == name)
+                    .map(|window| window[1].clone())
+            };
+            assert_eq!(
+                pair("--permission-mode").as_deref(),
+                Some("bypassPermissions")
+            );
+            assert_eq!(pair("--setting-sources").as_deref(), Some("project,local"));
+
+            let settings = pair("--settings").expect("--settings が渡っていない");
+            let json: serde_json::Value =
+                serde_json::from_str(&settings).expect("--settings は JSON として読めること");
+            assert_eq!(
+                json["skipDangerousModePermissionPrompt"],
+                serde_json::Value::Bool(true),
+                "確認の画面を出さないキーが入っていない: {settings}"
+            );
+        }
     }
 }

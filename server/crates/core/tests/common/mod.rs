@@ -956,6 +956,36 @@ impl EventWatcher {
             }
         }
     }
+
+    /// `window` の間ずっと受信して、条件に合うものを**全部**集める。
+    ///
+    /// 「同じ知らせが増えないこと」を確かめるには、来たものを数える必要がある。
+    /// 来なければ空を返す（待ち続けない）。
+    pub async fn collect_for(
+        &mut self,
+        window: Duration,
+        matches: impl Fn(&ServerMessage) -> bool,
+    ) -> Vec<ServerMessage> {
+        let deadline = Instant::now() + window;
+        let mut collected = Vec::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match timeout(remaining, self.receiver.recv()).await {
+                Ok(Ok(message)) => {
+                    if matches(&message) {
+                        collected.push(message);
+                    }
+                }
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                Err(_) => break,
+            }
+        }
+        collected
+    }
 }
 
 /// 版の乗り換えを**実バイナリで**試すための使い捨ての作業場所（CICD設計§4）。

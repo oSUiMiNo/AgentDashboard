@@ -5952,17 +5952,18 @@ async fn coalesce_loop(session: Arc<Session>, chunks: mpsc::Receiver<Vec<u8>>, w
 /// ただし**決め打ちでは答えない** — その画面が出ていることを確かめ、さらに
 /// 「はい」と書かれた選択肢の番号を読んでから、その数字だけを送る。
 ///
-/// # 自己修復の信頼の確認とは、まだ揃っていない
+/// # 自己修復の信頼の確認と同じ部品で読む
 ///
-/// 自己修復の `wait_ready`（フォルダ信頼の確認）は、**描き終えた画面から、カーソルが
-/// 「受け入れる」の上にあることを読んでから**確定する（`permission::next_confirm_step`）。
-/// こちらは**生の末尾から番号を読む**ので、claude 2.1.263 以降の番号の無い画面
-/// （`❯ No, exit` / `Yes, I accept`）では読めず、「読み取れませんでした」の警告を出して
-/// 何も送らない。目印の照合も空白を詰めていないので、画面の語間の空白が落ちていると
-/// 当たらない。**同じ部品へ寄せるのは、イシューグループ
-/// `自己修復の無人セッションが全承認スキップの確認で止まり、新しい版に追随できない` の直しと
-/// 同じ版で行う**（起動だけ直すと、検知が繰り返されて本物の claude を起こす
-/// カナリアが繰り返し走るおそれがあるため）。
+/// `permission::next_confirm_step` で、**描き終えた画面から、カーソルが「受け入れる」の
+/// 上にあることを読んでから**確定する。以前は生の末尾から `1.` のような番号を探していた
+/// ので、claude 2.1.263 以降の番号の無い画面（`❯ No, exit` / `Yes, I accept`）では
+/// 読めず、何も送らないまま無人のセッションが180秒で諦めていた（2026-11-26 の調査）。
+/// 目印の照合も**空白を詰めて**から比べる——TUI は語の間をカーソルの移動で埋めるので、
+/// 生の文字列では目印が当たらない。
+///
+/// **本来は画面ごと出さない。** 自己修復の修復セッションは `--settings` で
+/// `skipDangerousModePermissionPrompt` を渡しており（`selfheal/mod.rs`）、ここへは
+/// 設定が効かない版・場面のための保険として来る。
 ///
 /// # 決め打ちで確定を送らない
 ///
@@ -5980,16 +5981,29 @@ async fn answer_bypass_notice(session: Arc<Session>) {
     /// 画面が出るのを待つ上限。本物の CLI は起動に十数秒かかることがある。
     const DEADLINE: Duration = Duration::from_secs(60);
     const STEP: Duration = Duration::from_millis(300);
+    /// カーソルを1つ動かしたあと、描き直しを待つ上限。超えても画面が動かなければ、
+    /// 方向キーが届かなかったとみなしてもう1回送る
+    const MOVE_SETTLE: Duration = Duration::from_secs(2);
+    /// カーソルを動かす回数の上限。闇雲に送り続けない
+    const MAX_MOVES: usize = 6;
+    /// 「受け入れる」の文言（前方一致・小文字）。**`yes` だけにしない**——直後に出る
+    /// 別の確認まで答えてしまう
+    const AFFIRMATIVE: [&str; 1] = ["yes, i accept"];
 
     let deadline = tokio::time::Instant::now() + DEADLINE;
+    let mut moves = 0usize;
+    let mut last_move: Option<(usize, tokio::time::Instant)> = None;
+
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(STEP).await;
 
-        let screen = session.scrollback_tail(FOOTER_TAIL);
-        let lowered = permission::strip_ansi(&screen).to_lowercase();
+        // **描き終えた画面で読む。** 生の末尾は描き直しの途中が積み重なっていて、
+        // カーソルがどこかを決められない（信頼の確認と同じ理由）
+        let screen = session.rendered_screen();
+        let squeezed = permission::squeeze(&screen.to_lowercase());
         let looks_like_notice = permission::BYPASS_NOTICE_MARKERS
             .iter()
-            .any(|marker| lowered.contains(marker));
+            .any(|marker| squeezed.contains(&permission::squeeze(&marker.to_lowercase())));
 
         if !looks_like_notice {
             // フッタが読めた＝もう通常の画面。一度受け入れた環境では確認自体が出ない
@@ -5999,25 +6013,69 @@ async fn answer_bypass_notice(session: Arc<Session>) {
             continue;
         }
 
-        match permission::accept_option_key(&screen) {
-            Some(key) => {
+        let (key, what, from) = match permission::next_confirm_step(&screen, &AFFIRMATIVE) {
+            permission::ConfirmStep::Confirm { label } => {
                 tracing::info!(
                     card_id = %session.card_id,
-                    "全承認をスキップの確認に答えます（選択肢 {key}）"
+                    chosen = %label,
+                    "全承認をスキップの確認に答えます（受け入れる）"
                 );
-                session.send_key(key.to_string().as_bytes(), "全承認スキップの選択肢");
-                // 番号を選んだあとに確定が要る作りもあるので、間を置いて確定を送る
-                tokio::time::sleep(INSTRUCTION_SETTLE).await;
-                session.send_key(b"\r", "全承認スキップの確定");
+                session.send_key(permission::KEY_ENTER, "全承認スキップの回答（受け入れる）");
+                return;
             }
-            None => tracing::warn!(
-                card_id = %session.card_id,
-                "全承認をスキップの確認が出ていますが、受け入れる選択肢を読み取れませんでした。\
-                ターミナルビューから答えてください"
+            permission::ConfirmStep::MoveDown { selected } => (
+                permission::KEY_DOWN,
+                "全承認スキップの確認のカーソルを下げる",
+                selected,
             ),
+            permission::ConfirmStep::MoveUp { selected } => (
+                permission::KEY_UP,
+                "全承認スキップの確認のカーソルを上げる",
+                selected,
+            ),
+            permission::ConfirmStep::Unreadable(reason) => {
+                tracing::warn!(
+                    card_id = %session.card_id,
+                    reason,
+                    screen = %screen_tail(&screen),
+                    "全承認をスキップの確認が出ていますが、答えられません。何も送りません"
+                );
+                return;
+            }
+        };
+
+        // 動かしたあとは描き直しを待つ。同じ位置のまま続けて送ると行き過ぎる
+        let now = tokio::time::Instant::now();
+        if let Some((before, at)) = last_move
+            && before == from
+            && now.duration_since(at) < MOVE_SETTLE
+        {
+            continue;
         }
-        return;
+        if moves >= MAX_MOVES {
+            tracing::warn!(
+                card_id = %session.card_id,
+                screen = %screen_tail(&screen),
+                "全承認をスキップの確認で、カーソルを動かしても「受け入れる」に届きません。\
+                これ以上は送りません"
+            );
+            return;
+        }
+        moves += 1;
+        last_move = Some((from, now));
+        session.send_key(key, what);
     }
+}
+
+/// 画面の末尾（描き終えた姿の最後の行たち）。ログに「どの画面で止まったか」を残すため。
+fn screen_tail(screen: &str) -> String {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let from = lines.len().saturating_sub(8);
+    lines[from..].join(" / ")
 }
 
 #[cfg(test)]

@@ -79,6 +79,14 @@ const REVIVE_REFUSALS_KEPT: usize = 8;
 /// （止まったと嘘はつかない）。
 const OPS_KEPT: usize = 256;
 
+/// 同じ種類の自己修復の知らせを、これだけの間は1回に畳む（ミリ秒）。
+///
+/// 自己修復の健康状態は数秒おきに届く。24時間の待ちに入っている間は同じ判断へ
+/// 何度も辿り着くので、畳まないと同じ事情の知らせがベルを埋める（2026-12-02）。
+/// **短すぎると洪水が戻り、長すぎると本当の再発を隠す。** 段階が変われば別の種類として
+/// 通るので、進展は落ちない。
+const SELFHEAL_NOTICE_DEDUPE_MS: i64 = 10 * 60 * 1_000;
+
 /// 在席の印がこれだけ古くなったら死んだものとみなす（ミリ秒。設計§9-4）。
 ///
 /// 記す側（[`crate::gateway`]）と同じ値でなければならない。ずれると、記し直す前に
@@ -362,6 +370,14 @@ pub struct SessionRegistry {
     bus: Option<Arc<dyn Bus>>,
     /// このインスタンスの通し番号。**自分が出した知らせを自分で取り込まない**ための印
     instance_id: Uuid,
+    /// 同じ事情の知らせを短い間に積み直さないための控え（知らせの洪水）。
+    ///
+    /// 鍵は `(アカウント, 種類)`。自己修復の知らせだけに効かせる——自己修復は健康状態が
+    /// 数秒おきに届き、**カードごとに違う版**の集計が交互に来るので、文が少しずつ違って
+    /// 直前との比較をすり抜け、同じ事情が数秒おきにベルとトーストを埋める（2026-12-02）。
+    /// **作る側（セッションホスト）でも畳んでいるが、記録側にも置く**——記録に積まれた
+    /// 時点でベルは埋まり、読み込み直しや別の端末では歯止めが効かないため。
+    notice_dedupe: Mutex<HashMap<(Uuid, String), i64>>,
     /// アカウントごとの、いま繋がっているブラウザの数。
     ///
     /// 0→1 で知らせの購読を開け、1→0 で閉じる（設計§9-2）。**全アカウントを
@@ -798,6 +814,7 @@ impl SessionRegistry {
             window_nodes,
             bus,
             instance_id: Uuid::new_v4(),
+            notice_dedupe: Mutex::new(HashMap::new()),
             browsers: Mutex::new(HashMap::new()),
             nicknames: Mutex::new(nicknames),
             branches: Mutex::new(branches),
@@ -1745,6 +1762,12 @@ impl SessionRegistry {
         message: &str,
     ) {
         let now = db::now_ms();
+        // **同じ事情の知らせは、短い間に積み直さない**（2026-12-02）。
+        // 自己修復の知らせだけに効かせる。種類（段階）まで見るので、
+        // detected → canary → failed のような進展は落ちない
+        if source == "selfheal" && !self.allow_notice(origin.account_id, kind, now) {
+            return;
+        }
         let row = match db::notices::push(
             &self.db,
             origin.account_id,
@@ -1776,6 +1799,24 @@ impl SessionRegistry {
                 unread_count: unread as u32,
             },
         );
+    }
+
+    /// この知らせを積んでよいか。**同じ事情の知らせを短い間に積み直さないための控え。**
+    ///
+    /// 自己修復の知らせだけに使う（[`Self::record_notice`] の呼び出し側で絞る）。
+    /// 種類（段階）まで見るのは、`detected` → `canary` → `failed` のような**進展は
+    /// 落とさず**、同じ段階の繰り返しだけを畳むため。
+    fn allow_notice(&self, account_id: Uuid, kind: &str, now: i64) -> bool {
+        let mut seen = self.notice_dedupe.lock().expect("ロックが壊れていない");
+        seen.retain(|_, at| now.saturating_sub(*at) < SELFHEAL_NOTICE_DEDUPE_MS);
+        let key = (account_id, kind.to_string());
+        if let Some(at) = seen.get(&key)
+            && now.saturating_sub(*at) < SELFHEAL_NOTICE_DEDUPE_MS
+        {
+            return false;
+        }
+        seen.insert(key, now);
+        true
     }
 
     /// このインスタンスの中だけへ配る。

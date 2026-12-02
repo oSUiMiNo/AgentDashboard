@@ -86,6 +86,17 @@ impl SelfhealState {
         now >= self.next_attempt_at
     }
 
+    /// いま待っている中で、**いちばん遅い再開時刻**。
+    ///
+    /// 待ちは全体（[`Self::next_attempt_at`]）と版ごと（[`Failure::cooldown_until`]）の
+    /// 2段ある。知らせに早いほうだけを書くと、「もう過ぎたのに始まらない」と読める。
+    pub fn resume_at(&self) -> Timestamp {
+        self.failures
+            .values()
+            .map(|failure| failure.cooldown_until)
+            .fold(self.next_attempt_at, Timestamp::max)
+    }
+
     /// 対応できたので、その版を対応表へ入れて失敗の記録を消す。
     pub fn record_success(&mut self, version: &str) {
         self.known_versions.insert(version.to_string());
