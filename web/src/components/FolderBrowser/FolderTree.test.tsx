@@ -980,7 +980,9 @@ describe("右クリックと長押し", () => {
     fireEvent.click(await 出るまで(`${ROOT}/MyDocs`));
     await 出るまで(`${ROOT}/MyDocs/sub`);
 
-    expect(子の一覧(ROOT)).toHaveAttribute("data-state", "closed");
+    // **的はツリーの器ぜんぶに1つ**（利用者の指摘 2026-12-03。一覧だけだと、
+    // パンくずとの間や一覧の外の余白でブラウザの素のメニューが出ていた）
+    expect(screen.getByTestId("folder-browser")).toHaveAttribute("data-state", "closed");
     const 行たち = screen.getAllByTestId("folder-entry");
     expect(行たち).toHaveLength(6);
     for (const each of 行たち) {

@@ -494,6 +494,32 @@ export async function renameEntry(
 }
 
 /**
+ * フォルダかファイルを**別のフォルダへ移す**
+ * （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+ *
+ * **名前は変えない。** 同じ名前が移す先にあるときは、サーバが上書きせず 409 で断る。
+ * 断りは [`renameEntry`] と同じく、サーバの文をそのまま出す。
+ */
+export async function moveEntry(host: string, path: string, to: string): Promise<EntryRef> {
+  let response: Response
+  try {
+    response = await fetch(
+      `/api/hosts/${encodeURIComponent(host)}/entry/move?path=${encodeURIComponent(path)}&to=${encodeURIComponent(to)}`,
+      { method: 'POST' },
+    )
+  } catch {
+    throw new HostFsError(
+      0,
+      'サーバとの通信が途中で切れたため、移せたかどうか分かりません。一覧を読み直して確かめてください',
+    )
+  }
+  if (!response.ok) {
+    throw new HostFsError(response.status, await reason(response, '移せませんでした'))
+  }
+  return (await response.json()) as EntryRef
+}
+
+/**
  * 画像を PC のディスクへ置く（画像添付 設計§3）。
  *
  * # なぜ送信を押してから運ぶのか

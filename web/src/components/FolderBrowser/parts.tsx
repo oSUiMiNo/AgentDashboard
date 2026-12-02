@@ -242,6 +242,7 @@ export function FolderRow({
   openIn,
   menu = "row",
   opened,
+  dropTarget = false,
 }: {
   as?: "li" | "div"
   density?: "list" | "tree"
@@ -265,6 +266,13 @@ export function FolderRow({
   openIn?: OpenInProp
   menu?: "row" | "outside"
   opened?: boolean
+  /**
+   * ドラッグで運んでいるものが、いまこの行のフォルダの上にあるか
+   * （`フォルダやファイルをドラッグで移動できるようにする` 設計§4）。
+   *
+   * **運ぶ側ではなく、受け取る側の印。** 面の色で「ここへ置ける」を示す
+   */
+  dropTarget?: boolean
 }) {
   const openable = entry.kind === "dir"
   // **`file` に限る。** `symlink` を混ぜると、いままで押せなかった行が押せるようになる
@@ -276,8 +284,8 @@ export function FolderRow({
   const ツリー = density === "tree"
   // 的はできるだけ大きく取る。高さも狭い画面で押しやすい値にしてある
   const 行のクラス = ツリー
-    ? `h-7 min-w-0 flex-1 justify-start gap-2 overflow-clip px-2 py-0 text-left touch:h-auto touch:py-2 aria-expanded:bg-transparent font-normal${current ? " folder-entry-current" : ""}`
-    : `h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-2 text-left font-normal${current ? " folder-entry-current" : ""}`
+    ? `h-7 min-w-0 flex-1 justify-start gap-2 overflow-clip px-2 py-0 text-left touch:h-auto touch:py-2 aria-expanded:bg-transparent font-normal${current ? " folder-entry-current" : ""}${dropTarget ? " folder-entry-drop" : ""}`
+    : `h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-2 text-left font-normal${current ? " folder-entry-current" : ""}${dropTarget ? " folder-entry-drop" : ""}`
   const 字下げ = ツリー ? { paddingLeft: `${depth * 12 + 8}px` } : undefined
 
   // 深い階層で「どれが目的地か」を1階層ぶん先に教える（設計§8）。**1つの式から作る**
@@ -458,6 +466,7 @@ export function PathMenu({
   writable = false,
   onCreate,
   onRename,
+  onMove,
   onDelete,
   onCloseAutoFocus,
 }: {
@@ -471,6 +480,11 @@ export function PathMenu({
   writable?: boolean
   onCreate?: (kind: "dir" | "file") => void
   onRename?: () => void
+  /**
+   * 別のフォルダへ移す先を選ぶ（`フォルダやファイルをドラッグで移動できるようにする`
+   * 設計§5）。**指で触る画面にはドラッグが無い**ので、こちらが代替の道になる。
+   */
+  onMove?: () => void
   /** 消す（追記 2026-12-01）。**押したら必ず確認をはさむ** */
   onDelete?: () => void
   /**
@@ -484,6 +498,7 @@ export function PathMenu({
 }) {
   const 作れる = writable && kind === "dir" && onCreate !== undefined
   const 改名できる = writable && (kind === "dir" || kind === "file") && onRename !== undefined
+  const 移せる = writable && (kind === "dir" || kind === "file") && onMove !== undefined
   const 消せる = writable && (kind === "dir" || kind === "file") && onDelete !== undefined
   const [削除の確認, set削除の確認] = useState(false)
   return (
@@ -543,7 +558,12 @@ export function PathMenu({
           名前を変更
         </ContextMenuItem>
       )}
-      {(作れる || 改名できる) && <ContextMenuSeparator />}
+      {移せる && (
+        <ContextMenuItem data-testid="folder-menu-move" onSelect={() => onMove?.()}>
+          移動
+        </ContextMenuItem>
+      )}
+      {(作れる || 改名できる || 移せる) && <ContextMenuSeparator />}
       {/*
         **指で触る画面では、これが唯一の道である。** 中クリックも Ctrl＋クリックも
         スマホには無いので、ここに置かないと**ブラウザの新しいタブへ出る道が1本も
@@ -689,7 +709,13 @@ export function AboveRootCrumb({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <span title={`起点より上：${crumb.path}`} className="relative flex items-center gap-1">
+        <span
+          title={`起点より上：${crumb.path}`}
+          className="relative flex items-center gap-1"
+          // **自分の右クリック・押し下げは、外側のツリーのメニューへ渡さない**（2つ開く）
+          onPointerDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
           <button
             type="button"
             data-testid="folder-crumb"

@@ -48,3 +48,16 @@
     contain-intrinsic-height: auto 38px;
   }
 }
+
+/*
+ * ドラッグで運んでいるものが、この行のフォルダの上にある
+ * （`フォルダやファイルをドラッグで移動できるようにする` 設計§4）。
+ *
+ * **面の色だけで示す。** 線や枠を足すと、運んでいる間だけ周りが騒がしくなる。
+ * シアン（`--accent-solid`）は「いま開いている行」の意味を持つので使わない。
+ */
+.folder-entry-drop,
+.folder-entry-drop:hover,
+[data-testid='folder-crumb'][data-drop-target='true'] {
+  background-color: var(--secondary);
+}

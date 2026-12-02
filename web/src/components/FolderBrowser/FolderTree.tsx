@@ -1,10 +1,13 @@
 import {
   memo,
+  useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -30,6 +33,7 @@ import {
   crumbsOf,
   deleteEntry,
   HostFsError,
+  moveEntry,
   rawUrl,
   renameEntry,
   type DirEntry,
@@ -242,6 +246,8 @@ interface TreeRowProps {
   onToggle: (path: string) => void
   onPickFile: ((path: string) => void) | undefined
   onCopy: (at: string, value: string) => void
+  /** ドラッグで運んでいるものが、いまこの行のフォルダの上にあるか */
+  dropTarget: boolean
 }
 
 const TreeRow = memo(function TreeRow({
@@ -257,6 +263,7 @@ const TreeRow = memo(function TreeRow({
   onToggle,
   onPickFile,
   onCopy,
+  dropTarget,
 }: TreeRowProps) {
   const フォルダ = entry.kind === 'dir'
   return (
@@ -277,6 +284,7 @@ const TreeRow = memo(function TreeRow({
       onCopy={(value) => onCopy(full, value)}
       opened={開いている印}
       menu="outside"
+      dropTarget={dropTarget}
     />
   )
 })
@@ -375,6 +383,28 @@ function 相手を引く(target: EventTarget | null, ルート: 相手): 相手 
   }
 }
 
+/** `子` が `親` 自身か、その配下か */
+function 配下か(親: string, 子: string): boolean {
+  return 子 === 親 || 子.startsWith(親.endsWith('/') ? 親 : `${親}/`)
+}
+
+/**
+ * その場所へ移せるか
+ * （`フォルダやファイルをドラッグで移動できるようにする` 設計§4）。
+ *
+ * **自分自身・自分の子孫・同じ親は行き先にならない。** 同じ親への移動は
+ * 何も起きないので、**運んだのに何も起きない**より、最初から受け付けない。
+ */
+function 移せる先か(元: { path: string; kind: 'dir' | 'file'; 親: string }, 先: string): boolean {
+  if (先 === 元.path || 先 === 元.親) {
+    return false
+  }
+  if (元.kind === 'dir' && 配下か(元.path, 先)) {
+    return false
+  }
+  return true
+}
+
 function TreeMenu({
   host,
   root,
@@ -385,6 +415,7 @@ function TreeMenu({
   copy,
   onCreate,
   onRename,
+  onMove,
   onDelete,
   children,
 }: {
@@ -398,6 +429,7 @@ function TreeMenu({
   copy: (at: string, value: string, 場所?: '行' | 'パンくず') => void
   onCreate: (相手: 相手, kind: 'dir' | 'file') => void
   onRename: (相手: 相手) => void
+  onMove: (相手: 相手) => void
   onDelete: (相手: 相手) => void
   children: ReactElement
 }) {
@@ -476,6 +508,12 @@ function TreeMenu({
                 入力を開く.current = true
                 onRename(今の相手)
               }
+            : undefined
+        }
+        onMove={
+          今の相手.場所 === '行' &&
+          (今の相手.kind === 'dir' || 今の相手.kind === 'file')
+            ? () => onMove(今の相手)
             : undefined
         }
         onDelete={
@@ -584,6 +622,178 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
     } catch (err) {
       set削除の断り(断りの文(err, '消せませんでした'))
     }
+  }
+
+  /**
+   * ドラッグで運んでいるもの（`フォルダやファイルをドラッグで移動できるようにする`
+   * 設計§4）。
+   *
+   * **ref に持つ。** `dragstart` で立て、`dragover` で読む——state だと、立てた直後の
+   * 1回目の `dragover` が古い値を見ることがある。画面の印（`運んでいる`）だけ state。
+   */
+  const 運び中 = useRef<{ path: string; name: string; kind: 'dir' | 'file'; 親: string } | null>(null)
+  const [落とし先, set落とし先] = useState<string | null>(null)
+  const [移動の断り, set移動の断り] = useState<string | null>(null)
+  /**
+   * メニューの「移動」から選んだ相手。**指で触る画面にはドラッグが無い**ので、
+   * 押して移す道をこちらに用意する。次に押したフォルダへ移る（Esc でやめる）。
+   */
+  const [移動の相手, set移動の相手] = useState<相手 | null>(null)
+
+  /** 閉じているフォルダの上にしばらく乗せたら開く時計（エクスプローラと同じ作法） */
+  const 開く時計 = useRef<{ path: string; id: ReturnType<typeof setTimeout> } | null>(null)
+  const 開く時計を止める = useCallback(() => {
+    if (開く時計.current !== null) {
+      clearTimeout(開く時計.current.id)
+      開く時計.current = null
+    }
+  }, [])
+
+  useEffect(() => () => 開く時計を止める(), [開く時計を止める])
+
+  useEffect(() => {
+    if (移動の相手 === null) {
+      return
+    }
+    const 取り消す = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        set移動の相手(null)
+      }
+    }
+    window.addEventListener('keydown', 取り消す)
+    return () => window.removeEventListener('keydown', 取り消す)
+  }, [移動の相手])
+
+  /** 移したあと、古いパスに残った枝・控え・展開の記録を片付ける */
+  const 移した跡を片付ける = (元: string, 先: string, kind: 'dir' | 'file') => {
+    dropListing(host, 元)
+    dropListing(host, 先)
+    if (kind === 'dir') {
+      forgetUnder(元)
+    }
+  }
+
+  const 移す = useCallback(
+    async (
+      元: { path: string; name: string; kind: 'dir' | 'file'; 親: string },
+      先: string,
+    ) => {
+      if (!移せる先か(元, 先)) {
+        return
+      }
+      set移動の断り(null)
+      set移動の相手(null)
+      try {
+        const 後 = await moveEntry(host, 元.path, 先)
+        移した跡を片付ける(元.path, 先, 元.kind)
+        await refresh(元.親)
+        if (先 !== 元.親) {
+          await refresh(先)
+        }
+        // **開いているタブのパスを付け替えるのは受け取った側の仕事**（改名と同じ）
+        onRenamed?.(元.path, 後.path)
+      } catch (err) {
+        set移動の断り(err instanceof HostFsError ? err.message : '移せませんでした')
+      }
+    },
+    [host, refresh, forgetUnder, onRenamed],
+  )
+
+  /** 行を押したとき。**移動先を選んでいる間だけ、フォルダを移す先として受け取る** */
+  const 行を押した = useCallback(
+    (path: string) => {
+      const 元 = 移動の相手
+      if (元 === null) {
+        toggle(path)
+        return
+      }
+      if (元.kind !== 'dir' && 元.kind !== 'file') {
+        return
+      }
+      void 移す({ path: 元.path, name: 元.name, kind: 元.kind, 親: 元.親 ?? root }, path)
+    },
+    [移動の相手, root, toggle, 移す],
+  )
+
+  /** 運んでいるものを片付ける（落とした・取り消された・終わった） */
+  const 運びを片付ける = useCallback(() => {
+    運び中.current = null
+    set落とし先(null)
+    開く時計を止める()
+  }, [開く時計を止める])
+
+  const 運び始める = (
+    entry: DirEntry,
+    full: string,
+    親: string,
+    event: DragEvent<HTMLElement>,
+  ) => {
+    /*
+      **入れ子の行へ伝えない。** ファイルの行はフォルダの行の中にあるので、
+      そのまま bubbling させると**外側のフォルダの `dragstart` が運ぶものを上書きする**
+      ——運んだのはファイルなのに、フォルダを運んだことになる（実測で踏んだ）
+    */
+    event.stopPropagation()
+    if (移動の相手 !== null || entry.kind === 'symlink' || entry.writable !== true) {
+      event.preventDefault()
+      return
+    }
+    運び中.current = { path: full, name: entry.name, kind: entry.kind, 親 }
+    set移動の断り(null)
+    event.dataTransfer.effectAllowed = 'move'
+    // **文字も入れておく。** 同じアプリの外へ落としたときに何も起きないより、
+    // パスが写るほうが困らない
+    event.dataTransfer.setData('text/plain', full)
+  }
+
+  /** フォルダの上に乗った。**書ける先だけを受け付け、閉じていればしばらくして開く** */
+  const 上に乗った = (先: string, 書ける先: boolean, event: DragEvent<HTMLElement>) => {
+    const 元 = 運び中.current
+    if (元 === null) {
+      return
+    }
+    if (!書ける先 || !移せる先か(元, 先)) {
+      if (落とし先 !== null) {
+        set落とし先(null)
+      }
+      開く時計を止める()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    if (落とし先 !== 先) {
+      set落とし先(先)
+    }
+    if (!展開.has(先)) {
+      if (開く時計.current?.path !== 先) {
+        開く時計を止める()
+        開く時計.current = {
+          path: 先,
+          id: setTimeout(() => {
+            開く時計.current = null
+            toggle(先)
+          }, 700),
+        }
+      }
+    } else {
+      開く時計を止める()
+    }
+  }
+
+  const 落とした = (先: string, 書ける先: boolean, event: DragEvent<HTMLElement>) => {
+    const 元 = 運び中.current
+    if (元 === null) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    運びを片付ける()
+    if (!書ける先 || !移せる先か(元, 先)) {
+      return
+    }
+    void 移す(元, 先)
   }
 
   const 作成を確定する = async (名前: string) => {
@@ -704,8 +914,25 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
           const 開いている = entry.kind === 'dir' && 展開.has(full)
           const 改名中 =
             編集 !== null && '名前変更' in 編集 && 編集.名前変更.path === full ? 編集 : null
+          const 運べる = entry.kind !== 'symlink' && entry.writable === true
           return (
-            <li key={entry.name}>
+            <li
+              key={entry.name}
+              // **運ぶのは、名前を変えられる行だけ**（根の外・古い PC は運べない）
+              draggable={運べる}
+              onDragStart={(event) => 運び始める(entry, full, path, event)}
+              onDragEnd={運びを片付ける}
+              onDragOver={
+                entry.kind === 'dir'
+                  ? (event) => 上に乗った(full, entry.writable === true, event)
+                  : undefined
+              }
+              onDrop={
+                entry.kind === 'dir'
+                  ? (event) => 落とした(full, entry.writable === true, event)
+                  : undefined
+              }
+            >
               {改名中 !== null ? (
                 /*
                   **行そのものを入力に差し替える。** 名前行だけを入力にすると、入力が
@@ -732,9 +959,10 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
                   host={host}
                   root={root}
                   開いている印={開く口 !== undefined && isOpenedIn(開く口.view, full)}
-                  onToggle={toggle}
+                  onToggle={行を押した}
                   onPickFile={onPickFile}
                   onCopy={copy}
+                  dropTarget={entry.kind === 'dir' && 落とし先 === full}
                 />
               )}
               {開いている && (
@@ -772,7 +1000,20 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         {外側 !== undefined && <span className="text-muted-foreground">/</span>}
         <ContextMenu>
           <ContextMenuTrigger asChild>
-            <span data-testid="folder-crumb" title={root} className="rounded px-1 py-0.5">
+            {/*
+              **自分の右クリックは、外側のツリーのメニューへ渡さない。** 器ぜんぶを
+              的の側にしたので、止めないと2つのメニューが同時に開く
+            */}
+            <span
+              data-testid="folder-crumb"
+              title={root}
+              data-drop-target={落とし先 === root ? 'true' : undefined}
+              className="rounded px-1 py-0.5"
+              // **押し下げも外へ渡さない。** 指の長押しは `pointerdown` から数えるので、
+              // contextmenu だけ止めても**外側のツリーのメニューが同時に開く**
+              onPointerDown={(event) => event.stopPropagation()}
+              onContextMenu={(event) => event.stopPropagation()}
+            >
               {根.label}
             </span>
           </ContextMenuTrigger>
@@ -815,57 +1056,113 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
     </nav>
   )
 
+  const 根の書けるか = listingOf(branches.get(root))?.writable === true
+
   return (
-    <div data-testid="folder-browser" data-mode="tree" data-path={root} className={器のクラス}>
-      {開く口 === undefined ? (
-        パンくず
-      ) : (
-        <div data-testid="folder-crumbs-row" className="flex items-start gap-1">
-          {パンくず}
-          <OpenInButtons root={root} view={開く口.view} open={開く口.open} busy={開く口.busy} />
-        </div>
-      )}
-      {copied?.state === 'failed' && <CopyFallback value={copied.value} onDismiss={dismiss} />}
-      {削除の断り !== null && (
-        <div
-          data-testid="folder-delete-error"
-          role="alert"
-          className="text-destructive flex items-start gap-2 text-xs"
-        >
-          <span className="min-w-0 [overflow-wrap:anywhere]">{削除の断り}</span>
-          <button
-            type="button"
-            data-testid="folder-delete-error-dismiss"
-            className="shrink-0 underline"
-            onClick={() => set削除の断り(null)}
+    /*
+      **右クリックの的は、ツリーの器ぜんぶ。** 一覧（`ul`）だけを的にすると、
+      パンくずとの間の余白や、一覧の外側の余白でブラウザの素のメニューが出る
+      （利用者の指摘 2026-12-03）。行・空白を問わず、押した所から相手を引き直す。
+      パンくずの各段は、それぞれ自前のメニューが `contextmenu` を止める
+    */
+    <TreeMenu
+      host={host}
+      root={root}
+      根の名={根.label}
+      根の書けるか={根の書けるか}
+      onPickFile={onPickFile}
+      openIn={開く口}
+      copy={copy}
+      onCreate={作成を始める}
+      onRename={改名を始める}
+      onMove={(相手) => {
+        set移動の断り(null)
+        set移動の相手(相手)
+      }}
+      onDelete={(相手) => void 削除する(相手)}
+    >
+      <div data-testid="folder-browser" data-mode="tree" data-path={root} className={器のクラス}>
+        {開く口 === undefined ? (
+          パンくず
+        ) : (
+          <div data-testid="folder-crumbs-row" className="flex items-start gap-1">
+            {パンくず}
+            <OpenInButtons root={root} view={開く口.view} open={開く口.open} busy={開く口.busy} />
+          </div>
+        )}
+        {copied?.state === 'failed' && <CopyFallback value={copied.value} onDismiss={dismiss} />}
+        {/*
+          **指で触る画面のための道**（`フォルダやファイルをドラッグで移動できるようにする`
+          設計§5）。ドラッグが無いので、メニューの「移動」から先を押して選ぶ
+        */}
+        {移動の相手 !== null && (
+          <div
+            data-testid="folder-move-hint"
+            role="status"
+            className="bg-secondary flex items-center gap-2 rounded px-2 py-1 text-xs"
           >
-            閉じる
-          </button>
-        </div>
-      )}
-      <TreeMenu
-        host={host}
-        root={root}
-        根の名={根.label}
-        根の書けるか={listingOf(branches.get(root))?.writable === true}
-        onPickFile={onPickFile}
-        openIn={開く口}
-        copy={copy}
-        onCreate={作成を始める}
-        onRename={改名を始める}
-        onDelete={(相手) => void 削除する(相手)}
-      >
+            <span className="min-w-0 truncate">
+              {移動の相手.name} の移動先のフォルダを押してください（Esc でやめる）
+            </span>
+            <button
+              type="button"
+              data-testid="folder-move-cancel"
+              className="shrink-0 underline"
+              onClick={() => set移動の相手(null)}
+            >
+              やめる
+            </button>
+          </div>
+        )}
+        {削除の断り !== null && (
+          <div
+            data-testid="folder-delete-error"
+            role="alert"
+            className="text-destructive flex items-start gap-2 text-xs"
+          >
+            <span className="min-w-0 [overflow-wrap:anywhere]">{削除の断り}</span>
+            <button
+              type="button"
+              data-testid="folder-delete-error-dismiss"
+              className="shrink-0 underline"
+              onClick={() => set削除の断り(null)}
+            >
+              閉じる
+            </button>
+          </div>
+        )}
+        {移動の断り !== null && (
+          <div
+            data-testid="folder-move-error"
+            role="alert"
+            className="text-destructive flex items-start gap-2 text-xs"
+          >
+            <span className="min-w-0 [overflow-wrap:anywhere]">{移動の断り}</span>
+            <button
+              type="button"
+              data-testid="folder-move-error-dismiss"
+              className="shrink-0 underline"
+              onClick={() => set移動の断り(null)}
+            >
+              閉じる
+            </button>
+          </div>
+        )}
         <ul
           ref={器}
           data-testid="folder-children"
           data-path={root}
           data-edge-fade-y=""
           className="flex min-h-0 flex-1 flex-col overflow-y-auto text-sm"
+          // **一覧の余白は、その一覧のフォルダへ落とす。** 行の上は行が止めるので、
+          // ここへ来るのは行と行の間・下の空き・空のフォルダの知らせの行
+          onDragOver={(event) => 上に乗った(root, 根の書けるか, event)}
+          onDrop={(event) => 落とした(root, 根の書けるか, event)}
         >
           {中身(root, 0)}
           <li aria-hidden data-testid="folder-blank" className="min-h-8 flex-1" />
         </ul>
-      </TreeMenu>
-    </div>
+      </div>
+    </TreeMenu>
   )
 }

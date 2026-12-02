@@ -414,3 +414,58 @@ test.describe('パンくずの答えは場所を取らない（追加の要望 2
     })
   }
 })
+
+test.describe('ドラッグで移動（2026-12-03 の要望）', () => {
+  test('ファイルをフォルダの行へ運ぶと、そのフォルダの中へ移り、余白へ運ぶと戻る', async ({
+    page,
+  }) => {
+    const panel = await openSidebar(page)
+    const 元 = path.join(PROJECT_DIR, FILE)
+
+    // **短い一覧で確かめる。** `MyDocs` は60件入っていて、展開すると余白が画面の
+    // ずっと下へ行く——運ぶ先の座標がよれないよう、空のフォルダを1つ作る
+    const 運び先 = '運び先'
+    await panel.getByTestId('folder-blank').click({ button: 'right' })
+    await page.getByTestId('folder-menu-new-dir').click()
+    await page.getByTestId('folder-name-input').fill(運び先)
+    await page.getByTestId('folder-name-input').press('Enter')
+    const 先 = path.join(PROJECT_DIR, 運び先, FILE)
+    await expect(行の器(panel, 運び先)).toBeVisible()
+
+    // **行をフォルダの行へ運ぶ**
+    await 行の器(panel, FILE).dragTo(行の器(panel, 運び先))
+    await expect
+      .poll(() => fs.existsSync(先), { message: 'フォルダの中へ移ること' })
+      .toBe(true)
+    expect(fs.existsSync(元)).toBe(false)
+
+    // **展開して、一覧の余白へ戻す**（逆向きも同じ1本で見る）
+    await 行の器(panel, 運び先).click()
+    await expect(panel.getByTestId('folder-entry').filter({ hasText: FILE })).toBeVisible()
+    await 行の器(panel, FILE).dragTo(panel.getByTestId('folder-blank'))
+    await expect
+      .poll(() => fs.existsSync(元), { message: 'PJT の直下へ戻ること' })
+      .toBe(true)
+    expect(fs.existsSync(先)).toBe(false)
+
+    // **作ったフォルダを片付ける。** `beforeAll` は1回しか走らないので、残すと
+    // 後ろのテストが「行が2つ」を前提に開けなくなる
+    fs.rmSync(path.join(PROJECT_DIR, 運び先), { recursive: true, force: true })
+  })
+})
+
+test.describe('一覧の外の余白でも、ツリーのメニューが出る（利用者の指摘 2026-12-03）', () => {
+  test('パンくずの行の右端を右クリックすると、アプリのメニューが出る', async ({ page }) => {
+    const panel = await openSidebar(page)
+    const 器 = panel.getByTestId('folder-crumbs')
+    const 枠 = await 器.boundingBox()
+    expect(枠).not.toBeNull()
+
+    // ブラウザの素のメニューが出ていた場所。的はツリーの器ぜんぶに広げてある
+    await page.mouse.click((枠?.x ?? 0) + (枠?.width ?? 0) - 8, (枠?.y ?? 0) + (枠?.height ?? 0) / 2, {
+      button: 'right',
+    })
+
+    await expect(page.getByTestId('folder-menu')).toBeVisible()
+  })
+})

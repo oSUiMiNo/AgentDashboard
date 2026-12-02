@@ -1546,6 +1546,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
   let 作る応答: { status: number; body: string } | null = null;
   let 変える応答: { status: number; body: string } | null = null;
   let 消す応答: { status: number; body: string } | null = null;
+  let 移す応答: { status: number; body: string } | null = null;
 
   function 口(entries: 項目[], 根の書けるか = true, 子: Record<string, 項目[]> = {}) {
     vi.stubGlobal(
@@ -1562,6 +1563,17 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
           const 名前 = u.searchParams.get("name") ?? "";
           const 後 = 元.slice(0, 元.lastIndexOf("/") + 1) + 名前;
           return new Response(JSON.stringify({ path: 後, kind: "file" }), {
+            status: 200,
+          });
+        }
+        if (url.includes("/entry/move")) {
+          if (移す応答 !== null) {
+            return new Response(移す応答.body, { status: 移す応答.status });
+          }
+          const 元 = u.searchParams.get("path") ?? "";
+          const 先 = u.searchParams.get("to") ?? "";
+          const 名 = 元.slice(元.lastIndexOf("/") + 1);
+          return new Response(JSON.stringify({ path: `${先}/${名}`, kind: "file" }), {
             status: 200,
           });
         }
@@ -1644,6 +1656,31 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
     return await screen.findByTestId("folder-menu");
   }
 
+  /** jsdom には DragEvent が無いので、運ぶ側と受け取る側で同じ入れ物を渡す */
+  function データ転送() {
+    const 中身 = new Map<string, string>();
+    return {
+      effectAllowed: "",
+      dropEffect: "",
+      types: ["text/plain"],
+      files: [],
+      setData: (kind: string, value: string) => {
+        中身.set(kind, value);
+      },
+      getData: (kind: string) => 中身.get(kind) ?? "",
+    };
+  }
+
+  async function 運んで落とす(元: HTMLElement, 先: HTMLElement) {
+    const 入れ物 = データ転送();
+    const 元の行 = 元.closest("li");
+    const 先の行 = 先.closest("li");
+    if (元の行 === null || 先の行 === null) throw new Error("行の器が無い");
+    fireEvent.dragStart(元の行, { dataTransfer: 入れ物 });
+    fireEvent.dragOver(先の行, { dataTransfer: 入れ物 });
+    fireEvent.drop(先の行, { dataTransfer: 入れ物 });
+  }
+
   function 項目の並び(): (string | undefined)[] {
     return screen.getAllByRole("menuitem").map((each) => each.dataset.testid);
   }
@@ -1653,6 +1690,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
     作る応答 = null;
     変える応答 = null;
     消す応答 = null;
+    移す応答 = null;
     resetListings();
     globalThis.localStorage.clear();
   });
@@ -2005,6 +2043,140 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       await userEvent.click(screen.getByTestId("folder-menu-delete-confirm"));
 
       await waitFor(() => expect(閉じた).toEqual([`${ROOT}/a.md`]));
+    });
+
+    it("ファイルをフォルダの行へ運ぶと、そのフォルダへ移す（利用者の要望 2026-12-03）", async () => {
+      口(
+        [
+          { name: "a.md", kind: "file", writable: true },
+          { name: "docs", kind: "dir", writable: true },
+        ],
+        true,
+        { [`${ROOT}/docs`]: [] },
+      );
+      置く();
+
+      await 運んで落とす(await 行の名("a.md"), await 行の名("docs"));
+
+      await waitFor(() => {
+        const 動き = 問い.find(
+          (each) => each.method === "POST" && each.url.includes("/entry/move"),
+        );
+        expect(動き).toBeTruthy();
+        const url = new URL(動き!.url, "http://x");
+        expect(url.searchParams.get("path")).toBe(`${ROOT}/a.md`);
+        expect(url.searchParams.get("to")).toBe(`${ROOT}/docs`);
+      });
+    });
+
+    it("ファイルの行に落としても、その行が入っているフォルダへ移す", async () => {
+      口(
+        [
+          { name: "b.md", kind: "file", writable: true },
+          { name: "docs", kind: "dir", writable: true },
+        ],
+        true,
+        { [`${ROOT}/docs`]: [{ name: "a.md", kind: "file", writable: true }] },
+      );
+      置く();
+      await userEvent.click(await 行の名("docs"));
+      await 行の名("a.md");
+
+      await 運んで落とす(await 行の名("b.md"), await 行の名("a.md"));
+
+      await waitFor(() => {
+        const 動き = 問い.find(
+          (each) => each.method === "POST" && each.url.includes("/entry/move"),
+        );
+        expect(動き).toBeTruthy();
+        expect(new URL(動き!.url, "http://x").searchParams.get("to")).toBe(`${ROOT}/docs`);
+      });
+    });
+
+    it("フォルダを自分の中へは落とせない", async () => {
+      口([{ name: "docs", kind: "dir", writable: true }], true, {
+        [`${ROOT}/docs`]: [{ name: "sub", kind: "dir", writable: true }],
+        [`${ROOT}/docs/sub`]: [],
+      });
+      置く();
+      await userEvent.click(await 行の名("docs"));
+      await 行の名("sub");
+
+      await 運んで落とす(await 行の名("docs"), await 行の名("sub"));
+
+      expect(問い.some((each) => each.method === "POST" && each.url.includes("/entry/move"))).toBe(
+        false,
+      );
+    });
+
+    it("メニューの「移動」から、押したフォルダへ移せる（指で触る画面の道）", async () => {
+      口(
+        [
+          { name: "a.md", kind: "file", writable: true },
+          { name: "docs", kind: "dir", writable: true },
+        ],
+        true,
+        { [`${ROOT}/docs`]: [] },
+      );
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-move"));
+      expect(await screen.findByTestId("folder-move-hint")).toHaveTextContent("a.md");
+
+      await userEvent.click(await 行の名("docs"));
+
+      await waitFor(() => {
+        const 動き = 問い.find(
+          (each) => each.method === "POST" && each.url.includes("/entry/move"),
+        );
+        expect(動き).toBeTruthy();
+        expect(new URL(動き!.url, "http://x").searchParams.get("to")).toBe(`${ROOT}/docs`);
+      });
+      expect(screen.queryByTestId("folder-move-hint")).toBeNull();
+    });
+
+    it("移動先を選んでいる間に Esc を押すと、やめて何もしない", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+
+      await メニューを開く(await 行の名("a.md"));
+      await userEvent.click(screen.getByTestId("folder-menu-move"));
+      await screen.findByTestId("folder-move-hint");
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(screen.queryByTestId("folder-move-hint")).toBeNull();
+      expect(問い.some((each) => each.method === "POST" && each.url.includes("/entry/move"))).toBe(
+        false,
+      );
+    });
+
+    it("移せなかったときは、サーバの断り文をその場に出す", async () => {
+      口(
+        [
+          { name: "a.md", kind: "file", writable: true },
+          { name: "docs", kind: "dir", writable: true },
+        ],
+        true,
+        { [`${ROOT}/docs`]: [] },
+      );
+      移す応答 = { status: 409, body: "既にあります" };
+      置く();
+
+      await 運んで落とす(await 行の名("a.md"), await 行の名("docs"));
+
+      expect(await screen.findByTestId("folder-move-error")).toHaveTextContent("既にあります");
+    });
+
+    it("一覧の外の余白を右クリックしても、ツリーのメニューが出る（利用者の指摘 2026-12-03）", async () => {
+      口([{ name: "a.md", kind: "file", writable: true }]);
+      置く();
+      await 行の名("a.md");
+
+      fireEvent.contextMenu(screen.getByTestId("folder-browser"));
+
+      expect(await screen.findByTestId("folder-menu")).toBeTruthy();
     });
 
     it("書けない行には「削除」を出さない", async () => {
