@@ -517,6 +517,51 @@ async fn 修復セッションの起動引数は変わっていない() {
     assert!(argv.contains(&"project,local"), "{argv:?}");
 }
 
+/// 修復セッションの設定は、**フック設定と同じ1枚**に混ぜること（2026-12-02）。
+///
+/// CLI は `--settings` を複数受け取ると**最後の1つだけ**を読む。引数でも渡すと
+/// フック設定が捨てられ、`SessionStart` が飛ばずに無人のセッションが入力待ちへ
+/// 入らない。ここでは argv に `--settings` が1つだけであることと、そのファイルに
+/// フックと混ぜたキーの両方が入っていることを見る。
+#[tokio::test]
+async fn 修復セッションの設定はフックと同じ1枚に混ぜる() {
+    let manager = common::manager();
+    let extra = serde_json::json!({"skipDangerousModePermissionPrompt": true});
+    let session = manager
+        .spawn_with_args_and_settings(&common::work_dir(), &[], Some(&extra))
+        .expect("セッションを起動できること");
+    let mut watcher = common::Watcher::attach(&session);
+    watcher.wait_for(testkit::fake_claude::READY_MARKER).await;
+
+    common::send_line(&session, "dump");
+    watcher
+        .wait_for(testkit::fake_claude::DUMP_END_MARKER)
+        .await;
+
+    let argv: Vec<&str> = watcher
+        .seen()
+        .lines()
+        .filter_map(|line| line.strip_prefix(testkit::fake_claude::ARGV_PREFIX))
+        .collect();
+    assert_eq!(
+        argv.iter().filter(|arg| **arg == "--settings").count(),
+        1,
+        "設定は1枚だけにする（複数渡すと最後の1つだけが読まれる）: {argv:?}"
+    );
+
+    let text = std::fs::read_to_string(session.settings_path()).expect("設定を読めること");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("設定は JSON であること");
+    assert_eq!(
+        json["skipDangerousModePermissionPrompt"],
+        serde_json::Value::Bool(true),
+        "混ぜたキーが入っていない: {text}"
+    );
+    assert!(
+        json.get("hooks").is_some(),
+        "フック設定が消えている: {text}"
+    );
+}
+
 /// 押しても画面が変わらないときは、「到達できません」ではなく**そう言う**こと。
 ///
 /// 描画が遅れただけの場合に「出発点へ戻った＝一巡した」と読むと、**本当は行ける

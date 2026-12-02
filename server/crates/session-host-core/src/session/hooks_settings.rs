@@ -142,6 +142,26 @@ pub struct ModelInjection {
 ///
 /// ファイル操作から切り離してあるので、生成される JSON の形をテストで直接確かめられる。
 pub fn build_settings(program: &Path, port: u16, token: &str, injection: &ModelInjection) -> Value {
+    build_settings_with(program, port, token, injection, None)
+}
+
+/// [`build_settings`] に、呼び出し側の設定を**同じ1つのオブジェクトへ**混ぜる版。
+///
+/// # なぜ引数で混ぜるのか
+///
+/// CLI の `--settings` は**1つしか効かない**（複数渡すと最後の1つだけが読まれる・実測）。
+/// 自己修復の修復セッションは `--settings` を自分でも渡したくなるが、そうすると
+/// **フック設定のほうが捨てられ、`SessionStart` が飛ばずに無人のセッションが
+/// 入力待ちへ入らない**。だから別の `--settings` を足すのではなく、この1枚へ混ぜる。
+///
+/// 鍵がぶつかったときは `extra` が勝つ（呼び出し側の明示が具体的なので）。
+pub fn build_settings_with(
+    program: &Path,
+    port: u16,
+    token: &str,
+    injection: &ModelInjection,
+    extra: Option<&Value>,
+) -> Value {
     let mut hooks = serde_json::Map::new();
     for event in HookEvent::ALL {
         let command = json!({
@@ -176,6 +196,11 @@ pub fn build_settings(program: &Path, port: u16, token: &str, injection: &ModelI
     if let Some(model) = &injection.model {
         settings.insert("model".to_string(), json!(model.as_str()));
     }
+    if let Some(extra) = extra.and_then(Value::as_object) {
+        for (key, value) in extra {
+            settings.insert(key.clone(), value.clone());
+        }
+    }
 
     Value::Object(settings)
 }
@@ -186,6 +211,7 @@ pub fn write(
     port: u16,
     program: &Path,
     injection: &ModelInjection,
+    extra: Option<&Value>,
 ) -> anyhow::Result<HookSettings> {
     let dir = std::env::temp_dir()
         .join("agentdashboard")
@@ -194,7 +220,7 @@ pub fn write(
 
     let token = new_token();
     let path = dir.join("settings.json");
-    let settings = build_settings(program, port, &token, injection);
+    let settings = build_settings_with(program, port, &token, injection, extra);
     std::fs::write(&path, serde_json::to_vec_pretty(&settings)?)?;
 
     Ok(HookSettings { dir, path, token })
@@ -254,6 +280,32 @@ mod tests {
             "とーくん",
             &injection(),
         )
+    }
+
+    #[test]
+    fn 呼び出し側の設定は同じ1枚へ混ぜる() {
+        // **`--settings` は1つしか効かない**（複数渡すと最後の1つだけが読まれる）。
+        // 自己修復の修復セッションが確認の画面を消すために別の `--settings` を足すと、
+        // フック設定のほうが捨てられて `SessionStart` が飛ばなくなる（2026-12-02）
+        let extra = json!({"skipDangerousModePermissionPrompt": true});
+        let merged = build_settings_with(
+            Path::new("/opt/agent dashboard/bin"),
+            8787,
+            "とーくん",
+            &injection(),
+            Some(&extra),
+        );
+        assert_eq!(
+            merged["skipDangerousModePermissionPrompt"],
+            Value::Bool(true)
+        );
+        assert!(merged.get("hooks").is_some(), "フック設定が消えている");
+        assert!(
+            settings()
+                .get("skipDangerousModePermissionPrompt")
+                .is_none(),
+            "混ぜていないのに入っている"
+        );
     }
 
     #[test]
@@ -341,6 +393,7 @@ mod tests {
             9999,
             Path::new("/usr/local/bin/agentdashboard"),
             &injection(),
+            None,
         )
         .expect("書き出せること");
         assert!(written.path.is_file());

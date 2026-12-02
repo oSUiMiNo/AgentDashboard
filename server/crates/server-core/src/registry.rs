@@ -87,6 +87,16 @@ const OPS_KEPT: usize = 256;
 /// 通るので、進展は落ちない。
 const SELFHEAL_NOTICE_DEDUPE_MS: i64 = 10 * 60 * 1_000;
 
+/// 畳む単位。**待ち（cooldown）は段階だけで畳む**——文が版ごとに揺れるため。
+/// ほかの段階は本文まで見て、理由の違う知らせを落とさない。
+fn notice_dedupe_key(kind: &str, message: &str) -> String {
+    if kind == "cooldown" {
+        kind.to_string()
+    } else {
+        format!("{kind}\u{1f}{message}")
+    }
+}
+
 /// 在席の印がこれだけ古くなったら死んだものとみなす（ミリ秒。設計§9-4）。
 ///
 /// 記す側（[`crate::gateway`]）と同じ値でなければならない。ずれると、記し直す前に
@@ -1763,9 +1773,10 @@ impl SessionRegistry {
     ) {
         let now = db::now_ms();
         // **同じ事情の知らせは、短い間に積み直さない**（2026-12-02）。
-        // 自己修復の知らせだけに効かせる。種類（段階）まで見るので、
+        // 自己修復の知らせだけに効かせる。段階が変われば通るので、
         // detected → canary → failed のような進展は落ちない
-        if source == "selfheal" && !self.allow_notice(origin.account_id, kind, now) {
+        let dedupe = source == "selfheal";
+        if dedupe && self.is_duplicate_notice(origin.account_id, kind, message, now) {
             return;
         }
         let row = match db::notices::push(
@@ -1786,6 +1797,12 @@ impl SessionRegistry {
             }
         };
 
+        // **控えを残すのは、記録に積めたあと。** 積む前に残すと、DB が一時的に
+        // 落ちて1件目が書けなかったときに、その後10分の同じ段階の知らせまで消える
+        if dedupe {
+            self.remember_notice(origin.account_id, kind, message, now);
+        }
+
         // **未読の数を同梱する。** そうしないと、1件届くたびにバッジのために
         // 数えに行くことになる（設計§6-1）
         let unread = db::notices::unread_count(&self.db, origin.account_id)
@@ -1801,22 +1818,24 @@ impl SessionRegistry {
         );
     }
 
-    /// この知らせを積んでよいか。**同じ事情の知らせを短い間に積み直さないための控え。**
+    /// 同じ事情の知らせを、直近に積んでいないか。
     ///
     /// 自己修復の知らせだけに使う（[`Self::record_notice`] の呼び出し側で絞る）。
-    /// 種類（段階）まで見るのは、`detected` → `canary` → `failed` のような**進展は
-    /// 落とさず**、同じ段階の繰り返しだけを畳むため。
-    fn allow_notice(&self, account_id: Uuid, kind: &str, now: i64) -> bool {
+    /// **`cooldown` は段階だけで畳む**——待ちの間はカードごとに違う版の集計が交互に
+    /// 届き、文が少しずつ変わって直前との比較をすり抜けるため。ほかの段階は本文まで
+    /// 見る（同じ `failed` でも理由が違えば別の知らせとして残す）。
+    fn is_duplicate_notice(&self, account_id: Uuid, kind: &str, message: &str, now: i64) -> bool {
         let mut seen = self.notice_dedupe.lock().expect("ロックが壊れていない");
         seen.retain(|_, at| now.saturating_sub(*at) < SELFHEAL_NOTICE_DEDUPE_MS);
-        let key = (account_id, kind.to_string());
-        if let Some(at) = seen.get(&key)
-            && now.saturating_sub(*at) < SELFHEAL_NOTICE_DEDUPE_MS
-        {
-            return false;
-        }
-        seen.insert(key, now);
-        true
+        seen.contains_key(&(account_id, notice_dedupe_key(kind, message)))
+    }
+
+    /// 積んだ知らせを控える。**[`Self::is_duplicate_notice`] の対。**
+    fn remember_notice(&self, account_id: Uuid, kind: &str, message: &str, now: i64) {
+        self.notice_dedupe
+            .lock()
+            .expect("ロックが壊れていない")
+            .insert((account_id, notice_dedupe_key(kind, message)), now);
     }
 
     /// このインスタンスの中だけへ配る。

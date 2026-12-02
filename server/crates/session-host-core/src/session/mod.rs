@@ -3798,7 +3798,7 @@ impl SessionManager {
 
     /// 指定した作業ディレクトリで新しいセッションを起動する。
     pub fn spawn(self: &Arc<Self>, cwd: &str) -> Result<Arc<Session>, SessionError> {
-        self.spawn_with(cwd, None, &[], None)
+        self.spawn_with(cwd, None, &[], None, None)
     }
 
     /// 権限モードを指定してセッションを起動する（設計§4）。
@@ -3815,7 +3815,7 @@ impl SessionManager {
         mode: Option<PermissionMode>,
     ) -> Result<Arc<Session>, SessionError> {
         let args = lifecycle::permission_mode_args(mode.as_ref());
-        self.spawn_with(cwd, None, &args, mode)
+        self.spawn_with(cwd, None, &args, mode, None)
     }
 
     /// 起動引数を足してセッションを起動する（設計§9 の修復セッション）。
@@ -3827,7 +3827,22 @@ impl SessionManager {
         cwd: &str,
         extra_args: &[String],
     ) -> Result<Arc<Session>, SessionError> {
-        self.spawn_with(cwd, None, extra_args, None)
+        self.spawn_with(cwd, None, extra_args, None, None)
+    }
+
+    /// 起動引数に加えて、**フック設定と同じ1枚の settings へ混ぜる値**を渡して起こす
+    /// （設計§9 の修復セッション）。
+    ///
+    /// **`--settings` を引数で足してはいけない。** CLI は複数の `--settings` のうち
+    /// 最後の1つだけを読み、フック設定のほうが捨てられると `SessionStart` が飛ばず、
+    /// 無人のセッションが入力待ちへ入らない（2026-12-02 に実際に踏んだ）。
+    pub fn spawn_with_args_and_settings(
+        self: &Arc<Self>,
+        cwd: &str,
+        extra_args: &[String],
+        extra_settings: Option<&serde_json::Value>,
+    ) -> Result<Arc<Session>, SessionError> {
+        self.spawn_with(cwd, None, extra_args, None, extra_settings)
     }
 
     /// 既存のセッションを引き継いで起動する（設計§6 の resume）。
@@ -3840,7 +3855,7 @@ impl SessionManager {
         cwd: &str,
         session_id: ClaudeSessionId,
     ) -> Result<Arc<Session>, SessionError> {
-        self.spawn_with(cwd, Some(session_id), &[], None)
+        self.spawn_with(cwd, Some(session_id), &[], None, None)
     }
 
     /// **過去の CLI セッションを指定して、新しいカードで起こす**（名前付け設計§7-4・§7-5）。
@@ -3879,6 +3894,7 @@ impl SessionManager {
             &args,
             initial_mode,
             Some(claude_session_id),
+            None,
         )
     }
 
@@ -3893,6 +3909,7 @@ impl SessionManager {
         resume: Option<ClaudeSessionId>,
         extra_args: &[String],
         initial_mode: Option<PermissionMode>,
+        extra_settings: Option<&serde_json::Value>,
     ) -> Result<Arc<Session>, SessionError> {
         let start = match resume {
             Some(session_id) => lifecycle::SessionStart::Resume(session_id),
@@ -3912,6 +3929,7 @@ impl SessionManager {
             extra_args,
             initial_mode,
             initial_session_id,
+            extra_settings,
         )
     }
 
@@ -3936,6 +3954,7 @@ impl SessionManager {
         extra_args: &[String],
         initial_mode: Option<PermissionMode>,
         initial_session_id: Option<ClaudeSessionId>,
+        extra_settings: Option<&serde_json::Value>,
     ) -> Result<Arc<Session>, SessionError> {
         let spawned = self.spawn_as_unlogged(
             card_id,
@@ -3944,6 +3963,7 @@ impl SessionManager {
             extra_args,
             initial_mode,
             initial_session_id,
+            extra_settings,
         );
         if let Err(error) = &spawned {
             tracing::warn!(
@@ -3968,6 +3988,7 @@ impl SessionManager {
         extra_args: &[String],
         initial_mode: Option<PermissionMode>,
         initial_session_id: Option<ClaudeSessionId>,
+        extra_settings: Option<&serde_json::Value>,
     ) -> Result<Arc<Session>, SessionError> {
         // 入力は利用者が手で打つか Windows 側から貼ったものなので、区切りや先頭の
         // スラッシュが揃っていないことがある。試すべき解釈は [`cwd`] が並べる
@@ -4019,6 +4040,7 @@ impl SessionManager {
             self.config.hook_port,
             &self.hook_program,
             &injection,
+            extra_settings,
         )
         .map_err(|err| SessionError::Settings(format!("{err:#}")))?;
         let command = lifecycle::build_command_with_extra(
@@ -5011,6 +5033,7 @@ impl SessionManager {
             // **こちらがどのセッションを指定したかを知っている**ので、先に入れておく
             // （設計§7-3）。フックが1件も届かないまま失敗しても戻す先を失わない
             Some(claude_session_id),
+            None,
         );
         // **作り終えた印を立てるのと、作っている間に下ろされたかを見るのは一度に行う。**
         // この後に下ろされたら、片付けるのは下ろした側になる
@@ -5993,14 +6016,15 @@ async fn answer_bypass_notice(session: Arc<Session>) {
     let deadline = tokio::time::Instant::now() + DEADLINE;
     let mut moves = 0usize;
     let mut last_move: Option<(usize, tokio::time::Instant)> = None;
+    let mut warned = false;
 
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(STEP).await;
 
-        // **描き終えた画面で読む。** 生の末尾は描き直しの途中が積み重なっていて、
-        // カーソルがどこかを決められない（信頼の確認と同じ理由）
-        let screen = session.rendered_screen();
-        let squeezed = permission::squeeze(&screen.to_lowercase());
+        // **目印の確認は安い末尾で行い、当たったときだけ画面を描く。** 描き終えた画面を
+        // 300ms ごとに作ると、リング（既定1MiB）を丸ごと複製し続けることになる
+        let tail = session.scrollback_tail(FOOTER_TAIL);
+        let squeezed = permission::squeeze(&permission::strip_ansi(&tail).to_lowercase());
         let looks_like_notice = permission::BYPASS_NOTICE_MARKERS
             .iter()
             .any(|marker| squeezed.contains(&permission::squeeze(&marker.to_lowercase())));
@@ -6013,6 +6037,9 @@ async fn answer_bypass_notice(session: Arc<Session>) {
             continue;
         }
 
+        // **描き終えた画面で読む。** 生の末尾は描き直しの途中が積み重なっていて、
+        // カーソルがどこかを決められない（信頼の確認と同じ理由）
+        let screen = session.rendered_screen();
         let (key, what, from) = match permission::next_confirm_step(&screen, &AFFIRMATIVE) {
             permission::ConfirmStep::Confirm { label } => {
                 tracing::info!(
@@ -6034,13 +6061,18 @@ async fn answer_bypass_notice(session: Arc<Session>) {
                 selected,
             ),
             permission::ConfirmStep::Unreadable(reason) => {
-                tracing::warn!(
-                    card_id = %session.card_id,
-                    reason,
-                    screen = %screen_tail(&screen),
-                    "全承認をスキップの確認が出ていますが、答えられません。何も送りません"
-                );
-                return;
+                // **あきらめない。** 描きかけの画面では目印だけが出て選択肢がまだ無い
+                // ことがある。警告は1回だけ出し、次のフレームを待つ
+                if !warned {
+                    warned = true;
+                    tracing::warn!(
+                        card_id = %session.card_id,
+                        reason,
+                        screen = %screen_tail(&screen),
+                        "全承認をスキップの確認が出ていますが、まだ選択肢を読めません。待ちます"
+                    );
+                }
+                continue;
             }
         };
 

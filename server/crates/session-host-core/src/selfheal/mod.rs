@@ -125,12 +125,17 @@ pub struct Selfheal {
     /// 足さないと、古い版の claude で始めた会話を持つカードの集計が届くたびに
     /// 知らない版の検知が繰り返され、カナリア（本物の claude を起こす）が何度も走る。
     unknown_versions: Mutex<BTreeSet<String>>,
-    /// 待ちの間に出す文の控え（版の集まりと再開時刻 → 文）。
+    /// 待ちに入ったきっかけの種類（知らない版・読み取りの失敗 など）。
+    ///
+    /// 知らせに「なぜ待っているか」を書くために持つ。**1件ずつではなく集まりで持つ**
+    /// ので、カードごとに理由が違っても文は揺れない。
+    blocked_reasons: Mutex<BTreeSet<String>>,
+    /// 待ちの間に出す文の控え（版の集まり・きっかけ・再開時刻 → 文）。
     ///
     /// 健康状態は数秒おきに届くので、待ちの間は同じ判断へ何度も辿り着く。毎回
     /// 文を組み立てると `date` を何度も起こすうえ、版の集まりが変わらないのに
     /// 文が揺れると「直前と違う」で知らせが積まれる。**同じ事情なら同じ文**にする。
-    cooldown_notice: Mutex<Option<(BTreeSet<String>, i64, String)>>,
+    cooldown_notice: Mutex<Option<(CooldownKey, String)>>,
 }
 
 impl Selfheal {
@@ -166,6 +171,7 @@ impl Selfheal {
             unavailable_notified: AtomicBool::new(false),
             last_notice: Mutex::new(None),
             unknown_versions: Mutex::new(BTreeSet::new()),
+            blocked_reasons: Mutex::new(BTreeSet::new()),
             cooldown_notice: Mutex::new(None),
         });
 
@@ -294,6 +300,11 @@ async fn watch(selfheal: Arc<Selfheal>, mut reports: mpsc::Receiver<StatsReport>
                     .lock()
                     .expect("ロックが壊れていない")
                     .forget(&card);
+                selfheal
+                    .blocked_reasons
+                    .lock()
+                    .expect("ロックが壊れていない")
+                    .insert(reason_label(&trigger).to_string());
                 note_cooldown(&selfheal, &state);
                 continue;
             }
@@ -450,32 +461,68 @@ fn note_cooldown(selfheal: &Arc<Selfheal>, state: &SelfhealState) {
         .lock()
         .expect("ロックが壊れていない")
         .clone();
+    let reasons = selfheal
+        .blocked_reasons
+        .lock()
+        .expect("ロックが壊れていない")
+        .clone();
     let resume_at = state.resume_at();
     let detail = {
         let mut cache = selfheal
             .cooldown_notice
             .lock()
             .expect("ロックが壊れていない");
-        if let Some((cached_unknown, cached_resume, _)) = cache.as_ref()
-            && *cached_unknown == unknown
-            && *cached_resume == resume_at
+        let key = CooldownKey {
+            unknown,
+            reasons,
+            resume_at,
+        };
+        if let Some((cached_key, _)) = cache.as_ref()
+            && *cached_key == key
         {
             return;
         }
-        let detail = cooldown_detail(&unknown, resume_at);
-        *cache = Some((unknown, resume_at, detail.clone()));
+        let detail = cooldown_detail(&key.unknown, &key.reasons, key.resume_at);
+        *cache = Some((key, detail.clone()));
         detail
     };
     selfheal.notify(SelfhealPhase::Cooldown, Some(detail));
 }
 
+/// 待ちに入ったきっかけの、短くて揺れない呼び名。
+fn reason_label(trigger: &Trigger) -> &'static str {
+    match trigger {
+        Trigger::UnknownVersion { .. } => "知らない版",
+        Trigger::ParseErrors { .. } => "履歴の読み取りの失敗",
+        Trigger::Orphans { .. } => "親に繋がらない記録",
+    }
+}
+
+/// 待ちの知らせの控えの鍵。**この3つが揃って初めて「同じ事情」**。
+#[derive(Clone, PartialEq, Eq)]
+struct CooldownKey {
+    unknown: BTreeSet<String>,
+    reasons: BTreeSet<String>,
+    resume_at: i64,
+}
+
 /// 待ちの間に出す文。**同じ事情なら同じ文**になるように組み立てる。
-fn cooldown_detail(unknown: &BTreeSet<String>, resume_at: i64) -> String {
+fn cooldown_detail(
+    unknown: &BTreeSet<String>,
+    reasons: &BTreeSet<String>,
+    resume_at: i64,
+) -> String {
     let mut detail = String::new();
     if !unknown.is_empty() {
         detail.push_str(&format!(
             "知らない Claude Code の版があります（{}）。",
             version_list(unknown)
+        ));
+    }
+    if !reasons.is_empty() {
+        detail.push_str(&format!(
+            "きっかけ: {}。",
+            reasons.iter().cloned().collect::<Vec<_>>().join("・")
         ));
     }
     detail.push_str(&format!(
@@ -513,7 +560,9 @@ fn resume_label(epoch_ms: i64) -> String {
         .arg("-d")
         .arg(format!("@{secs}"))
         .arg("+%-m月%-d日 %-H:%M");
-    let outcome = crate::proc::run(&mut command, Duration::from_secs(2));
+    // `date` は普通は数ミリ秒で返る。待ちの知らせを作るのは状態が変わったときだけなので、
+    // ここが詰まることはまれだが、詰まったときに長く止めない
+    let outcome = crate::proc::run(&mut command, Duration::from_millis(500));
     if outcome.success {
         let text = outcome.output.trim();
         if !text.is_empty() {
@@ -696,10 +745,23 @@ fn mark_handled(
         .lock()
         .expect("ロックが壊れていない")
         .clone();
+    let mut marked: Vec<String> = Vec::new();
     for version in pending {
         if Some(version.as_str()) == trigger_version || version_at_most(&version, verified) {
             state.record_success(&version);
+            marked.push(version);
         }
+    }
+    if !marked.is_empty() {
+        // **確かめたのはカナリアの1版だけ。** 古い版は「カナリアで採れた版以下」を
+        // まとめて扱えることにしている（足さないと、古い版を持つカードの集計で
+        // カナリアが繰り返し走る）。何を根拠に足したかを残す
+        tracing::info!(
+            verified,
+            ?trigger_version,
+            marked = ?marked,
+            "修復が通ったので、見えている知らない版も扱えることにします"
+        );
     }
 }
 
@@ -1239,10 +1301,16 @@ async fn discard(ops: &Arc<dyn SelfhealOps>, worktree: &Path) {
 /// 修復セッションを起動し、入力を受け付ける状態まで待つ。
 async fn start_repair_session(selfheal: &Arc<Selfheal>, worktree: &Path) -> anyhow::Result<CardId> {
     let args = repair_session_args(&selfheal.config);
-
-    let session = selfheal
-        .manager
-        .spawn_with_args(&worktree.to_string_lossy(), &args)?;
+    // **`--settings` を引数で足さない。** CLI は複数の `--settings` のうち最後の1つしか
+    // 読まないので、足すとフック設定のほうが捨てられ、`SessionStart` が飛ばずに
+    // 無人のセッションが入力待ちへ入らない（2026-12-02 のレビューで判明）。
+    // フック設定と同じ1枚へ混ぜる
+    let extra_settings = serde_json::json!({"skipDangerousModePermissionPrompt": true});
+    let session = selfheal.manager.spawn_with_args_and_settings(
+        &worktree.to_string_lossy(),
+        &args,
+        Some(&extra_settings),
+    )?;
     let card_id = session.meta().card_id;
 
     // 起動直後に入力待ちへ入らない場合、フォルダ信頼の確認のような確定待ちの画面で
@@ -1269,16 +1337,17 @@ async fn start_repair_session(selfheal: &Arc<Selfheal>, worktree: &Path) -> anyh
 /// |---|---|
 /// | `--permission-mode bypassPermissions` | 無人で走りきらせる（利用者の判断） |
 /// | `--setting-sources project,local` | バイパスと**組で**使う。利用者のグローバル設定のフックやスキルまで自動承認で走らせない |
-/// | `--settings {"skipDangerousModePermissionPrompt":true}` | **責任の受諾を尋ねる画面を出さない。** `--setting-sources` で利用者の設定を読まないので、普段のセッションでは利用者の同じキーが消している確認が、ここだけ毎回出ていた（答える人が居ないので180秒で諦める）。画面を読んで答える道も残すが、**出さないのが本筋** |
 /// | `--model <repair_model>` | 修復は読み書きと推論の両方を要する |
+///
+/// **責任の受諾を尋ねる画面は、ここではなく `hooks_settings` の1枚へ混ぜて消す**
+/// （[`start_repair_session`]）。`--settings` を引数でも渡すと、CLI は最後の1つだけを
+/// 読むため、フック設定が捨てられて `SessionStart` が飛ばなくなる。
 fn repair_session_args(config: &SessionHostConfig) -> Vec<String> {
     vec![
         "--permission-mode".to_string(),
         "bypassPermissions".to_string(),
         "--setting-sources".to_string(),
         "project,local".to_string(),
-        "--settings".to_string(),
-        r#"{"skipDangerousModePermissionPrompt":true}"#.to_string(),
         "--model".to_string(),
         config.repair_model.clone(),
     ]
@@ -1892,26 +1961,46 @@ mod trust_tests {
             items.iter().map(|item| item.to_string()).collect()
         }
 
+        fn reasons(items: &[&str]) -> BTreeSet<String> {
+            items.iter().map(|item| item.to_string()).collect()
+        }
+
         #[test]
         fn 版の集まりが同じなら届く順に依らず同じ文になる() {
             let resume = 1_796_220_000_000;
-            let a = cooldown_detail(&versions(&["2.1.332", "9.9.9"]), resume);
-            let b = cooldown_detail(&versions(&["9.9.9", "2.1.332"]), resume);
+            let a = cooldown_detail(
+                &versions(&["2.1.332", "9.9.9"]),
+                &reasons(&["知らない版", "履歴の読み取りの失敗"]),
+                resume,
+            );
+            let b = cooldown_detail(
+                &versions(&["9.9.9", "2.1.332"]),
+                &reasons(&["履歴の読み取りの失敗", "知らない版"]),
+                resume,
+            );
             assert_eq!(a, b, "同じ事情なのに文が揺れている");
         }
 
         #[test]
         fn 版が増えれば文が変わる() {
             let resume = 1_796_220_000_000;
-            let a = cooldown_detail(&versions(&["2.1.332"]), resume);
-            let b = cooldown_detail(&versions(&["2.1.332", "2.1.334"]), resume);
+            let a = cooldown_detail(&versions(&["2.1.332"]), &reasons(&[]), resume);
+            let b = cooldown_detail(&versions(&["2.1.332", "2.1.334"]), &reasons(&[]), resume);
             assert_ne!(a, b);
         }
 
         #[test]
-        fn いつまで待つかと_利用者がすることの両方が書いてある() {
-            let text = cooldown_detail(&versions(&["2.1.332"]), 1_796_220_000_000);
+        fn いつまで待つかと_何もしなくてよいことの両方が書いてある() {
+            let text = cooldown_detail(
+                &versions(&["2.1.332"]),
+                &reasons(&["知らない版"]),
+                1_796_220_000_000,
+            );
             assert!(text.contains("2.1.332"), "版が書かれていない: {text}");
+            assert!(
+                text.contains("きっかけ: 知らない版"),
+                "待っている理由が書かれていない: {text}"
+            );
             assert!(
                 text.contains("ごろ再開します"),
                 "再開の時刻が書かれていない: {text}"
@@ -1927,7 +2016,7 @@ mod trust_tests {
             let many = versions(&[
                 "2.1.320", "2.1.321", "2.1.322", "2.1.323", "2.1.324", "2.1.325", "2.1.326",
             ]);
-            let text = cooldown_detail(&many, 1_796_220_000_000);
+            let text = cooldown_detail(&many, &reasons(&[]), 1_796_220_000_000);
             assert!(text.contains("ほか2件"), "まとめていない: {text}");
         }
 
@@ -1944,15 +2033,16 @@ mod trust_tests {
 
     /// 修復セッションの起動引数（2026-12-02）。
     ///
-    /// **責任の受諾を尋ねる画面を出さない**ことが要点。`--setting-sources` で利用者の
-    /// 設定を読まないため、利用者の `skipDangerousModePermissionPrompt` が効かず、
-    /// 無人セッションが確認の画面で180秒止まっていた。
+    /// **`--settings` を引数で渡してはいけない。** CLI は複数の `--settings` のうち
+    /// 最後の1つだけを読み、フック設定のほうが捨てられると `SessionStart` が飛ばず、
+    /// 無人のセッションが入力待ちへ入らない（2026-12-02 のレビューで判明）。
+    /// 確認の画面を消すキーは、フック設定と同じ1枚へ混ぜる。
     mod 修復セッションの起動 {
         use crate::config::SessionHostConfig;
         use crate::selfheal::repair_session_args;
 
         #[test]
-        fn 確認の画面を出さない設定を渡す() {
+        fn 起動引数に設定を混ぜない() {
             let args = repair_session_args(&SessionHostConfig::default());
 
             let pair = |name: &str| {
@@ -1965,14 +2055,9 @@ mod trust_tests {
                 Some("bypassPermissions")
             );
             assert_eq!(pair("--setting-sources").as_deref(), Some("project,local"));
-
-            let settings = pair("--settings").expect("--settings が渡っていない");
-            let json: serde_json::Value =
-                serde_json::from_str(&settings).expect("--settings は JSON として読めること");
-            assert_eq!(
-                json["skipDangerousModePermissionPrompt"],
-                serde_json::Value::Bool(true),
-                "確認の画面を出さないキーが入っていない: {settings}"
+            assert!(
+                !args.iter().any(|arg| arg == "--settings"),
+                "--settings を引数で渡すとフック設定が捨てられる: {args:?}"
             );
         }
     }

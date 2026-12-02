@@ -979,7 +979,11 @@ impl EventWatcher {
                         collected.push(message);
                     }
                 }
-                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                // 取りこぼすと「来なかった」と区別が付かず、**数を数える検査が
+                // 素通りする**。数えるための道具なので、測れなかったら落とす
+                Ok(Err(broadcast::error::RecvError::Lagged(skipped))) => panic!(
+                    "受信が追いつかず {skipped} 件を取りこぼしました。数える検査が成り立ちません"
+                ),
                 Ok(Err(broadcast::error::RecvError::Closed)) => break,
                 Err(_) => break,
             }
