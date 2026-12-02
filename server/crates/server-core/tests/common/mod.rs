@@ -366,6 +366,7 @@ pub fn hello(name: &str) -> AgentMessage {
         // 作る・名前を変える道も持つ新しい PC のつもり。ここを偽にすると、
         // 一覧の `writable` を見る試験が全部「出さない」側へ倒れる
         supports_fs_edit: true,
+        supports_fs_move: true,
     }
 }
 

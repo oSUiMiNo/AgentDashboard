@@ -1098,6 +1098,11 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // ので常に真。名乗らない PC には、サーバが一覧の `writable` を偽にして返し、
         // 画面はメニューを出さない
         supports_fs_edit: true,
+        // フォルダやファイルを別のフォルダへ移せる版であることを名乗る
+        // （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）。
+        // 上10個と同じで、**この実行ファイルは `hostfs::move_entry` を持っている**
+        // ので常に真
+        supports_fs_move: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1317,6 +1322,13 @@ enum Ask {
     },
     /// 消す（追記 2026-12-01）。**中身ごと消す再帰削除はしない**
     DeleteEntry { path: String, roots: Vec<String> },
+    /// 別のフォルダへ移す（`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+    /// **名前は変えず、親だけを変える**
+    MoveEntry {
+        path: String,
+        to: String,
+        roots: Vec<String>,
+    },
     /// バイト列で読む（`ファイル閲覧で画像とHTMLも表示する` 設計§3-2）。
     /// **`File` と別にしてある**——契約（テキストだけ／表に載る種別だけ）が違う
     Blob(String),
@@ -1438,6 +1450,12 @@ fn answer_ask(outgoing: mpsc::UnboundedSender<Outgoing>, request_id: RequestId, 
             Ask::DeleteEntry { path, roots } => {
                 match crate::hostfs::delete_entry(Path::new(&path), &roots) {
                     Ok(entry) => HostReply::Deleted(entry),
+                    Err(err) => failed(err),
+                }
+            }
+            Ask::MoveEntry { path, to, roots } => {
+                match crate::hostfs::move_entry(Path::new(&path), Path::new(&to), &roots) {
+                    Ok(entry) => HostReply::Moved(entry),
                     Err(err) => failed(err),
                 }
             }
@@ -1902,6 +1920,18 @@ fn apply_command(
                 outgoing.clone(),
                 request_id,
                 Ask::DeleteEntry { path, roots },
+            );
+        }
+        ServerToAgent::MoveEntry {
+            request_id,
+            path,
+            to,
+            roots,
+        } => {
+            answer_ask(
+                outgoing.clone(),
+                request_id,
+                Ask::MoveEntry { path, to, roots },
             );
         }
         // 添付を置く問い（`メッセージに画像を添付できるようにする` 設計§4）。

@@ -1590,3 +1590,95 @@ fn 無いものは消せない() {
 
     assert_eq!(err.reason, HostFailure::NotFound);
 }
+
+// ───── 移す口 ─────
+// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2・テスト計画 TP2-6〜TP2-9）
+
+#[test]
+fn ファイルとフォルダを別のフォルダへ移せる() {
+    let sandbox = Sandbox::new("move-basic");
+    let roots = 根(sandbox.path());
+    let from = sandbox.dir("元");
+    let to = sandbox.dir("先");
+    let file = from.join("メモ.md");
+    std::fs::write(&file, "中身").expect("置けること");
+    let inner = from.join("入れ物");
+    std::fs::create_dir(&inner).expect("作れること");
+
+    let moved = hostfs::move_entry(&file, &to, &roots).expect("ファイルを移せること");
+    assert_eq!(moved.kind, EntryKind::File);
+    assert!(to.join("メモ.md").is_file(), "移す先に在ること");
+    assert!(!file.exists(), "元には残っていないこと");
+
+    let moved = hostfs::move_entry(&inner, &to, &roots).expect("フォルダを移せること");
+    assert_eq!(moved.kind, EntryKind::Dir);
+    assert!(to.join("入れ物").is_dir(), "移す先に在ること");
+    assert_eq!(
+        moved.path,
+        to.join("入れ物").display().to_string(),
+        "返す綴りは移す先＋名前であること"
+    );
+}
+
+#[test]
+fn 同じ名前が移す先にあるときは上書きしない() {
+    let sandbox = Sandbox::new("move-conflict");
+    let roots = 根(sandbox.path());
+    let from = sandbox.dir("元");
+    let to = sandbox.dir("先");
+    let file = from.join("同じ.md");
+    std::fs::write(&file, "元の中身").expect("置けること");
+    std::fs::write(to.join("同じ.md"), "先の中身").expect("置けること");
+
+    let err = hostfs::move_entry(&file, &to, &roots).expect_err("断ること");
+
+    assert_eq!(err.reason, HostFailure::Conflict);
+    assert_eq!(
+        std::fs::read_to_string(to.join("同じ.md")).expect("読めること"),
+        "先の中身",
+        "上書きしていないこと"
+    );
+}
+
+#[test]
+fn フォルダを自分自身や自分の子孫へは移せない() {
+    let sandbox = Sandbox::new("move-cycle");
+    let roots = 根(sandbox.path());
+    let outer = sandbox.dir("外");
+    let inner = outer.join("中");
+    std::fs::create_dir(&inner).expect("作れること");
+
+    let err = hostfs::move_entry(&outer, &inner, &roots).expect_err("子孫へは移せないこと");
+    assert_eq!(err.reason, HostFailure::Conflict);
+    assert!(inner.is_dir(), "断ったときに中身を壊していないこと");
+}
+
+#[test]
+fn 移す先がフォルダでないとき・根の外のときは断る() {
+    let sandbox = Sandbox::new("move-invalid");
+    let roots = 根(sandbox.path());
+    let from = sandbox.dir("元");
+    let file = from.join("メモ.md");
+    std::fs::write(&file, "中身").expect("置けること");
+
+    let err = hostfs::move_entry(&file, &from.join("メモ.md"), &roots).expect_err("断ること");
+    assert_eq!(err.reason, HostFailure::NotDirectory);
+
+    let outside = Sandbox::new("move-outside");
+    let err = hostfs::move_entry(&file, outside.path(), &roots).expect_err("断ること");
+    assert_eq!(err.reason, HostFailure::Denied);
+}
+
+#[test]
+fn 同じフォルダへの移動は何もしないで成功する() {
+    let sandbox = Sandbox::new("move-same");
+    let roots = 根(sandbox.path());
+    let from = sandbox.dir("元");
+    let file = from.join("メモ.md");
+    std::fs::write(&file, "中身").expect("置けること");
+
+    let moved = hostfs::move_entry(&file, &from, &roots).expect("成功すること");
+
+    assert!(file.is_file(), "そのまま在ること");
+    assert_eq!(moved.path, file.display().to_string());
+}

@@ -920,6 +920,113 @@ pub fn rename_entry(path: &Path, name: &str, roots: &[String]) -> Result<EntryRe
     })
 }
 
+/// フォルダかファイルを**別のフォルダへ移す**
+/// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+///
+/// # 名前は変えない。親だけを変える
+///
+/// [`rename_entry`] は**同じ親の中で**名前を変える。こちらは名前をそのまま保ち、
+/// 親だけを差し替える。**両方を1つの関数にまとめない**——まとめると、移動のたびに
+/// 名前の規則を通すことになり、移す先だけを確かめればよい場面で余計な断りが出る。
+///
+/// # 断るもの
+///
+/// - 移す元・移す先のどちらかが許可された根の外（`Denied`）
+/// - 移す先がフォルダでない（`NotDirectory`）
+/// - 移す先に同じ名前が既にある（`Conflict`。上書きしない）
+/// - **フォルダを自分自身や自分の子孫へ移す**（`Conflict`）——そのまま `rename` すると、
+///   ファイルシステムによっては木が迷子になる
+///
+/// # リンクの本体を動かす
+///
+/// [`rename_entry`] と同じで、対象自身は辿らない（`symlink_metadata`）。辿ると、
+/// リンクを移したつもりでリンクの行き先が動く。
+///
+/// 返す綴りは**呼び出し側の移す先＋名前**。`canonicalize` した実体を返すと、移す先が
+/// リンクの綴りのときに画面が持つパスと食い違い、タブの付け替えが外れる。
+pub fn move_entry(path: &Path, to: &Path, roots: &[String]) -> Result<EntryRef, HostFsError> {
+    let Some(name) = path.file_name() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} は移せません", path.display()),
+        ));
+    };
+    let Some(parent) = path.parent() else {
+        return Err(HostFsError::new(
+            HostFailure::Unsupported,
+            format!("{} は移せません", path.display()),
+        ));
+    };
+    let name = name.to_string_lossy().to_string();
+
+    // **移す元の親だけを実体にする**（対象自身は辿らない——リンク本体を動かす）
+    let parent_actual =
+        std::fs::canonicalize(parent).map_err(|err| HostFsError::from_io(&err, parent))?;
+    let shown = parent_actual.display().to_string();
+    if !protocol::path::is_writable(roots, &shown) {
+        return Err(HostFsError::new(
+            HostFailure::Denied,
+            format!("{shown} は、書き込みを許可された場所の外です"),
+        ));
+    }
+
+    let source = parent_actual.join(&name);
+    let meta =
+        std::fs::symlink_metadata(&source).map_err(|err| HostFsError::from_io(&err, &source))?;
+
+    // **移す先を実体で確かめる。** `..` もリンクもここで畳まれる
+    let to_actual = std::fs::canonicalize(to).map_err(|err| HostFsError::from_io(&err, to))?;
+    let to_shown = to_actual.display().to_string();
+    if !protocol::path::is_writable(roots, &to_shown) {
+        return Err(HostFsError::new(
+            HostFailure::Denied,
+            format!("{to_shown} は、書き込みを許可された場所の外です"),
+        ));
+    }
+    let to_meta =
+        std::fs::metadata(&to_actual).map_err(|err| HostFsError::from_io(&err, &to_actual))?;
+    if !to_meta.is_dir() {
+        return Err(HostFsError::new(
+            HostFailure::NotDirectory,
+            format!("{to_shown} はフォルダではありません"),
+        ));
+    }
+
+    // **自分自身と、自分の子孫へは移せない。**
+    if meta.is_dir() && (to_actual == source || to_actual.starts_with(&source)) {
+        return Err(HostFsError::new(
+            HostFailure::Conflict,
+            "フォルダを自分の中へは移せません".to_string(),
+        ));
+    }
+
+    let target = to_actual.join(&name);
+    // **宛先に実体が在るなら断る。** 同じ親への移動（何もしない）は下で先に返す
+    if source == to_actual.join(&name) {
+        // 同じ場所。**何もせずに成功として返す**（画面は引き直すだけ）
+    } else {
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return Err(HostFsError::new(
+                HostFailure::Conflict,
+                format!("{} は既にあります", target.display()),
+            ));
+        }
+        std::fs::rename(&source, &target).map_err(|err| HostFsError::from_io(&err, &target))?;
+    }
+
+    let kind = if meta.file_type().is_symlink() {
+        EntryKind::Symlink
+    } else if meta.is_dir() {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    };
+    Ok(EntryRef {
+        path: protocol::path::join(&to.display().to_string(), &name),
+        kind,
+    })
+}
+
 /// フォルダかファイルを**1つ消す**（`フォルダとファイルを追加できるようにしてほしい`
 /// 追記 2026-12-01）。
 ///

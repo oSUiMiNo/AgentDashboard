@@ -536,6 +536,32 @@ impl SessionHost for LocalSessionHost {
         .await
     }
 
+    /// この機械のファイルを**別のフォルダへ移す**
+    /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+    ///
+    /// **ローカルモードでも同じ道を通す。** 近道を作ると「ローカルでは動くのに
+    /// セルフホストで欠ける」という、経路の違いが原因の壊れ方が残る。
+    async fn move_entry(
+        &self,
+        request: server_core::session_host::HostAskRequest,
+        path: &str,
+        to: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, server_core::session_host::HostAskError> {
+        reject_target(&request)?;
+        let path = path.to_string();
+        let to = to.to_string();
+        let roots = roots.to_vec();
+        blocking_ask(move || {
+            session_host_core::hostfs::move_entry(
+                std::path::Path::new(&path),
+                std::path::Path::new(&to),
+                &roots,
+            )
+        })
+        .await
+    }
+
     /// この機械のファイルを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3-5）。
     ///
     /// **近道を作らない。** サーバ側で「同じプロセスなら自分で読む」と書くと、

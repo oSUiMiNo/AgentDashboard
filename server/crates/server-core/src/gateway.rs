@@ -495,6 +495,13 @@ pub struct Capabilities {
     /// サーバが一覧の `writable` を偽にして返す（押して断られる形にしない）。
     #[serde(default)]
     pub supports_fs_edit: bool,
+    /// フォルダやファイルを**別のフォルダへ移せる**か
+    /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）。
+    ///
+    /// 上の11個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると永遠に答えが返らない。
+    #[serde(default)]
+    pub supports_fs_move: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1536,6 +1543,7 @@ fn reply_kind(reply: &HostReply) -> &'static str {
         HostReply::Created(_) => "created",
         HostReply::Renamed(_) => "renamed",
         HostReply::Deleted(_) => "deleted",
+        HostReply::Moved(_) => "moved",
         HostReply::Resources(_) => "resources",
         HostReply::Sessions { .. } => "sessions",
         HostReply::Swept(_) => "swept",
@@ -2130,6 +2138,35 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         }
     }
 
+    async fn move_entry(
+        &self,
+        request: crate::session_host::HostAskRequest,
+        path: &str,
+        to: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, crate::session_host::HostAskError> {
+        let path = path.to_string();
+        let to = to.to_string();
+        let roots = roots.to_vec();
+        match self
+            .ask(request, Need::FsMove, move |request_id| {
+                ServerToAgent::MoveEntry {
+                    request_id,
+                    path,
+                    to,
+                    roots,
+                }
+            })
+            .await?
+        {
+            HostReply::Moved(entry) => Ok(entry),
+            HostReply::Failed { reason, detail } => {
+                Err(crate::session_host::HostAskError::Failed { reason, detail })
+            }
+            other => Err(wrong_answer(other)),
+        }
+    }
+
     async fn read_file_within(
         &self,
         request: crate::session_host::HostAskRequest,
@@ -2435,6 +2472,12 @@ enum Need {
     /// 添付を**掃ける**か（メモ設計§10-2）。**`BlobWrite` に相乗りさせない**——
     /// 書く道は既に配ったホストが持っているが、掃く道は持っていない
     AttachmentSweep,
+    /// フォルダやファイルを**別のフォルダへ移せる**か
+    /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）。
+    ///
+    /// **`FsEdit` に相乗りさせない**——作る・名前を変える・消す道は既に配ったホストが
+    /// 持っているが、親を変えて移す道は持っていない。
+    FsMove,
 }
 
 /// 答えを待つ上限（設計§23-3 の実測で決めた値）。
@@ -2596,6 +2639,7 @@ impl RemoteSessionHost {
             Need::FileWrite => capabilities.supports_file_write,
             Need::FileRange => capabilities.supports_file_range,
             Need::FsEdit => capabilities.supports_fs_edit,
+            Need::FsMove => capabilities.supports_fs_move,
         }))
     }
 }
@@ -2763,6 +2807,7 @@ async fn agent_loop(
         supports_file_write,
         supports_file_range,
         supports_fs_edit,
+        supports_fs_move,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -2805,6 +2850,7 @@ async fn agent_loop(
         supports_file_write,
         supports_file_range,
         supports_fs_edit,
+        supports_fs_move,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {

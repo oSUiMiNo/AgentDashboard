@@ -95,6 +95,14 @@ pub struct DeleteEntryQuery {
     pub path: String,
 }
 
+/// `?path=<移す対象>&to=<移す先のフォルダ>`
+/// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+#[derive(Debug, serde::Deserialize)]
+pub struct MoveEntryQuery {
+    pub path: String,
+    pub to: String,
+}
+
 /// `?card=<カードID>`。**どのカードへの添付か**を決める（設計§3）。
 #[derive(Debug, serde::Deserialize)]
 pub struct CardQuery {
@@ -769,6 +777,61 @@ pub async fn api_delete_entry(
         .await
         .map_err(refuse)?;
     Ok(Json(deleted))
+}
+
+/// `POST /api/hosts/{host}/entry/move?path=…&to=…` — フォルダかファイルを別のフォルダへ
+/// 移す（`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
+///
+/// **名前は変えず、親だけを変える。** 元と移す先の**両方**が根の内側でなければ断る。
+/// 移す先はフォルダで、同じ名前が既にあれば PC 側が `Conflict` で断る。
+///
+/// **根そのものは動かせない。** 動かすとプロジェクトの登録が指す実体が消え、一覧が
+/// 開けなくなる（改名・削除と同じ理由。設計§5-2）。
+pub async fn api_move_entry(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Path(host): Path<String>,
+    Query(query): Query<MoveEntryQuery>,
+) -> Result<Json<protocol::fs::EntryRef>, (StatusCode, String)> {
+    let target = parse_host(&host)?;
+
+    let harness_roots = harness_roots_for(&state, &identity, &host).await?;
+    if 鍵のファイルか(&query.path, &harness_roots) {
+        note_key_refused("move", &host, identity.account_id);
+        return Err((
+            StatusCode::FORBIDDEN,
+            "鍵のファイルは画面から移せません".to_string(),
+        ));
+    }
+
+    let roots = writable_roots_for(&state, &identity, &host).await?;
+
+    // **根そのものは動かせない。** 改名・削除と同じ理由（設計§5-2）
+    if protocol::path::is_root(&roots, &fold_parents(&query.path)) {
+        return Err((
+            StatusCode::CONFLICT,
+            "プロジェクトや設定の根は移せません".to_string(),
+        ));
+    }
+
+    if !書けるか(&query.path, &roots) || !書けるか(&query.to, &roots) {
+        return Err(入口の断り::許可の外.応答(&query.path, &roots));
+    }
+
+    let moved = state
+        .agent
+        .move_entry(
+            HostAskRequest {
+                account_id: identity.account_id,
+                target,
+            },
+            &query.path,
+            &query.to,
+            &roots,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(Json(moved))
 }
 
 /// 入口で断る理由（`ファイルビュアにエディタ機能を追加` 設計§8-1・§8-2）。

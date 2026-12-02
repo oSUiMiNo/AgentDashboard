@@ -160,6 +160,14 @@ pub enum HostReply {
     ///
     /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
     Deleted(crate::fs::EntryRef),
+    /// フォルダかファイルを**別のフォルダへ移した**（`フォルダやファイルをドラッグで
+    /// 移動できるようにする` 設計§2）。
+    ///
+    /// 返すのは**移した後のパスと種別**。画面はそれを受けて、開いているタブのパスを
+    /// 付け替える（[`Self::Renamed`] と同じ扱い）。
+    ///
+    /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
+    Moved(crate::fs::EntryRef),
     /// **履歴が実在する CLI セッション**（名前付け設計§8-3）。
     ///
     /// `Log` や `Resources` と同じ理由でここへ足した。別の答えの型を作ると、待ち口・
@@ -404,6 +412,21 @@ pub enum AgentMessage {
         /// 新しいサーバが古い PC へ投げる組み合わせは、この名乗りが閉じているので起きない。
         #[serde(default)]
         supports_fs_edit: bool,
+        /// **フォルダやファイルを別のフォルダへ移せる**か
+        /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）。
+        ///
+        /// 上の11個とまったく同じ形。**`supports_fs_edit` に相乗りさせない**——
+        /// 作る・名前を変える・消す道は既に配ったホストが持っているが、**親を変えて
+        /// 移す道は持っていない**。まとめると、古い PC でもドラッグを受け付けて
+        /// 押した後に断る形になる。
+        ///
+        /// [`ServerToAgent::MoveEntry`] は答えを返す種別だが、**名乗らない PC は接続を
+        /// 保ったまま無視する**ので、投げると永遠に答えが返らない。名乗らない PC には、
+        /// そもそもドラッグで運べる見た目にしない（サーバが断る）。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_fs_move: bool,
     },
     /// カード1枚の最新（意味は [`crate::ws::ServerMessage::SessionUpsert`] と同じ）。
     ///
@@ -921,6 +944,28 @@ pub enum ServerToAgent {
         /// 消してよい場所の一覧。**サーバが組み立てたものをそのまま使う**
         roots: Vec<String>,
     },
+    /// フォルダかファイルを**別のフォルダへ移してほしい**（`フォルダやファイルを
+    /// ドラッグで移動できるようにする` 設計§2）。
+    ///
+    /// **[`Self::RenameEntry`] と別の種別にしてある。** あちらは**親を変えない**——
+    /// 名前の規則（[`crate::name::check_name`]）を通し、同じ親の中で `rename` する。
+    /// こちらは**名前を変えず、親だけを変える**。まとめると、移動のたびに名前の規則を
+    /// 通すことになり、移動先だけを確かめればよい場面で余計な断りが出る。
+    ///
+    /// **動かす先は「フォルダ」だけ**。宛先がファイルなら PC 側が `NotDirectory` で断る。
+    /// **自分自身や自分の子孫へは移せない**（PC 側が `Conflict`）。
+    ///
+    /// 投げる前に**名乗り**（`supports_fs_move`）を見ること。名乗らない PC は接続を
+    /// 保ったまま無視するので、投げると永遠に答えが返らない。
+    MoveEntry {
+        request_id: RequestId,
+        /// 移す対象のパス
+        path: String,
+        /// 移す先のフォルダ
+        to: String,
+        /// 移してよい場所の一覧。**サーバが組み立てたものをそのまま使う**
+        roots: Vec<String>,
+    },
     /// ファイルを**バイト列で**教えてほしい（`ファイル閲覧で画像とHTMLも表示する` 設計§3-3）。
     ///
     /// **[`Self::ReadFile`] と別の種別にしてある。** あちらは「テキストだけ」を契約に
@@ -1114,6 +1159,7 @@ mod tests {
                 supports_file_write: true,
                 supports_file_range: true,
                 supports_fs_edit: true,
+                supports_fs_move: true,
             },
             AgentMessage::SessionUpsert {
                 session: Box::new(sample_meta()),
@@ -1521,6 +1567,10 @@ mod tests {
                 path: "/home/example/dev/app/消した.md".to_string(),
                 kind: crate::fs::EntryKind::File,
             }),
+            HostReply::Moved(crate::fs::EntryRef {
+                path: "/home/example/dev/app/移した.md".to_string(),
+                kind: crate::fs::EntryKind::File,
+            }),
         ];
         for reason in reasons {
             all.push(HostReply::Failed {
@@ -1739,6 +1789,7 @@ mod tests {
             supports_recall,
             supports_file_range,
             supports_fs_edit,
+            supports_fs_move,
             agent_version,
             ..
         } = parsed
@@ -1763,6 +1814,9 @@ mod tests {
         // 作る・名前を変える能力も同じ。名乗らないホストへ投げると永遠に答えが返らない
         // （`フォルダとファイルを追加できるようにしてほしい` 設計§4-4）
         assert!(!supports_fs_edit);
+        // 移す能力も同じ。名乗らないホストへ投げると永遠に答えが返らない
+        // （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）
+        assert!(!supports_fs_move);
         assert_eq!(agent_version, "0.1.5");
     }
 

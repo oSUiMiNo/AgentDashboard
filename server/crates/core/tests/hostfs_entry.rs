@@ -514,3 +514,123 @@ async fn ハーネスの根の中の鍵のファイルは消せない() {
     assert!(body.contains("鍵のファイルは画面から消せません"), "{body}");
     assert!(std::path::Path::new(&宛先).exists(), "消さないこと");
 }
+
+// ───── 移す口 ─────
+// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）
+
+fn 移動の道(path: &str, to: &str) -> String {
+    format!(
+        "/api/hosts/local/entry/move?path={}&to={}",
+        escape(path),
+        escape(to)
+    )
+}
+
+#[tokio::test]
+async fn 移すとパスが変わり中身はそのまま移る() {
+    let server = common::TestServer::start_with(config_for("moveok")).await;
+    let sandbox = Sandbox::new("moveok");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 元 = format!("{}/メモ.md", sandbox.path());
+    let 先 = format!("{}/先", sandbox.path());
+    std::fs::create_dir_all(&先).expect("先を作れること");
+    std::fs::write(&元, "中身").expect("置けること");
+
+    let (status, body) = server.request("POST", &移動の道(&元, &先), None).await;
+
+    assert_eq!(status, 200, "{body}");
+    let moved = 作ったもの(&body);
+    assert_eq!(
+        moved.path,
+        format!("{先}/メモ.md"),
+        "移す先＋名前を返すこと"
+    );
+    assert_eq!(moved.kind, protocol::fs::EntryKind::File);
+    assert!(!std::path::Path::new(&元).exists(), "元は消えること");
+    assert_eq!(
+        std::fs::read_to_string(&moved.path).expect("読めること"),
+        "中身",
+        "中身は変えないこと"
+    );
+}
+
+#[tokio::test]
+async fn 同じ名前が移す先にあるときは四〇九で断る() {
+    let server = common::TestServer::start_with(config_for("moveconflict")).await;
+    let sandbox = Sandbox::new("moveconflict");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 元 = format!("{}/同じ.md", sandbox.path());
+    let 先 = format!("{}/先", sandbox.path());
+    std::fs::create_dir_all(&先).expect("先を作れること");
+    std::fs::write(&元, "元の中身").expect("置けること");
+    std::fs::write(format!("{先}/同じ.md"), "先の中身").expect("置けること");
+
+    let (status, body) = server.request("POST", &移動の道(&元, &先), None).await;
+
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("既にあります"), "{body}");
+    assert_eq!(
+        std::fs::read_to_string(format!("{先}/同じ.md")).expect("読めること"),
+        "先の中身",
+        "上書きしないこと"
+    );
+}
+
+#[tokio::test]
+async fn 根そのものは移せない() {
+    let server = common::TestServer::start_with(config_for("moveroot")).await;
+    let sandbox = Sandbox::new("moveroot");
+    作業場所を書ける場所にする(&server, &sandbox).await;
+
+    let 先 = format!("{}/先", sandbox.path());
+    std::fs::create_dir_all(&先).expect("先を作れること");
+
+    let (status, body) = server
+        .request("POST", &移動の道(&sandbox.path(), &先), None)
+        .await;
+
+    assert_eq!(status, 409, "根そのものの移動は断ること：{body}");
+    assert!(body.contains("根は移せません"), "{body}");
+    assert!(
+        std::path::Path::new(&sandbox.path()).is_dir(),
+        "断ったときは動かさないこと"
+    );
+}
+
+#[tokio::test]
+async fn 鍵のファイルは移せない() {
+    let server = common::TestServer::start_with(config_for("movekey")).await;
+    let harness = Sandbox::new("movekey-harness");
+    let 先 = Sandbox::new("movekey-to");
+
+    server_core::db::projects::add_with_kind(
+        server.registry.db(),
+        server_core::db::LOCAL_ACCOUNT_ID,
+        None,
+        &harness.path(),
+        protocol::ws::ProjectKind::Harness,
+        0,
+    )
+    .await
+    .expect("ハーネスの根を足せること");
+    server_core::db::settings::set_writable_roots(
+        server.registry.db(),
+        server_core::db::LOCAL_ACCOUNT_ID,
+        &[harness.path(), 先.path()],
+    )
+    .await
+    .expect("書ける場所を入れられること");
+
+    let 宛先 = format!("{}/auth.json", harness.path());
+    std::fs::write(&宛先, "{}").expect("置けること");
+
+    let (status, body) = server
+        .request("POST", &移動の道(&宛先, &先.path()), None)
+        .await;
+
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("鍵のファイルは画面から移せません"), "{body}");
+    assert!(std::path::Path::new(&宛先).exists(), "移さないこと");
+}

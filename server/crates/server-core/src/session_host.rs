@@ -421,6 +421,24 @@ pub trait SessionHost: Send + Sync + 'static {
         roots: &[String],
     ) -> Result<protocol::fs::EntryRef, HostAskError>;
 
+    /// フォルダかファイルを**別のフォルダへ移す**
+    /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2・§3）。
+    ///
+    /// **名前は変えず、親だけを変える。** 移す先はフォルダで、同じ名前が既にあれば
+    /// `HostFailure::Conflict`。フォルダを自分自身・自分の子孫へは移せない。
+    ///
+    /// # 名乗りを見る
+    ///
+    /// `supports_fs_move` の無い PC へは投げない（`HostAskError::Unsupported`）——
+    /// 名乗らない PC は接続を保ったまま無視するので、投げると永遠に答えが返らない。
+    async fn move_entry(
+        &self,
+        request: HostAskRequest,
+        path: &str,
+        to: &str,
+        roots: &[String],
+    ) -> Result<protocol::fs::EntryRef, HostAskError>;
+
     /// ファイル1つを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3）。
     ///
     /// **[`SessionHost::read_file`] と分けてある。** あちらは「テキストだけ」を契約に

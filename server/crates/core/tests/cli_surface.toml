@@ -199,6 +199,12 @@ reason = "画面のサイドバーから作る操作。CLI の host 系に足す
 
 [[entry]]
 kind = "rest"
+target = "POST /api/hosts/{host}/entry/move"
+skip = true
+reason = "サイドバーでドラッグして運ぶ操作。CLI へ写す需要がまだ無い（設計§9）"
+
+[[entry]]
+kind = "rest"
 target = "POST /api/hosts/{host}/entry/rename"
 skip = true
 reason = "入力を同じ画面で直す操作。CLI へ写す需要がまだ無い（設計§9）"

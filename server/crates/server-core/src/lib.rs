@@ -110,6 +110,7 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
             "/api/hosts/{host}/entry/rename",
             post(hosts::api_rename_entry),
         )
+        .route("/api/hosts/{host}/entry/move", post(hosts::api_move_entry))
         // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない
         .route(
             "/api/hosts/{host}/file",
