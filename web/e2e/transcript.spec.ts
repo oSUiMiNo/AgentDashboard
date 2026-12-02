@@ -1400,6 +1400,26 @@ test('入力欄は履歴の上に浮き、末尾まで送ると最後の行が�
     最後!.y + 最後!.height,
     '最後の行の下端が、入力欄の上端より上にあること（裏に入らない）',
   ).toBeLessThanOrEqual(入力!.y + 1)
+
+  /*
+    **入力欄が伸びても、末尾に居た人は裏へ隠れない**（2026-12-02 のレビュー対応）。
+
+    高さが変わると入力欄の上端が上がるので、末尾の位置をそのままにすると最後の行が
+    潜る。伸びる前に末尾に居たときだけ追い直す（上を読んでいる人は引き戻さない）。
+  */
+  await page.getByTestId('composer-input').fill('1\n2\n3\n4\n5\n6')
+  await page.waitForTimeout(250)
+  const 伸びた入力 = await dock.boundingBox()
+  const 伸びた最後 = await page
+    .locator('[data-testid="transcript-row"]')
+    .last()
+    .boundingBox()
+  expect(伸びた入力, '伸びた入力欄が画面に出ていること').not.toBeNull()
+  expect(伸びた最後, '最後の行が画面に出ていること').not.toBeNull()
+  expect(
+    伸びた最後!.y + 伸びた最後!.height,
+    '入力欄が伸びても、最後の行は裏に入らないこと',
+  ).toBeLessThanOrEqual(伸びた入力!.y + 1)
 })
 
 test('別のページへ行って戻ってきても、最新から始まる', async ({ page }) => {

@@ -164,13 +164,6 @@ export function SessionView({
   const railRef = useRef<HTMLDivElement>(null)
   useSnapToFile(railRef, 選んだ回数)
 
-  /*
-    **浮かせた入力欄の高さを、履歴の末尾の余白（`--dock-h`）へ写す**（利用者の指定・
-    2026-12-02）。これが無いと、いちばん読みたい最新の行が入力欄の裏に入る。
-
-    高さは**入力欄が伸びるたびに変わる**ので、ResizeObserver で追随する。浮かせていない
-    とき（端末・メモを開いている間）も同じ値を書くが、履歴は隠れているので害は無い。
-  */
   /**
    * **構造化ビューでは、入力欄を本文の上に浮かせる**（利用者の指定・2026-12-02。手本は
    * ChatGPT のスマホアプリ）。端末では浮かせない——端末は最上部の行が読む対象で、
@@ -194,13 +187,34 @@ export function SessionView({
     const dock = dockLayerRef.current
     const 列 = dock?.parentElement
     if (!dock || !列) return
-    const 写す = () => 列.style.setProperty('--dock-h', `${dock.offsetHeight}px`)
+    /*
+      **浮かせていないときは 0 にする。** 端末・メモを開いている間も入力欄は流れの中に
+      居るので、`--dock-h` を残すと、履歴の末尾に**二重の余白**（流れの入力欄＋予約）が
+      できる。メモを開いたまま履歴を読むとき、最後の行が不必要に上へ浮く。
+    */
+    if (!浮かせる) {
+      列.style.setProperty('--dock-h', '0px')
+      return
+    }
+    const 履歴 = () => 列.querySelector<HTMLElement>('[data-testid="transcript-tree"]')
+    const 写す = () => {
+      const 面 = 履歴()
+      /*
+        **高さが変わる前に「末尾に居たか」を読む。** 入力欄が伸びた後も末尾に居たい
+        利用者を、**伸びたぶん裏へ隠さない**（要件の「⚠ 最重要」）。上を読んでいる
+        人（末尾から離れている人）は引き戻さない。
+      */
+      const 末尾に居た =
+        面 !== null && 面.scrollTop + 面.clientHeight >= 面.scrollHeight - 80
+      列.style.setProperty('--dock-h', `${dock.offsetHeight}px`)
+      if (面 && 末尾に居た) 面.scrollTop = 面.scrollHeight
+    }
     写す()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(写す)
     observer.observe(dock)
     return () => observer.disconnect()
-  }, [])
+  }, [浮かせる])
 
   if (!session) {
     // 消えた直後の一瞬。単独表示のときは呼び出し側が「見つかりません」を出す
@@ -839,11 +853,18 @@ export function SessionView({
 
           浮かせた分、履歴の末尾には**入力欄の高さぶんの余白**を足す（`--dock-h`）。
           これが無いと、いちばん読みたい最新の行が入力欄の裏に入る。
+
+          **浮かせていないときに `relative` を付けない。** 入力欄の中の十字は
+          向きが横（`landscape`）のとき `absolute top-1/2` で**端末の縦中央**へ
+          重ねる（`InputDock`）。ここを `relative` にすると、その基準が**入力欄の
+          高さだけの層**へ変わり、十字が入力欄の上へずれる（2026-12-02 のレビュー対応）。
+          浮かせている間は十字を出さない（端末表示中だけ）ので、`absolute` の層の
+          ままでも害は無い。
         */}
         <div
           ref={dockLayerRef}
           data-dock-layer=""
-          className={浮かせる ? 'session-dock-float' : 'relative shrink-0'}
+          className={浮かせる ? 'session-dock-float' : 'shrink-0'}
         >
           <InputDock
             cardId={session.card_id}

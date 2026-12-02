@@ -72,6 +72,25 @@ test('選択ダイアログが出ると十字が現れる', async ({ page }) => 
   await expect(page.getByTestId('dpad-live')).toHaveText('方向キーを表示しました')
 })
 
+test('横向きでは十字が入力欄の帯に重ならない（端末の側へ出る）', async ({ page }) => {
+  /*
+    **2026-12-02 のレビュー対応。** 横向きの十字は `absolute top-1/2` で
+    置き場所の**縦中央**へ重ねる。入力欄を浮かせるために層で包んだとき、その層を
+    `relative` にすると、基準が**入力欄の高さだけの層**へ変わり、十字が入力欄の上へ
+    ずり落ちる（端末表示中は浮かせないが、`relative` はそのまま効いていた）。
+  */
+  await page.setViewportSize({ width: 844, height: 390 })
+  await openDashboard(page)
+  await openDialog(page)
+
+  const 十字 = (await page.getByTestId('dpad').boundingBox())!
+  const 入力欄 = (await page.getByTestId('input-dock').boundingBox())!
+  expect(
+    十字.y + 十字.height / 2,
+    '十字の中心が、入力欄の帯より上にあること',
+  ).toBeLessThan(入力欄.y)
+})
+
 test('構造化ビューを見ている間は十字が出ない', async ({ page }) => {
   // **十字はターミナルのタブでだけ出す**（`c3e5332`）。構造化ビューの上に出すと、
   // 押したキーが**見えていない端末へ飛ぶ**。設計§6「タブによらず出す」は Esc の話で、
