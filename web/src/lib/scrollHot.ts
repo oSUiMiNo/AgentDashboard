@@ -21,13 +21,30 @@ let 付けている: HTMLElement[] = []
 
 /** 印を、いまポインタが載っている箱とその祖先だけに付け替える。 */
 function 付け替える(的: Element | null): void {
-  for (const el of 付けている) el.removeAttribute(印)
-  付けている = []
+  const 次: HTMLElement[] = []
   // 文書の根（`html`）まで付くので、ページ自体の帯も「触れている間」だけ出る
   for (let el = 的 instanceof HTMLElement ? 的 : null; el; el = el.parentElement) {
-    el.setAttribute(印, '')
-    付けている.push(el)
+    次.push(el)
   }
+  /*
+    **変わった箱だけ触る。** スクロールすると、ポインタの下の要素は入れ替わるが、
+    `html`・`body`・区画といった祖先はほとんど同じままである。毎回すべてを外して
+    付け直すと、**画面の根の属性まで書き換わり**、そのたびに Chromium が画面全体の
+    様式を計算し直す（2026-12-03 の実測：マークダウンのスクロールが1コマ約90ms）。
+  */
+  const 次に = new Set(次)
+  const 今 = new Set(付けている)
+  for (const el of 付けている) {
+    if (!次に.has(el)) {
+      el.removeAttribute(印)
+    }
+  }
+  for (const el of 次) {
+    if (!今.has(el)) {
+      el.setAttribute(印, '')
+    }
+  }
+  付けている = 次
 }
 
 /** 1回だけ据える（`main.tsx` が画面を作る前に呼ぶ）。 */

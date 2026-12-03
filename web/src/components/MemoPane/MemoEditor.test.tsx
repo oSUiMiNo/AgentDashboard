@@ -35,8 +35,8 @@ vi.mock('@blocknote/react', () => ({
 vi.mock('@blocknote/shadcn', () => ({
   BlockNoteView: () => <div data-testid="blocknote" />,
 }))
-vi.mock('@blocknote/core/fonts/inter.css', () => ({}))
-vi.mock('@blocknote/shadcn/style.css', () => ({}))
+vi.mock('@blocknote/core/fonts/inter.css?inline', () => ({ default: '' }))
+vi.mock('@blocknote/shadcn/style.css?inline', () => ({ default: '.bn-block{}' }))
 
 const { MemoEditor } = await import('./MemoEditor')
 
@@ -69,6 +69,40 @@ function 貼る道を開けて(運び手: (file: File) => Promise<string>): void
 }
 
 const 絵 = () => new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })
+
+describe('メモの見た目は、開いている間だけ借りる', () => {
+  /*
+    BlockNote の `style.css` は `:has()` を38か所使い、**文書全体の様式の作り直し**を
+    招く（`blockNoteStyles.ts`）。メモを開いていない画面（ファイルビュアの
+    マークダウンなど）が巻き込まれないよう、**開いている間だけ**差し込む。
+  */
+  const 見た目 = () => document.querySelector('style[data-blocknote-styles]')
+
+  it('エディタを開くと差し込み、閉じると外す', () => {
+    expect(見た目()).toBeNull()
+    const { unmount } = render(
+      <MemoEditor initial={{ blocks: [], markdown: '' }} onSubmit={vi.fn()} label="メモ" />,
+    )
+    expect(見た目()).not.toBeNull()
+    expect(見た目()!.textContent).toContain('.bn-block')
+    unmount()
+    expect(見た目()).toBeNull()
+  })
+
+  it('2つ同時に開いたとき、片方を閉じても見た目は残る', () => {
+    // 「書くところ」と「直すところ」が同時に立つことがある（MemoPane）
+    const 一つ目 = render(
+      <MemoEditor initial={{ blocks: [], markdown: '' }} onSubmit={vi.fn()} label="メモ1" />,
+    )
+    const 二つ目 = render(
+      <MemoEditor initial={{ blocks: [], markdown: '' }} onSubmit={vi.fn()} label="メモ2" />,
+    )
+    一つ目.unmount()
+    expect(見た目()).not.toBeNull()
+    二つ目.unmount()
+    expect(見た目()).toBeNull()
+  })
+})
 
 describe('貼った直後の幅を、エディタへ渡す', () => {
   it('**運び手の返り値を素通ししない。** 幅を載せた物体を返す', async () => {

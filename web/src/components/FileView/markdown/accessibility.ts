@@ -1,34 +1,80 @@
 export function enhanceEditorControls(root: HTMLElement, readOnly: () => boolean) {
+  /*
+    **同じ値を書き直さない。** `setAttribute` は値が同じでも「変わった」として
+    様式の作り直しを起こす。スクロールのたびに CodeMirror が `class` を付け替え、
+    この見張りが走るので、**書かないこと自体が速さになる**。
+  */
+  const 書く = (element: HTMLElement, 名: string, 値: string) => {
+    if (element.getAttribute(名) !== 値) {
+      element.setAttribute(名, 値)
+    }
+  }
   const update = () => {
     for (const wrapper of root.querySelectorAll<HTMLElement>('.milkdown-list-item-block .label-wrapper')) {
       const checked = wrapper.querySelector('.label.checked') !== null
       const unchecked = wrapper.querySelector('.label.unchecked') !== null
       if (!checked && !unchecked) continue
-      wrapper.setAttribute('role', 'checkbox')
-      wrapper.setAttribute('aria-checked', String(checked))
-      wrapper.setAttribute('aria-disabled', String(readOnly()))
-      wrapper.setAttribute('tabindex', readOnly() ? '-1' : '0')
-      wrapper.dataset.mdKeyboard = 'pointerdown'
+      書く(wrapper, 'role', 'checkbox')
+      書く(wrapper, 'aria-checked', String(checked))
+      書く(wrapper, 'aria-disabled', String(readOnly()))
+      書く(wrapper, 'tabindex', readOnly() ? '-1' : '0')
+      書く(wrapper, 'data-md-keyboard', 'pointerdown')
       const text = wrapper.closest('.milkdown-list-item-block')?.querySelector('.content-dom')?.textContent?.trim()
-      wrapper.setAttribute('aria-label', text?.slice(0, 120) || 'チェック項目')
+      書く(wrapper, 'aria-label', text?.slice(0, 120) || 'チェック項目')
+      /*
+        **`:has()` の代わり**（`editor.css`）。済んだ項目の字を薄くする規則が
+        `li:has(> .label-wrapper[aria-checked='true'])` を読んでいた。`:has()` は
+        画面全体の様式の作り直しを招くので、**ここで `li` へ写す**。
+      */
+      const 項目 = wrapper.closest<HTMLElement>('li')
+      if (項目 !== null) {
+        書く(項目, 'data-checked', String(checked))
+      }
     }
     for (const button of root.querySelectorAll<HTMLElement>('.milkdown-block-handle .operation-item:first-child')) {
-      button.setAttribute('role', 'button')
-      button.setAttribute('aria-label', '下にブロックを追加')
-      button.setAttribute('tabindex', readOnly() ? '-1' : '0')
-      button.dataset.mdKeyboard = 'pointerup'
+      書く(button, 'role', 'button')
+      書く(button, 'aria-label', '下にブロックを追加')
+      書く(button, 'tabindex', readOnly() ? '-1' : '0')
+      書く(button, 'data-md-keyboard', 'pointerup')
     }
     for (const button of root.querySelectorAll<HTMLElement>('.milkdown-code-block .copy-button')) {
-      button.setAttribute('aria-label', 'コードをコピー')
-      button.setAttribute('title', 'コードをコピー')
+      書く(button, 'aria-label', 'コードをコピー')
+      書く(button, 'title', 'コードをコピー')
     }
     for (const button of root.querySelectorAll<HTMLElement>('.milkdown-code-block .language-button')) {
       const language = button.textContent?.trim() || 'text'
-      button.setAttribute('aria-label', `言語：${language}。押すと変える`)
-      button.setAttribute('title', '言語を変える')
+      書く(button, 'aria-label', `言語：${language}。押すと変える`)
+      書く(button, 'title', '言語を変える')
     }
     for (const button of root.querySelectorAll<HTMLElement>('.milkdown-block-handle .operation-item:nth-child(2)')) {
-      button.setAttribute('title', 'ドラッグして移動（キーボードでは Ctrl+Alt+↑↓）')
+      書く(button, 'title', 'ドラッグして移動（キーボードでは Ctrl+Alt+↑↓）')
+    }
+    /*
+      **表のセルの中の選択された節**（`table.css` の `:has()` の代わり）。
+      節が選ばれている間だけ、そのセルに印を付ける。表が無い画面では何もしない。
+    */
+    if (root.querySelector('.milkdown-table-block') !== null) {
+      for (const cell of root.querySelectorAll<HTMLElement>('.milkdown-table-block th, .milkdown-table-block td')) {
+        if (cell.querySelector('.ProseMirror-selectednode') !== null) {
+          書く(cell, 'data-has-selected', '')
+        } else if (cell.hasAttribute('data-has-selected')) {
+          cell.removeAttribute('data-has-selected')
+        }
+      }
+    }
+    /*
+      **リンクの吹き出しが開いているか**（`toolbar.css` の `:has()` の代わり）。
+      開いている間は道具箱を隠す——`:has()` を外したので、ここで印を写す。
+    */
+    const 器 = root.querySelector<HTMLElement>('.milkdown')
+    if (器 !== null) {
+      const 開いている =
+        root.querySelector('.milkdown-link-preview[data-show="true"], .milkdown-link-edit[data-show="true"]') !== null
+      if (開いている) {
+        書く(器, 'data-link-open', 'true')
+      } else if (器.hasAttribute('data-link-open')) {
+        器.removeAttribute('data-link-open')
+      }
     }
   }
   let frame = 0
@@ -47,7 +93,17 @@ export function enhanceEditorControls(root: HTMLElement, readOnly: () => boolean
     }
   }
   const observer = new MutationObserver(update)
-  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'contenteditable'] })
+  /*
+    **`data-show` も見る。** リンクの吹き出しが開いた／閉じたは、この属性でしか
+    分からない（`:has()` を外したので、開いている間の印をここで写す）。
+  */
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['class', 'contenteditable', 'data-show'],
+  })
   root.addEventListener('keydown', activate, true)
   update()
   return () => {

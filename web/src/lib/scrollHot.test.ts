@@ -43,6 +43,38 @@ describe('スクロールバーの印（data-scroll-hot）', () => {
     expect(document.getElementById('a')!.hasAttribute('data-scroll-hot')).toBe(false)
   })
 
+  it('同じ親の中を移るとき、祖先の印は書き直さない', async () => {
+    /*
+      **スクロールすると、ポインタの下の要素は入れ替わる**（ブラウザが `pointerover` を
+      出す）。祖先まで毎回付け直すと、`html`・`body` の属性が書き換わり、Chromium が
+      画面全体の様式を計算し直す——マークダウンのファイルビュアで1コマ約90msかかった
+      原因の1つ（2026-12-03 の実測）。**変わった箱だけ触る**ことをここで固定する。
+    */
+    document.body.innerHTML = `
+      <div id="outer"><span id="a">A</span><span id="b">B</span></div>
+    `
+    document.getElementById('a')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+
+    const 変化: string[] = []
+    const 見張り = new MutationObserver((records) => {
+      for (const record of records) {
+        変化.push(`${(record.target as HTMLElement).id}:${record.attributeName}`)
+      }
+    })
+    見張り.observe(document.documentElement, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['data-scroll-hot'],
+    })
+    document.getElementById('b')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    見張り.disconnect()
+
+    expect(変化.sort()).toEqual(['a:data-scroll-hot', 'b:data-scroll-hot'])
+    expect(document.getElementById('outer')!.hasAttribute('data-scroll-hot')).toBe(true)
+    expect(document.documentElement.hasAttribute('data-scroll-hot')).toBe(true)
+  })
+
   it('指を離したら印を外す（ホバーの無い機械で、出たままにならない）', () => {
     /*
       **スマホ・タブレットには `pointerleave` が来ない**（次のタップまで来ない）。

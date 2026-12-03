@@ -135,7 +135,13 @@
 }
 .markdown-block-editor .milkdown .milkdown-list-item-block li .label-wrapper { color: var(--md-faint); }
 .markdown-block-editor .milkdown .milkdown-list-item-block li .label-wrapper svg { fill: var(--md-faint); }
-.markdown-block-editor .milkdown .milkdown-list-item-block li.list-item:has(> .label-wrapper[aria-checked='true']) > .children > .content-dom > p {
+/*
+  **`:has()` は使わない**（2026-12-03）。中身の `class` が変わるたびに、Chromium が
+  画面全体の様式を計算し直す——マークダウンのファイルビュア（要素およそ4万）では
+  1コマ約90msかかり、スクロールが引っかかっていた。`accessibility.ts` が
+  `aria-checked` を見て `data-checked` を `li` へ写すので、それを読む。
+*/
+.markdown-block-editor .milkdown .milkdown-list-item-block li.list-item[data-checked='true'] > .children > .content-dom > p {
   color: var(--md-muted);
 }
 .markdown-block-editor .milkdown .ProseMirror :not(pre) > code {
@@ -173,7 +179,7 @@
   transition: opacity .15s ease;
 }
 .markdown-block-editor .milkdown .milkdown-code-block:is(:hover, :focus-within) .tools,
-.markdown-block-editor .milkdown .milkdown-code-block .tools:has([data-expanded='true']) {
+.markdown-block-editor .milkdown .milkdown-code-block .tools:focus-within {
   opacity: 1;
   pointer-events: auto;
 }

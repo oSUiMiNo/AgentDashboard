@@ -41,11 +41,9 @@
 
 import { BlockNoteView } from '@blocknote/shadcn'
 import { useCreateBlockNote } from '@blocknote/react'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
-import '@blocknote/core/fonts/inter.css'
-import '@blocknote/shadcn/style.css'
-
+import { メモの見た目を借りる } from './blockNoteStyles'
 import { isComposerSubmit } from '@/lib/keys'
 import type { MemoBody } from '@/lib/memoBody'
 import { 貼るときのブロック } from '@/lib/memoImage'
@@ -144,6 +142,12 @@ export function MemoEditor({
             }
           },
   })
+
+  /*
+    **見た目は、開いている間だけ借りる**（`blockNoteStyles.ts` に理由を書いてある）。
+    `useLayoutEffect` は最初の描画の前に走るので、素の HTML が一瞬見えることはない。
+  */
+  useLayoutEffect(() => メモの見た目を借りる(), [])
 
   /** 開いた時点の中身。**戻すのは1度だけ**なので参照で持つ（毎回の再描画で走らせない） */
   const initialRef = useRef(initial)
