@@ -19,7 +19,7 @@
  * | 種別 | 本文 | 記号が出すもの |
  * |---|---|---|
  * | 利用者・アシスタント | **常に出す**（整形）。長ければ畳んで「続きを読む」 | **無い**（子はまとめ行へ移った） |
- * | 思考 | 畳んでいても**先頭1行**を覗かせる。開けば全文 | 本文（子を持たない） |
+ * | 思考 | **常に出す**（整形）。長ければ畳んで「続きを読む」。見出しは「思考」の札だけ | 子（ふつうは持たないので記号も出ない） |
  * | まとめ行 | — | 束ねた活動 |
  * | ツールコール・不明 | — | 中身と子 |
  * | サブエージェント | — | 子 |
@@ -242,22 +242,14 @@ function showsBodyAlways(node: Node): boolean {
     node.kind === 'queued_message' ||
     // 画像も常に出す。**畳んで名前だけにすると、何を送ったのかが読めない**
     // ——絵そのものが本文にあたる種別である（画像添付 設計§10-3）
-    node.kind === 'image'
+    node.kind === 'image' ||
+    // **思考も常に出す**（2026-12-03・利用者の指定「『思考 >』っていうの要らない。思考の本文は
+    // ちゃんと表示しといてほしい」）。かつては先頭1行だけを覗かせ、見出しの記号で全文を開いて
+    // いた。長い思考は発言と同じ「続きを読む」で畳む（しきい値は `foldLinesFor`）。
+    // 会話の本文と見分けが付くのは、「思考」の札と、くすんだ字の色が残るためである
+    node.kind === 'thinking'
   )
 }
-
-/**
- * 畳んだ思考に覗かせる先頭1行（設計§8）。
- *
- * **長さで畳む側へは入れない。** 短い思考まで出っぱなしになると会話の本文と
- * 見分けが付かなくなる（直前の工事の判断）ので、常に1行だけにする。
- */
-function firstLine(text: string): string {
-  const trimmed = text.trimStart()
-  const cut = trimmed.indexOf('\n')
-  return cut < 0 ? trimmed : trimmed.slice(0, cut)
-}
-
 
 /**
  * 履歴の1行。**`memo` で包む。**
@@ -427,11 +419,6 @@ function NodeRowView({
   const mark = toolMark(row.node)
   const alwaysBody = showsBodyAlways(row.node)
   const withHeading = showsHeading(row.node)
-  // 思考は畳んでいても先頭1行を覗かせる（設計§8）。開くまで中身の見当がつかない行を残さない。
-  //
-  // **待ちはここに入らなくなった**（2026-09-05）。本文を常に全部出す側
-  // （[`showsBodyAlways`]）へ移ったので、覗かせる必要そのものが消えた
-  const peeking = row.node.kind === 'thinking'
 
   return (
     <div
@@ -454,7 +441,9 @@ function NodeRowView({
           type="button"
           disabled={!row.expandable}
           onClick={onToggle}
-          className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left disabled:cursor-default"
+          // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（子の無い思考・
+          // 画像など）の見出しは札にすぎず、明るくすると押せるものに見える
+          className="enabled:hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left disabled:cursor-default"
         >
           <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
           {/* **種別名は等幅の札で分ける**（未知のレコード）。
@@ -483,7 +472,7 @@ function NodeRowView({
       {/* **器の作り分けは `MarkdownBody` が持つ**（フェーズ11・設計§6-7-2）。帯を器そのものへ
           敷くようになったので、器を知っているのは帯を出す側でなければならない——ここで
           吹き出しを巻くと、**帯を出す判断と器が別の部品に分かれて必ずずれる** */}
-      {(alwaysBody || peeking || row.expanded) && (
+      {(alwaysBody || row.expanded) && (
         <RowBody node={row.node} cardId={cardId} row={row} onToggleBody={onToggleBody} />
       )}
     </div>
@@ -731,12 +720,15 @@ function RowBody({
         />
       )
     case 'thinking':
-      // 思考は長さで畳む相手にしない（開いた時点で全文。設計§2-4）。畳んでいるあいだは
-      // 先頭1行だけを覗かせる（設計§8）——開くまで中身の見当がつかない行を残さないため
+      // **発言と同じ道で畳む**（2026-12-03）。長ければ末尾を薄れさせ、下に「続きを読む」を出す。
+      // かつては見出しの記号で開け閉めし、畳んでいるあいだ先頭1行だけを覗かせていた。
+      //
+      // **字の色と大きさは変えない**（利用者の指定「背景色・文字色・サイズは今のまま」）。
+      // 器も持たせない（`shell="none"`）——帯はこの器なしの箱にも敷ける
       return (
         <MarkdownBody
-          text={row.expanded ? node.text : firstLine(node.text)}
-          row={null}
+          text={bodyTextOf(node)}
+          row={row}
           inset
           shell="none"
           tone="text-muted-foreground"
@@ -853,8 +845,8 @@ function MarkdownBody({
   text: string
   /** 写す全文。**渡したときだけ**コピーのボタンを出す（`CopyMessageButton`） */
   copyText?: string
-  /** 畳む相手なら行を渡す。畳まない種別（思考）は `null` */
-  row: NodeRow | null
+  /** 行そのもの。畳むかどうかと、誰が入れたかをここから引く */
+  row: NodeRow
   /** 見出しの行がある種別だけ、見出しのぶん字下げする */
   inset: boolean
   /**
@@ -885,7 +877,7 @@ function MarkdownBody({
   // 畳んでいる行だけを持つ。**種別を引くために行そのものが要る**——1段目は器ごとに
   // 違う（設計§4-6）ので、判断する純関数に `kind` を渡す。**ここで `if (isUser)` を
   // 書かないこと**——しきい値の在り処が2つになる（設計§4-5）
-  const foldedRow = row?.foldable === true && !row.bodyOpen ? row : null
+  const foldedRow = row.foldable && !row.bodyOpen ? row : null
   const body = foldedRow
     ? foldMarkdownByLines(text, foldDecisionOf(foldedRow.node).lines).head
     : text
@@ -902,7 +894,7 @@ function MarkdownBody({
   // **色は `index.css` が持つ。** ここで足すのはクラス1つだけで、値は1文字も書かない
   // ——`--bubble-ground` を1箇所で持つ約束（`index.css` の `.speech-bubble`）が、
   // 本体と中の面の全部を同時に動かす仕掛けである
-  const queued = row?.node.kind === 'queued_message'
+  const queued = row.node.kind === 'queued_message'
 
   // 人が打っていないものか（`人が打っていないものを、人の発言として出さない` 設計§6）。
   //
@@ -910,8 +902,8 @@ function MarkdownBody({
   // ——既定への倒し込みが2箇所になる（設計§2-5）
   //
   // **待ちより先に決める。** 待ちの灰色は機械の地を上書きしうるので、順序が要る（下記）
-  const machine = row != null && isMachine(row.node)
-  const label = row != null && machine ? originLabel(originOf(row.node)) : ''
+  const machine = isMachine(row.node)
+  const label = machine ? originLabel(originOf(row.node)) : ''
 
   // **待ちの灰色は、人の行にだけ当てる**（設計§17-4）。
   //
@@ -927,7 +919,7 @@ function MarkdownBody({
   // 読まれる前に取り消された発言（設計§15）。**地は「待ち」と同じ**——どちらも
   // 「claude に読まれていない」の一言で説明できる状態なので、`DESIGN.md` §11.2 の
   // 判定に従って同じ色にする。**分けるのは形（打ち消し線）のほう**
-  const cancelled = row != null && isCancelled(row.node)
+  const cancelled = isCancelled(row.node)
   const cancelledClass = cancelled ? ' speech-bubble-cancelled' : ''
 
   const inner = (
@@ -961,7 +953,7 @@ function MarkdownBody({
 
           **上1割は残す。** 帯の上端はほぼ透明で本文と見分けが付かないので、そこまで
           押せるようにすると**本文を読むためのクリックが開く操作になる** */}
-      {row?.foldable === true && fade && (
+      {row.foldable && fade && (
         <div
           data-testid="body-hitbox"
           aria-hidden
@@ -969,7 +961,7 @@ function MarkdownBody({
           className="body-hitbox"
         />
       )}
-      {row?.foldable === true && (
+      {row.foldable && (
         <button
           type="button"
           data-testid="body-toggle"
@@ -1022,7 +1014,7 @@ function MarkdownBody({
           // 派生の計算（`color-mix`）まで背負うことになる**
           data-queued={queued ? 'true' : undefined}
           // 誰が入れたかも、機械が読める形で出す（色と位置を見て確かめずに済む）
-          data-origin={row != null && machine ? originOf(row.node).kind : undefined}
+          data-origin={machine ? originOf(row.node).kind : undefined}
           // **フェードの地を渡す必要は無い**（設計§6-2）。ティントは半透明なので、
           // 透けるのは実際にこの吹き出しの地である。
           //
@@ -1079,7 +1071,12 @@ function MarkdownBody({
     )
   }
 
-  return <div className={inset ? 'row-shell mt-1 ml-6' : 'row-shell mt-1'}>{inner}</div>
+  // **器を持たない本文（思考）にも帯を敷く**（2026-12-03）。`.body-fade` は押す面と
+  // 「続きを読む」を包む `position: relative` と帯の高さ（`--fade-band`）を持つので、
+  // 付け忘れるとどちらも思考の外へ飛ぶ
+  return (
+    <div className={`${inset ? 'row-shell mt-1 ml-6' : 'row-shell mt-1'}${fadeClass}`}>{inner}</div>
+  )
 }
 
 function showsAsFields(value: unknown): boolean {

@@ -2071,3 +2071,60 @@ test('1行の短い本文でも、コピーのボタンは行の高さを変え�
     expect(一行.上がボタン, '上の行の押す所をボタンが奪っていないこと').toBe(false)
   }
 })
+
+/*
+ * 思考の行（2026-12-03・利用者の指定）。
+ *
+ * - 思考：「『思考 >』っていうの要らない」「長い吹き出しをおりたたんでいる仕組みと同じように、それぞれの
+ *   思考文の下部に、展開トグルボタンみたいなのを付ければシンプルに済む」
+ *
+ * **位置の話なので jsdom では測れない**（単体の試験はクラスと数までを見る）。
+ */
+async function loadThinkingAndCode(page: Parameters<typeof openDashboard>[0]) {
+  await loadBodies(page, 'synthetic/thinking-and-code/session.jsonl')
+  await expect(page.locator('[data-testid="transcript-row"][data-kind="thinking"]')).toHaveCount(2, 届くまで)
+}
+
+test('思考は札と本文で出て、長い思考は思考の箱の中で畳まれ、押すと開いて「畳む」になる', async ({ page }) => {
+  await loadThinkingAndCode(page)
+  const 長い = page.locator('[data-testid="transcript-row"][data-kind="thinking"][data-foldable="true"]')
+  const 短い = page.locator('[data-testid="transcript-row"][data-kind="thinking"][data-foldable="false"]')
+  await expect(長い).toHaveCount(1)
+  await expect(短い).toHaveCount(1)
+
+  // 見出しは「思考」の札だけ。記号が無く、押せない
+  const 札 = 長い.locator('button').first()
+  await expect(札).toHaveText('思考')
+  await expect(札).toBeDisabled()
+  await expect(長い.locator('.chevron-mark')).toHaveCount(0)
+
+  // 短い思考は全文が出て、「続きを読む」は無い
+  await expect(短い.getByText('これは畳まれない。')).toBeVisible()
+  await expect(短い.getByTestId('body-toggle')).toHaveCount(0)
+
+  // **「続きを読む」と押す面は、思考の箱の中に収まる**（`.body-fade` を器なしの箱に付け忘れると、
+  // 押す面と「続きを読む」の基準が行の外の箱になり、思考の外へ飛ぶ）
+  await 長い.scrollIntoViewIfNeeded()
+  const 位置 = await 長い.evaluate((row) => {
+    const 箱 = row.querySelector('[data-testid="row-body"]')!.parentElement!.getBoundingClientRect()
+    const 開閉 = row.querySelector('[data-testid="body-toggle"]')!.getBoundingClientRect()
+    const 面 = row.querySelector('[data-testid="body-hitbox"]')!.getBoundingClientRect()
+    const 中 = (r: DOMRect) =>
+      r.left >= 箱.left - 0.5 && r.right <= 箱.right + 0.5 && r.top >= 箱.top - 0.5 && r.bottom <= 箱.bottom + 0.5
+    return {
+      開閉が中: 中(開閉),
+      面が中: 中(面),
+      // 「続きを読む」は箱の左右の真ん中
+      中央からのずれ: Math.abs((開閉.left + 開閉.right) / 2 - (箱.left + 箱.right) / 2),
+    }
+  })
+  expect(位置.開閉が中, '「続きを読む」が思考の箱の中にある').toBe(true)
+  expect(位置.面が中, '押す面が思考の箱の中にある').toBe(true)
+  expect(位置.中央からのずれ).toBeLessThan(2)
+  await expect(長い.getByText('考えの20行目')).toHaveCount(0)
+
+  await 長い.getByTestId('body-toggle').click()
+  await expect(長い).toHaveAttribute('data-body-open', 'true')
+  await expect(長い.getByText('考えの20行目')).toBeVisible()
+  await expect(長い.getByTestId('body-toggle')).toHaveText('畳む')
+})

@@ -243,11 +243,11 @@ function opensByDefault(node: Node): boolean {
 }
 
 /**
- * 常に出す本文を持つ種別か。
+ * 会話の本文を持つ種別か（＝活動の子を「開けば出るもの」として数えない種別か）。
  *
- * 思考は**読まなくてよいもの**として既定で畳んである（開けば整形して全文が出る）。
- * 長さで決める規則を当てると短い思考が全部出っぱなしになり、会話の本文と見分けが
- * 付かなくなるので、こちらには入れない。
+ * **思考はここに入れない。** 思考も本文を常に出し長さで畳むようになったが（[`foldsByLength`]）、
+ * 既定で開いていない（[`opensByDefault`]）。ここへ入れると、活動の子しか持たない思考が
+ * 「開けない」になり、しかも開いていないので子が並ばず、**まとめ行へ辿り着く道が無くなる**。
  *
  * **待ちは入る**（作業中に送った追加メッセージ 設計§7-1）。読まれる前と後で同じ器
  * （吹き出し）に入るので、**畳み方も同じでなければならない**——独自の規則を作ると、
@@ -261,6 +261,18 @@ function hasFoldableBody(
     node.kind === 'assistant_text' ||
     node.kind === 'queued_message'
   )
+}
+
+/**
+ * 本文を長さで畳む種別か（「続きを読む」を出しうるか）。
+ *
+ * **思考も入る**（2026-12-03・利用者の指定「長い吹き出しを折りたたんでいる仕組みと同じように、
+ * それぞれの思考文の下部に、展開トグルボタンみたいなのを付ければシンプルに済む」）。
+ * かつては先頭1行だけを覗かせ、見出しの記号で全文を開いていた。しきい値は器ごとの表
+ * （`lib/markdown.ts` の `foldLinesFor`）が持つ。
+ */
+function foldsByLength(node: Node): boolean {
+  return hasFoldableBody(node) || node.kind === 'thinking'
 }
 
 /**
@@ -328,7 +340,10 @@ function isExpandable(node: Node, hasChildren: boolean): boolean {
   // 本文を常に全部出す器（吹き出し）へ移したので、**記号を押しても出るものが1つも無い**
   // ——押せる顔をしていて何も起きないものは、壊れているのと見分けが付かない。
   // 長い本文は「続きを読む」で開く（利用者の発言とまったく同じ道）
-  return node.kind === 'tool_call' || node.kind === 'thinking' || node.kind === 'unknown'
+  //
+  // **思考も入らなくなった**（2026-12-03）。本文を常に出し、長ければ「続きを読む」で開くので、
+  // 記号が出すものは子だけになった——子の無い思考は上の `hasChildren` で決まる
+  return node.kind === 'tool_call' || node.kind === 'unknown'
 }
 
 /**
@@ -589,7 +604,7 @@ function flatten(state: CardState): FlatRow[] {
     const expanded = state.expanded.has(id)
     // 畳む相手かを見るだけにする。ここで実際に切ると、数万件の履歴で全ノードぶんの
     // 文字列を作ることになる（切る仕事は、描くときで間に合う）
-    const foldable = hasFoldableBody(node.node) && shouldFoldBodyOf(node.node)
+    const foldable = foldsByLength(node.node) && shouldFoldBodyOf(node.node)
     rows.push({
       kind: 'node',
       id,

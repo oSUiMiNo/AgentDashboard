@@ -400,6 +400,12 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
     expect(ROW).toContain('hover:bg-muted/40')
     expect(INDEX).toContain('scale(0.99)')
   })
+
+  it('押せない見出しは、乗せても明るくならない', () => {
+    // 2026-12-03。開けない行（子の無い思考・画像など）の見出しは札にすぎない。素の `hover:` だと
+    // `disabled` でも明るくなり、押せるものに見える（ガイドラインの床「押せないものを押せる見た目にしない」）
+    expect(ROW).toContain('enabled:hover:bg-muted/40 flex w-full')
+  })
 })
 
 describe('ターミナルの背景（§5-4）', () => {

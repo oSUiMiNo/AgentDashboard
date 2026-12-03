@@ -2801,7 +2801,7 @@ Selected ではない。
 
 | 反応 | どこ |
 |---|---|
-| Hover | 行のボタン（`hover:bg-muted/40`）と `.slash-command:hover` |
+| Hover | 行のボタン（`enabled:hover:bg-muted/40`。**押せない見出し〈子の無い思考・画像など〉は明るくしない**——札を明るくすると押せるものに見える。2026-12-03）と `.slash-command:hover` |
 | **Selected** | **開いた行の記号が Primary Accent になる** |
 | Pressed | `[data-testid='transcript-row'] button:active` の縮み |
 

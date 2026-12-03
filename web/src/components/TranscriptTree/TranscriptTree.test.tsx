@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { MessageOrigin, Node, TreeNode } from '@/lib/protocol'
-import { BODY_FOLD_GRACE_LINES, BODY_FOLD_LINES } from '@/lib/markdown'
+import { BODY_FOLD_GRACE_LINES, BODY_FOLD_LINES, BODY_FOLD_LINES_THINKING } from '@/lib/markdown'
 import { TranscriptTree } from './TranscriptTree'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
@@ -310,21 +310,26 @@ describe('本文を整形して出す', () => {
     expect(within(row).getByRole('table').querySelectorAll('br')).toHaveLength(0)
   })
 
-  it('思考は畳んでいるあいだ先頭1行だけを覗かせ、開くと全文が整形されて出る', async () => {
+  it('思考は押さなくても全文が整形されて出て、見出しは押せない「思考」の札だけになる', async () => {
+    // 2026-12-03 の利用者の指定「『思考 >』っていうの要らない。思考の本文はちゃんと表示しといて
+    // ほしい」。**かつては先頭1行だけを覗かせ、見出しの記号で全文を開いていた**
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: MARKDOWN })])
     renderTree()
     await waitForRows(1)
 
-    // 覗かせるのは先頭1行だけ（設計§8）。本文の残り（箇条書き・表）は出ていない
-    const folded = rowByKind('thinking')
-    expect(within(folded).queryAllByRole('listitem')).toHaveLength(0)
-    expect(within(folded).queryByRole('table')).toBeNull()
+    const row = rowByKind('thinking')
+    expect(within(row).getByRole('heading', { level: 2 })).toBeInTheDocument()
+    expect(within(row).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(row).getByRole('table')).toBeInTheDocument()
 
-    await userEvent.click(within(rowByKind('thinking')).getByRole('button'))
-    const opened = rowByKind('thinking')
-    expect(within(opened).getByRole('heading', { level: 2 })).toBeInTheDocument()
-    expect(within(opened).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(opened).getByRole('table')).toBeInTheDocument()
+    // 見出しは「思考」の札だけ。記号（›）を持たず、押せない
+    const [label] = 見出しのボタン(row)
+    expect(label.textContent).toBe('思考')
+    expect(label).toBeDisabled()
+    expect(row.querySelector('.chevron-mark')).toBeNull()
+    expect(row.dataset.expandable).toBe('false')
+    // 短い思考は畳まない（「続きを読む」も出ない）
+    expect(within(row).queryByTestId('body-toggle')).toBeNull()
   })
 
   it('ツールコールの中身は整形しない', async () => {
@@ -423,7 +428,6 @@ describe('二重が消えて、全文が読める', () => {
     renderTree()
     await waitForRows(1)
 
-    await userEvent.click(within(rowByKind('thinking')).getByRole('button'))
     // 見出しの `<button>` の中に本文が入っていないこと（本文は button の外の兄弟にある）
     const headingButton = within(rowByKind('thinking')).getAllByRole('button')[0]
     expect(headingButton.textContent).not.toContain('一度きりの文')
@@ -820,15 +824,47 @@ describe('畳んだ本文のフェード', () => {
     expect(shellOf('assistant_text').className).not.toContain('body-fade')
   })
 
-  it('畳んだ思考の覗かせた1行には出ない', async () => {
-    // 覗かせているのは1行だけなので、そこへ2行分の帯を敷くと覗かせた意味が消える。
-    // 思考は長さで畳む道を通らない（設計§8）ので、構造として当たらないことを固定する
-    appendNodes(CARD, [node('t1', null, { kind: 'thinking', text: LONG })])
+  it('長い思考は発言と同じく畳まれ、思考の箱に帯と「続きを読む」が出て、押すと全文になる', async () => {
+    // 2026-12-03 の利用者の指定「長い吹き出しをおりたたんでいる仕組みと同じように、それぞれの
+    // 思考文の下部に、展開トグルボタンみたいなのを付ければシンプルに済む」。
+    //
+    // **帯は思考の箱（器を持たない `row-shell`）に敷く。** 敷き忘れると `--fade-band` と
+    // `position: relative` が無く、押す面と「続きを読む」が思考の外へ飛ぶ（jsdom は位置を
+    // 測れないので、ここではクラスが付いていることまでを見る）
+    const 長い思考 = Array.from(
+      { length: BODY_FOLD_LINES_THINKING + BODY_FOLD_GRACE_LINES + 1 },
+      (_, i) => `考えの${i}行目`,
+    ).join('\n')
+    appendNodes(CARD, [node('t1', null, { kind: 'thinking', text: 長い思考 })])
     renderTree()
     await waitForRows(1)
 
-    const body = within(rowByKind('thinking')).getByTestId('row-body')
-    expect(body.dataset.fade).toBeUndefined()
+    const row = rowByKind('thinking')
+    const body = within(row).getByTestId('row-body')
+    expect(body.dataset.fade).toBe('shallow')
+    expect(body.parentElement?.className).toContain('body-fade')
+    expect(within(row).getByTestId('body-hitbox')).toBeInTheDocument()
+    expect(row.textContent).not.toContain(`考えの${BODY_FOLD_LINES_THINKING + 1}行目`)
+
+    await userEvent.click(within(row).getByTestId('body-toggle'))
+    const opened = rowByKind('thinking')
+    expect(opened.textContent).toContain(`考えの${BODY_FOLD_LINES_THINKING + BODY_FOLD_GRACE_LINES}行目`)
+    expect(within(opened).getByTestId('body-toggle')).toHaveTextContent('畳む')
+    expect(within(opened).getByTestId('row-body').dataset.fade).toBeUndefined()
+  })
+
+  it('猶予に収まる思考は畳まない', async () => {
+    const ぎりぎり = Array.from(
+      { length: BODY_FOLD_LINES_THINKING + BODY_FOLD_GRACE_LINES },
+      (_, i) => `考えの${i}行目`,
+    ).join('\n')
+    appendNodes(CARD, [node('t1', null, { kind: 'thinking', text: ぎりぎり })])
+    renderTree()
+    await waitForRows(1)
+
+    const row = rowByKind('thinking')
+    expect(within(row).queryByTestId('body-toggle')).toBeNull()
+    expect(within(row).getByTestId('row-body').dataset.fade).toBeUndefined()
   })
 
   it('残りが多い本文では深い段になる', async () => {

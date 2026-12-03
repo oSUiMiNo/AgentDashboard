@@ -130,6 +130,24 @@ export const BODY_FOLD_LINES_MINIMAL = 10
 export const BODY_FOLD_LINES_BUBBLE = 50
 
 /**
+ * 思考の1段目。
+ *
+ * **思考は従の本文**で、発言（75行・50行）と同じ高さまで出すと、ツールの活動の行の間に
+ * 毎回長い灰色の段落が挟まり、会話が追えなくなる。機械が入れたもの（`MACHINE_FOLD_LINES`）・
+ * 2段目（[`BODY_FOLD_LINES_MINIMAL`]）と同じ10行に揃える。
+ *
+ * **猶予（[`BODY_FOLD_GRACE_LINES`]）は当てる。** 機械と違って格の話ではなく高さの話なので、
+ * 畳んでも縮まない思考は畳まない。実測（実セッションの本文のある思考 28,518件）では
+ * 中央値が6行で、15行（10＋猶予5）以下で全文が出るのは約68%である。
+ *
+ * かつて思考は「畳んでいるあいだ先頭1行だけを覗かせ、見出しの記号で全文を開く」形だった。
+ * 2026-12-03 に利用者の指定（「『思考 >』っていうの要らない」「長い吹き出しを折りたたんで
+ * いる仕組みと同じように、それぞれの思考文の下部に、展開トグルボタンみたいなのを付ければ
+ * シンプルに済む」）で、発言と同じ「続きを読む」の道へ移した。
+ */
+export const BODY_FOLD_LINES_THINKING = 10
+
+/**
  * 器ごとの1段目を引く（設計§4-6）。
  *
  * **対応表をここ1箇所に置くために、呼ぶ側はしきい値ではなく種別を渡す。** しきい値を
@@ -202,6 +220,9 @@ export function foldLinesFor(kind: FoldKind): number {
   }
   if (kind === 'machine_message') {
     return MACHINE_FOLD_LINES
+  }
+  if (kind === 'thinking') {
+    return BODY_FOLD_LINES_THINKING
   }
   return kind === 'user_message' || kind === 'queued_message'
     ? BODY_FOLD_LINES_BUBBLE

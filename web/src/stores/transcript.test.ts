@@ -1,5 +1,10 @@
 import type { Node, TreeNode } from '@/lib/protocol'
-import { BODY_FOLD_GRACE_LINES, BODY_FOLD_LINES, BODY_FOLD_LINES_BUBBLE } from '@/lib/markdown'
+import {
+  BODY_FOLD_GRACE_LINES,
+  BODY_FOLD_LINES,
+  BODY_FOLD_LINES_BUBBLE,
+  BODY_FOLD_LINES_THINKING,
+} from '@/lib/markdown'
 import type { ActivityRow } from './transcript'
 import {
   ACTIVITY_ROW_PREFIX,
@@ -209,9 +214,6 @@ describe('本文の折りたたみ', () => {
     appendNodes(CARD, [
       node('t1', null, tool('ok')),
       node('s1', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
-      // 思考は「読まなくてよいもの」として既定で畳んである。開けば整形して全文が出るので、
-      // 長さで決める規則は当てない（設計§2-4）
-      node('k1', null, { kind: 'thinking', text: long }),
     ])
     // ツールコールは**根の直下でも**まとめ行へ束ねられる（設計§2-3）。開かないと行が並ばない
     toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}t1`)
@@ -219,7 +221,24 @@ describe('本文の折りたたみ', () => {
     toggleNode(CARD, 't1')
     expect(rowOf('t1').foldable).toBe(false)
     expect(rowOf('s1').foldable).toBe(false)
-    expect(rowOf('k1').foldable).toBe(false)
+  })
+
+  it('思考も長さで畳む相手になり、1段目は10行（2026-12-03）', () => {
+    // かつて思考は「読まなくてよいもの」として見出しの記号で畳み、長さの規則を当てなかった。
+    // 利用者の指定で、発言と同じ「続きを読む」の道へ移した。**1段目は器ごとの表が持つ**ので、
+    // 発言の75行（`long` の長さ）では測らない
+    const 考え = (n: number) => Array.from({ length: n }, (_, i) => `考えの${i}行目`).join('\n')
+    appendNodes(CARD, [
+      node('k0', null, { kind: 'thinking', text: 考え(BODY_FOLD_LINES_THINKING + BODY_FOLD_GRACE_LINES) }),
+      node('k1', null, { kind: 'thinking', text: 考え(BODY_FOLD_LINES_THINKING + BODY_FOLD_GRACE_LINES + 1) }),
+    ])
+    expect(rowOf('k0').foldable).toBe(false)
+    expect(rowOf('k1').foldable).toBe(true)
+    // 開け閉めは発言と同じ `toggleBody`
+    toggleBody(CARD, 'k1')
+    expect(rowOf('k1').bodyOpen).toBe(true)
+    // 本文は常に出るので、記号（`expanded`）では開け閉めしない。子が無ければ開けない
+    expect(rowOf('k1').expandable).toBe(false)
   })
 
   it('`toggleBody` で開け閉めできる', () => {
@@ -276,7 +295,8 @@ describe('開閉の判定は動かしていない', () => {
   /**
    * 種別 × 子の有無の総当たり。
    *
-   * **判定式（`isExpandable`）は1文字も変えていない。** 変わったのは**渡す引数**だけで、
+   * **判定式（`isExpandable`）は、この工事では1文字も変えていない**（後の 2026-12-03 に思考だけを
+   * 外した。下の段落）。変わったのは**渡す引数**だけで、
    * 活動の子は「開けば出るもの」として数えなくなった（設計§2-5）——子がまとめ行へ移る
    * ためである。
    *
@@ -285,14 +305,18 @@ describe('開閉の判定は動かしていない', () => {
    * これで**要望1（本文にトグルを出さない）を自動的に満たす**。
    *
    * **`subagent` は反転しない。** 全種別へ当てると、子がツールコールだけのサブエージェントが
-   * 開けなくなり、その下のまとめ行へ辿り着けなくなる。残り3種別（`thinking` ／ `tool_call` ／
-   * `unknown`）は**種別そのものが判定式のフォールバックに入っている**ので動かない。
+   * 開けなくなり、その下のまとめ行へ辿り着けなくなる。残り2種別（`tool_call` ／ `unknown`）は
+   * **種別そのものが判定式のフォールバックに入っている**ので動かない。
+   *
+   * **`thinking` だけは判定式から外した（2026-12-03）。** 本文を常に出し、長ければ「続きを読む」
+   * で開くようになったので、記号が出すものは子だけになった——`subagent` と同じ並びになる。
+   * 活動の子しか持たない思考でも「子あり」は真のまま（本文を持つ2種別の側には入れていない）。
    */
   const EXPECTED: Record<string, { expandable: [boolean, boolean]; expanded: boolean }> = {
     // [子なし, 子あり]
     user_message: { expandable: [false, false], expanded: true },
     assistant_text: { expandable: [false, false], expanded: true },
-    thinking: { expandable: [true, true], expanded: false },
+    thinking: { expandable: [false, true], expanded: false },
     tool_call: { expandable: [true, true], expanded: false },
     subagent: { expandable: [false, true], expanded: false },
     unknown: { expandable: [true, true], expanded: false },
