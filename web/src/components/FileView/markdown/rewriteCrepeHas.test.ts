@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { 置き換える } from './rewriteCrepeHas.ts'
+import { 置き換える } from '../../../../vite/rewriteCrepeHas.ts'
 
 /**
  * `@milkdown/crepe` の見た目から `:has()` を外した状態を保つ。
@@ -9,6 +9,10 @@ import { 置き換える } from './rewriteCrepeHas.ts'
  * **`:has()` は画面全体の様式の作り直しを招く**（`rewriteCrepeHas.ts` の説明）。
  * 版が上がって選択子が変わったとき、ビルドは `置き換える` が投げて止まるが、
  * **その手前で気づけるよう**、本物の CSS に当てて確かめる。
+ *
+ * **置き場所は `web/src` の下**（道具の隣の `web/vite/` ではない）。回帰の台帳の検査
+ * （`server/crates/core/tests/regressions.rs` の「テストの置き場所が増減していない」）は
+ * `web/src` と `web/e2e` の外の試験を、台帳から名指しできないものとして断る。
  */
 describe('Crepe の見た目に :has() を残さない', () => {
   const 置き場所 = path.resolve(process.cwd(), 'node_modules/@milkdown/crepe/lib/theme/common')
