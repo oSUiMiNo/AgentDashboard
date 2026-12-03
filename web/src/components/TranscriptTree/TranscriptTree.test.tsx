@@ -684,8 +684,15 @@ describe('見出しと記号', () => {
 
     const 発言 = within(rowByKind('assistant_text')).getByTestId('row-body').className
     const 活動 = within(rowByKind('activity')).getByRole('button').textContent
-    expect(発言).toContain('font-medium')
+    // **アシスタントの本文は普通の太さ**（利用者の指定・2026-12-03「ChatGPT の細字と同じか、
+    // わずかに細く」）。主従は明度（`text-foreground` と `text-fold-muted`）で付けている
+    expect(発言).toContain('font-normal')
+    expect(発言).not.toContain('font-medium')
     expect(発言).toContain('text-foreground')
+    // 利用者の吹き出しは頼まれていないので据え置き
+    expect(within(rowByKind('user_message')).getByTestId('row-body').className).toContain(
+      'font-medium',
+    )
     expect(活動).toBeTruthy()
     // **畳まれた行の要約は専用のトークンで沈める**（細かい修正 項目8）。
     // `--muted-foreground` から `--fold-muted` へ移したのは、あちらが30ファイル・

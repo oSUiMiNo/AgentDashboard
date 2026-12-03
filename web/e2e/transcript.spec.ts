@@ -2196,3 +2196,19 @@ test('コードブロックのコピーのボタンは右上に出て、横に�
   expect(写った.startsWith("const 長い行 = '")).toBe(true)
   expect(写った.endsWith('const b = 2')).toBe(true)
 })
+
+test('アシスタントの本文は普通の太さで描かれ、利用者の吹き出しは据え置き', async ({ page }) => {
+  // **利用者の指定（2026-12-03）**「ChatGPT の細字と同じか、わずかに細く」。jsdom は CSS を
+  // 当てないので、組み上がった字の太さは実物のブラウザで測る
+  await loadThinkingAndCode(page)
+  const 返事 = page
+    .locator('[data-testid="transcript-row"][data-kind="assistant_text"]')
+    .filter({ hasText: 'コードの説明の文' })
+  const 発言 = page.locator('[data-testid="transcript-row"][data-kind="user_message"]')
+  await expect(返事).toHaveCount(1, 届くまで)
+  await expect(発言).toHaveCount(1)
+  const 太さ = (行: typeof 返事) =>
+    行.evaluate((row) => getComputedStyle(row.querySelector('.prose-body p')!).fontWeight)
+  expect(await 太さ(返事)).toBe('400')
+  expect(await 太さ(発言)).toBe('500')
+})
