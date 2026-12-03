@@ -170,9 +170,24 @@ const FINDER_JS: &str = include_str!("finder.js");
 /// 地は利用者の文書が決める（明るいことも暗いこともある）ので、白でも黒でも沈まない
 /// 灰にする。帯は **`data-scroll-hot` の印が付いた箱だけ**色が出る——印を付ける係は
 /// [`PREVIEW_HOT_JS`]（`:hover` では Chromium が描き直さないことを実測した）。
+///
+/// # 帯そのものの地も透明にする
+///
+/// アプリ全体の作法（`index.css` の `::-webkit-scrollbar`）と揃える。`-track` だけ
+/// 透明にしても、帯そのものの地は別に描かれるので、両方を空けておく。
+///
+/// # 白い地は、箱ではなく文書が持つ
+///
+/// **プレビューの `iframe` に `bg-white` を置いてはいけない。** 箱の地は
+/// スクロールバーの溝にも回り込むので、溝を透明にしていると**暗い画面の右端に白い帯**
+/// が残る（2026-12-03 の実測。利用者の指摘「背景色はつけないで」）。白い地は
+/// `:where(html){background:#fff}` として**文書側**へ渡す——`html` の背景は溝を塗らず、
+/// 本文の下だけを白くする。`:where()` は詳細度を持たないので、文書自身が
+/// `html` の地を決めていればそちらが勝つ。
 const PREVIEW_CHROME_CSS: &str = "<style>\n\
+:where(html){background:#fff}\n\
 html{--ad-scroll-ink:rgb(128 128 128/45%);--ad-scroll-ink-hover:rgb(128 128 128/70%)}\n\
-*::-webkit-scrollbar{width:12px!important;height:12px!important}\n\
+*::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}\n\
 *::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent!important}\n\
 *::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important}\n\
 *::-webkit-scrollbar-thumb{background:transparent!important;border-radius:999px!important;border:3px solid transparent!important;background-clip:content-box!important}\n\
@@ -189,12 +204,19 @@ html{--ad-scroll-ink:rgb(128 128 128/45%);--ad-scroll-ink-hover:rgb(128 128 128/
 ///
 /// **`:hover` では駄目**な理由は [`PREVIEW_CHROME_CSS`] の注記のとおり。**指を離したら
 /// 外す**のも本体と同じ——ホバーの無い機械では `pointerout` が次のタップまで来ない。
+///
+/// **変わった箱だけ触る。** スクロールするとポインタの下の要素は入れ替わるが、
+/// `html` までの祖先はほとんど同じままである。毎回すべてを外して付け直すと、
+/// **文書の根の属性まで書き換わり**、そのたびに文書全体の様式が計算し直される
+/// （本体の `scrollHot.ts` で実測したのと同じ形）。
 const PREVIEW_HOT_JS: &str = "(function(){\
 var 印='data-scroll-hot',付けている=[];\
 function 付ける(的){\
-for(var i=0;i<付けている.length;i++)付けている[i].removeAttribute(印);\
-付けている=[];\
-for(var el=的;el&&el.setAttribute;el=el.parentElement){el.setAttribute(印,'');付けている.push(el)}\
+var 次=[],el;\
+for(el=的;el&&el.setAttribute;el=el.parentElement)次.push(el);\
+for(var i=0;i<付けている.length;i++){if(次.indexOf(付けている[i])<0)付けている[i].removeAttribute(印)}\
+for(var j=0;j<次.length;j++){if(付けている.indexOf(次[j])<0)次[j].setAttribute(印,'')}\
+付けている=次;\
 }\
 document.addEventListener('pointerover',function(e){付ける(e.target)},true);\
 document.addEventListener('pointerout',function(e){if(e.relatedTarget===null)付ける(null)},true);\
@@ -2337,5 +2359,19 @@ mod tests {
 
         let range = range_of(&窓(Some("0"), Some("7"), None)).expect("通ること");
         assert_eq!(range.length, 7, "最大の内側はそのまま");
+    }
+
+    /// プレビューの中のスクロールバーは、**溝にも帯そのものにも地を塗らない**。
+    ///
+    /// 箱（`iframe`）の地は白くしない——白い地は溝に回り込み、暗い画面の右端に
+    /// 白い帯が残る（2026-12-03 の実測）。白い地は文書側（`:where(html)`）が持つ。
+    #[test]
+    fn プレビューの帯は地を塗らず白い地は文書が持つ() {
+        assert!(PREVIEW_CHROME_CSS.contains(":where(html){background:#fff}"));
+        assert!(PREVIEW_CHROME_CSS.contains(
+            "*::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}"
+        ));
+        assert!(PREVIEW_CHROME_CSS
+            .contains("*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent!important}"));
     }
 }

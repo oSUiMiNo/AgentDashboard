@@ -37,6 +37,9 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     expect(バー, '全体の ::-webkit-scrollbar の規則が見つからない').not.toBeNull()
     expect(バー!).toMatch(/width:\s*var\(--scroll-band\)/)
     expect(バー!).toMatch(/height:\s*var\(--scroll-band\)/)
+    // **帯そのものの地も塗らない。** 溝（`-track`）だけでなく帯の地も空けておくと、
+    // 作法（つまみだけ見える）がブラウザの既定の塗りに左右されない
+    expect(バー!).toMatch(/background:\s*transparent/)
 
     const 溝 = 規則('::-webkit-scrollbar-track,\n::-webkit-scrollbar-corner')
     expect(溝, '溝と角を透明にする規則が見つからない').not.toBeNull()

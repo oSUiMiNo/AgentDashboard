@@ -463,6 +463,9 @@
 ::-webkit-scrollbar {
   width: var(--scroll-band);
   height: var(--scroll-band);
+  /* **帯そのものの地も塗らない。** 溝（`-track`）だけでなく帯の地も空けておくと、
+     作法（つまみだけ見える）がブラウザの既定の塗りに左右されない */
+  background: transparent;
 }
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {

@@ -1670,7 +1670,13 @@ export function FileView({
                 /* **`as=preview`。** 中を探すための係が末尾に足された姿で返る
                    （「ブラウザで開く」の `as=raw` には1バイトも足さない） */
                 src={previewUrl(host, path)}
-                className="file-frame border-0 bg-white"
+                /*
+                  **箱の地は塗らない**（`bg-white` を外した・2026-12-03）。箱の地は
+                  スクロールバーの溝にも回り込むので、溝を透明にしていると**白い帯**が
+                  右端に残る（実測）。白い地は文書側が持つ——プレビューへ差し込む
+                  `:where(html){background:#fff}`（`hosts.rs` の `PREVIEW_CHROME_CSS`）。
+                */
+                className="file-frame border-0"
               />
             </div>
           ) : 窓で読む ? (
