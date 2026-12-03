@@ -1224,8 +1224,11 @@ test('表と箇条書きが要素として出る', async ({ page }) => {
   // **アシスタントの発言には見出しの行そのものが無い**（イシューグループ_2026-0820-2129
   // 設計§5-3）。要約を横に出す形が消えたので、「二重に出ていない」は
   // **見出しが無く、本文が1度だけ出る**という形で見る
-  // コピーのボタン（`copy-message`）は数えない。見ているのは見出しの行が無いこと
-  await expect(markdownRow(page).locator('button:not([data-testid="copy-message"])')).toHaveCount(0)
+  // コピーのボタン（発言の `copy-message` とコードブロックの `copy-code`）は数えない。見ているのは
+  // 見出しの行が無いこと
+  await expect(
+    markdownRow(page).locator('button:not([data-testid="copy-message"]):not([data-testid="copy-code"])'),
+  ).toHaveCount(0)
   await expect(markdownRow(page).getByTestId('row-body')).toHaveCount(1)
 })
 
@@ -2073,12 +2076,13 @@ test('1行の短い本文でも、コピーのボタンは行の高さを変え�
 })
 
 /*
- * 思考の行（2026-12-03・利用者の指定）。
+ * 思考の行とコードブロックのコピー（2026-12-03・利用者の指定）。
  *
  * - 思考：「『思考 >』っていうの要らない」「長い吹き出しをおりたたんでいる仕組みと同じように、それぞれの
  *   思考文の下部に、展開トグルボタンみたいなのを付ければシンプルに済む」
+ * - コード：「構造化ビューに表示するコードブロックには、右上にコピーボタンを表示してほしい」
  *
- * **位置の話なので jsdom では測れない**（単体の試験はクラスと数までを見る）。
+ * **どちらも位置の話なので jsdom では測れない**（単体の試験はクラスと数までを見る）。
  */
 async function loadThinkingAndCode(page: Parameters<typeof openDashboard>[0]) {
   await loadBodies(page, 'synthetic/thinking-and-code/session.jsonl')
@@ -2127,4 +2131,68 @@ test('思考は札と本文で出て、長い思考は思考の箱の中で畳�
   await expect(長い).toHaveAttribute('data-body-open', 'true')
   await expect(長い.getByText('考えの20行目')).toBeVisible()
   await expect(長い.getByTestId('body-toggle')).toHaveText('畳む')
+})
+
+test('コードブロックのコピーのボタンは右上に出て、横に送っても残り、押すとそのコードが写る', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await loadThinkingAndCode(page)
+  const 行 = page
+    .locator('[data-testid="transcript-row"][data-kind="assistant_text"]')
+    .filter({ hasText: 'コードの説明の文' })
+  await expect(行.locator('pre')).toHaveCount(2, 届くまで)
+  await expect(行.getByTestId('copy-code')).toHaveCount(2)
+  await 行.scrollIntoViewIfNeeded()
+  await page.mouse.move(0, 0)
+
+  const 測る = () =>
+    行.evaluate((row) => {
+      const pre = row.querySelector('pre')!
+      const button = pre.querySelector('[data-testid="copy-code"]') as HTMLElement
+      const 枠 = pre.getBoundingClientRect()
+      const 矩形 = button.getBoundingClientRect()
+      const 中心 = document.elementFromPoint(矩形.left + 矩形.width / 2, 矩形.top + 矩形.height / 2)
+      const 発言 = row.querySelector('[data-testid="copy-message"]')?.getBoundingClientRect()
+      const 重なり = 発言
+        ? Math.max(0, Math.min(発言.right, 矩形.right) - Math.max(発言.left, 矩形.left)) *
+          Math.max(0, Math.min(発言.bottom, 矩形.bottom) - Math.max(発言.top, 矩形.top))
+        : 0
+      const 高さ = row.getBoundingClientRect().height
+      button.style.display = 'none'
+      const 外した = row.getBoundingClientRect().height
+      button.style.display = ''
+      return {
+        右の余白: 枠.right - 矩形.right,
+        上の余白: 矩形.top - 枠.top,
+        左: 矩形.left,
+        押せる: 中心 !== null && button.contains(中心),
+        発言のボタンとの重なり: 重なり,
+        高さの差: Math.abs(高さ - 外した),
+      }
+    })
+
+  const 前 = await 測る()
+  expect(前.右の余白, '右上（右端から少し内側）').toBeGreaterThanOrEqual(0)
+  expect(前.右の余白).toBeLessThan(12)
+  expect(前.上の余白).toBeGreaterThanOrEqual(0)
+  expect(前.上の余白).toBeLessThan(12)
+  expect(前.押せる, '上に何も被っていない').toBe(true)
+  expect(前.発言のボタンとの重なり, '発言のコピーのボタンと重ならない').toBe(0)
+  expect(前.高さの差, 'ボタンを外しても行の高さが変わらない').toBeLessThan(0.5)
+
+  // 横に送るのは中の `code`。ボタンは `pre` に付いているので動かない
+  const 送れた = await 行.evaluate((row) => {
+    const code = row.querySelector('pre > code') as HTMLElement
+    code.scrollLeft = 200
+    return code.scrollLeft
+  })
+  expect(送れた, '1行目が長く、横に送れる見本になっている').toBeGreaterThan(0)
+  const 後 = await 測る()
+  expect(Math.abs(後.左 - 前.左), '横に送ってもボタンが動かない').toBeLessThan(0.5)
+  expect(後.押せる).toBe(true)
+
+  await 行.getByTestId('copy-code').first().click()
+  await expect(行.getByTestId('copy-code').first()).toHaveAttribute('data-state', 'done')
+  const 写った = await page.evaluate(() => navigator.clipboard.readText())
+  expect(写った.startsWith("const 長い行 = '")).toBe(true)
+  expect(写った.endsWith('const b = 2')).toBe(true)
 })

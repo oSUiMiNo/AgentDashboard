@@ -39,8 +39,11 @@
  */
 
 import { requestOpenFile } from '@/lib/openFile'
-import { memo, useEffect, useState } from 'react'
+import { createContext, memo, useContext, useEffect, useState } from 'react'
+import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
+import type { Components, ExtraProps } from 'react-markdown'
+import type { ElementContent } from 'hast'
 import type { HunkTokens } from 'react-diff-view'
 import { Diff, Hunk } from 'react-diff-view'
 import type { CardId, Node } from '@/lib/protocol'
@@ -878,9 +881,12 @@ function MarkdownBody({
   // 違う（設計§4-6）ので、判断する純関数に `kind` を渡す。**ここで `if (isUser)` を
   // 書かないこと**——しきい値の在り処が2つになる（設計§4-5）
   const foldedRow = row.foldable && !row.bodyOpen ? row : null
-  const body = foldedRow
-    ? foldMarkdownByLines(text, foldDecisionOf(foldedRow.node).lines).head
-    : text
+  const folded = foldedRow
+    ? foldMarkdownByLines(text, foldDecisionOf(foldedRow.node).lines)
+    : null
+  const body = folded ? folded.head : text
+  // 途中で切れたコードブロックの終わり（足した閉じフェンスの位置）。[`CodeBlock`] が読む
+  const fenceClosedAt = folded ? folded.fenceClosedAt : null
   // 畳んだときだけ末尾をフェードさせる（設計§6-4）。`fadeDepthOf` は畳まない本文へ `null` を
   // 返すので、**猶予に入って畳まなかった本文にも出ない**——ここで条件を書き足さないこと
   const fade = foldedRow ? fadeDepthOf(foldedRow.node) : null
@@ -942,9 +948,15 @@ function MarkdownBody({
         className={tone}
       >
         <div className={`prose-dashboard prose-body${fade ? ' body-fade-text' : ''}`}>
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-            {body}
-          </ReactMarkdown>
+          <FenceCutContext.Provider value={fenceClosedAt}>
+            <ReactMarkdown
+              remarkPlugins={REMARK_PLUGINS}
+              rehypePlugins={REHYPE_PLUGINS}
+              components={MARKDOWN_COMPONENTS}
+            >
+              {body}
+            </ReactMarkdown>
+          </FenceCutContext.Provider>
         </div>
       </div>
       {/* **帯そのものを押せるようにする**（設計§6-7-5・要望10）。畳んでいるあいだだけ、
@@ -1078,6 +1090,65 @@ function MarkdownBody({
     <div className={`${inset ? 'row-shell mt-1 ml-6' : 'row-shell mt-1'}${fadeClass}`}>{inner}</div>
   )
 }
+
+/**
+ * 途中で切れたコードブロックの終わりの位置（`FoldedBody.fenceClosedAt`）を、本文から
+ * [`CodeBlock`] へ渡す。
+ *
+ * **context で渡すのは、部品の表（[`MARKDOWN_COMPONENTS`]）を1つに保つため**である。
+ * 値ごとに表を作り直すと、`react-markdown` はコードブロックを別の部品として作り直す。
+ */
+const FenceCutContext = createContext<number | null>(null)
+
+/** コードブロックの中の字を、改行ごと取り出す（コピーで写すもの）。 */
+function codeTextOf(nodes: ElementContent[]): string {
+  let text = ''
+  for (const child of nodes) {
+    if (child.type === 'text') {
+      text += child.value
+    } else if (child.type === 'element') {
+      text += child.tagName === 'br' ? '\n' : codeTextOf(child.children)
+    }
+  }
+  return text
+}
+
+/**
+ * 構造化ビューの本文の中のコードブロック。**右上にコピーのボタンを出す**
+ * （2026-12-03・利用者の指定「構造化ビューに表示するコードブロックには、右上にコピーボタンを
+ * 表示してほしい」）。
+ *
+ * **ボタンは `pre` の直下に置く。** 横に送るのは中の `code`（`.prose-dashboard pre code` の
+ * `overflow-x: auto`）で、`pre` は動かない——ここへ置けば、横に送っても右上に残る。
+ *
+ * **ボタンに地を持たせる（コードブロックと同じ色）。** 1行目が長いと字がボタンの下へ潜るので、
+ * 地で字を隠して重なりを読めなくしないようにする。色が同じなので、形としては見えない。
+ *
+ * **途中で切れたコードブロックには出さない。** 畳んだ本文では、最後のコードブロックが
+ * 前半だけのことがある。そこから写すと**黙って前半だけが写る**ので、開いてから写させる。
+ */
+function CodeBlock({ node, children, className, ...rest }: ComponentProps<'pre'> & ExtraProps) {
+  const fenceClosedAt = useContext(FenceCutContext)
+  const text = node ? codeTextOf(node.children) : ''
+  const end = node?.position?.end.offset
+  const cut = fenceClosedAt !== null && end !== undefined && end > fenceClosedAt
+  return (
+    <pre {...rest} className={className ? `relative ${className}` : 'relative'}>
+      {children}
+      {/* **位置は包みの箱が持つ。** ボタンは当たり判定を広げる擬似要素のために自分で `relative`
+          を持っており、`absolute` を足しても Tailwind の並び順で `relative` が勝つ（実物で、
+          ボタンが右上ではなくコードの下の左端へ出た） */}
+      {!cut && text.trim() !== '' && (
+        <span className="absolute top-1.5 right-1.5 flex rounded-sm bg-[color:var(--code-ground,var(--color-muted))]">
+          <CopyMessageButton text={text.replace(/\n$/, '')} label="このコードをコピー" testId="copy-code" />
+        </span>
+      )}
+    </pre>
+  )
+}
+
+/** 本文の整形に差し込む部品の表。**モジュールに1つだけ置く**（[`FenceCutContext`]）。 */
+const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock }
 
 function showsAsFields(value: unknown): boolean {
   return typeof value === 'object' && value !== null

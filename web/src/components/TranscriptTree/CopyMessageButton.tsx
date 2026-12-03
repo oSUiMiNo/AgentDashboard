@@ -18,8 +18,8 @@ const DONE_MS = 1600
  *
  * **常に出す**（マウスを乗せたときだけにしない。指の画面では乗せる操作が無い）。行の高さを
  * 変えないよう、置き場所は呼ぶ側が決める——吹き出しの横の空きと、アシスタントの本文の
- * 右上（`TranscriptRow.tsx` の `MarkdownBody`）。仮想化は行の実測の高さを持つので、
- * 高さが変わると画面が跳ねる。
+ * 右上（`TranscriptRow.tsx` の `MarkdownBody`）、本文の中のコードブロックの右上（同じファイルの
+ * `CodeBlock`）。仮想化は行の実測の高さを持つので、高さが変わると画面が跳ねる。
  *
  * # 何を写すか
  *
@@ -36,9 +36,14 @@ const DONE_MS = 1600
 export function CopyMessageButton({
   text,
   className = '',
+  label = 'この発言をコピー',
+  testId = 'copy-message',
 }: {
   text: string
   className?: string
+  /** 押すと何が写るか。`aria-label` と `title` に出す（コードブロックの右上でも使う） */
+  label?: string
+  testId?: string
 }) {
   const [state, setState] = useState<State>('idle')
   const timer = useRef<number | null>(null)
@@ -81,10 +86,10 @@ export function CopyMessageButton({
     <button
       ref={buttonRef}
       type="button"
-      data-testid="copy-message"
+      data-testid={testId}
       data-state={state}
-      aria-label="この発言をコピー"
-      title="この発言をコピー"
+      aria-label={label}
+      title={label}
       onClick={(event) => {
         event.stopPropagation()
         if (state === 'failed') {

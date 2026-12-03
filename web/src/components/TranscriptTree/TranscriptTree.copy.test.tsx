@@ -165,3 +165,91 @@ describe('写せたとき・写せなかったとき', () => {
     await waitFor(() => expect(document.activeElement).toBe(ボタン('assistant_text')))
   })
 })
+
+/**
+ * コードブロックのコピーのボタン（2026-12-03・利用者の指定「構造化ビューに表示するコードブロック
+ * には、右上にコピーボタンを表示してほしい」）。
+ *
+ * 右上に浮いているか・横に送っても残るか・字に重なって読めなくならないかは、jsdom には配置が
+ * 無いので測れない（画面の試験と実物で見る）。ここで見るのは、どこに出るかと何を写すか。
+ */
+describe('コードブロックのコピー', () => {
+  const コード = (scope: ParentNode = document) =>
+    Array.from(scope.querySelectorAll<HTMLButtonElement>('[data-testid="copy-code"]'))
+
+  it('本文のコードブロックごとに1つ出て、そのコードだけを写す（行内のコードには出ない）', async () => {
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    await 置く(
+      行(
+        {
+          kind: 'assistant_text',
+          text: ['`行内` のコード', '', '```js', 'const a = 1', 'const b = 2', '```', '', '```', '二つ目', '```'].join(
+            '\n',
+          ),
+        },
+        'a1',
+      ),
+    )
+    const ボタンたち = コード()
+    expect(ボタンたち).toHaveLength(2)
+    expect(ボタンたち[0].closest('pre')).not.toBeNull()
+    expect(ボタンたち[0].getAttribute('aria-label')).toBe('このコードをコピー')
+
+    fireEvent.click(ボタンたち[0])
+    // 末尾の改行は落とす。言語名（js）もフェンスも写さない
+    expect(copyToClipboard).toHaveBeenCalledWith('const a = 1\nconst b = 2')
+    fireEvent.click(ボタンたち[1])
+    expect(copyToClipboard).toHaveBeenLastCalledWith('二つ目')
+  })
+
+  it('利用者の発言・思考の中のコードブロックにも出る', async () => {
+    await 置く(
+      行({ kind: 'user_message', text: '```\nls -la\n```' }, 'u1', 1),
+      行({ kind: 'thinking', text: '```\ngit status\n```' }, 't1', 2),
+    )
+    const 行の要素 = (kind: string) =>
+      document.querySelector(`[data-testid="transcript-row"][data-kind="${kind}"]`)!
+    expect(コード(行の要素('user_message'))).toHaveLength(1)
+    expect(コード(行の要素('thinking'))).toHaveLength(1)
+  })
+
+  it('押しても、発言のコピーは動かず、そのコードだけが写る', async () => {
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    await 置く(行({ kind: 'assistant_text', text: '説明\n\n```\necho hi\n```' }, 'a1'))
+    fireEvent.click(コード()[0])
+    expect(copyToClipboard).toHaveBeenCalledTimes(1)
+    expect(copyToClipboard).toHaveBeenCalledWith('echo hi')
+    await waitFor(() => expect(コード()[0].getAttribute('data-state')).toBe('done'))
+    expect(ボタン('assistant_text')!.getAttribute('data-state')).toBe('idle')
+  })
+
+  it('畳んだ本文で途中で切れたコードブロックには出さず、開くと出て全部を写す', async () => {
+    // 畳むと前半だけが出る。そこから写すと**黙って前半だけが写る**
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    const 中身 = Array.from(
+      { length: BODY_FOLD_LINES + BODY_FOLD_GRACE_LINES + 30 },
+      (_, i) => `line${i}`,
+    ).join('\n')
+    await 置く(行({ kind: 'assistant_text', text: `前置き\n\n\`\`\`\n${中身}\n\`\`\`` }, 'a1'))
+    const 行の要素 = document.querySelector('[data-testid="transcript-row"][data-kind="assistant_text"]')!
+    expect(行の要素.querySelector('pre'), 'コードブロックの前半は出ている').not.toBeNull()
+    expect(コード()).toHaveLength(0)
+
+    fireEvent.click(行の要素.querySelector('[data-testid="body-toggle"]')!)
+
+    await waitFor(() => expect(コード()).toHaveLength(1))
+    fireEvent.click(コード()[0])
+    expect(copyToClipboard).toHaveBeenCalledWith(中身)
+  })
+
+  it('畳んだ本文でも、切れていないコードブロックには出る', async () => {
+    const 後ろ = Array.from(
+      { length: BODY_FOLD_LINES + BODY_FOLD_GRACE_LINES + 30 },
+      (_, i) => `ながい本文の${i}行目`,
+    ).join('\n')
+    await 置く(行({ kind: 'assistant_text', text: `\`\`\`\nfirst\n\`\`\`\n\n${後ろ}` }, 'a1'))
+    const 行の要素 = document.querySelector('[data-testid="transcript-row"][data-kind="assistant_text"]')!
+    expect(行の要素.querySelector('[data-testid="body-toggle"]')?.textContent).toBe('続きを読む')
+    expect(コード()).toHaveLength(1)
+  })
+})

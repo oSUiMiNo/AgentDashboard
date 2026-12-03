@@ -240,13 +240,17 @@ const LONG = `${MARKDOWN}\n\n${Array.from(
 ).join('\n')}`
 
 /**
- * 行の見出しや開け閉めのボタン。**発言に足したコピーのボタン（`copy-message`）は数えない**——
- * これらの試験が見ているのは「見出しの行が無い」ことで、ボタンが1つも無いことではない。
+ * 行の見出しや開け閉めのボタン。**発言に足したコピーのボタン（`copy-message`）と、コードブロックの
+ * コピーのボタン（`copy-code`）は数えない**——これらの試験が見ているのは「見出しの行が無い」ことで、
+ * ボタンが1つも無いことではない。
  */
 function 見出しのボタン(row: HTMLElement) {
   return within(row)
     .queryAllByRole('button')
-    .filter((button) => button.getAttribute('data-testid') !== 'copy-message')
+    .filter((button) => {
+      const id = button.getAttribute('data-testid')
+      return id !== 'copy-message' && id !== 'copy-code'
+    })
 }
 
 function rowByKind(kind: string) {

@@ -390,6 +390,15 @@ export interface FoldedBody {
   head: string
   /** 畳んだか（＝「続きを読む」を出すか） */
   folded: boolean
+  /**
+   * 囲みコードの途中で切ったとき、[`closeFence`] が足した閉じフェンスの始まる位置（`head` の中の
+   * 文字の位置）。切っていない・コードの外で切ったときは `null`。
+   *
+   * **途中で切れたコードブロックを見分けるために持つ。** 画面に出るのは前半だけなので、
+   * そこからコピーさせると**黙って前半だけが写る**。描く側は、終わりがこの位置より後ろに
+   * あるコードブロックへコピーのボタンを出さない（`TranscriptRow.tsx` の `CodeBlock`）。
+   */
+  fenceClosedAt: number | null
 }
 
 /** 囲みコードブロックの開始行（`` ``` `` ／ `~~~`。3連以上・字下げ3まで）。 */
@@ -412,7 +421,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/
  */
 export function foldMarkdown(text: string, limit: number): FoldedBody {
   if (text.length <= limit) {
-    return { head: text, folded: false }
+    return { head: text, folded: false, fenceClosedAt: null }
   }
   return foldAt(text, limit)
 }
@@ -425,7 +434,7 @@ export function foldMarkdown(text: string, limit: number): FoldedBody {
  */
 export function foldMarkdownByLines(text: string, lines: number): FoldedBody {
   if (effectiveLines(text) <= lines) {
-    return { head: text, folded: false }
+    return { head: text, folded: false, fenceClosedAt: null }
   }
   return foldAt(text, cutIndexForLines(text, lines))
 }
@@ -438,7 +447,12 @@ function foldAt(text: string, limit: number): FoldedBody {
   // 戻した先が空＝1行目が limit より長い。戻す先が無いので、そのまま切る
   const head = backed.trim() === '' ? cut : backed
 
-  return { head: trimHollowTail(closeFence(head)), folded: true }
+  const closed = closeFence(head)
+  const trimmed = trimHollowTail(closed)
+  // **末尾を落としたなら、途中で切れたコードブロックは残っていない。** 開いたフェンスで
+  // 切ったときに落ちるのは、中身がゼロになったそのコードブロックだけである（設計§6-5）
+  const fenceClosedAt = closed !== head && trimmed === closed ? head.length : null
+  return { head: trimmed, folded: true, fenceClosedAt }
 }
 
 /**

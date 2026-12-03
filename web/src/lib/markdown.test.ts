@@ -41,31 +41,31 @@ import { CONTEXT_USAGE_FOLD_LINES } from '@/lib/machineMessage'
 
 describe('本文を畳む', () => {
   it('しきい値以下なら畳まない', () => {
-    expect(foldMarkdown('あいうえお', 10)).toEqual({ head: 'あいうえお', folded: false })
+    expect(foldMarkdown('あいうえお', 10)).toEqual({ head: 'あいうえお', folded: false, fenceClosedAt: null })
   })
 
   it('しきい値ちょうどでも畳まない', () => {
     // `<=` を `<` に取り違えると、ここだけが落ちる
     const text = 'あいうえおかきくけこ'
     expect(text).toHaveLength(10)
-    expect(foldMarkdown(text, 10)).toEqual({ head: text, folded: false })
+    expect(foldMarkdown(text, 10)).toEqual({ head: text, folded: false, fenceClosedAt: null })
   })
 
   it('しきい値を超えたら、最後の改行まで戻して切る', () => {
     // limit=6 は「2行目」の途中に落ちる。戻さない実装だと `1行目\n2行` になる
     const result = foldMarkdown('1行目\n2行目\n3行目', 6)
-    expect(result).toEqual({ head: '1行目', folded: true })
+    expect(result).toEqual({ head: '1行目', folded: true, fenceClosedAt: null })
   })
 
   it('1行目がしきい値より長ければ、戻す先が無いのでそのまま切る', () => {
     const result = foldMarkdown('あいうえおかきくけこさ', 5)
-    expect(result).toEqual({ head: 'あいうえお', folded: true })
+    expect(result).toEqual({ head: 'あいうえお', folded: true, fenceClosedAt: null })
   })
 
   it('戻した先が空になるときも、そのまま切る', () => {
     // 改行はあるが先頭にしか無い。戻すと本文が1文字も残らない
     const result = foldMarkdown('\nあいうえおかきくけこ', 5)
-    expect(result).toEqual({ head: '\nあいうえ', folded: true })
+    expect(result).toEqual({ head: '\nあいうえ', folded: true, fenceClosedAt: null })
   })
 
   it('畳んだ本文の末尾に印を足さない', () => {
@@ -708,10 +708,37 @@ describe('フェードの段', () => {
 
 })
 
+describe('途中で切れたコードブロックの印（fenceClosedAt）', () => {
+  // 描く側は、終わりがこの位置より後ろのコードブロックにコピーのボタンを出さない
+  // （前半だけが写るのを防ぐ。`TranscriptRow.tsx` の `CodeBlock`）
+  it('コードの途中で切ったら、足した閉じフェンスの始まる位置を返す', () => {
+    const text = ['前置き', '```', 'a', 'b', 'c', 'd', '```'].join('\n')
+    const folded = foldMarkdownByLines(text, 4)
+    expect(folded.head).toBe('前置き\n```\na\nb\n```')
+    expect(folded.fenceClosedAt).toBe('前置き\n```\na\nb'.length)
+    expect(folded.head.slice(folded.fenceClosedAt!)).toBe('\n```')
+  })
+
+  it('コードの外で切ったら null', () => {
+    const text = ['```', 'a', '```', '一', '二', '三', '四'].join('\n')
+    const folded = foldMarkdownByLines(text, 4)
+    expect(folded.folded).toBe(true)
+    expect(folded.fenceClosedAt).toBeNull()
+  })
+
+  it('開いたフェンスの直後で切れて中身ゼロのコードブロックを落としたら null', () => {
+    // 落ちたのは切れたコードブロックそのものなので、残った本文に切れたものは無い（設計§6-5）
+    const text = ['一', '二', '```', 'a', 'b', '```'].join('\n')
+    const folded = foldMarkdownByLines(text, 3)
+    expect(folded.head).toBe('一\n二')
+    expect(folded.fenceClosedAt).toBeNull()
+  })
+})
+
 describe('行数で切る', () => {
   it('しきい値以下なら行数で切らない', () => {
     const text = linesOf(3)
-    expect(foldMarkdownByLines(text, 5)).toEqual({ head: text, folded: false })
+    expect(foldMarkdownByLines(text, 5)).toEqual({ head: text, folded: false, fenceClosedAt: null })
   })
 
   it('切る位置は行の切れ目へ寄る（文字数で切るときと同じ規則）', () => {
