@@ -53,6 +53,7 @@
 ## この PC（osuim-pc、素の Ubuntu）での実測（2026-11-29）
 - 門1：`d789db1`（0.1.167 の直後）を measure-run で測って緑。テスト用バイナリの事前ビルド約1分＋`make ci` 約6分（Rust 2434本・web 3817本・release ビルド）。負荷の低いときの値
 - 新しい PC へ移った直後は、Rust の道具の Docker イメージ（`agentdashboard-rust:<版>`）と開発ツリーの `web/node_modules` が無かった。どちらも `bin/preflight --fix` が作る（`make setup-rust`・`npm ci`）
+- 測る用ツリーの `web/node_modules` は、開発ツリーの `web/node_modules` へのリンク。開発ツリーでは通る web の試験が、測る用ツリーでだけ読み込みで落ちることがある。例：2026-12-03、`?inline` で読む BlockNote の CSS を Vite が「Denied ID」で断り（実体が作業場所の外にあるため）、試験ファイル11本が「未知の失敗」になった。`web/vite.config.ts` の `server.fs.allow` に、`node_modules` の実体の場所を足して直した（fc287a7a）。同じ形の赤が出たら、`node_modules` をリンクにした使い捨ての作業場所で再現できるかを先に見る
 - 実機のダッシュボードは systemd の user unit `agentdashboard-local` で動き、`~/AgentDashboard/server/target/release/agentdashboard` を走らせている。`make build` はこのファイルを建て直すだけで、走っているプロセスは入れ替わらない（入れ替えは `version restart`。同じ PID のまま新しい版へ移る）
 - `~/.local/bin/agentdashboard`（PATH にある方）は 2026-08 の古い実行ファイル。入れ替えのコマンドは実機ツリーの実行ファイルで流す
 - GitHub の Release は 0.1.167 で約31分。配布物は16個（目録 `dist-manifest.json` を含む）
