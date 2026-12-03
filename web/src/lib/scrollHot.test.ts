@@ -26,6 +26,22 @@ describe('スクロールバーの印（data-scroll-hot）', () => {
     expect(document.documentElement.hasAttribute('data-scroll-hot')).toBe(true)
   })
 
+  it('アイコン（svg）が的でも、祖先の印を外さない', () => {
+    /*
+      **`pointerover` の的は `HTMLElement` とは限らない。** lucide などのアイコンは
+      `SVGElement` で、`HTMLElement` で絞ると祖先をたどれず、印を全部外してしまう
+      ——一覧のアイコンに載せた間だけ、つまみが消える（レビューで指摘・2026-12-03）。
+    */
+    document.body.innerHTML = `<div id="outer"><span id="inner"><svg><path id="p"></path></svg></span></div>`
+    document.getElementById('inner')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    expect(document.getElementById('outer')!.hasAttribute('data-scroll-hot')).toBe(true)
+
+    const p = document.getElementById('p')!
+    p.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    expect(p.hasAttribute('data-scroll-hot')).toBe(true)
+    expect(document.getElementById('outer')!.hasAttribute('data-scroll-hot')).toBe(true)
+  })
+
   it('別の箱へ移ると、前に付けた印は外れる', () => {
     document.body.innerHTML = `
       <div id="a"><span id="a-in">A</span></div>

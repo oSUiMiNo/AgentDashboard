@@ -26,7 +26,11 @@ describe('Crepe の見た目に :has() を残さない', () => {
     })
   }
 
-  it('置き換えの表に無いファイルは、そのまま（触らない）', () => {
-    expect(置き換える('reset.css', '.a:has(.b){}')).toBeNull()
+  it('表に無いファイルでも、:has() があれば止まる', () => {
+    expect(() => 置き換える('list-item.css', '.a:has(.b){}')).toThrow()
+  })
+
+  it('表に無く、:has() も無いファイルは、そのまま（触らない）', () => {
+    expect(置き換える('reset.css', '.a{}')).toBeNull()
   })
 })

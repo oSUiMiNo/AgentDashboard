@@ -26,9 +26,13 @@ import type { Plugin } from 'vite'
 type 置き換え = { ファイル: string; 前: string; 後: string }
 
 const 置き換え表: 置き換え[] = [
-  // 検索欄の中の入力に焦点が当たっているか。`:focus-within` と同じ意味
+  /*
+    **`:focus-within` は「要素自身か、ほかの子」に焦点があるときにも真になる**
+    （`:has(input:focus)` より少し広い）。検索欄は入力だけが焦点を持てるので同じ。
+    画像の編集欄はボタンへ焦点が移るとハイライトが消えるが、そのときは編集の UI を
+    触っているので受け入れる（レビューで指摘・2026-12-03）。
+  */
   { ファイル: 'code-mirror.css', 前: ':has(input:focus)', 後: ':focus-within' },
-  // 画像の編集欄の入力に焦点が当たっていないか（`:not(:has(input:focus))` の内側）
   { ファイル: 'image-block.css', 前: ':has(input:focus)', 後: ':focus-within' },
   // 選択された節（`.ProseMirror-selectednode`）を含むセル。印は accessibility.ts が付ける
   { ファイル: 'table.css', 前: 'th:has(.ProseMirror-selectednode)', 後: 'th[data-has-selected]' },
@@ -52,6 +56,17 @@ const 置き換え表: 置き換え[] = [
 export function 置き換える(ファイル: string, code: string): string | null {
   const 当てる = 置き換え表.filter((r) => r.ファイル === ファイル)
   if (当てる.length === 0) {
+    /*
+      **表に無いファイルでも、`:has()` があれば止める。** 版が上がって別の
+      CSS（`list-item.css` など）に `:has()` が入ると、黙って重さだけが戻る
+      （レビューで指摘・2026-12-03）。
+    */
+    if (code.includes(':has(')) {
+      throw new Error(
+        `@milkdown/crepe の ${ファイル} に、置き換え表に無い :has() があります` +
+          '（`web/vite/rewriteCrepeHas.ts` に足してください）。',
+      )
+    }
     return null
   }
   let 後 = code
@@ -82,7 +97,7 @@ export function crepeHasを外す(): Plugin {
     enforce: 'pre',
     transform(code, id) {
       const [path] = id.split('?')
-      if (!path.includes('/@milkdown/crepe/')) {
+      if (!path.endsWith('.css') || !path.includes('/@milkdown/crepe/')) {
         return null
       }
       return 置き換える(path.slice(path.lastIndexOf('/') + 1), code)

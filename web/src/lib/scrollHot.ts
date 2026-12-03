@@ -17,13 +17,15 @@
  */
 const 印 = 'data-scroll-hot'
 
-let 付けている: HTMLElement[] = []
+let 付けている: Element[] = []
 
 /** 印を、いまポインタが載っている箱とその祖先だけに付け替える。 */
 function 付け替える(的: Element | null): void {
-  const 次: HTMLElement[] = []
-  // 文書の根（`html`）まで付くので、ページ自体の帯も「触れている間」だけ出る
-  for (let el = 的 instanceof HTMLElement ? 的 : null; el; el = el.parentElement) {
+  const 次: Element[] = []
+  // 文書の根（`html`）まで付くので、ページ自体の帯も「触れている間」だけ出る。
+  // **`HTMLElement` で絞らない。** アイコン（`<svg>`）が `pointerover` の的になると、
+  // 絞った側では祖先をたどれず、印を全部外してしまう（レビューで指摘・2026-12-03）
+  for (let el = 的 instanceof Element ? 的 : null; el; el = el.parentElement) {
     次.push(el)
   }
   /*

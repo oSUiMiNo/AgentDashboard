@@ -178,8 +178,7 @@
   pointer-events: none;
   transition: opacity .15s ease;
 }
-.markdown-block-editor .milkdown .milkdown-code-block:is(:hover, :focus-within) .tools,
-.markdown-block-editor .milkdown .milkdown-code-block .tools:focus-within {
+.markdown-block-editor .milkdown .milkdown-code-block:is(:hover, :focus-within) .tools {
   opacity: 1;
   pointer-events: auto;
 }

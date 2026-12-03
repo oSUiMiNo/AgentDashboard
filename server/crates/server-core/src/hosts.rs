@@ -176,16 +176,17 @@ const FINDER_JS: &str = include_str!("finder.js");
 /// アプリ全体の作法（`index.css` の `::-webkit-scrollbar`）と揃える。`-track` だけ
 /// 透明にしても、帯そのものの地は別に描かれるので、両方を空けておく。
 ///
-/// # 白い地は、箱ではなく文書が持つ
+/// # 白い地は、文書が持っていないときだけ足す
 ///
 /// **プレビューの `iframe` に `bg-white` を置いてはいけない。** 箱の地は
 /// スクロールバーの溝にも回り込むので、溝を透明にしていると**暗い画面の右端に白い帯**
-/// が残る（2026-12-03 の実測。利用者の指摘「背景色はつけないで」）。白い地は
-/// `:where(html){background:#fff}` として**文書側**へ渡す——`html` の背景は溝を塗らず、
-/// 本文の下だけを白くする。`:where()` は詳細度を持たないので、文書自身が
-/// `html` の地を決めていればそちらが勝つ。
+/// が残る（2026-12-03 の実測。利用者の指摘「背景色はつけないで」）。
+///
+/// **`html` に無条件で白を敷いてもいけない。** `body` にだけ地を書いた文書では、
+/// body の地がキャンバスへ伝播しなくなり、body の箱の外（左右・下）が白くなる
+/// （レビューで指摘・2026-12-03）。**どちらにも地が無いときだけ**、末尾の係
+/// （[`PREVIEW_HOT_JS`]）が `html` を白くする。
 const PREVIEW_CHROME_CSS: &str = "<style>\n\
-:where(html){background:#fff}\n\
 html{--ad-scroll-ink:rgb(128 128 128/45%);--ad-scroll-ink-hover:rgb(128 128 128/70%)}\n\
 *::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}\n\
 *::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent!important}\n\
@@ -222,6 +223,8 @@ document.addEventListener('pointerover',function(e){付ける(e.target)},true);\
 document.addEventListener('pointerout',function(e){if(e.relatedTarget===null)付ける(null)},true);\
 document.addEventListener('pointerup',function(e){if(e.pointerType!=='mouse')付ける(null)},true);\
 document.addEventListener('pointercancel',function(){付ける(null)},true);\
+var 地=function(el){return el?getComputedStyle(el).backgroundColor:'rgba(0, 0, 0, 0)'};\
+if(地(document.documentElement)==='rgba(0, 0, 0, 0)'&&地(document.body)==='rgba(0, 0, 0, 0)')document.documentElement.style.background='#fff';\
 })()";
 
 /// プレビューの HTML の末尾へ継ぐ1塊。**丸ごと返す道と流して返す道で同じもの**を使う。
@@ -2364,10 +2367,13 @@ mod tests {
     /// プレビューの中のスクロールバーは、**溝にも帯そのものにも地を塗らない**。
     ///
     /// 箱（`iframe`）の地は白くしない——白い地は溝に回り込み、暗い画面の右端に
-    /// 白い帯が残る（2026-12-03 の実測）。白い地は文書側（`:where(html)`）が持つ。
+    /// 白い帯が残る（2026-12-03 の実測）。かといって `html` に無条件で白を敷くと、
+    /// `body` にだけ地を書いた文書で body の地の伝播が壊れる。**どちらにも地が
+    /// 無いときだけ**、末尾の係が `html` を白くする。
     #[test]
     fn プレビューの帯は地を塗らず白い地は文書が持つ() {
-        assert!(PREVIEW_CHROME_CSS.contains(":where(html){background:#fff}"));
+        assert!(!PREVIEW_CHROME_CSS.contains(":where(html)"));
+        assert!(PREVIEW_HOT_JS.contains("document.documentElement.style.background='#fff'"));
         assert!(PREVIEW_CHROME_CSS.contains(
             "*::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}"
         ));

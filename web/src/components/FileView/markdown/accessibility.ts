@@ -31,6 +31,17 @@ export function enhanceEditorControls(root: HTMLElement, readOnly: () => boolean
         書く(項目, 'data-checked', String(checked))
       }
     }
+    /*
+      **チェック項目でなくなった行の印を消す**（レビューで指摘・2026-12-03）。
+      普通の箇条書きへ変えると `.label-wrapper` が消え、上の道では拾えなくなる。
+      そのままだと字が薄いまま残る。
+    */
+    for (const 項目 of root.querySelectorAll<HTMLElement>('li.list-item[data-checked]')) {
+      const 印がある = [...項目.children].some((子) => 子.matches('.label-wrapper[aria-checked]'))
+      if (!印がある) {
+        項目.removeAttribute('data-checked')
+      }
+    }
     for (const button of root.querySelectorAll<HTMLElement>('.milkdown-block-handle .operation-item:first-child')) {
       書く(button, 'role', 'button')
       書く(button, 'aria-label', '下にブロックを追加')
