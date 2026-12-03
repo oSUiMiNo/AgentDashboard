@@ -192,6 +192,14 @@ bash_relative_or_drop() {
       return 1
       ;;
     *)
+      # **実在するものだけを残す。** Bash の文の断片（`el.clientWidth`・
+      # `document.querySelector(s)` など）は、パスの形をしているだけで実在しない。
+      # ここで落とさないと、コミットの判断を毎回目視でやり直すことになる
+      # （2026-11-22・2026-12-02・2026-12-03 に同じ形で踏んだ）。
+      if [ -n "$repo_root" ] && [ ! -e "$repo_root/$p" ] \
+         && ! git -C "$repo_root" ls-files --error-unmatch -- "$p" >/dev/null 2>&1; then
+        return 1
+      fi
       printf '%s\n' "$p"
       return 0
       ;;
