@@ -520,17 +520,45 @@
 
   **`transition: none` を付ける。** xterm 自身が `invisible.fade` で800msかけて消すので、
   そのままだと、触れていないのに見えている時間が残る。
+
+  **見えない間も当たり判定は残す**（`pointer-events: auto`）。xterm は自分で消すときに
+  `invisible` を付け、そこへ `pointer-events: none` を書いてくる。そのままだと
+  **帯が消えている間はクリックを受け取れず**、「端末の上を通ってからでないと
+  帯を触れない」という、見えない入口ができる（2026-12-03 の利用者の指摘の一つ目）。
 */
 @media (hover: hover) and (pointer: fine) {
   .xterm .xterm-scrollable-element > .scrollbar.vertical {
     opacity: 0 !important;
-    pointer-events: none !important;
+    pointer-events: auto !important;
     transition: none !important;
   }
   .xterm[data-scroll-hot][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical {
     opacity: 1 !important;
-    pointer-events: auto !important;
   }
+}
+/*
+  **端末のつまみ（xterm 6 の `.slider`）を、アプリの作法に揃える**（2026-12-03 の
+  利用者の指摘「角が四角いし、ドラッグで掴んだ時しか動かない」）。
+
+  xterm のつまみは自前の `<div>` で、`::-webkit-scrollbar-thumb` の規則が届かない。
+  既定は **帯いっぱいの 14px・角は直角**で、他の箱の「帯12px・見えるつまみ6px・角丸」と
+  並ぶと別物に見える。さらに **つまみが帯の大半を覆う**ので、帯を押したつもりの
+  クリックがつまみに当たり、何も起きない——「掴んでドラッグしたときだけ動く」の正体。
+
+  そこで **見える幅を6pxへ細め、右から4pxの所へ置く**。左右に4pxずつ帯が残り、
+  そこを押すと xterm 本来の頁送りが効く。**寸法は xterm がインラインで書く**
+  （`left: 0; width: 14px`）ので、`left: auto` と `!important` が要る。
+*/
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: auto !important;
+  right: 4px !important;
+  width: 6px !important;
+  border-radius: 999px !important;
+  background: var(--scroll-ink) !important;
+}
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--scroll-ink-hover) !important;
 }
 .prose-dashboard pre > code::-webkit-scrollbar,
 .prose-dashboard table::-webkit-scrollbar,

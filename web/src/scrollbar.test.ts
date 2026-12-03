@@ -114,6 +114,51 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     expect(素).toMatch(/\.xterm\[data-scroll-hot\]\[data-edge-y\][\s\S]{0,180}opacity: 1 !important/)
   })
 
+  it('端末のつまみは、他の箱と同じ「6px・角丸・地＋白19%」に揃える', () => {
+    /*
+      **2026-12-03 の利用者の指摘**：「ターミナルビューのスクロールバーの挙動がおかしい。
+      なぜか角が四角いし、ドラッグで掴んだ時しか動かない」。
+
+      xterm 6 のつまみは自前の `<div>`（`.slider`）なので、`::-webkit-scrollbar-thumb` の
+      規則が届かない。既定は**帯いっぱいの14px・直角**で、さらに**つまみが帯の大半を
+      覆う**ため、帯を押したつもりのクリックがつまみに当たって何も起きない
+      （＝掴んでドラッグしたときだけ動くように見える）。
+
+      寸法は xterm がインライン（`left: 0; width: 14px`）で書くので、`left: auto` と
+      `!important` が要る。**見える幅を6pxへ細めると、左右に4pxずつ帯が残り、そこを押すと
+      xterm 本来の頁送りが効く。**
+    */
+    const 規則 = 素.match(
+      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical > \.slider \{([^}]*)\}/,
+    )
+    expect(規則, 'つまみの規則が消えている（端末の帯が既定の14px・直角に戻る）').not.toBeNull()
+    const 中身 = 規則![1]
+    expect(中身).toContain('left: auto !important')
+    expect(中身).toContain('right: 4px !important')
+    expect(中身).toContain('width: 6px !important')
+    expect(中身).toContain('border-radius: 999px !important')
+    expect(中身).toContain('background: var(--scroll-ink) !important')
+    // 触れたときは、他の箱と同じ 30%
+    expect(素).toMatch(
+      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical > \.slider:hover[\s\S]{0,120}var\(--scroll-ink-hover\) !important/,
+    )
+  })
+
+  it('端末の帯は、見えていない間もクリックを受け取る', () => {
+    /*
+      **xterm は自分で消すときに `invisible` を付け、そこへ `pointer-events: none` を書く。**
+      こちらの規則が `none` にすると、**帯が消えている間はクリックを受け取れず**、
+      「端末の上を通ってからでないと触れない」という見えない入口ができる。
+      隠すのは `opacity` だけでよい（2026-12-03 の利用者の指摘の一つ目）。
+    */
+    expect(素).toMatch(
+      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical \{[\s\S]{0,200}pointer-events: auto !important/,
+    )
+    expect(素).not.toMatch(
+      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical \{[\s\S]{0,200}pointer-events: none/,
+    )
+  })
+
   it('標準プロパティは、擬似要素を持たないブラウザにだけ渡す', () => {
     /*
       **Chromium は `scrollbar-width` を見た瞬間に `::-webkit-scrollbar` を捨てる**

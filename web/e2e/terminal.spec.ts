@@ -1117,3 +1117,53 @@ test('端末の上下の端は、遡れる側だけ地の色へぼける', async
   await page.getByTestId('terminal').hover()
   await expect(帯).toHaveCSS('opacity', '1')
 })
+
+test('端末のスクロールバーは、他の箱と同じ見た目で、帯を押しても遡る', async ({ page }) => {
+  /*
+    **2026-12-03 の利用者の指摘**：「ターミナルビューのスクロールバーの挙動がおかしい。
+    なぜか角が四角いし、ドラッグで掴んだ時しか動かない」。
+
+    xterm 6 のつまみは自前の `<div>` で、既定は**帯いっぱいの14px・直角**。他の箱の
+    作法（見えるつまみ6px・角丸）が効かず、さらに**つまみが帯の大半を覆う**ので、
+    帯を押したつもりのクリックがつまみに当たって何も起きない。見える幅を6pxへ細め、
+    左右に帯を残すと、そこを押した xterm 本来の頁送りが効く。
+
+    **計算値と、実際に押して動くことを両方見る。** 幅だけ直しても、帯が
+    `pointer-events: none` のままだと押せない（xterm は消すときに自分で `none` を書く）。
+  */
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+  await setTerminalView(page, true)
+
+  await typeLine(page, 'flood 4000')
+  await expect
+    .poll(async () => (await terminalScroll(page)).baseY, { timeout: 20_000 })
+    .toBeGreaterThan(0)
+
+  const 帯 = page.locator(
+    '[data-testid="terminal"] .xterm-scrollable-element > .scrollbar.vertical',
+  )
+  const つまみ = 帯.locator('.slider')
+  await page.getByTestId('terminal').hover()
+  await expect(帯).toHaveCSS('opacity', '1')
+
+  // 見た目：見える幅6px・角丸（§40.6）。xterm のインライン指定に負けないこと
+  await expect(つまみ).toHaveCSS('width', '6px')
+  await expect(つまみ).toHaveCSS('border-radius', '999px')
+
+  /*
+    **つまみより上（帯の上端）を押す。** 位置を決めてから押すのは、ホバーで
+    `pointer-events` が切り替わるのを待つため（押した瞬間の当たり判定に効く）。
+  */
+  const box = await 帯.boundingBox()
+  if (!box) throw new Error('端末の帯の位置が取れません')
+  const before = (await terminalScroll(page)).viewportY
+  await page.mouse.move(box.x + box.width / 2, box.y + 4)
+  await expect(帯).toHaveCSS('pointer-events', 'auto')
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect
+    .poll(async () => (await terminalScroll(page)).viewportY, { timeout: 5_000 })
+    .toBeLessThan(before)
+})
