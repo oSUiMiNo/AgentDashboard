@@ -52,7 +52,7 @@ export function OpenInButtons({ root, view, open, busy }: Props) {
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           data-testid="open-in-explorer"
           aria-label={エクスプローラの説明}
           title={エクスプローラの説明}
@@ -72,7 +72,7 @@ export function OpenInButtons({ root, view, open, busy }: Props) {
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           data-testid="open-in-vscode"
           data-open={開いている ? 'true' : undefined}
           aria-label={VSCodeの説明}

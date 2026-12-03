@@ -70,7 +70,12 @@ export function NameInput({
         aria-label={initial === '' ? '新しい名前' : '名前'}
         placeholder={initial === '' ? '新しい名前' : '名前'}
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
-        className="bg-muted/40 placeholder:text-muted-foreground h-7 min-w-0 rounded px-2 text-sm touch:h-auto touch:py-2"
+        /*
+          **空でも「入力欄」と分かる見た目にする**（利用者の指摘 2026-12-03
+          「ここ余白広すぎ」）。地を塗るだけだと、空のときは**ただの黒い帯**に見え、
+          余白が1行ぶん空いたように読める。**枠と、読める濃さの案内文**を持たせる。
+        */
+        className="border-border bg-background placeholder:text-foreground/70 h-7 min-w-0 rounded border px-2 text-sm touch:h-auto touch:py-2"
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             if (event.nativeEvent.isComposing || event.keyCode === 229) {

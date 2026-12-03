@@ -60,7 +60,10 @@ interface Props {
   onDeleted?: (path: string) => void
 }
 
-const 器のクラス = 'flex h-full min-h-0 flex-col gap-2'
+/* **パンくずと一覧の間は 4px**（利用者の指摘 2026-12-03「ここ余白広すぎ」）。
+   8px あると、パンくずの行の高さ（開くボタンで 34px）と合わせて、
+   一覧の1行ぶんの空きに見えていた */
+const 器のクラス = 'flex h-full min-h-0 flex-col gap-1'
 
 export function FolderTree(props: Props) {
   if (props.root === '') {
@@ -1123,7 +1126,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
         {開く口 === undefined ? (
           パンくず
         ) : (
-          <div data-testid="folder-crumbs-row" className="flex items-start gap-1">
+          <div data-testid="folder-crumbs-row" className="flex items-center gap-1">
             {パンくず}
             <OpenInButtons root={root} view={開く口.view} open={開く口.open} busy={開く口.busy} />
           </div>

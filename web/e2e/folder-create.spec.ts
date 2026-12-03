@@ -120,6 +120,38 @@ async function 止まった真ん中(
   throw new Error("位置が落ち着きません");
 }
 
+test("パンくずと一覧の間は詰まっていて、名前の入力は枠で分かる", async ({ page }) => {
+  /*
+    **利用者の指摘（2026-12-03「ここ余白広すぎ」）。** パンくずの行が開くボタンの高さで
+    34px あり、一覧との間も 8px 空いていたので、**一覧の1行ぶんの黒い帯**に見えていた。
+    行を 30px（ボタンを 24px に）し、間を 4px にした。空の入力は地の色だけだと
+    ただの帯に見えるので、**枠**を持たせた。
+  */
+  const panel = await サイドバーを開く(page);
+  const パンくずの行 = panel.getByTestId("folder-crumbs-row");
+  const パンくず = panel.getByTestId("folder-crumbs");
+  const 一覧 = panel.locator('[data-testid="folder-children"]').first();
+  await expect(一覧).toBeVisible();
+
+  const 行箱 = await パンくずの行.boundingBox();
+  const パンくず箱 = await パンくず.boundingBox();
+  const 一覧箱 = await 一覧.boundingBox();
+  expect(行箱, "パンくずの行が見えていること").not.toBeNull();
+  expect(パンくず箱, "パンくずが見えていること").not.toBeNull();
+  expect(一覧箱, "一覧が見えていること").not.toBeNull();
+  expect(行箱!.height, "パンくずの行は 30px まで").toBeLessThanOrEqual(30);
+  const 下 = パンくず箱!.y + パンくず箱!.height;
+  expect(一覧箱!.y - 下, "パンくずの下から一覧の先頭まで").toBeLessThanOrEqual(12);
+
+  await 行のメニューを開く(page, 行の器(panel, MYDOCS));
+  await page.getByTestId("folder-menu-new-dir").click();
+  const 入力 = page.getByTestId("folder-name-input");
+  await expect(入力).toBeVisible();
+  const 枠 = await 入力.evaluate((el) => getComputedStyle(el).borderTopWidth);
+  expect(枠, "空でも入力欄と分かる枠").toBe("1px");
+  await 入力.press("Escape");
+});
+
 test.describe("右クリックのメニューから作る・名前を変える", () => {
   test("行メニューから新しいフォルダを作ると、10秒待たずに行が出る（TP5-1）", async ({ page }) => {
     const panel = await サイドバーを開く(page);
