@@ -134,7 +134,8 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     expect(規則, 'つまみの規則が消えている（端末の帯が既定の14px・直角に戻る）').not.toBeNull()
     const 中身 = 規則![1]
     expect(中身).toContain('left: auto !important')
-    expect(中身).toContain('right: 4px !important')
+    // 右の位置は帯の幅（14px）から導く。直書きの 4px に戻すと、帯幅が変わったとき気づけない
+    expect(中身).toContain('right: calc((14px - 6px) / 2) !important')
     expect(中身).toContain('width: 6px !important')
     expect(中身).toContain('border-radius: 999px !important')
     expect(中身).toContain('background: var(--scroll-ink) !important')
@@ -144,19 +145,28 @@ describe('スクロールバーは、アプリ全体で1つの作法', () => {
     )
   })
 
-  it('端末の帯は、見えていない間もクリックを受け取る', () => {
+  it('端末の帯は、隠れている間はクリックを吸わない（触れば出て押せる）', () => {
     /*
-      **xterm は自分で消すときに `invisible` を付け、そこへ `pointer-events: none` を書く。**
-      こちらの規則が `none` にすると、**帯が消えている間はクリックを受け取れず**、
-      「端末の上を通ってからでないと触れない」という見えない入口ができる。
-      隠すのは `opacity` だけでよい（2026-12-03 の利用者の指摘の一つ目）。
+      **隠れている帯に `pointer-events: auto` を残すと、右端の14pxがクリックを吸う。**
+      スクロールバックがまだ無い端末（`data-edge-y` が付かない）では帯が一度も
+      見えないので、**端末の文字を選べない帯**になる（2026-12-03 のレビュー）。
+
+      隠れていても、指をその上へ運べば下の端末に `pointerover` が当たって印が付き、
+      帯が現れて押せる（実測）。だから `none` のままでよい。
+
+      **規則の中身をそれぞれ取り出して見る。** 同じ selecter が2つあるので、
+      `[\s\S]{0,200}` の窓で探すと隣の規則の値を拾う（レビューで指摘）。
     */
-    expect(素).toMatch(
-      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical \{[\s\S]{0,200}pointer-events: auto !important/,
+    const 隠す = 素.match(/\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical \{([^}]*)\}/)
+    const 見せる = 素.match(
+      /\.xterm\[data-scroll-hot\]\[data-edge-y\] \.xterm-scrollable-element > \.scrollbar\.vertical \{([^}]*)\}/,
     )
-    expect(素).not.toMatch(
-      /\.xterm \.xterm-scrollable-element > \.scrollbar\.vertical \{[\s\S]{0,200}pointer-events: none/,
-    )
+    expect(隠す, '隠す規則が消えている').not.toBeNull()
+    expect(見せる, '見せる規則が消えている').not.toBeNull()
+    expect(隠す![1]).toContain('opacity: 0 !important')
+    expect(隠す![1]).toContain('pointer-events: none !important')
+    expect(見せる![1]).toContain('opacity: 1 !important')
+    expect(見せる![1]).toContain('pointer-events: auto !important')
   })
 
   it('標準プロパティは、擬似要素を持たないブラウザにだけ渡す', () => {

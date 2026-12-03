@@ -521,19 +521,25 @@
   **`transition: none` を付ける。** xterm 自身が `invisible.fade` で800msかけて消すので、
   そのままだと、触れていないのに見えている時間が残る。
 
-  **見えない間も当たり判定は残す**（`pointer-events: auto`）。xterm は自分で消すときに
-  `invisible` を付け、そこへ `pointer-events: none` を書いてくる。そのままだと
-  **帯が消えている間はクリックを受け取れず**、「端末の上を通ってからでないと
-  帯を触れない」という、見えない入口ができる（2026-12-03 の利用者の指摘の一つ目）。
+  **隠れている間は、当たり判定も外す**（`pointer-events: none`）。xterm は自分で消す
+  ときに `invisible` を付け、そこへ `none` を書いてくる——こちらも同じにする。
+  `auto` を残すと、**スクロールバックがまだ無い端末**（`data-edge-y` が付かず、帯が
+  一度も見えない）で**右端の14pxがクリックを吸い**、端末の文字を選べなくなる
+  （2026-12-03 のレビューで指摘）。
+
+  **隠れていても、触れば出る。** 帯に `pointer-events: none` があっても、指がその上へ
+  来たときの `pointerover` は**下の端末（`.xterm`）**に当たるので、印が付いて帯が現れる
+  ——「見えないと触れない」は成り立たない（2026-12-03 に実測）。
 */
 @media (hover: hover) and (pointer: fine) {
   .xterm .xterm-scrollable-element > .scrollbar.vertical {
     opacity: 0 !important;
-    pointer-events: auto !important;
+    pointer-events: none !important;
     transition: none !important;
   }
   .xterm[data-scroll-hot][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical {
     opacity: 1 !important;
+    pointer-events: auto !important;
   }
 }
 /*
@@ -542,16 +548,24 @@
 
   xterm のつまみは自前の `<div>` で、`::-webkit-scrollbar-thumb` の規則が届かない。
   既定は **帯いっぱいの 14px・角は直角**で、他の箱の「帯12px・見えるつまみ6px・角丸」と
-  並ぶと別物に見える。さらに **つまみが帯の大半を覆う**ので、帯を押したつもりの
-  クリックがつまみに当たり、何も起きない——「掴んでドラッグしたときだけ動く」の正体。
+  並ぶと別物に見える。**帯いっぱいに広がるので、帯そのものがつまみに見え**、
+  「掴んでドラッグしたときしか動かない」という見え方になっていた。
 
-  そこで **見える幅を6pxへ細め、右から4pxの所へ置く**。左右に4pxずつ帯が残り、
-  そこを押すと xterm 本来の頁送りが効く。**寸法は xterm がインラインで書く**
-  （`left: 0; width: 14px`）ので、`left: auto` と `!important` が要る。
+  **xterm の帯は、つまみの上下のトラックを押せば押した位置へ送る**（元から）。
+  つまみ自身を押しても動かないのは、ブラウザの帯と同じ。**セッションのアプリ
+  （claude の TUI）がホイールを自分で受ける間は、端末のバッファが動かないので
+  帯も動かない**——この帯は端末のバッファを映すもので、アプリの送りには追随しない。
+
+  そこで **見える幅を6pxへ細め、帯の中央へ置く**（左右に4pxずつ帯が残る）。
+  **寸法は xterm がインラインで書く**（`left: 0; width: 14px`）ので、`left: auto` と
+  `!important` が要る。右の位置は**帯の幅14pxから導く**——xterm の帯幅は
+  `verticalScrollbarSize = overviewRuler.width || 14` で決まるので、`overviewRuler` を
+  有効にすると帯が広がる（2026-12-03 のレビュー）。そのときはこの式と `4px` の帯の
+  前提も見直すこと（検査は幅6pxしか見ていない）。
 */
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
   left: auto !important;
-  right: 4px !important;
+  right: calc((14px - 6px) / 2) !important;
   width: 6px !important;
   border-radius: 999px !important;
   background: var(--scroll-ink) !important;
