@@ -20,3 +20,5 @@ FileView/FileTabs\.test\.tsx
 FileView/FileView\.test\.tsx
 # web の FileView の既定モード（設定が「編集する」なら md でも編集で始まる）。2026-12-02 の門1で1回、単独で緑。同じく並列の通しのときだけ落ちる
 FileView/FileView\.mode\.test\.tsx
+# Rust の session_revive（確かめ直しても使えなければ締切で諦める）。2026-12-03 の門1で1回（3回目の通し）、単独では session_revive 82件とも緑。1秒の待ちに間に合わず落ちる型で、混んだ時間帯だけ
+確かめ直しても使えなければ締切で諦める
