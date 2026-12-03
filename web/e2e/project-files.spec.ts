@@ -837,6 +837,12 @@ test("理解doc と同じ作りの HTML が、箱の中で読める", async ({ p
   const frame = page.getByTestId("file-frame");
   await expect(frame).toBeVisible();
   await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  /*
+    **HTML の箱には地を敷かない。** 箱の地はスクロールバーの溝にも回り込むので、
+    白を敷くと暗い画面の右端に白い帯が残る（2026-12-03 の実測）。白い地は
+    文書側（`:where(html)`）が持つ。
+  */
+  await expect(frame).not.toHaveClass(/bg-white/);
 
   const inside = page.frameLocator('[data-testid="file-frame"]');
   await expect(inside.locator("#見出し")).toHaveText("理解ドキュメント");
@@ -866,10 +872,14 @@ test("理解doc と同じ作りの HTML が、箱の中で読める", async ({ p
 test("SVG も箱の中で描かれる", async ({ page }) => {
   await 開いて選ぶ(page, VECTOR);
 
-  await expect(page.getByTestId("file-frame")).toHaveAttribute(
-    "sandbox",
-    "allow-scripts",
-  );
+  const frame = page.getByTestId("file-frame");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  /*
+    **SVG だけは箱に白を敷く。** `</svg>` の外へ要素を置けないので、
+    HTML と同じ差し込みができない。地を決めていない SVG が暗い画面に沈まないよう、
+    箱の白を残す。
+  */
+  await expect(frame).toHaveClass(/bg-white/);
   const inside = page.frameLocator('[data-testid="file-frame"]');
   await expect
     .poll(async () =>

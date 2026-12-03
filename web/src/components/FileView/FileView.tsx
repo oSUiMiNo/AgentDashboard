@@ -1671,12 +1671,16 @@ export function FileView({
                    （「ブラウザで開く」の `as=raw` には1バイトも足さない） */
                 src={previewUrl(host, path)}
                 /*
-                  **箱の地は塗らない**（`bg-white` を外した・2026-12-03）。箱の地は
+                  **HTML の箱の地は塗らない**（`bg-white` を外した・2026-12-03）。箱の地は
                   スクロールバーの溝にも回り込むので、溝を透明にしていると**白い帯**が
                   右端に残る（実測）。白い地は文書側が持つ——プレビューへ差し込む
                   `:where(html){background:#fff}`（`hosts.rs` の `PREVIEW_CHROME_CSS`）。
+
+                  **SVG だけは箱に白を敷く。** SVG には `</svg>` の外へ要素を置けないので
+                  同じ差し込みができず、地を決めていない SVG が暗い画面に沈む。
+                  SVG は図が主で、長く送る文書ではないので、溝の白は受け入れる。
                 */
-                className="file-frame border-0"
+                className={`file-frame border-0${kind === 'svg' ? ' bg-white' : ''}`}
               />
             </div>
           ) : 窓で読む ? (
