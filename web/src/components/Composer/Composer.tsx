@@ -825,7 +825,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
             event.preventDefault()
             void submit()
           }}
-          className="min-h-7 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 leading-5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+          className="min-h-7 max-h-[40dvh] flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1.5 py-1 leading-5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
         />
         {/*
           **入力欄まわりで唯一塗るもの**（`DESIGN.md` §15.1「主要操作は1つだけ塗る」・

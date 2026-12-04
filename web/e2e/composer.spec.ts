@@ -73,6 +73,31 @@ test('複数行の指示は bracketed paste で包まれて届く', async ({ pag
   await expectTerminalToContain(page, '2行目')
 })
 
+test('長い指示を書いても、入力欄は画面の4割で止まり、中でスクロールする', async ({ page }) => {
+  // 上限が無いと、40行で 800px を越えて窓より背が高くなり、セッションの頭も送信の
+  // ボタンも画面の外へ押し出されていた
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  const input = page.getByTestId('composer-input')
+  await input.fill(Array.from({ length: 40 }, (_, i) => `${i + 1}行目`).join('\n'))
+
+  const 測る = () =>
+    input.evaluate((el) => ({
+      高さ: el.getBoundingClientRect().height,
+      上: el.getBoundingClientRect().top,
+      中身: el.scrollHeight,
+      見える: el.clientHeight,
+    }))
+  await expect.poll(async () => (await 測る()).高さ).toBeLessThanOrEqual(720 * 0.4 + 1)
+  const 測った = await 測る()
+  expect(測った.上).toBeGreaterThan(0)
+  expect(測った.中身).toBeGreaterThan(測った.見える)
+  await expect(page.getByTestId('composer-send')).toBeInViewport()
+})
+
 test('終了したセッションでは指示を送れない', async ({ page }) => {
   await openDashboard(page)
   const tile = await spawnSession(page)
