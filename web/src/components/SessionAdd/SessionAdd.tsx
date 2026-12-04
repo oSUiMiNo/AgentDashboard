@@ -22,7 +22,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PlusGlyph } from '@/components/ui/glyphs'
 import {
-  permissionModeTone,
+  permissionModeFace,
   type PastSession,
   type PermissionMode,
 } from '@/lib/protocol'
@@ -207,7 +207,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
           value={value}
           onChange={(event) => setPicked(event.target.value)}
           // 危険なモードほど目立たせる（設計§8）。バッジと同じ色づかいを使う
-          className={`rounded border px-1.5 py-1 text-xs ${permissionModeTone(mode)}`}
+          className={`rounded border px-1.5 py-1 text-xs ${permissionModeFace(mode)}`}
         >
           {LAUNCH_MODES.map((entry) => (
             <option key={entry.mode ?? 'none'} value={entry.mode ?? ''}>

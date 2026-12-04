@@ -5,6 +5,7 @@ import {
   permissionModeInfo,
   permissionModeLabel,
   connectionDot,
+  permissionModeFace,
   permissionModeTone,
   reviveReason,
   reviveState,
@@ -940,6 +941,30 @@ describe('状態のラベル', () => {
     // 全承認をスキップしているセッションが埋もれたら、この工事は失敗である
     expect(permissionModeTone('bypassPermissions')).toContain('red')
     expect(permissionModeTone('plan')).not.toContain('red')
+  })
+
+  it('選択欄の色は、枠ではなく地で出す（枠は見えないくらいの薄さだけ）', () => {
+    // 修正ラッシュ_2026-1206 要望1：「枠線ベースではなく背景色ベースにして、ただし、
+    // 必要に応じて極細の（見えないくらいの）枠線を付けることは許可する。」
+    const modes = [null, ...PERMISSION_MODES.map((mode) => mode.value)]
+    for (const mode of modes) {
+      const face = permissionModeFace(mode)
+      expect(face, `${mode} に地が無い`).toMatch(/(^| )bg-/)
+      const edge = /(?:^| )border-[a-z]+(?:-\d+)?\/(\d+)(?: |$)/.exec(face)
+      expect(edge, `${mode} の枠が薄さを持っていない`).not.toBeNull()
+      expect(Number(edge?.[1]), `${mode} の枠が濃い`).toBeLessThanOrEqual(15)
+    }
+    expect(permissionModeFace('plan')).toContain('blue-400')
+    expect(permissionModeFace('dontAsk')).toBe(permissionModeFace('bypassPermissions'))
+    expect(permissionModeFace('auto')).toBe(permissionModeFace('acceptEdits'))
+    expect(permissionModeFace('bypassPermissions')).not.toBe(permissionModeFace('default'))
+    expect(permissionModeFace('acceptEdits')).not.toBe(permissionModeFace('default'))
+  })
+
+  it('一覧のカードの札は、左の太い帯の形を保つために枠の色を持ち続ける', () => {
+    // 札は `border-l-[3px]` の帯で形を作っている。地の版（permissionModeFace）へ
+    // 寄せると帯が消えるので、札だけは permissionModeTone のまま
+    expect(permissionModeTone('bypassPermissions')).toContain('border-red-500/60')
   })
 
   it('接続の印は、静止・明滅・エラーで分かれる', () => {

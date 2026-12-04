@@ -44,7 +44,7 @@ import {
   modelLabel,
   modelOptionLabel,
 } from '@/lib/models'
-import type { CardId } from '@/lib/protocol'
+import { NEUTRAL_FACE, type CardId } from '@/lib/protocol'
 import { useSessionCard } from '@/stores/sessions'
 import { modelTableFor, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -101,8 +101,8 @@ export function ModelPicker({ cardId }: Props) {
         // 読めるので判別はでき、読み上げには `aria-label` が効く
         className={`w-32 ${
           switching
-            ? 'border-amber-500/40 text-amber-300'
-            : 'border-border text-muted-foreground'
+            ? 'border-amber-500/15 bg-amber-500/20 text-amber-300'
+            : NEUTRAL_FACE
         }`}
       >
         {switching

@@ -49,7 +49,7 @@ import {
   nicknameOf,
   送る名前,
   permissionModeLabel,
-  permissionModeTone,
+  permissionModeFace,
   reviveReason,
   reviveState,
   statusDetail,
@@ -729,7 +729,7 @@ export function SessionView({
                 <span
                   data-testid="revive-mode"
                   data-mode={session.permission_mode}
-                  className={`shrink-0 rounded border px-1.5 py-0.5 text-[0.7rem] ${permissionModeTone(session.permission_mode)}`}
+                  className={`shrink-0 rounded border px-1.5 py-0.5 text-[0.7rem] ${permissionModeFace(session.permission_mode)}`}
                   title="このモードで起こし直します"
                 >
                   {permissionModeLabel(session.permission_mode)}

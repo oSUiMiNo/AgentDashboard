@@ -1023,6 +1023,34 @@ export function permissionModeTone(mode: PermissionMode | null): string {
   }
 }
 
+export const NEUTRAL_FACE = 'border-foreground/5 bg-muted text-muted-foreground'
+
+const MODE_FACES = new Map<string, string>([
+  ['plan', 'border-blue-400/15 bg-blue-400/20 text-blue-300'],
+])
+
+/**
+ * モードの色を地の色で出す版。選択欄・起動フォーム・復旧の札が使う
+ * （修正ラッシュ_2026-1206 要望1。決め方は `permissionModeTone` と同じ2段で、DESIGN.md §42.1）。
+ */
+export function permissionModeFace(mode: PermissionMode | null): string {
+  if (mode === null) {
+    return NEUTRAL_FACE
+  }
+  const 専用 = MODE_FACES.get(mode)
+  if (専用 !== undefined) {
+    return 専用
+  }
+  switch (permissionModeInfo(mode).danger) {
+    case 'high':
+      return 'border-red-500/15 bg-red-500/25 text-red-300'
+    case 'medium':
+      return 'border-amber-500/15 bg-amber-500/20 text-amber-300'
+    case 'low':
+      return NEUTRAL_FACE
+  }
+}
+
 /**
  * 繋がっているかを**点で伝える**（細かい修正 要件19・設計§3-6）。
  *

@@ -61,7 +61,7 @@ export function SelectTrigger({
         'flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 text-xs',
         'outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         'disabled:pointer-events-none disabled:opacity-50',
-        'data-[state=open]:bg-muted/40',
+        'transition-[filter] hover:brightness-110 data-[state=open]:brightness-125',
         className,
       )}
       {...props}

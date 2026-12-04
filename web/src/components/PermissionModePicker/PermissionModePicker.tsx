@@ -41,7 +41,7 @@ import {
   PERMISSION_MODES,
   permissionModeInfo,
   permissionModeLabel,
-  permissionModeTone,
+  permissionModeFace,
   type CardId,
   type PermissionMode,
   type PermissionReach,
@@ -113,7 +113,7 @@ export function PermissionModePicker({ cardId }: Props) {
         // **モデルと同じ 8rem**（帯の設計§4）。ここには上限が無かったので、
         // `自動（環境によっては切り替えられません）` という1つの選択肢が
         // 短いモードを選んでいるときも幅を決めていた
-        className={`w-32 ${permissionModeTone(current)}`}
+        className={`w-32 ${permissionModeFace(current)}`}
       >
         {/* まだ分からない状態を、空欄ではなく「不明」として出す */}
         {permissionModeLabel(current)}
