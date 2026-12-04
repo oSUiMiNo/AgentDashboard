@@ -207,7 +207,7 @@ export function Sidebar({
            **地はページより一段手前の面（`bg-sidebar` ＝ `--raised`）で、右へ影を落とす**
            （修正ラッシュ_2026-1206 要望15）。一覧の PJT 枠と同じ面・同じ角丸なので、
            2つの画面で「まとまりは一段手前の面で包む」がそろう。境目の線は持たない（要望14）。 */
-        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[10px_0_24px_-10px_oklch(0.10_0.03_256/0.6)] md:absolute md:w-[var(--files-folder-w,20rem)] md:rounded-xl md:py-2 md:pr-1 md:pl-2"
+        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[14px_0_32px_-8px_oklch(0.06_0.03_256/0.95)] md:absolute md:w-[var(--files-folder-w,20rem)] md:rounded-xl md:py-2 md:pr-1 md:pl-2"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>
