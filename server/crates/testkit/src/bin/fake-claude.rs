@@ -833,7 +833,6 @@ fn main() {
     }
 }
 
-/// 作業ディレクトリに信頼の確認の目印があれば、その並びの選択肢を返す。
 fn base64(bytes: &[u8]) -> String {
     const 字: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut 出 = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -857,6 +856,7 @@ fn base64(bytes: &[u8]) -> String {
     出
 }
 
+/// 作業ディレクトリに信頼の確認の目印があれば、その並びの選択肢を返す。
 fn trust_options_from_cwd() -> Option<&'static [&'static str]> {
     let text = std::fs::read_to_string(TRUST_MARKER_FILE).ok()?;
     Some(if text.trim() == "yes-first" {
