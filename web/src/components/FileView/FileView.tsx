@@ -60,7 +60,7 @@ import {
 } from '@/components/ui/glyphs'
 import { fileIcon, fileKind, needsSandbox } from '@/lib/fileKind'
 import { markdownAssetPath } from '@/lib/markdownAsset'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, formatMegabytes } from '@/lib/format'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { tabLabels } from '@/lib/fileTabs'
 import { FileTypeIcon } from '@/components/ui/fileTypeIcon'
@@ -1351,7 +1351,7 @@ export function FileView({
             {窓で読む
               ? '。生テキストは読み込んだ範囲だけを探します'
               : content !== null && content.bytes > FORMAT_DEFAULT_LIMIT
-                ? `。大きいので時間がかかります：${content.bytes} バイト`
+                ? `。大きいので時間がかかります：${formatMegabytes(content.bytes)}`
                 : ''}
             ）。
           </span>
@@ -1483,7 +1483,7 @@ export function FileView({
           禁じてはいないので、押せば整形する——待つと決めるのは利用者 */}
       {markdown && mode === 'viewer' && content !== null && content.bytes > FORMAT_DEFAULT_LIMIT && !窓で読む && (
         <p data-testid="file-heavy" className="text-xs text-amber-300">
-          大きいので整形に時間がかかります（{content.bytes} バイト）。「編集する」に
+          大きいので整形に時間がかかります（{formatMegabytes(content.bytes)}）。「編集する」に
           切り替えると、整形せずに出します。
         </p>
       )}

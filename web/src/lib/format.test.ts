@@ -1,4 +1,4 @@
-import { formatBytes } from './format'
+import { formatBytes, formatMegabytes } from './format'
 
 /**
  * 大きさの表記（ファイル閲覧の上限を設定から変え、大きいものは流し読みする テスト計画フェーズ6
@@ -28,5 +28,15 @@ describe('formatBytes', () => {
     [5_497_558_138_880, '5.0 TB'],
   ])('%d バイトは %s', (bytes, want) => {
     expect(formatBytes(bytes)).toBe(want)
+  })
+})
+
+describe('formatMegabytes', () => {
+  it('1 MB 未満も MB で出す（整形の待ちの知らせ。修正ラッシュ_2026-1206 要望2）', () => {
+    expect(formatMegabytes(1347644)).toBe('1.3 MB')
+    expect(formatMegabytes(512 * 1024)).toBe('0.5 MB')
+    expect(formatMegabytes(256 * 1024)).toBe('0.3 MB')
+    expect(formatMegabytes(150 * 1024 * 1024)).toBe('150 MB')
+    expect(formatMegabytes(0)).toBe('0.0 MB')
   })
 })

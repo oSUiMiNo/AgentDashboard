@@ -30,3 +30,9 @@ export function formatBytes(bytes: number): string {
   const digits = unit >= 2 && value < 100 ? 1 : 0
   return `${value.toFixed(digits)} ${UNITS[unit]}`
 }
+
+/** バイト数を MB に揃えて出す（1 MB 未満も「0.5 MB」のように MB で出す。修正ラッシュ_2026-1206 要望2）。 */
+export function formatMegabytes(bytes: number): string {
+  const value = Number.isFinite(bytes) && bytes > 0 ? bytes / 1024 / 1024 : 0
+  return `${value.toFixed(value >= 100 ? 0 : 1)} MB`
+}
