@@ -76,6 +76,7 @@ import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
 import { SlashCommandLine } from './SlashCommandLine'
 import { formatDateTime, formatSentAt } from '@/lib/time'
+import { useToday } from '@/lib/sessions'
 import { CopyMessageButton } from './CopyMessageButton'
 import { RecordFields } from './RecordFields'
 
@@ -847,6 +848,7 @@ function UnknownRecordBody({
  * 描く道が無い」の実体になっている。
  */
 function SentAt({ ts, className = '' }: { ts: number; className?: string }) {
+  useToday()
   const 字 = formatSentAt(ts)
   if (字 === null) {
     return null

@@ -1,11 +1,5 @@
-/**
- * 吹き出しとアシスタントの本文に、送られた時刻を出す（修正ラッシュ_2026-1206 要望16）。
- *
- * 出すのは発言（利用者の吹き出し・機械が入れた吹き出し・アシスタントの本文）だけで、
- * 思考やツールの行には出さない。位置と見た目は画面の試験と撮影で見る。
- */
-import { render, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TreeNode } from '@/lib/protocol'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
@@ -64,6 +58,28 @@ describe('送られた時刻', () => {
   it('マウスを載せると、日付つきの時刻が出る', async () => {
     await 置く(行({ kind: 'user_message', text: '指示です' }, 'u1'))
     expect(時刻('user_message')?.getAttribute('title')).toMatch(/\d{4}\/\d{2}\/\d{2}/)
+  })
+
+  it('開いたまま日付が変わったら、前の日の発言に日付を付け直す', async () => {
+    const 今日 = new Date()
+    今日.setHours(23, 59, 58, 0)
+    const 昨夜の23時40分 = new Date(今日)
+    昨夜の23時40分.setHours(23, 40, 0, 0)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(今日)
+      await 置く(行({ kind: 'user_message', text: '指示です' }, 'u1', 昨夜の23時40分.getTime()))
+      expect(時刻('user_message')).toHaveTextContent(/^23:40$/)
+
+      act(() => {
+        vi.setSystemTime(今日.getTime() + 5_000)
+        vi.advanceTimersByTime(1_000)
+      })
+      const 日付 = `${昨夜の23時40分.getMonth() + 1}/${昨夜の23時40分.getDate()} 23:40`
+      expect(時刻('user_message')).toHaveTextContent(日付)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('時刻が分からない行には出さない', async () => {

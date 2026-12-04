@@ -69,6 +69,14 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
+export function useToday(): string {
+  return useSyncExternalStore(
+    subscribe,
+    () => new Date(now).toDateString(),
+    () => new Date(now).toDateString(),
+  )
+}
+
 /** 1秒ごとに進む現在時刻。 */
 export function useNow(): number {
   return useSyncExternalStore(
