@@ -39,9 +39,13 @@ import { projectDisplayName } from '@/lib/path'
 import { useProjects } from '@/stores/projects'
 import { SessionTile } from '@/components/SessionTile/SessionTile'
 import { Button } from '@/components/ui/button'
+import { TrashGlyph } from '@/components/ui/glyphs'
 import type { CardId, ProjectKind } from '@/lib/protocol'
 import { projectPath } from '@/lib/routes'
+import { PJTを消す } from '@/lib/projectRemove'
 import { sectionText } from '@/lib/sectionText'
+import { useWsStore } from '@/stores/ws'
+import { RemoveConfirm } from './RemoveConfirm'
 
 interface Props {
   /** `agent_id` かローカルを表す `'local'` */
@@ -168,16 +172,10 @@ export function ProjectGroup({
       return
     }
     setError(null)
-    try {
-      const response = await fetch(`/api/projects/${projectId}`, {
-        method: 'DELETE',
-      })
-      if (!response.ok) {
-        setError((await response.text()).trim() || '消せませんでした')
-      }
-      // 消えたことは `project_removed` で届く（**書けてから配られる**。設計§11）
-    } catch {
-      setError('消せませんでした')
+    // 消えたことは `project_removed` で届く（**書けてから配られる**。設計§11）
+    const 断り = await PJTを消す(projectId, cards, useWsStore.getState().archive)
+    if (断り !== null) {
+      setError(断り)
     }
   }
 
@@ -312,23 +310,31 @@ export function ProjectGroup({
           {cards.length}セッション
         </span>
         {projectId !== undefined && (
-          <Button
-            type="button"
-            variant="ghost"
-            data-testid="project-remove"
-            data-no-grab=""
-            disabled={busy}
-            aria-label={text.removeLabel}
-            title={text.removeTitle(busy)}
-            className="shrink-0 px-2 py-0.5 text-xs"
-            onClick={(event) => {
-              // 余白のクリック（＝画面を開く）と取り違えない
-              event.stopPropagation()
+          <RemoveConfirm
+            問い={text.removeAsk(名前)}
+            添え書き={text.removeDetail(cards.length)}
+            testId="project-remove"
+            onConfirm={() => {
               void remove()
             }}
           >
-            ×
-          </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="project-remove"
+              data-no-grab=""
+              aria-label={text.removeLabel}
+              title={text.removeTitle(busy)}
+              className="text-muted-foreground hover:text-foreground -my-1.5 shrink-0 self-center"
+              onClick={(event) => {
+                // 余白のクリック（＝画面を開く）と取り違えない
+                event.stopPropagation()
+              }}
+            >
+              <TrashGlyph className="size-[18px]" />
+            </Button>
+          </RemoveConfirm>
         )}
       </header>
 

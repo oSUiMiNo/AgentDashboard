@@ -171,13 +171,23 @@ describe('ProjectGroup', () => {
     expect(screen.queryByTestId('project-remove')).toBeNull()
   })
 
-  it('追加した枠には「×」が出て、セッションが居ると押せない', () => {
-    // 走っている作業を巻き添えにしない。**押せない理由も画面に出す**（設計§13）
+  it('追加した枠にはゴミ箱が出て、セッションが居ても押せる。押すとその場で確かめる（修正ラッシュ_2026-1206 要望10）', async () => {
+    // 走っている作業を黙って巻き添えにしない。押せなくするのではなく、中のセッションも
+    // 止めることを確認の中で言ってから外す（利用者の指定）
     renderGroup([meta('a')], 'p1')
 
     const remove = screen.getByTestId('project-remove')
-    expect(remove).toBeDisabled()
-    expect(remove).toHaveAttribute('title', expect.stringContaining('セッションが動いている'))
+    expect(remove).toBeEnabled()
+    expect(remove.querySelector('svg')).not.toBeNull()
+    expect(remove.textContent).toBe('')
+    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
+
+    await userEvent.click(remove)
+    expect(screen.getByTestId('project-remove-ask')).toHaveTextContent('中の 1セッションも止めて')
+    expect(screen.getByTestId('current-path')).not.toHaveTextContent('/p/')
+
+    await userEvent.click(screen.getByTestId('project-remove-cancel'))
+    expect(screen.queryByTestId('project-remove-ask')).toBeNull()
   })
 
   it('ハーネスの枠は、外すボタンも読み上げも設定フォルダと言う', () => {
@@ -185,7 +195,7 @@ describe('ProjectGroup', () => {
 
     const remove = screen.getByTestId('project-remove')
     expect(remove).toHaveAttribute('aria-label', 'この設定フォルダを一覧から外す')
-    expect(remove).toHaveAttribute('title', expect.stringContaining('セッションが動いている'))
+    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
     expect(screen.getByTestId('project-group')).toHaveAttribute(
       'aria-label',
       `設定フォルダの枠 ${PROJECT}`,

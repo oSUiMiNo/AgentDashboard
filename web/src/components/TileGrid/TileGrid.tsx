@@ -52,6 +52,8 @@ import { saveProjectOrder } from '@/stores/projects'
 import { clearSelection, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
+import { PJTを消す } from '@/lib/projectRemove'
+import { RemoveConfirm } from '@/components/ProjectGroup/RemoveConfirm'
 
 /** 読み上げの文言を差し替えるまでの待ち（ms）。連打を1回にまとめる（設計§15-6） */
 export const ANNOUNCE_DEBOUNCE_MS = 100
@@ -404,11 +406,13 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   const 消せる =
     選択.kind === 'card'
       ? 選択.ids
-      : // **走っているセッションを持つ枠は外せない**（設計§10）。まとめて押しても同じ
-        選択.ids.filter((id) => {
-          const group = frames.find((each) => each.projectId === id)
-          return group !== undefined && group.cards.length === 0
-        })
+      : 選択.ids.filter((id) => frames.some((each) => each.projectId === id))
+  const 巻き込むセッション数 =
+    選択.kind === 'card'
+      ? 消せる.length
+      : frames
+          .filter((group) => group.projectId !== undefined && 消せる.includes(group.projectId))
+          .reduce((合計, group) => 合計 + group.cards.length, 0)
 
   /*
     **待っている間は、選択が外れても帯を隠さない。** 隠すと「やめる」が見えなくなり、
@@ -423,12 +427,9 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
       }
     } else {
       for (const id of 消せる) {
-        // 口は増やさない。既存の削除を、選んだぶんだけ呼ぶ
-        try {
-          await fetch(`/api/projects/${id}`, { method: 'DELETE' })
-        } catch {
-          // 消えたことは `project_removed` で届く。届かなければ画面は変わらない
-        }
+        const group = frames.find((each) => each.projectId === id)
+        // 消えたことは `project_removed` で届く。届かなければ画面は変わらない
+        await PJTを消す(id, group?.cards ?? [], archive)
       }
     }
     clearSelection()
@@ -860,28 +861,42 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                 <PowerGlyph className="size-3.5" />
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              data-testid="bulk-remove"
-              disabled={消せる.length === 0}
-              aria-label={
+            <RemoveConfirm
+              問い={
                 選択.kind === 'card'
-                  ? `選んだ ${消せる.length}枚を一覧から外す`
-                  : `選んだ ${消せる.length}枠を一覧から外す`
+                  ? `選んだ ${消せる.length}枚を一覧から外しますか？`
+                  : `選んだ ${消せる.length}枠を一覧から外しますか？`
               }
-              title={
+              添え書き={
                 選択.kind === 'card'
-                  ? '選んだカードを一覧から外します（履歴は残ります）'
-                  : text.bulkRemoveTitle
+                  ? '動いているセッションは止めて外します。会話の履歴は残ります。'
+                  : text.removeDetail(巻き込むセッション数)
               }
-              onClick={() => {
+              testId="bulk-remove"
+              onConfirm={() => {
                 void まとめて外す()
               }}
             >
-              <TrashGlyph className="size-3.5" />
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                data-testid="bulk-remove"
+                disabled={消せる.length === 0}
+                aria-label={
+                  選択.kind === 'card'
+                    ? `選んだ ${消せる.length}枚を一覧から外す`
+                    : `選んだ ${消せる.length}枠を一覧から外す`
+                }
+                title={
+                  選択.kind === 'card'
+                    ? '選んだカードを一覧から外します（動いているものは止めます。履歴は残ります）'
+                    : text.bulkRemoveTitle
+                }
+              >
+                <TrashGlyph className="size-3.5" />
+              </Button>
+            </RemoveConfirm>
           </div>
         </div>
 

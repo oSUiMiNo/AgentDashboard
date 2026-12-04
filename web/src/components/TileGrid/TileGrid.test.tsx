@@ -1953,6 +1953,23 @@ describe('ハーネスの一覧', () => {
     expect(screen.getByTestId('bulk-remove').getAttribute('title')).not.toContain('PJT')
   })
 
+  it('セッションの居る枠を選んでも、まとめて外すは押せて、その場で中のセッション数を言って確かめる（修正ラッシュ_2026-1206 要望10）', async () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project')])
+    applySessionSnapshot([meta('a', { project: '/dev/app' })])
+    renderSection('project')
+
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'p')
+    })
+
+    const 外す = screen.getByTestId('bulk-remove')
+    expect(外す).toBeEnabled()
+    await userEvent.click(外す)
+    expect(screen.getByTestId('bulk-remove-ask')).toHaveTextContent('選んだ 1枠を一覧から外しますか？')
+    expect(screen.getByTestId('bulk-remove-ask')).toHaveTextContent('中の 1セッションも止めて')
+  })
+
   it('ハーネスの一覧で選んだカードの電源は、ハーネスの箱の止まったカードだけを数える', () => {
     applyProjectSnapshot([frame('p', '/dev/app', 'project'), frame('h', HARNESS_DIR, 'harness')])
     applySessionSnapshot([

@@ -674,3 +674,28 @@ test('②行の札と復旧ボタンが、板として浮いている', async ({
   // 影は場所を取らない。**カードの高さが動いていない**
   expect(実測.カード高).toBeLessThanOrEqual(140)
 })
+
+test('セッションの居る PJT 枠も、ゴミ箱からその場で確かめて、中のセッションごと外せる（修正ラッシュ_2026-1206 要望10）', async ({
+  page,
+}) => {
+  /*
+    以前はセッションが1本でも居る枠は外せず、ボタンが押せないまま理由も分からなかった
+    （利用者の指摘）。押せるようにし、中のセッションも止めて外すことをその場で言ってから外す
+  */
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const 枠 = page.locator('[data-testid="project-group"]').filter({ has: tile })
+  await expect(枠).toHaveCount(1)
+
+  await 枠.getByTestId('project-remove').click()
+  const 確認 = page.getByTestId('project-remove-ask')
+  await expect(確認).toContainText('中の 1セッションも止めて')
+  await page.getByTestId('project-remove-cancel').click()
+  await expect(確認).toHaveCount(0)
+  await expect(枠).toHaveCount(1)
+
+  await 枠.getByTestId('project-remove').click()
+  await page.getByTestId('project-remove-confirm').click()
+  await expect(tile).toHaveCount(0, { timeout: 20_000 })
+  await expect(枠).toHaveCount(0, { timeout: 20_000 })
+})
