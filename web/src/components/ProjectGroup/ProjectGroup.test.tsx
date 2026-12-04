@@ -245,7 +245,7 @@ describe('ProjectGroup', () => {
       `data-selected` は出しているのに、それを読む className も CSS も無かった。
 
       枠は**状態の色を1つも持たない**ので、カードより自由に使える。
-      §27.3 の候補から3つ当てる——背景・枠線の色・左端の帯。
+      §27.3 の候補から当てる——背景・左端の帯（縁取りは修正ラッシュ_2026-1206 要望11 で無くした）。
     */
     renderGroup([meta('a')], 'p1')
 
@@ -253,7 +253,7 @@ describe('ProjectGroup', () => {
     const 枠 = screen.getByTestId('project-group')
     expect(枠).toHaveAttribute('data-selected', 'true')
     expect(枠.className).toContain('bg-select-field')
-    expect(枠.className).toContain('border-select')
+    expect(枠.className).not.toMatch(/(^|\s)border(-|\s|$)/)
     expect(枠.className).toMatch(/shadow-\[inset_3px/)
   })
 
@@ -268,12 +268,12 @@ describe('ProjectGroup', () => {
     renderGroup([meta('a')], 'p1')
     const 枠 = screen.getByTestId('project-group')
 
-    expect(枠.className).toContain('hover:bg-muted/20')
+    expect(枠.className).toContain('hover:bg-raised-hover')
     expect(枠.className).not.toContain('bg-select-field')
 
     await userEvent.click(枠)
 
-    expect(枠.className).not.toContain('hover:bg-muted/20')
+    expect(枠.className).not.toContain('hover:bg-raised-hover')
     expect(枠.className).toContain('hover:bg-select-field-hover')
   })
 

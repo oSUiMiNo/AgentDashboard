@@ -13,15 +13,18 @@
  * **セッションが0本でも余白は押せる**（イシューグループ_2026_0805_0514 §14）。
  * 枠だけを足した直後がその状態で、開いた先には「+」だけが出る。
  *
- * # 「×」が消すのは枠だけ
+ * # ゴミ箱が消すのは枠と、その中のカード
  *
- * カードでも履歴でもない（§13）。**セッションが1本でも居るあいだは押せない**——
- * 走っている作業を巻き添えにしないため。押せない理由は画面に出す。
+ * 履歴は消さない（§13）。セッションが居る枠も押せるが、**押すとその場で確かめ、
+ * 中の N セッションも止めることを言ってから**外す（修正ラッシュ_2026-1206 要望10）。
+ * サーバーはセッションが居る枠の削除を断るので、中のカードを外し終えてから枠を消す
+ * （`lib/projectRemove.ts`）。
  *
- * カードから逆算して出ている箱には「×」を出さない。消す対象を持たないので、
+ * カードから逆算して出ている箱にはゴミ箱を出さない。消す対象を持たないので、
  * そちらはカードが全部無くなれば自然に消える。
  *
- * 破線の枠にしてあるのは、**枠の内側そのものが押せる**ことを見た目で示すため。
+ * 枠は縁取りを持たず、ページの地より一段手前の面（`--raised`）で包む（修正ラッシュ_2026-1206
+ * 要望11）。押せることは、マウスを載せたときに面が一段明るくなることで示す。
  */
 
 import { AnimatePresence } from 'motion/react'
@@ -258,8 +261,8 @@ export function ProjectGroup({
         **`tile.css` 側へ書かないこと。** あちらはレイヤ外なので Hover に無条件で勝ち、
         **選ばれた枠では Hover が一切効かなくなる**。枠の色は className が全部持つ。
 
-        **破線は外さない。** 破線は「枠の内側そのものが押せる」ことを示しているので、
-        選んだからといって押せなくなるわけではない。線種は変えず**色だけ**変える。
+        **縁取りは持たない**（修正ラッシュ_2026-1206 要望11。前は破線だった）。枠は
+        ページの地より一段手前の面（`--raised`）で包み、選んだ枠は紫を混ぜた面と左端の帯で示す。
 
         **Pressed は作らない**（§35.1）。`:active` は**押した要素の先祖にも当たる**ので、
         `active:` を足すと**中のカードを押すたびに枠ごと縮む**。§8 の床「反応3つ」は
@@ -268,10 +271,10 @@ export function ProjectGroup({
         `transition-colors` から広げているのは、**左端の帯（`box-shadow`）が瞬間で出ると、
         色だけがなめらかに変わって帯だけ飛び出す**ため。
       */
-      className={`cursor-pointer rounded-xl border border-dashed p-3 transition-[color,background-color,border-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 ${
+      className={`cursor-pointer rounded-xl p-3 transition-[color,background-color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
         押し方.selected
-          ? 'border-select bg-select-field hover:bg-select-field-hover shadow-[inset_3px_0_0_var(--select)]'
-          : 'border-border hover:border-primary/40 hover:bg-muted/20'
+          ? 'bg-select-field hover:bg-select-field-hover shadow-[inset_3px_0_0_var(--select)]'
+          : 'bg-raised hover:bg-raised-hover'
       }`}
     >
       <header className="mb-2 flex items-baseline gap-2">
