@@ -43,7 +43,8 @@
     --color-sidebar-foreground: var(--sidebar-foreground);
     --color-sidebar: var(--sidebar);
     --color-raised: var(--raised);
-    --color-raised-hover: var(--raised-hover);
+    --color-frame: var(--frame);
+    --color-frame-hover: var(--frame-hover);
     --color-chart-5: var(--chart-5);
     --color-chart-4: var(--chart-4);
     --color-chart-3: var(--chart-3);
@@ -172,16 +173,17 @@
       選ばれた PJT枠の地。**カードより薄い。** 枠はカード十数枚ぶんの面積を持つので、
       カードと同じ濃さで塗ると §11.3 の比率（Neutral 75〜85%）を一枚で割る。
     */
-    --select-field: color-mix(in srgb, var(--select) 14%, var(--raised));
+    --select-field: color-mix(in srgb, var(--select) 14%, var(--frame));
     /* 選ばれた枠に、さらにマウスを乗せたとき。**選択を消さずに一段だけ上げる** */
-    --select-field-hover: color-mix(in srgb, var(--select) 20%, var(--raised));
+    --select-field-hover: color-mix(in srgb, var(--select) 20%, var(--frame));
 
     --background: oklch(0.215 0.028 256);
     --foreground: oklch(0.955 0.010 256);
     --card: oklch(0.255 0.030 256);
     --card-foreground: oklch(0.955 0.010 256);
     --raised: oklch(0.250 0.034 256);
-    --raised-hover: oklch(0.268 0.034 256);
+    --frame: oklch(0.238 0.033 256);
+    --frame-hover: oklch(0.250 0.034 256);
     --popover: oklch(0.285 0.030 256);
     --popover-foreground: oklch(0.955 0.010 256);
     --primary: oklch(0.93 0.012 256);

@@ -268,12 +268,12 @@ describe('ProjectGroup', () => {
     renderGroup([meta('a')], 'p1')
     const 枠 = screen.getByTestId('project-group')
 
-    expect(枠.className).toContain('hover:bg-raised-hover')
+    expect(枠.className).toContain('hover:bg-frame-hover')
     expect(枠.className).not.toContain('bg-select-field')
 
     await userEvent.click(枠)
 
-    expect(枠.className).not.toContain('hover:bg-raised-hover')
+    expect(枠.className).not.toContain('hover:bg-frame-hover')
     expect(枠.className).toContain('hover:bg-select-field-hover')
   })
 

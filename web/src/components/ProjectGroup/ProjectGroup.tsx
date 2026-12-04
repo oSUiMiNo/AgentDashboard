@@ -23,8 +23,9 @@
  * カードから逆算して出ている箱にはゴミ箱を出さない。消す対象を持たないので、
  * そちらはカードが全部無くなれば自然に消える。
  *
- * 枠は縁取りを持たず、ページの地より一段手前の面（`--raised`）で包む（修正ラッシュ_2026-1206
- * 要望11）。押せることは、マウスを載せたときに面が一段明るくなることで示す。
+ * 枠は縁取りを持たず、ページの地とカードの地の間の面（`--frame`）で包む（修正ラッシュ_2026-1206
+ * 要望11）。押せることは、マウスを載せたときに面が一段明るくなることで示す。明るくしても
+ * カードの地（`--card`）は越えない——越えるとカードが枠へ沈んで見える。
  */
 
 import { AnimatePresence } from 'motion/react'
@@ -272,7 +273,7 @@ export function ProjectGroup({
         **選ばれた枠では Hover が一切効かなくなる**。枠の色は className が全部持つ。
 
         **縁取りは持たない**（修正ラッシュ_2026-1206 要望11。前は破線だった）。枠は
-        ページの地より一段手前の面（`--raised`）で包み、選んだ枠は紫を混ぜた面と左端の帯で示す。
+        ページの地とカードの地の間の面（`--frame`）で包み、選んだ枠は紫を混ぜた面と左端の帯で示す。
 
         **Pressed は作らない**（§35.1）。`:active` は**押した要素の先祖にも当たる**ので、
         `active:` を足すと**中のカードを押すたびに枠ごと縮む**。§8 の床「反応3つ」は
@@ -284,7 +285,7 @@ export function ProjectGroup({
       className={`cursor-pointer rounded-xl p-3 transition-[color,background-color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
         押し方.selected
           ? 'bg-select-field hover:bg-select-field-hover shadow-[inset_3px_0_0_var(--select)]'
-          : 'bg-raised hover:bg-raised-hover'
+          : 'bg-frame hover:bg-frame-hover'
       }`}
     >
       <header className="mb-2 flex items-baseline gap-2">
