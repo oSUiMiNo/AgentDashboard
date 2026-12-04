@@ -782,9 +782,11 @@ test.describe('端末の格子', () => {
     await expect
       .poll(async () => (await 寸法(page)).clientWidth, { timeout: 5_000 })
       .toBeGreaterThan(600)
+    await expect
+      .poll(async () => (await 寸法(page)).はみ出す, { message: '区画に収まること', timeout: 3_000 })
+      .toBe(false)
     const 窓 = await 寸法(page)
     expect(窓.clientWidth, '区画は 672px のまま').toBeLessThanOrEqual(672)
-    expect(窓.はみ出す, '区画に収まること').toBe(false)
     expect(窓.バーの厚み, '横スクロールバーが出ないこと').toBe(0)
     expect(窓.fontSize, 'PC では 8〜10px に収まること').toBeGreaterThanOrEqual(8)
     expect(窓.fontSize).toBeLessThanOrEqual(10)
