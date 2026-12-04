@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import {
@@ -14,8 +14,10 @@ import {
   applySessionSnapshot,
   clearSessions,
   getSessions,
+  setAccountFilter,
   upsertSession,
 } from '@/stores/sessions'
+import { clearAppNotices, getAppNotices } from '@/stores/appNotices'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -1968,6 +1970,65 @@ describe('ハーネスの一覧', () => {
     await userEvent.click(外す)
     expect(screen.getByTestId('bulk-remove-ask')).toHaveTextContent('選んだ 1枠を一覧から外しますか？')
     expect(screen.getByTestId('bulk-remove-ask')).toHaveTextContent('中の 1セッションも止めて')
+  })
+
+  it('アカウントで絞り込んで見えていないセッションも、止める数に入れて言う', async () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project')])
+    applySessionSnapshot([
+      meta('a', { project: '/dev/app', toml_account: 'A' }),
+      meta('b', { project: '/dev/app', toml_account: 'B' }),
+    ])
+    act(() => setAccountFilter('A'))
+    renderSection('project')
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'p')
+    })
+
+    await userEvent.click(screen.getByTestId('bulk-remove'))
+    expect(screen.getByTestId('bulk-remove-ask')).toHaveTextContent('中の 2セッションも止めて')
+    act(() => setAccountFilter(null))
+  })
+
+  it('確かめの小窓を Esc で閉じても、選んだものは外れない', async () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project')])
+    renderSection('project')
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'p')
+    })
+
+    await userEvent.click(screen.getByTestId('bulk-remove'))
+    expect(screen.getByTestId('bulk-remove-ask')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('bulk-remove-ask')).toBeNull()
+    expect(getSelection().ids).toEqual(['p'])
+  })
+
+  it('外せなかった枠は、理由をアプリの知らせに出す。外している間はもう一度押せない', async () => {
+    clearAppNotices()
+    applyProjectSnapshot([frame('p', '/dev/app', 'project')])
+    let 返す: (response: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (返す = resolve))),
+    )
+    renderSection('project')
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'p')
+    })
+
+    await userEvent.click(screen.getByTestId('bulk-remove'))
+    await userEvent.click(screen.getByTestId('bulk-remove-confirm'))
+    expect(screen.getByTestId('bulk-remove')).toBeDisabled()
+
+    await act(async () => 返す(new Response('いまは消せません', { status: 409 })))
+    await waitFor(() =>
+      expect(getAppNotices().map((notice) => notice.message)).toContainEqual(
+        expect.stringContaining('いまは消せません'),
+      ),
+    )
   })
 
   it('ハーネスの一覧で選んだカードの電源は、ハーネスの箱の止まったカードだけを数える', () => {

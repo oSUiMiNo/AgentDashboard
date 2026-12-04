@@ -45,7 +45,7 @@ import { Button } from '@/components/ui/button'
 import { TrashGlyph } from '@/components/ui/glyphs'
 import type { CardId, ProjectKind } from '@/lib/protocol'
 import { projectPath } from '@/lib/routes'
-import { PJTを消す } from '@/lib/projectRemove'
+import { PJTを消す, 枠のセッション } from '@/lib/projectRemove'
 import { sectionText } from '@/lib/sectionText'
 import { useWsStore } from '@/stores/ws'
 import { RemoveConfirm } from './RemoveConfirm'
@@ -170,15 +170,25 @@ export function ProjectGroup({
     onCommit: (next) => 並びを送る(next),
   })
 
+  const [外している, set外している] = useState(false)
   const remove = async () => {
-    if (projectId === undefined) {
+    if (projectId === undefined || 外している) {
       return
     }
     setError(null)
-    // 消えたことは `project_removed` で届く（**書けてから配られる**。設計§11）
-    const 断り = await PJTを消す(projectId, cards, useWsStore.getState().archive)
-    if (断り !== null) {
-      setError(断り)
+    set外している(true)
+    try {
+      // 消えたことは `project_removed` で届く（**書けてから配られる**。設計§11）
+      const 断り = await PJTを消す(
+        projectId,
+        枠のセッション(host, project),
+        useWsStore.getState().archive,
+      )
+      if (断り !== null) {
+        setError(断り)
+      }
+    } finally {
+      set外している(false)
     }
   }
 
@@ -315,7 +325,7 @@ export function ProjectGroup({
         {projectId !== undefined && (
           <RemoveConfirm
             問い={text.removeAsk(名前)}
-            添え書き={text.removeDetail(cards.length)}
+            添え書き={text.removeDetail(枠のセッション(host, project).length)}
             testId="project-remove"
             onConfirm={() => {
               void remove()
@@ -327,6 +337,7 @@ export function ProjectGroup({
               size="icon"
               data-testid="project-remove"
               data-no-grab=""
+              disabled={外している}
               aria-label={text.removeLabel}
               title={text.removeTitle(busy)}
               className="text-muted-foreground hover:text-foreground -my-1.5 shrink-0 self-center"

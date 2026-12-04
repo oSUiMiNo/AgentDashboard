@@ -1,11 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const 残っている = new Set<string>()
+let 全部: { card_id: string; project: string; agent_id: string | null; toml_account: string | null }[] = []
 vi.mock('@/stores/sessions', () => ({
   getSession: (cardId: string) => (残っている.has(cardId) ? { card_id: cardId } : undefined),
+  getSessions: () => 全部,
 }))
 
-const { PJTを消す } = await import('./projectRemove')
+const { PJTを消す, 枠のセッション } = await import('./projectRemove')
+
+describe('枠のセッション', () => {
+  it('アカウントの絞り込みに関係なく、その PC とパスの組のセッションを全部返す（サーバは全部を数えて断るため）', () => {
+    全部 = [
+      { card_id: 'a', project: '/dev/app', agent_id: null, toml_account: 'A' },
+      { card_id: 'b', project: '/dev/app', agent_id: null, toml_account: 'B' },
+      { card_id: 'c', project: '/dev/other', agent_id: null, toml_account: 'A' },
+      { card_id: 'd', project: '/dev/app', agent_id: 'pc-2', toml_account: 'A' },
+    ]
+    expect(枠のセッション('local', '/dev/app')).toEqual(['a', 'b'])
+    expect(枠のセッション('pc-2', '/dev/app')).toEqual(['d'])
+  })
+})
 
 describe('PJT を消す（修正ラッシュ_2026-1206 要望10）', () => {
   let fetchMock: ReturnType<typeof vi.fn>

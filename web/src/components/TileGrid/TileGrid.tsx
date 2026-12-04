@@ -52,7 +52,10 @@ import { saveProjectOrder } from '@/stores/projects'
 import { clearSelection, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
-import { PJTを消す } from '@/lib/projectRemove'
+import { PJTを消す, 枠のセッション } from '@/lib/projectRemove'
+import { projectDisplayName } from '@/lib/path'
+import { pushReplyNotice } from '@/stores/appNotices'
+import { getProjects } from '@/stores/projects'
 import { RemoveConfirm } from '@/components/ProjectGroup/RemoveConfirm'
 
 /** 読み上げの文言を差し替えるまでの待ち（ms）。連打を1回にまとめる（設計§15-6） */
@@ -125,7 +128,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   */
   useEffect(() => {
     const 押した = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         clearSelection()
       }
     }
@@ -412,7 +415,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
       ? 消せる.length
       : frames
           .filter((group) => group.projectId !== undefined && 消せる.includes(group.projectId))
-          .reduce((合計, group) => 合計 + group.cards.length, 0)
+          .reduce((合計, group) => 合計 + 枠のセッション(group.host, group.project).length, 0)
 
   /*
     **待っている間は、選択が外れても帯を隠さない。** 隠すと「やめる」が見えなくなり、
@@ -420,19 +423,37 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   */
   const 帯を隠す = 選択.ids.length === 0 && waiting === null
 
+  const [外している, set外している] = useState(false)
   const まとめて外す = async () => {
-    if (選択.kind === 'card') {
-      for (const cardId of 消せる) {
-        archive(cardId)
-      }
-    } else {
-      for (const id of 消せる) {
-        const group = frames.find((each) => each.projectId === id)
-        // 消えたことは `project_removed` で届く。届かなければ画面は変わらない
-        await PJTを消す(id, group?.cards ?? [], archive)
-      }
+    if (外している) {
+      return
     }
-    clearSelection()
+    set外している(true)
+    try {
+      if (選択.kind === 'card') {
+        for (const cardId of 消せる) {
+          archive(cardId)
+        }
+      } else {
+        for (const id of 消せる) {
+          const group = frames.find((each) => each.projectId === id)
+          // 消えたことは `project_removed` で届く。届かなければ画面は変わらない
+          const 断り = await PJTを消す(
+            id,
+            group === undefined ? [] : 枠のセッション(group.host, group.project),
+            archive,
+          )
+          if (断り !== null) {
+            const 名前 =
+              group === undefined ? id : projectDisplayName(group.project, getProjects())
+            pushReplyNotice(`「${名前}」を外せませんでした：${断り}`)
+          }
+        }
+      }
+    } finally {
+      set外している(false)
+      clearSelection()
+    }
   }
 
   /**
@@ -882,7 +903,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                 variant="outline"
                 size="icon-sm"
                 data-testid="bulk-remove"
-                disabled={消せる.length === 0}
+                disabled={消せる.length === 0 || 外している}
                 aria-label={
                   選択.kind === 'card'
                     ? `選んだ ${消せる.length}枚を一覧から外す`

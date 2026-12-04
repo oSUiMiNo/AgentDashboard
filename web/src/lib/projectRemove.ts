@@ -1,7 +1,14 @@
 import type { CardId } from '@/lib/protocol'
-import { getSession } from '@/stores/sessions'
+import { LOCAL_HOST } from '@/lib/routes'
+import { getSession, getSessions } from '@/stores/sessions'
 
 export const 外しきる待ちの上限 = 15_000
+
+export function 枠のセッション(host: string, project: string): CardId[] {
+  return getSessions()
+    .filter((meta) => (meta.agent_id ?? LOCAL_HOST) === host && meta.project === project)
+    .map((meta) => meta.card_id)
+}
 
 export async function PJTを消す(
   projectId: string,
