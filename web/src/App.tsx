@@ -193,7 +193,7 @@ function Shell() {
       */}
       {/* **右端のボタンは端に貼り付けない**（利用者の要望「歯車は少しだけ寄せて」）。
           ビューは右端まで伸ばす（`main` の `md:pr-0`）が、帯の操作だけは 8px 戻す */}
-      <header className="border-border/60 flex flex-wrap items-center gap-2 border-b md:pr-2">
+      <header className="border-border/60 flex min-h-[27.5px] flex-wrap items-center gap-2 border-b md:pr-2">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>

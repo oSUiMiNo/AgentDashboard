@@ -339,11 +339,14 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
-test('アプリの帯は 25px（中身24＋線1）で、下端に1px の線がある', async ({ page }) => {
+test('アプリの帯は 27.5px（25px の1.1倍）で、下端に1px の線がある', async ({ page }) => {
   /*
     **レイアウト修正_2026-1202 の要望6・7。** 帯の高さを決めていたのは押しボタンの段
     なので、ロゴを縮めても細くならなかった（28px のまま）。`icon-xs`（24px）へ下げ、
     下の線は器の縁に持たせて、中身24px＋線1px＝25px にした。
+
+    **修正ラッシュ_2026-1206 の要望5で1.1倍（27.5px）に戻した**（利用者の原文「ここの帯の太さを
+    今の1.1 倍にして」）。押しボタンは 24px のまま、器の最小の高さ（`min-h-[27.5px]`）で太くする。
 
     **jsdom では測れない**（CSS を1バイトも当てない）。実ブラウザでしか確かめられない。
   */
@@ -353,12 +356,12 @@ test('アプリの帯は 25px（中身24＋線1）で、下端に1px の線が�
   const 帯 = page.locator('header').first()
   const 箱 = await 帯.boundingBox()
   expect(箱, 'アプリの帯が見えていること').not.toBeNull()
-  expect(箱!.height).toBeCloseTo(25, 0)
+  expect(箱!.height).toBeCloseTo(27.5, 1)
 
   const 線 = await 帯.evaluate((el) => getComputedStyle(el).borderBottomWidth)
   expect(線, '帯の下に極細の線があること').toBe('1px')
 
-  // **高さを決めているのは押しボタンの段。** 24px の段から 28px へ戻すと帯が伸びる
+  // 押しボタンは 24px のまま（帯を太くしたのは器の最小の高さ）
   const 押す = await page.getByTestId('settings-link').boundingBox()
   expect(押す, '設定の導線が見えていること').not.toBeNull()
   expect(押す!.height).toBeCloseTo(24, 0)
