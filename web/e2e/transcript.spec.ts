@@ -2281,3 +2281,65 @@ test('作業中のあいだだけ、履歴のいちばん下に走る人が出�
   await showTranscript(page)
   await expect(走る人).toHaveCount(0)
 })
+
+test('作業が始まったとき、末尾に居れば走る人まで見せ、上を読んでいれば動かさない', async ({ page }) => {
+  // 修正ラッシュ_2026-1206 要望17。走る人の高さぶん末尾が伸びるので、履歴があふれている
+  // ときに「末尾に居たのに走る人が下に隠れる」「上を読んでいたのに引き戻される」を見る。
+  // 状態は入力欄から擬似 claude へ打って変える（端末へ切り替えると構造化ビューが隠れる）
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await startSession(page)
+  const view = page.getByTestId('session-view')
+
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  for (let i = 1; i <= 16; i++) {
+    await reply(page, `${i} 件目の返事です。`)
+  }
+  await showTranscript(page)
+  const 木 = page.getByTestId('transcript-tree')
+  const 走る人 = page.getByTestId('transcript-working')
+  await expect(page.locator('[data-testid="transcript-row"]')).toHaveCount(16, 届くまで)
+
+  const 打つ = async (line: string) => {
+    await page.getByTestId('composer-input').fill(line)
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('composer-input')).toHaveValue('')
+  }
+  const 末尾までの距離 = () =>
+    木.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+  const 走る人が箱の中 = async () => {
+    const 箱 = (await 木.boundingBox())!
+    const 人 = (await 走る人.boundingBox())!
+    return 人.y + 人.height <= 箱.y + 箱.height + 1
+  }
+
+  expect(await 木.evaluate((el) => el.scrollHeight > el.clientHeight + 100), '履歴があふれていること').toBe(true)
+  await expect.poll(末尾までの距離, 届くまで).toBeLessThanOrEqual(1)
+
+  await 打つ('hook UserPromptSubmit')
+  await expect(view).toHaveAttribute('data-status', 'working', 届くまで)
+  await expect(走る人).toBeVisible()
+  await expect.poll(末尾までの距離, 届くまで).toBeLessThanOrEqual(1)
+  await expect.poll(走る人が箱の中, { message: '末尾に居たので、走る人まで見えていること' }).toBe(true)
+
+  await 打つ('hook Notification {"notification_type":"permission_prompt"}')
+  await expect(view).toHaveAttribute('data-status', 'waiting_permission', 届くまで)
+  await expect(走る人).toHaveCount(0)
+  await 打つ('hook PreToolUse')
+  await expect(view).toHaveAttribute('data-status', 'working', 届くまで)
+  await expect(走る人).toBeVisible()
+  await expect.poll(末尾までの距離, 届くまで).toBeLessThanOrEqual(1)
+  await expect.poll(走る人が箱の中, { message: '消えて戻っても、末尾に居続けること' }).toBe(true)
+
+  await 打つ('hook Stop {"last_assistant_message":"終わりました"}')
+  await expect(view).toHaveAttribute('data-status', 'waiting_input', 届くまで)
+  await 木.evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await page.waitForTimeout(300)
+  await 打つ('hook UserPromptSubmit')
+  await expect(view).toHaveAttribute('data-status', 'working', 届くまで)
+  await expect(走る人).toHaveCount(1)
+  await page.waitForTimeout(500)
+  expect(await 木.evaluate((el) => el.scrollTop), '上を読んでいたので、引き戻さないこと').toBe(0)
+})
