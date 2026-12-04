@@ -190,6 +190,13 @@ describe('十字ボタンを出す条件', () => {
     expect(composer()).toBeDisabled()
   })
 
+  it('Esc は入力欄と同じ1つの箱の左端に入る（修正ラッシュ_2026-1206 要望3）', () => {
+    dock({ kind: 'waiting_input' })
+
+    const box = screen.getByTestId('composer-box')
+    expect(box.firstElementChild).toBe(screen.getByTestId('esc-key'))
+  })
+
   it('構造化ビューを見ていても Esc は出る', () => {
     // 設計§6 の「タブによらず出す」は **Esc の話**。止めるのは、見ていなくてもしたい
     dock({ kind: 'waiting_input' }, false, false)

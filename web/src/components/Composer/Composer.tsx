@@ -67,7 +67,7 @@
  * 再掲すると同じ文が上下に2つ並ぶ。
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph, PlusGlyph, SendGlyph } from '@/components/ui/glyphs'
 import { Textarea } from '@/components/ui/textarea'
@@ -135,6 +135,8 @@ interface 控え {
 interface Props {
   /** 外から寸法を決める（帯へ横並びに置くため） */
   className?: string
+  /** 入力欄の箱の左端に一緒に入れる操作（修正ラッシュ_2026-1206 要望3。Esc とキーボードのボタン） */
+  leading?: ReactNode
   cardId: CardId
   status: SessionStatus
   /**
@@ -159,7 +161,7 @@ interface Props {
    */
 }
 
-export function Composer({ cardId, status, host, className = '' }: Props) {
+export function Composer({ cardId, status, host, className = '', leading }: Props) {
   const sendInput = useWsStore((state) => state.sendInput)
   // 下書きの鍵を分けるためのアカウント。**`lib/` から `stores/` は読まない**ので、
   // 読むのはこちら側（十字ボタン設計§11 のフェーズ3 の訂正）
@@ -634,7 +636,11 @@ export function Composer({ cardId, status, host, className = '' }: Props) {
         </ul>
       )}
 
-      <div className="flex items-end gap-2">
+      <div
+        data-testid="composer-box"
+        className="border-foreground/10 bg-input/30 has-[textarea:focus-visible]:border-ring/60 flex items-end gap-1 rounded-xl border p-1 transition-colors"
+      >
+        {leading}
         {添付できる && (
           <>
             <input
@@ -682,7 +688,7 @@ export function Composer({ cardId, status, host, className = '' }: Props) {
           placeholder={
             ended
               ? 'このセッションは終了しています'
-              : '指示やスラッシュコマンドを入力（Ctrl+Enter で送信 / Enter で改行）'
+              : 'Ctrl+Enter で送信 / Enter で改行'
           }
           onChange={(event) => {
             setText(event.target.value)
@@ -819,7 +825,7 @@ export function Composer({ cardId, status, host, className = '' }: Props) {
             event.preventDefault()
             void submit()
           }}
-          className="min-h-0 flex-1 resize-none"
+          className="min-h-7 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 leading-5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
         />
         {/*
           **入力欄まわりで唯一塗るもの**（`DESIGN.md` §15.1「主要操作は1つだけ塗る」・

@@ -51,6 +51,32 @@ describe('入力欄まわり', () => {
     expect(screen.getByTestId('composer-send')).toHaveAttribute('aria-label', '送信')
   })
 
+  it('入力欄・添付・送信は1つの箱に入っている（修正ラッシュ_2026-1206 要望3）', () => {
+    置く()
+    const box = screen.getByTestId('composer-box')
+    for (const id of ['composer-attach', 'composer-input', 'composer-send']) {
+      expect(box.contains(screen.getByTestId(id)), id).toBe(true)
+    }
+    expect(screen.getByTestId('composer-input').className, '入力欄は自分の枠を持たない').toContain('border-0')
+  })
+
+  it('外から渡した操作は、箱の左端に入る（Esc とキーボードのボタン）', () => {
+    render(
+      <Composer
+        cardId={CARD}
+        status={動いている}
+        host={HOST}
+        leading={<button type="button" data-testid="leading-probe" />}
+      />,
+    )
+    expect(screen.getByTestId('composer-box').firstElementChild).toBe(screen.getByTestId('leading-probe'))
+  })
+
+  it('空のときの薄い字は送り方だけ（修正ラッシュ_2026-1206 要望4）', () => {
+    置く()
+    expect(screen.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ctrl+Enter で送信 / Enter で改行')
+  })
+
   it('入力欄そのものの器は残っている', () => {
     // お手本の2つも、入力欄だけは器を持っている
     置く()

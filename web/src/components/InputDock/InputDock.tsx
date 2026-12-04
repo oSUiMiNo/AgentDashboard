@@ -126,56 +126,6 @@ export function InputDock({
         （利用者の要望・2026-08-15）
       */}
       <div className="flex items-end gap-2">
-        <Button
-          ref={escRef}
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="esc-key"
-          aria-label="中断"
-          title="走っている作業を止める（Esc を送ります）"
-          disabled={ended}
-          /*
-            **端末からフォーカスを奪わない。** `term.input()` はフォーカスと無関係に
-            届くので、戻す必要は無い——奪わなければよい
-          */
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => sendTerminalKey(cardId, 'esc')}
-        >
-          Esc
-        </Button>
-
-        {/*
-          **端末へ打つための、唯一の入口**（設計§12）。
-
-          端末をタップしただけではキーボードが出ない作りにしたので、**打ちたいときに
-          押す場所**が要る。押さないと出ないぶん手数が1つ増えるが、**詰まない**——
-          ボタンは端末を見ているあいだ常にここに在る。
-
-          # なぜ「押した操作の中」でなければならないか
-
-          **iOS は、信頼されたユーザ操作の中の `focus()` でしかキーボードを開かない。**
-          待ち行列へ積んで後から流すと印が外れて**二度と開かない**ので、[`openKeyboard`]
-          は間隔を空けずにその場で呼ぶ（キーの送信とはそこが違う）。
-
-          # 端末からフォーカスを奪わない…とはしない
-
-          Esc とは逆で、**こちらは焦点を動かすことが仕事**である。`onMouseDown` で
-          既定を止めると、`focus()` の相手が変わってしまう。
-        */}
-        {watching && !ended && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="keyboard-key"
-            aria-label="キーボードを出す"
-            title="端末へ文字を打つ（キーボードを出します）"
-            onClick={() => openKeyboard(cardId)}
-          >
-            <KeyboardGlyph className="size-4" />
-          </Button>
-        )}
 
       {/*
         **縦でも端末へ重ねる**（設計§10 の訂正。実機で3度踏んだ輪の対処 ＋ 利用者判断）。
@@ -240,6 +190,61 @@ export function InputDock({
           status={status}
           host={host}
           className="min-w-0 flex-1"
+          leading={
+            <>
+              <Button
+                ref={escRef}
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="esc-key"
+                aria-label="中断"
+                title="走っている作業を止める（Esc を送ります）"
+                disabled={ended}
+                /*
+                  **端末からフォーカスを奪わない。** `term.input()` はフォーカスと無関係に
+                  届くので、戻す必要は無い——奪わなければよい
+                */
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => sendTerminalKey(cardId, 'esc')}
+                className="bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground h-7 rounded-lg px-2 text-xs"
+              >
+                Esc
+              </Button>
+
+              {/*
+                **端末へ打つための、唯一の入口**（設計§12）。
+
+                端末をタップしただけではキーボードが出ない作りにしたので、**打ちたいときに
+                押す場所**が要る。押さないと出ないぶん手数が1つ増えるが、**詰まない**——
+                ボタンは端末を見ているあいだ常にここに在る。
+
+                # なぜ「押した操作の中」でなければならないか
+
+                **iOS は、信頼されたユーザ操作の中の `focus()` でしかキーボードを開かない。**
+                待ち行列へ積んで後から流すと印が外れて**二度と開かない**ので、[`openKeyboard`]
+                は間隔を空けずにその場で呼ぶ（キーの送信とはそこが違う）。
+
+                # 端末からフォーカスを奪わない…とはしない
+
+                Esc とは逆で、**こちらは焦点を動かすことが仕事**である。`onMouseDown` で
+                既定を止めると、`focus()` の相手が変わってしまう。
+              */}
+              {watching && !ended && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid="keyboard-key"
+                  aria-label="キーボードを出す"
+                  title="端末へ文字を打つ（キーボードを出します）"
+                  onClick={() => openKeyboard(cardId)}
+                >
+                  <KeyboardGlyph className="size-4" />
+                </Button>
+              )}
+            </>
+          }
         />
       </div>
     </div>
