@@ -315,8 +315,17 @@ export function MemoPane({
   const 隠れている数 = Math.max(0, unchecked.length - 下段に出す数)
   const 出す下段 = 下段を全部 ? unchecked : unchecked.slice(隠れている数)
 
+  const 候補が開いていた = useRef(false)
+  const Escの前に候補を見る = (event: React.KeyboardEvent) => {
+    候補が開いていた.current =
+      event.key === 'Escape' &&
+      document.querySelector('.bn-suggestion-menu, .bn-grid-suggestion-menu') !== null
+  }
   const Escで抜ける = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+      return
+    }
+    if (候補が開いていた.current) {
       return
     }
     const 的 = event.target instanceof Element ? event.target : null
@@ -326,14 +335,7 @@ export function MemoPane({
     if (event.defaultPrevented && !Escを層が先に受ける && まだ書いている) {
       return
     }
-    if (的?.closest('[data-testid="memo-editing"]')) {
-      event.preventDefault()
-      event.stopPropagation()
-      set直している(null)
-      面Ref.current?.focus()
-      return
-    }
-    if (的?.closest('[data-testid="memo-compose"]')) {
+    if (的?.closest('[data-testid="memo-editing"], [data-testid="memo-compose"]')) {
       event.preventDefault()
       event.stopPropagation()
       面Ref.current?.focus()
@@ -371,6 +373,7 @@ export function MemoPane({
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col gap-2 outline-none"
       aria-label={label}
+      onKeyDownCapture={Escの前に候補を見る}
       onKeyDown={Escで抜ける}
     >
       {/* ------- 上段：片付けたもの。既定で畳む ------- */}

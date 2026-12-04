@@ -1060,7 +1060,7 @@ describe('Esc で書く欄から抜け、もう一度で欄を閉じる（修正
     expect(on閉じる).toHaveBeenCalledTimes(1)
   })
 
-  it('直している最中の Esc は、直すのをやめる。欄は閉じない', () => {
+  it('直している最中の Esc は、書く欄から抜けるだけで、直している中身は捨てない。もう一度で欄を閉じる', () => {
     act(() => replaceMemos(GLOBAL_TARGET, [memo('あ')]))
     const on閉じる = vi.fn()
     render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} />)
@@ -1068,9 +1068,33 @@ describe('Esc で書く欄から抜け、もう一度で欄を閉じる（修正
     expect(screen.getByTestId('memo-editing')).toBeInTheDocument()
 
     fireEvent.keyDown(screen.getByTestId('memo-editing'), { key: 'Escape' })
-    expect(screen.queryByTestId('memo-editing')).toBeNull()
+    expect(screen.getByTestId('memo-editing')).toBeInTheDocument()
     expect(on閉じる).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(screen.getByTestId('memo-pane'))
+
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    expect(on閉じる).toHaveBeenCalledTimes(1)
+  })
+
+  it('入力欄の候補の一覧が開いているときの Esc は、一覧に任せて、欄からも抜けず面も閉じない', () => {
+    const on閉じる = vi.fn()
+    render(
+      <MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} Escを層が先に受ける />,
+    )
+    const 一覧 = document.createElement('div')
+    一覧.className = 'bn-suggestion-menu'
+    document.body.append(一覧)
+    const 欄 = screen.getByTestId('memo-compose')
+
+    fireEvent.keyDown(欄, { key: 'Escape' })
+    expect(on閉じる).not.toHaveBeenCalled()
+    expect(document.activeElement).not.toBe(screen.getByTestId('memo-pane'))
+
+    一覧.remove()
+    fireEvent.keyDown(欄, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByTestId('memo-pane'))
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    expect(on閉じる).toHaveBeenCalledTimes(1)
   })
 
   it('変換中の Esc では閉じない（変換の取り消しに使われる）', () => {
