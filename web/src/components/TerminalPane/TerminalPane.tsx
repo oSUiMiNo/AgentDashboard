@@ -565,6 +565,15 @@ export function TerminalPane({ cardId }: Props) {
       return false
     })
 
+    let 写し直しの最中 = false
+    const osc52 = term.parser.registerOscHandler(52, (data) => {
+      const 写す文字 = osc52Text(data)
+      if (写す文字 !== null && !写し直しの最中 && 利用者が触った直後()) {
+        void copyToClipboard(写す文字)
+      }
+      return true
+    })
+
     /*
       **Shift ＋ 縦回しを、端末に食わせない**（`PJT画面の横スクロールをどこからでも効かせる`）。
 
@@ -583,14 +592,6 @@ export function TerminalPane({ cardId }: Props) {
       **端末の遡りが死ぬ**（要件は「通してよいのは横だけ」）。純横は
       `deltaY === 0` で向こうが自ら抜けるので、塞ぐ必要が無い。
     */
-    const osc52 = term.parser.registerOscHandler(52, (data) => {
-      const 写す文字 = osc52Text(data)
-      if (写す文字 !== null && 利用者が触った直後()) {
-        void copyToClipboard(写す文字)
-      }
-      return true
-    })
-
     term.attachCustomWheelEventHandler((event) => {
       if (event.shiftKey && event.deltaY !== 0) {
         return false
@@ -708,8 +709,14 @@ export function TerminalPane({ cardId }: Props) {
           // **控えるのは作り直しの前**——あとから読むと、遡っていた距離が消えている
           restore = keepScrollback()
           term.reset()
+          term.write('', () => {
+            写し直しの最中 = true
+          })
         }
         write(payload, () => {
+          if (snapshot) {
+            写し直しの最中 = false
+          }
           restore?.()
           if (snapshot) {
             snapshots += 1

@@ -1843,4 +1843,42 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     const writeText = await 合図を流す(true, '\x1b]52;c;?\x07')
     expect(writeText).not.toHaveBeenCalled()
   })
+  async function 届け口つきで描く() {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText },
+      userActivation: { isActive: true },
+    })
+    let deliver: ((kind: number, payload: Uint8Array) => void) | undefined
+    const original = useWsStore.getState().subscribeTerminal
+    let container: HTMLElement
+    try {
+      useWsStore.setState({
+        subscribeTerminal: (_cardId, _cols, _rows, listener) => {
+          deliver = listener
+          return () => {}
+        },
+      })
+      container = render(<TerminalPane cardId={CARD} />).container
+    } finally {
+      useWsStore.setState({ subscribeTerminal: original })
+    }
+    const 端末 = await 描かれた端末(container.querySelector('[data-testid="terminal"]') as HTMLElement)
+    const 書き終わり = () => new Promise<void>((resolve) => 端末.write('', resolve))
+    return { writeText, deliver: deliver as NonNullable<typeof deliver>, 書き終わり }
+  }
+
+  it('開いたとき・遅れて送り直されたときの画面の写しに残っている、前のコピーの合図では写さない', async () => {
+    const { writeText, deliver, 書き終わり } = await 届け口つきで描く()
+    const 列 = new TextEncoder().encode(`前の画面\x1b]52;c;${b64('1時間前に写した字')}\x07`)
+    deliver(KIND_PTY_SNAPSHOT, 列)
+    await 書き終わり()
+    expect(writeText).not.toHaveBeenCalled()
+
+    deliver(KIND_PTY_OUTPUT, new TextEncoder().encode(`\x1b]52;c;${b64('いま写した字')}\x07`))
+    await 書き終わり()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('いま写した字')
+  })
 })
