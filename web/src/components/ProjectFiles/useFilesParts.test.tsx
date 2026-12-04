@@ -92,7 +92,7 @@ function Placement({
   })
   return (
     <>
-      <div className="relative flex min-h-0 flex-1 gap-4">
+      <div className="relative flex min-h-0 flex-1 gap-2">
         {sidebar}
         <div data-testid="group-rail" className="flex min-h-0 min-w-0 flex-1 gap-4">
           {column}
@@ -1005,7 +1005,7 @@ describe('器が1つであること', () => {
     // 無いと `fixed` と同じく画面の上端から被さり、アプリのヘッダまで覆う
     for (const [名前, 中身] of Object.entries(画面)) {
       expect(中身, `${名前} の取り合いの器に relative があること`).toContain(
-        'className="relative flex min-h-0 flex-1 gap-4"',
+        'className="relative flex min-h-0 flex-1 gap-2"',
       )
     }
   })

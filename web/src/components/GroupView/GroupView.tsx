@@ -196,7 +196,7 @@ export function GroupView({ host, project }: Props) {
         `absolute` になり、この箱の左端と高さを基準にする（設計§2）。`fixed` のままだと
         画面の上端から被さり、アプリのヘッダ（設定・アカウント）まで覆う
       */}
-      <div className="relative flex min-h-0 flex-1 gap-4">
+      <div className="relative flex min-h-0 flex-1 gap-2">
         {/* **レールの外。** 一緒に流れると、横へ動かしたとき左のものが消える */}
         {sidebar}
 

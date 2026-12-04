@@ -198,13 +198,16 @@ export function Sidebar({
         transition={スライド}
         style={{ '--files-folder-w': `${width}px` } as CSSProperties}
         /* **広い窓では余白を詰める**（利用者の要望 2026-12-02「この3か所、
-           余白多すぎ」）。`pr-3`（12px）があると、取り合いの器の `gap-4` と二重になって
-           フォルダとファイルの間に 28px 空いていた。
+           余白多すぎ」）。
 
            **ただし右へ 4px だけ残す**（`FileColumn` と同じ）。縁（`FilesResizer`）の
            当たり判定は 8px を半分ずつ跨ぐので、**0 にすると一覧のスクロールバーの
-           右端 4px が縁に取られる**（2026-12-02 のレビュー対応）。 */
-        className="bg-background fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 md:absolute md:w-[var(--files-folder-w,20rem)] md:p-0 md:pr-1"
+           右端 4px が縁に取られる**（2026-12-02 のレビュー対応）。
+
+           **地はページより一段手前の面（`bg-sidebar` ＝ `--raised`）で、右へ影を落とす**
+           （修正ラッシュ_2026-1206 要望15）。一覧の PJT 枠と同じ面・同じ角丸なので、
+           2つの画面で「まとまりは一段手前の面で包む」がそろう。境目の線は持たない（要望14）。 */
+        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[10px_0_24px_-10px_oklch(0.10_0.03_256/0.6)] md:absolute md:w-[var(--files-folder-w,20rem)] md:rounded-xl md:py-2 md:pr-1 md:pl-2"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>

@@ -59,8 +59,18 @@ export const PANEL_RANGE: Record<PanelEdge, PanelRange> = {
  */
 export const SESSION_MIN_PX = 240
 
-/** 区画と区画の隙間（`gap-4`）。サイドバーと中身の列の間も、中身の列とセッションの間もこれ。 */
+/** 区画と区画の隙間（`gap-4`）。中身の列とセッションの間はこれ。 */
 export const PANEL_GAP_PX = 16
+
+/**
+ * サイドバーと右のもの（中身の列・セッション）の隙間（取り合いの器の `gap-2`）。
+ *
+ * **区画どうしより狭い**（修正ラッシュ_2026-1206 要望13「サイドバーの右に謎の余白がある。
+ * これ消して。」）。サイドバーは一段手前の面と影で境目を見せるので、16px も空けると
+ * 何も無い帯に見えた。8px にして、セッションの中の余白 4px と合わせてアプリの左の余白
+ * （12px）とそろえる。
+ */
+export const SIDEBAR_GAP_PX = 8
 
 /**
  * アプリの地の左右の余白の合計（`App.tsx` の `main` の `md:pl-3`＋`md:pr-0` の左右ぶん）。
@@ -78,7 +88,7 @@ const PAGE_PADDING_PX = 12
  * サイドバーの幅も呼び元だけが知っている（ここは `window` も状態も読まない）。
  */
 export function sidebarTaken(open: boolean, folderWidth: number): number {
-  return open ? folderWidth + PANEL_GAP_PX : 0
+  return open ? folderWidth + SIDEBAR_GAP_PX : 0
 }
 
 /**
