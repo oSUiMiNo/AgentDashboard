@@ -403,6 +403,14 @@
     inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 28%, transparent);
 }
 
+/* 開いている間は沈めたまま（メモのボタン。修正ラッシュ_2026-1206 要望6） */
+.ops-raised[aria-expanded='true'] {
+  color: var(--color-foreground);
+  box-shadow:
+    inset 0 1px 2px color-mix(in oklch, black 40%, transparent),
+    inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 40%, transparent);
+}
+
 /*
   **ここに打ち消しは要らない。** `.ops-raised` は自分で `transition` も `animation` も
   持たず、影と地しか書いていない——動くのは `Button` 側の `transition-all` である。

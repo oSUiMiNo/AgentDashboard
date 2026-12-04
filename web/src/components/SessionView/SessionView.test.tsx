@@ -587,18 +587,27 @@ describe('SessionView の操作列は、区画の真上', () => {
 
   it('メモを足しても、操作列は2行のまま', () => {
     // 枝分かれと同じ罠（メモ設計§6-2）。**折り返した瞬間に、行数を数えている
-    // 5箇所が落ちる**。メモは名前と同じ「人がカードへ付けたもの」なので、
-    // **鉛筆の隣＝1行目**に居る
+    // 5箇所が落ちる**
     show(meta({ agent_connected: true, claude_session_id: 'sess-1' }))
     const ops = screen.getByTestId('session-ops')
     expect(ops.querySelectorAll('[data-row]')).toHaveLength(2)
     expect(
       screen.getByTestId('memo-toggle').closest('[data-row]')?.getAttribute('data-row'),
     ).toBe('1')
-    // **鉛筆の隣であること。** 操作の群（2行目）へ紛れ込んでいない
-    const 鉛筆 = screen.getByTestId('nickname-edit')
+  })
+
+  it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206 要望6）', () => {
+    show(meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい', claude_session_id: 'sess-1' }), true)
     const メモ = screen.getByTestId('memo-toggle')
-    expect(鉛筆.nextElementSibling).toBe(メモ)
+    expect(メモ.nextElementSibling).toBe(screen.getByTestId('branch-card'))
+    expect(メモ.className).toContain('ops-raised')
+    expect(screen.getByTestId('nickname-edit').nextElementSibling).not.toBe(メモ)
+    cleanup()
+
+    // 単独の画面（枝分かれが無い）でも、電源と同じ側の並びに居る
+    show(meta({ agent_connected: true, claude_session_id: 'sess-1' }))
+    const 並び = screen.getByTestId('power-card').parentElement?.parentElement
+    expect(並び?.contains(screen.getByTestId('memo-toggle'))).toBe(true)
   })
 
   it('元の会話のIDが無いうちは、メモの入口を出さない', () => {

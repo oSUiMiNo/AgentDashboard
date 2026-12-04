@@ -545,48 +545,6 @@ export function SessionView({
               </button>
             )}
             {/*
-              **メモ**（メモ設計§6-2）。**鉛筆の隣に置く**——名前とメモはどちらも
-              「人がカードへ付けたもの」で、宛先も同じ `AnnotationTarget` を使う。
-              **操作の群には入れない**：あそこは「見せ方を変える／始末する」に分かれて
-              いて、メモはどちらでもない。
-
-              **行は増やさない**（`[data-row]` が2のままであることを5箇所が見ている）。
-            */}
-            {/*
-              **元の会話のIDが無いうちは出さない。** メモは `ClaudeSessionId` に
-              紐づくので（設計 分かれ道1）、**紐づけ先が無いうちは書く場所が無い**——
-              起こした直後、CLI が名乗る前がこれに当たる。
-            */}
-            {session.claude_session_id !== null && (
-            <button
-              type="button"
-              data-testid="memo-toggle"
-              title="このセッションのメモ"
-              aria-label="このセッションのメモ"
-              aria-expanded={メモを開いている}
-              onClick={() => setメモを開いている((前) => !前)}
-              className={`shrink-0 transition-colors ${
-                メモを開いている
-                  ? 'text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {/*
-                **隣の鉛筆に合わせて印にする。** ここだけ文字（「メモ」）にしていたら、
-                **狭い窓で行が横へはみ出した**——390px の窓で `dashboard.spec.ts` の
-                「帯の高さは、最終活動の表記が変わっても変わらない」が
-                `scrollWidth > clientWidth` で落ちた（【実測 2026-09-13】）。
-
-                行は折り返さない作りなので、**縮められない要素を1つ足すとそのまま
-                外へ出る**。名前は `truncate` で縮むが、限界がある。
-
-                カードの `memo-tile` も同じ印を使っているので、**3つの入口で見た目が
-                揃う**（要件9 の「同じ部品」を、見た目の側でも崩さない）。
-              */}
-              <NoteGlyph className="size-3.5" />
-            </button>
-            )}
-            {/*
               **この行で唯一、放っておくだけで文字数が変わる要素。** 1秒ごとに数え直すので、
               行の中で折り返す作りだと**画面を見ているだけで行数が入れ替わる**（設計§2）
             */}
@@ -643,15 +601,32 @@ export function SessionView({
                 置き場所は §39.6 の並びに従い、**見せ方を変える群と始末する群の間**へ
                 1つの群として挟む——枝を作るのはどちらでもなく「増やす」操作である
               */}
-              {compact && (
+              {(compact || session.claude_session_id !== null) && (
                 <div className="ml-3 flex shrink-0 items-center gap-2">
-                  <BranchButton
-                    busy={branching}
-                    why={枝分かれの可否}
-                    onPress={() => {
-                      branch(session.card_id, session.claude_session_id)
-                    }}
-                  />
+                  {session.claude_session_id !== null && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      data-testid="memo-toggle"
+                      title="このセッションのメモ"
+                      aria-label="このセッションのメモ"
+                      aria-expanded={メモを開いている}
+                      onClick={() => setメモを開いている((前) => !前)}
+                      className="ops-raised shrink-0"
+                    >
+                      <NoteGlyph className="size-3.5" />
+                    </Button>
+                  )}
+                  {compact && (
+                    <BranchButton
+                      busy={branching}
+                      why={枝分かれの可否}
+                      onPress={() => {
+                        branch(session.card_id, session.claude_session_id)
+                      }}
+                    />
+                  )}
                 </div>
               )}
               <div className="ml-3 flex shrink-0 items-center gap-2">
