@@ -100,9 +100,20 @@ interface Props {
    * 画像を置かない面（読むだけ）は `null` を**明示する**。
    */
   保存先: 画像の置き場所 | null
+  /** 欄そのものを閉じる。2回目の Esc で呼ぶ（修正ラッシュ_2026-1206 要望7・8） */
+  on閉じる?: () => void
+  /** 外の層（Radix の Popover）が Esc を先に受けて既定を止める置き場所か */
+  Escを層が先に受ける?: boolean
 }
 
-export function MemoPane({ target, readOnly = false, label, 保存先 }: Props) {
+export function MemoPane({
+  target,
+  readOnly = false,
+  label,
+  保存先,
+  on閉じる,
+  Escを層が先に受ける = false,
+}: Props) {
   const memos = useMemos(target)
   const { memoList, memoClose, memoAdd } = useWsStore()
 
@@ -118,6 +129,7 @@ export function MemoPane({ target, readOnly = false, label, 保存先 }: Props) 
   }, [key])
 
   const 配られた = splitMemos(memos)
+  const 面Ref = useRef<HTMLDivElement>(null)
   const [畳んだ上段, set畳んだ上段] = useState(true)
   const [下段を全部, set下段を全部] = useState(false)
   /**
@@ -303,6 +315,38 @@ export function MemoPane({ target, readOnly = false, label, 保存先 }: Props) 
   const 隠れている数 = Math.max(0, unchecked.length - 下段に出す数)
   const 出す下段 = 下段を全部 ? unchecked : unchecked.slice(隠れている数)
 
+  const Escで抜ける = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+      return
+    }
+    const 的 = event.target instanceof Element ? event.target : null
+    const 居る = document.activeElement
+    const まだ書いている =
+      居る instanceof Element && 居る.closest('[contenteditable="true"]') !== null
+    if (event.defaultPrevented && !Escを層が先に受ける && まだ書いている) {
+      return
+    }
+    if (的?.closest('[data-testid="memo-editing"]')) {
+      event.preventDefault()
+      event.stopPropagation()
+      set直している(null)
+      面Ref.current?.focus()
+      return
+    }
+    if (的?.closest('[data-testid="memo-compose"]')) {
+      event.preventDefault()
+      event.stopPropagation()
+      面Ref.current?.focus()
+      return
+    }
+    if (on閉じる === undefined) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    on閉じる()
+  }
+
   return (
     /*
       **`flex-1` は、入力欄を常に見せるために要る**（利用者の報告・2026-09-14
@@ -321,7 +365,14 @@ export function MemoPane({ target, readOnly = false, label, 保存先 }: Props) 
       **親が flex でないときは何も起きない**（`flex-1` は親が flex のときだけ
       効く）ので、置き場所ごとに書き分けなくてよい。
     */
-    <div data-testid="memo-pane" className="flex min-h-0 flex-1 flex-col gap-2" aria-label={label}>
+    <div
+      ref={面Ref}
+      data-testid="memo-pane"
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col gap-2 outline-none"
+      aria-label={label}
+      onKeyDown={Escで抜ける}
+    >
       {/* ------- 上段：片付けたもの。既定で畳む ------- */}
       {checked.length > 0 && (
         <div className="shrink-0">

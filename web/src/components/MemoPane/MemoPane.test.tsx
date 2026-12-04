@@ -1046,3 +1046,44 @@ describe('自分でした操作は、外から来たことにしない', () => {
     expect(screen.getByTestId('memo-row-send-failed')).toHaveTextContent('送れていません')
   })
 })
+
+describe('Esc で書く欄から抜け、もう一度で欄を閉じる（修正ラッシュ_2026-1206 要望7・8）', () => {
+  it('書く欄で Esc を押すと、欄は閉じずに書く欄から抜ける。もう一度で欄を閉じる', () => {
+    const on閉じる = vi.fn()
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} />)
+
+    fireEvent.keyDown(screen.getByTestId('memo-compose'), { key: 'Escape' })
+    expect(on閉じる).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByTestId('memo-pane'))
+
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    expect(on閉じる).toHaveBeenCalledTimes(1)
+  })
+
+  it('直している最中の Esc は、直すのをやめる。欄は閉じない', () => {
+    act(() => replaceMemos(GLOBAL_TARGET, [memo('あ')]))
+    const on閉じる = vi.fn()
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} />)
+    fireEvent.mouseDown(screen.getByTestId('memo-edit'))
+    expect(screen.getByTestId('memo-editing')).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByTestId('memo-editing'), { key: 'Escape' })
+    expect(screen.queryByTestId('memo-editing')).toBeNull()
+    expect(on閉じる).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByTestId('memo-pane'))
+  })
+
+  it('変換中の Esc では閉じない（変換の取り消しに使われる）', () => {
+    const on閉じる = vi.fn()
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} />)
+
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape', isComposing: true })
+    expect(on閉じる).not.toHaveBeenCalled()
+  })
+
+  it('閉じる口を渡されていなければ、欄の上の Esc は外へ任せる', () => {
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+    const 通った = fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    expect(通った, '既定を止めていない').toBe(true)
+  })
+})

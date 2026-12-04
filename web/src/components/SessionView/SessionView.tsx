@@ -139,6 +139,7 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
+  const メモの入口 = useRef<HTMLButtonElement>(null)
   // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
   const [view, setView] = useState<View>('transcript')
@@ -608,6 +609,7 @@ export function SessionView({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
+                      ref={メモの入口}
                       data-testid="memo-toggle"
                       title="このセッションのメモ"
                       aria-label="このセッションのメモ"
@@ -811,6 +813,10 @@ export function SessionView({
                 `claude_session_id` だけである。
               */
               保存先={{ where: 'card', host, cardId }}
+              on閉じる={() => {
+                setメモを開いている(false)
+                メモの入口.current?.focus()
+              }}
             />
           </div>
         )}

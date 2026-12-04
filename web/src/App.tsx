@@ -115,6 +115,7 @@ function Shell() {
     何も起きない**（利用者の報告で2度踏んだ）。要件は「カーソルがどこに置いてあっても」
   */
   const mainRef = useRef<HTMLElement>(null)
+  const [全体メモ, set全体メモ] = useState(false)
   const status = useWsStore((state) => state.status)
   const parserState = useWsStore((state) => state.parserState)
   const parserDetail = useWsStore((state) => state.parserDetail)
@@ -297,7 +298,7 @@ function Shell() {
                 **あれは実サイズで見ないと答えが出ない**（§17.2）ので**フェーズ7 の
                 【要人間】へ送る**（設計§15-5）。
               */}
-              <Popover>
+              <Popover open={全体メモ} onOpenChange={set全体メモ}>
                 <PopoverTrigger asChild>
                   <Button
                     variant="ghost"
@@ -331,6 +332,12 @@ function Shell() {
                 <PopoverContent
                   className="flex w-[min(33.6rem,90vw)] flex-col overflow-y-hidden max-h-[min(48rem,var(--radix-popover-content-available-height))]"
                   align="end"
+                  onEscapeKeyDown={(event) => {
+                    const 居る = document.activeElement
+                    if (居る instanceof Element && 居る.closest('[data-testid="memo-pane"]') !== null) {
+                      event.preventDefault()
+                    }
+                  }}
                 >
                   <MemoPane
                     target={GLOBAL_TARGET}
@@ -342,6 +349,8 @@ function Shell() {
                       別の端末から開いたときに画像だけ欠ける。
                     */
                     保存先={{ where: 'account' }}
+                    on閉じる={() => set全体メモ(false)}
+                    Escを層が先に受ける
                   />
                 </PopoverContent>
               </Popover>
