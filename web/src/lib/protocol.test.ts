@@ -1122,36 +1122,37 @@ describe('状態から見た目を決める', () => {
     // **周期の一部だけ状態が読めなくなる**という壊れ方なので、目で見ても気づけない。
     //
     // **模型は設計§9-2-1 のとおり**——合成の相手はページ地（`#0a0a0a`）、判定の相手は
-    // カードの地（`#171717`）。§9-2-1 が公表している旧5色の最小α（琥珀 0.472 /
+    // カードの地（`#171717`）。地を濃紺にしたとき（修正ラッシュ_2026-1206 要望12）からは、
+    // 合成の相手を PJT 枠の地（`#172232`）、判定の相手をカードの地（`#192331`）にして引き直した。§9-2-1 が公表している旧5色の最小α（琥珀 0.472 /
     // 橙 0.625 / 緑 0.591 / 灰 0.589 / 赤 0.744）を**この模型で再現できることを確かめて
     // から**、いまの5色へ当てた（差 ±0.0004。フェーズ8）。
     //
     // **比の数値を書き添えるときは、この模型で引き直すこと。** 前の版はここに
     // 7.62 / 6.88 / 4.36 / 5.87 / 3.14 と書いてあったが、**どの模型でも再現できない
     // 数値**だった。値そのものは検査が守るが、**コメントの数字は誰も守らない**。
-    expect(floorOf({ kind: 'working' })).toBe('50%') // Cyan・最小α 0.479
-    expect(floorOf({ kind: 'waiting_input' })).toBe('55%') // Amber・0.522
-    expect(floorOf({ kind: 'starting' })).toBe('60%') // Slate・0.584
-    expect(floorOf({ kind: 'unknown' })).toBe('70%') // Coral・0.657
+    expect(floorOf({ kind: 'working' })).toBe('50%') // Cyan・最小α 0.457
+    expect(floorOf({ kind: 'waiting_input' })).toBe('55%') // Amber・0.515
+    expect(floorOf({ kind: 'starting' })).toBe('60%') // Slate・0.576
+    expect(floorOf({ kind: 'unknown' })).toBe('70%') // Coral・0.679
 
     // **静止しているときに塗る濃さは、床より濃くてよい。** 見た目の明るさを揃える
     // ぶんだけ床から上げてある（実物を見た判断・2026-08-26）
-    expect(dimOf({ kind: 'working' })).toBe('70%') // Cyan・5.41:1
-    expect(dimOf({ kind: 'waiting_permission' })).toBe('75%') // Amber・5.25:1
+    expect(dimOf({ kind: 'working' })).toBe('70%') // Cyan・5.21:1
+    expect(dimOf({ kind: 'waiting_permission' })).toBe('75%') // Amber・4.93:1
     // **停滞は作業中と同じシアンなので、濃さで弱さを作る**（2026-08-26）。
     // `primary` の床（50%）は割らない
     expect(dimOf({ kind: 'stalled' })).toBe('55%') // Cyan・作業中の 70% より弱い
-    expect(dimOf({ kind: 'unknown' })).toBe('90%') // Coral・4.89:1
+    expect(dimOf({ kind: 'unknown' })).toBe('90%') // Coral・4.39:1
 
     // **起動中だけ床を割っていた**（55% で 2.77:1）。床まで上げた（フェーズ8）
-    expect(dimOf({ kind: 'starting' })).toBe('60%') // Slate・3.11:1
+    expect(dimOf({ kind: 'starting' })).toBe('60%') // Slate・3.14:1
 
     // **終了だけ群より静かにする。** 起動中と同じ灰だが、一覧でいちばん数が多く、
     // 対処が要らない唯一の群である（設計§8-3-1）。
     //
     // **これは床を割る。意図して割る**（設計§9-2-3）——判別は記号と文言が担って
     // おり、輪は補強にすぎない（§8-4。ハイコントラストでは丸ごと消える前提）
-    expect(dimOf({ kind: 'ended', ok: true })).toBe('35%') // 1.72:1・床(60%)を割る
+    expect(dimOf({ kind: 'ended', ok: true })).toBe('35%') // 1.92:1・床(60%)を割る
   })
 
   it('どの群にも、床と、床以上の濃さがある', () => {

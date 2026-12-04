@@ -1239,14 +1239,14 @@ describe('接続断のカードで、右下の札も、輪とまったく同じ�
       同じ形の判断は §8-4 にもある（輪が 3:1 を割ることを、判別を記号と文言が
       担っているという理由で受け入れた）。
     */
-    const カードの地 = rgb('#171717')
+    const カードの地 = rgb('#192331')
     const 文字 = rgb('#171717')
     const 比 = 全状態.map((status) => {
       const 色 = statusAccent(status) as Record<string, string>
       const 濃さ = (Number.parseFloat(色['--tile-dim']) / 100) * DISCONNECTED_INK_SCALE
       return contrast(composite(rgb(色['--tile-accent']), カードの地, 濃さ), 文字)
     })
-    // 実測 1.46〜2.75。**全状態で床（4.5）を割る**——これが承知のうえの姿
+    // 実測 1.67〜3.15（地を濃紺にした修正ラッシュ_2026-1206 要望12 の値）。**全状態で床（4.5）を割る**——これが承知のうえの姿
     expect(Math.min(...比)).toBeGreaterThan(1.4)
     expect(Math.max(...比)).toBeLessThan(4.5)
   })
