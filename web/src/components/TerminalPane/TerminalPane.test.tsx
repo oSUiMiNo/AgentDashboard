@@ -1852,14 +1852,16 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     expect(writeText).toHaveBeenCalledWith('選んだ文字')
   })
 
-  it('利用者が触っていないときの合図では写さない（裏で流れた出力がクリップボードを書き換えない）', async () => {
+  it('利用者が触っていないときの合図では写さない（裏で流れた出力がクリップボードを書き換えない）。黙って捨てず、字を出す', async () => {
     const writeText = await 合図を流す(false, `\x1b]52;c;${b64('勝手に')}\x07`)
     expect(writeText).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('勝手に')
   })
 
   it('読み出しの問い合わせには答えない', async () => {
     const writeText = await 合図を流す(true, '\x1b]52;c;?\x07')
     expect(writeText).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
   })
 
   it('ほかのセッションを触った直後に届いた合図では写さない（並んだ別のセッションの出力がクリップボードを書き換えない）', async () => {
@@ -1867,6 +1869,7 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
       触ったカード: 'ほかのカード',
     })
     expect(writeText).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('隣の字')
   })
 
   it('写せなかったら、写したかった字を端末の上に出して選べるようにし、セッションの断りにも出す', async () => {
@@ -1917,6 +1920,7 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     deliver(KIND_PTY_SNAPSHOT, 列)
     await 書き終わり()
     expect(writeText).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
 
     deliver(KIND_PTY_OUTPUT, new TextEncoder().encode(`\x1b]52;c;${b64('いま写した字')}\x07`))
     await 書き終わり()

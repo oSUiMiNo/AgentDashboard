@@ -571,13 +571,22 @@ export function TerminalPane({ cardId }: Props) {
     触った所を見張る()
     const osc52 = term.parser.registerOscHandler(52, (data) => {
       const 写す文字 = osc52Text(data)
-      if (写す文字 !== null && !写し直しの最中 && このカードを触った直後(cardId)) {
-        void copyToClipboard(写す文字).then((写せた) => {
-          set写せなかった字(写せた ? null : 写す文字)
-          if (!写せた) {
-            setCardError(cardId, 'コピーできませんでした。ターミナルの画面に、写したかった字を出しています')
-          }
-        })
+      if (写す文字 !== null && !写し直しの最中) {
+        const 写せなかった = () => {
+          set写せなかった字(写す文字)
+          setCardError(cardId, 'コピーできませんでした。ターミナルの画面に、写したかった字を出しています')
+        }
+        if (このカードを触った直後(cardId)) {
+          void copyToClipboard(写す文字).then((写せた) => {
+            if (写せた) {
+              set写せなかった字(null)
+            } else {
+              写せなかった()
+            }
+          })
+        } else {
+          写せなかった()
+        }
       }
       return true
     })
