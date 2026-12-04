@@ -2029,6 +2029,28 @@ describe('ハーネスの一覧', () => {
         expect.stringContaining('いまは消せません'),
       ),
     )
+    expect(getSelection().ids).toEqual([])
+  })
+
+  it('外している間に足して選んだものは、外し終えても選んだまま残し、外したものだけ選びから抜く', async () => {
+    applyProjectSnapshot([frame('p', '/dev/app', 'project'), frame('q', '/dev/other', 'project')])
+    let 返す: (response: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (返す = resolve))),
+    )
+    renderSection('project')
+    act(() => {
+      clearSelection()
+      toggleSelect('project', 'p')
+    })
+    await userEvent.click(screen.getByTestId('bulk-remove'))
+    await userEvent.click(screen.getByTestId('bulk-remove-confirm'))
+
+    act(() => toggleSelect('project', 'q'))
+    await act(async () => 返す(new Response(null, { status: 204 })))
+    await waitFor(() => expect(screen.getByTestId('bulk-remove')).not.toBeDisabled())
+    expect(getSelection()).toEqual({ kind: 'project', ids: ['q'] })
   })
 
   it('ハーネスの一覧で選んだカードの電源は、ハーネスの箱の止まったカードだけを数える', () => {

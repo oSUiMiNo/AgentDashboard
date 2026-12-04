@@ -128,6 +128,18 @@ export function clearSelection(): void {
   notify()
 }
 
+export function unselect(kind: SelectionKind, ids: readonly string[]): void {
+  if (selection.kind !== kind) {
+    return
+  }
+  const 残り = selection.ids.filter((id) => !ids.includes(id))
+  if (残り.length === selection.ids.length) {
+    return
+  }
+  selection = 残り.length === 0 ? 空 : { kind, ids: 残り }
+  notify()
+}
+
 /**
  * 押す前の選択へ戻す。**ダブルクリックのためだけにある。**
  *

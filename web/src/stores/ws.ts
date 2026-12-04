@@ -173,7 +173,7 @@ interface WsState {
    */
   setModel: (cardId: CardId, model: ModelId) => void
   kill: (cardId: CardId) => void
-  archive: (cardId: CardId) => void
+  archive: (cardId: CardId) => boolean
   /**
    * 抜け殻のカードを、元の CLI セッションで起こし直す（復旧設計§4-1）。
    *

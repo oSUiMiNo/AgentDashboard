@@ -80,6 +80,16 @@ describe('PJT を消す（修正ラッシュ_2026-1206 要望10）', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('繋がっていなくて外す頼みを送れなければ、待たずにそう返し、枠は消さない', async () => {
+    残っている.add('a')
+    const 始め = Date.now()
+    const 結果 = await PJTを消す('p1', ['a'], () => false, 10_000)
+
+    expect(結果).toContain('繋がっていない')
+    expect(Date.now() - 始め).toBeLessThan(2_000)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('サーバが断ったら、その理由を返す', async () => {
     fetchMock.mockResolvedValue(new Response('いまは消せません', { status: 409 }))
     expect(await PJTを消す('p1', [], () => {})).toBe('いまは消せません')

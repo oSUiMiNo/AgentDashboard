@@ -22,12 +22,14 @@ export function useProjectSessionCount(host: string, project: string): number {
 export async function PJTを消す(
   projectId: string,
   cards: readonly CardId[],
-  archive: (cardId: CardId) => void,
+  archive: (cardId: CardId) => boolean | void,
   待つ上限 = 外しきる待ちの上限,
 ): Promise<string | null> {
   const 始め = Date.now()
   for (const cardId of cards) {
-    archive(cardId)
+    if (archive(cardId) === false) {
+      return '繋がっていないので、中のセッションを外せませんでした。繋がり直してからもう一度押してください'
+    }
   }
   while (cards.some((cardId) => getSession(cardId) !== undefined)) {
     const 断り = cards

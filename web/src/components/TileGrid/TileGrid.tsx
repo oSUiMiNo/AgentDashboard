@@ -49,7 +49,7 @@ import {
   useTomlAccounts,
 } from '@/stores/sessions'
 import { saveProjectOrder } from '@/stores/projects'
-import { clearSelection, useSelection } from '@/stores/selection'
+import { clearSelection, getSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { PJTを消す, 枠のセッション } from '@/lib/projectRemove'
@@ -429,6 +429,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
       return
     }
     set外している(true)
+    const 始めの選択 = getSelection()
     try {
       if (選択.kind === 'card') {
         for (const cardId of 消せる) {
@@ -452,7 +453,9 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
       }
     } finally {
       set外している(false)
-      clearSelection()
+      if (始めの選択.kind !== null) {
+        unselect(始めの選択.kind, 始めの選択.ids)
+      }
     }
   }
 
