@@ -73,7 +73,7 @@ interface Props {
   /** Ctrl+Enter で確定したとき。**中身を作って渡す。** */
   onSubmit: (body: MemoBody) => void
   /** 打つたび。書きかけを覚えるために使う（渡さなくてよい）。 */
-  onChange?: (markdown: string) => void
+  onChange?: (markdown: string, body: MemoBody) => void
   /** 読み上げ用。全体メモとセッションメモで**文言を分ける**（設計§6-4）。 */
   label: string
   /**
@@ -219,9 +219,10 @@ export function MemoEditor({
       return
     }
     return editor.onChange(() => {
-      changeRef.current?.(editor.blocksToMarkdownLossy(editor.document))
+      const 中身 = 読み取る()
+      changeRef.current?.(中身.markdown, 中身)
     })
-  }, [editor])
+  }, [editor, 読み取る])
 
   return (
     <div

@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createPortal } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GLOBAL_TARGET, sessionTarget } from '@/lib/annotationTarget'
 import { anyComposerBusy } from '@/lib/composerBusy'
+import { 直しかけを全部忘れる } from '@/lib/memoEditDraft'
 import { clearMemos } from '@/stores/memos'
 import { useWsStore } from '@/stores/ws'
 
@@ -17,13 +19,22 @@ import { useWsStore } from '@/stores/ws'
   こちらは別ファイルにして、あちらのモックを汚さない。
 */
 const 渡ってきた: {
+  initial?: { blocks: unknown[]; markdown: string }
+  label?: string
+  onChange?: (markdown: string, body: { blocks: unknown[]; markdown: string }) => void
   onUploadImage?: (file: File) => Promise<string>
   on抱える?: (v: boolean) => void
 }[] = []
+let 外へ小窓を出す = false
 vi.mock('./MemoEditor', () => ({
   MemoEditor: (props: Record<string, unknown>) => {
     渡ってきた.push(props as never)
-    return <div data-testid={props['data-testid'] as string} />
+    return (
+      <div data-testid={props['data-testid'] as string}>
+        {外へ小窓を出す &&
+          createPortal(<button type="button" data-testid="外の小窓" />, document.body)}
+      </div>
+    )
   },
 }))
 
@@ -44,6 +55,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   clearMemos()
+  直しかけを全部忘れる()
+  外へ小窓を出す = false
 })
 
 describe('画像の口を開ける条件', () => {
@@ -369,5 +382,41 @@ describe('版切替の門（設計§8-2）', () => {
     unmount()
 
     expect(anyComposerBusy()).toBe(false)
+  })
+})
+
+describe('欄を閉じても直しかけを捨てない（修正ラッシュ_2026-1206 レビュー2回目）', () => {
+  it('直している途中の中身は、欄を閉じて開き直したときの入力欄へ戻る', async () => {
+    const { replaceMemos } = await import('@/stores/memos')
+    replaceMemos(GLOBAL_TARGET, [
+      { id: 'm-1', body: { blocks: [], markdown: 'あ' }, noted_at: 1_700_000_000_000 },
+    ])
+    const 一回目 = render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+    fireEvent.mouseDown(screen.getByTestId('memo-edit'))
+    const 直す欄 = 渡ってきた.filter((props) => props.label === 'メモを直す').at(-1)
+    const 直しかけ = { blocks: [{ type: 'paragraph' }], markdown: 'あいう' }
+    act(() => 直す欄?.onChange?.('あいう', 直しかけ))
+    一回目.unmount()
+
+    渡ってきた.length = 0
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+    expect(screen.getByTestId('memo-editing')).toBeInTheDocument()
+    expect(渡ってきた.find((props) => props.label === 'メモを直す')?.initial).toEqual(直しかけ)
+  })
+})
+
+describe('面の外へ描かれた小窓の Esc（修正ラッシュ_2026-1206 レビュー2回目）', () => {
+  it('入力欄が面の外（body の直下）へ描いた小窓で Esc を押しても、面は閉じない', () => {
+    外へ小窓を出す = true
+    const on閉じる = vi.fn()
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={on閉じる} />)
+    const 小窓 = screen.getAllByTestId('外の小窓')[0] as HTMLElement
+    expect(screen.getByTestId('memo-pane').contains(小窓)).toBe(false)
+
+    fireEvent.keyDown(小窓, { key: 'Escape' })
+    expect(on閉じる).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    expect(on閉じる).toHaveBeenCalledTimes(1)
   })
 })

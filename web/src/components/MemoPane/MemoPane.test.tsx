@@ -8,6 +8,7 @@ import { GLOBAL_TARGET, sessionTarget } from '@/lib/annotationTarget'
 import type { AnnotationTarget, MemoView } from '@/lib/protocol'
 import { clearMemos, replaceMemos } from '@/stores/memos'
 import { useWsStore } from '@/stores/ws'
+import { 直しかけを全部忘れる } from '@/lib/memoEditDraft'
 import { MemoPane, 下段に出す数 } from './MemoPane'
 
 /*
@@ -58,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   clearMemos()
+  直しかけを全部忘れる()
 })
 
 describe.each(宛先たち)('メモの面（%s宛て）', (名, target) => {
@@ -1074,6 +1076,24 @@ describe('Esc で書く欄から抜け、もう一度で欄を閉じる（修正
 
     fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
     expect(on閉じる).toHaveBeenCalledTimes(1)
+  })
+
+  it('直している最中に欄を閉じても、開き直すと直している続きから戻る。直すのをやめたら戻らない', () => {
+    act(() => replaceMemos(GLOBAL_TARGET, [memo('あ')]))
+    const 一回目 = render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={vi.fn()} />)
+    fireEvent.mouseDown(screen.getByTestId('memo-edit'))
+    fireEvent.keyDown(screen.getByTestId('memo-editing'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByTestId('memo-pane'), { key: 'Escape' })
+    一回目.unmount()
+
+    const 二回目 = render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={vi.fn()} />)
+    expect(screen.getByTestId('memo-editing')).toHaveTextContent('あ')
+    fireEvent.mouseDown(screen.getByTestId('memo-edit-cancel'))
+    expect(screen.queryByTestId('memo-editing')).toBeNull()
+    二回目.unmount()
+
+    render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={vi.fn()} />)
+    expect(screen.queryByTestId('memo-editing')).toBeNull()
   })
 
   it('入力欄の候補の一覧が開いているときの Esc は、一覧に任せて、欄からも抜けず面も閉じない', () => {

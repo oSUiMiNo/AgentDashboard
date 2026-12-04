@@ -35,7 +35,8 @@ import { copyToClipboard } from '@/lib/clipboard'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
 import { MEMO_REMARK_PLUGINS, REHYPE_PLUGINS } from '@/lib/markdown'
-import { readMemoBody, sameMemoBody, 画像の幅 } from '@/lib/memoBody'
+import { readMemoBody, sameMemoBody, 画像の幅, type MemoBody } from '@/lib/memoBody'
+import { 直しかけを忘れる, 直しかけを覚える, 直しかけを読む } from '@/lib/memoEditDraft'
 import { 外の印, 外の文言, 外を取る札, 外で何が起きたか, type 外の変化 } from '@/lib/memoOutside'
 import { 消えるまでの字 } from '@/lib/memoRetention'
 import { 画像を運ぶ as 一枚運ぶ, type 画像の置き場所 } from '@/lib/memoImage'
@@ -144,7 +145,22 @@ export function MemoPane({
    * **写しを持つのは、消されたときに描くものが要るから。** id だけ持つと、
    * 外で消された瞬間に描く材料が無くなる。
    */
-  const [直している, set直している] = useState<MemoView | null>(null)
+  const [直している, set直している] = useState<MemoView | null>(
+    () => 直しかけを読む(key)?.memo ?? null,
+  )
+  const 直し始める = (memo: MemoView) => {
+    直しかけを覚える(key, memo, readMemoBody(memo.body))
+    set直している(memo)
+  }
+  const 直し終える = () => {
+    直しかけを忘れる(key)
+    set直している(null)
+  }
+  const 直しを覚える = (body: MemoBody) => {
+    if (直している !== null) {
+      直しかけを覚える(key, 直している, body)
+    }
+  }
   /**
    * 送った回数。**入力欄を作り直して空にするためだけに持つ**（§6-5）。
    *
@@ -328,6 +344,9 @@ export function MemoPane({
     if (候補が開いていた.current) {
       return
     }
+    if (!(event.target instanceof Node) || !面Ref.current?.contains(event.target)) {
+      return
+    }
     const 的 = event.target instanceof Element ? event.target : null
     const 居る = document.activeElement
     const まだ書いている =
@@ -398,10 +417,17 @@ export function MemoPane({
                   画像を運ぶ={保存先 === null ? undefined : 画像を運ぶ}
                   抱える={抱える}
                   直している={
-                    直しているID === memo.id ? { 外の変化, 外の印: 直している印 } : null
+                    直しているID === memo.id
+                      ? {
+                          外の変化,
+                          外の印: 直している印,
+                          書きかけ: 直しかけを読む(key)?.body,
+                          on書く: 直しを覚える,
+                        }
+                      : null
                   }
-                  on直す={() => set直している(memo)}
-                  on閉じる={() => set直している(null)}
+                  on直す={() => 直し始める(memo)}
+                  on閉じる={直し終える}
                 />
               ))}
             </div>
@@ -438,9 +464,18 @@ export function MemoPane({
             readOnly={readOnly}
             画像を運ぶ={保存先 === null ? undefined : 画像を運ぶ}
             抱える={抱える}
-            直している={直しているID === memo.id ? { 外の変化, 外の印: 直している印 } : null}
-            on直す={() => set直している(memo)}
-            on閉じる={() => set直している(null)}
+            直している={
+              直しているID === memo.id
+                ? {
+                    外の変化,
+                    外の印: 直している印,
+                    書きかけ: 直しかけを読む(key)?.body,
+                    on書く: 直しを覚える,
+                  }
+                : null
+            }
+            on直す={() => 直し始める(memo)}
+            on閉じる={直し終える}
           />
         ))}
         {memos.length === 0 && (
@@ -612,7 +647,12 @@ function MemoBubble({
    * **どれを直しているかは面が持つ**（面の側に理由が書いてある）。ここで持つと、
    * 外でかたづけられた・消された瞬間に**この部品ごと外れて書きかけが消える。**
    */
-  直している: { 外の変化: 外の変化 | null; 外の印: string } | null
+  直している: {
+    外の変化: 外の変化 | null
+    外の印: string
+    書きかけ: MemoBody | undefined
+    on書く: (body: MemoBody) => void
+  } | null
   on直す: () => void
   on閉じる: () => void
 }) {
@@ -728,7 +768,8 @@ function MemoBubble({
           </div>
         )}
         <MemoEditor
-          initial={body}
+          initial={直している.書きかけ ?? body}
+          onChange={(_字, 中身) => 直している.on書く(中身)}
           label="メモを直す"
           onUploadImage={画像を運ぶ}
           on抱える={抱える}
