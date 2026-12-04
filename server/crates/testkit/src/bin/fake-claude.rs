@@ -843,8 +843,16 @@ fn base64(bytes: &[u8]) -> String {
             | u32::from(*組.get(2).unwrap_or(&0));
         出.push(字[(n >> 18) as usize & 63] as char);
         出.push(字[(n >> 12) as usize & 63] as char);
-        出.push(if 組.len() > 1 { 字[(n >> 6) as usize & 63] as char } else { '=' });
-        出.push(if 組.len() > 2 { 字[n as usize & 63] as char } else { '=' });
+        出.push(if 組.len() > 1 {
+            字[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        出.push(if 組.len() > 2 {
+            字[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     出
 }
