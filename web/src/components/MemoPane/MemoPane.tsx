@@ -118,6 +118,8 @@ export function MemoPane({
 
   // 開いたら引き直す。**宛先が変わったら引き直す**のも同じ効果で足りる
   const key = targetKey(target)
+  const account = useAuthStore((state) => state.auth.account)
+  const 直しの鍵 = `${account ?? ''}::${key}`
   useEffect(() => {
     memoList(target)
     // **閉じたら台帳から外す**（レビュー対応3）。外さないと、開いていない宛先まで
@@ -144,19 +146,19 @@ export function MemoPane({
    * 外で消された瞬間に描く材料が無くなる。
    */
   const [直している, set直している] = useState<MemoView | null>(
-    () => 直しかけを読む(key)?.memo ?? null,
+    () => 直しかけを読む(直しの鍵)?.memo ?? null,
   )
   const 直し始める = (memo: MemoView) => {
-    直しかけを覚える(key, memo, readMemoBody(memo.body))
+    直しかけを覚える(直しの鍵, memo, readMemoBody(memo.body))
     set直している(memo)
   }
-  const 直し終える = () => {
-    直しかけを忘れる(key)
+  const 直し終える = (memoId: string) => {
+    直しかけを忘れる(直しの鍵, memoId)
     set直している(null)
   }
   const 直しを覚える = (body: MemoBody) => {
     if (直している !== null) {
-      直しかけを覚える(key, 直している, body)
+      直しかけを覚える(直しの鍵, 直している, body)
     }
   }
   /**
@@ -187,7 +189,6 @@ export function MemoPane({
     対象からは外れている（`drafts.ts`）——全体メモは「どの画面からでも開く1つ」
     なので、カードの枚数と寿命が連動する理由が無い。
   */
-  const account = useAuthStore((state) => state.auth.account)
   const [書きかけ, set書きかけ] = useDraft(key, account)
 
   /*
@@ -419,13 +420,13 @@ export function MemoPane({
                       ? {
                           外の変化,
                           外の印: 直している印,
-                          書きかけ: 直しかけを読む(key)?.body,
+                          書きかけ: 直しかけを読む(直しの鍵)?.body,
                           on書く: 直しを覚える,
                         }
                       : null
                   }
                   on直す={() => 直し始める(memo)}
-                  on閉じる={直し終える}
+                  on閉じる={() => 直し終える(memo.id)}
                 />
               ))}
             </div>
@@ -467,13 +468,13 @@ export function MemoPane({
                 ? {
                     外の変化,
                     外の印: 直している印,
-                    書きかけ: 直しかけを読む(key)?.body,
+                    書きかけ: 直しかけを読む(直しの鍵)?.body,
                     on書く: 直しを覚える,
                   }
                 : null
             }
             on直す={() => 直し始める(memo)}
-            on閉じる={直し終える}
+            on閉じる={() => 直し終える(memo.id)}
           />
         ))}
         {memos.length === 0 && (

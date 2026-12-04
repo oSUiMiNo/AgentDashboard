@@ -8,6 +8,7 @@ import { GLOBAL_TARGET, sessionTarget } from '@/lib/annotationTarget'
 import type { AnnotationTarget, MemoView } from '@/lib/protocol'
 import { clearMemos, replaceMemos } from '@/stores/memos'
 import { useWsStore } from '@/stores/ws'
+import { useAuthStore } from '@/stores/auth'
 import { 直しかけを全部忘れる } from '@/lib/memoEditDraft'
 import { MemoPane, 下段に出す数 } from './MemoPane'
 
@@ -1094,6 +1095,28 @@ describe('Esc で書く欄から抜け、もう一度で欄を閉じる（修正
 
     render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} on閉じる={vi.fn()} />)
     expect(screen.queryByTestId('memo-editing')).toBeNull()
+  })
+
+  it('直しかけはアカウントごとに分け、ほかのアカウントで開いた欄には戻さない', () => {
+    const 元 = useAuthStore.getState().auth
+    try {
+      act(() => useAuthStore.setState({ auth: { ...元, account: 'A' } }))
+      act(() => replaceMemos(GLOBAL_TARGET, [memo('あ')]))
+      const Aの欄 = render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+      fireEvent.mouseDown(screen.getByTestId('memo-edit'))
+      Aの欄.unmount()
+
+      act(() => useAuthStore.setState({ auth: { ...元, account: 'B' } }))
+      const Bの欄 = render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+      expect(screen.queryByTestId('memo-editing')).toBeNull()
+      Bの欄.unmount()
+
+      act(() => useAuthStore.setState({ auth: { ...元, account: 'A' } }))
+      render(<MemoPane target={GLOBAL_TARGET} label="全体のメモ" 保存先={null} />)
+      expect(screen.getByTestId('memo-editing')).toBeInTheDocument()
+    } finally {
+      act(() => useAuthStore.setState({ auth: 元 }))
+    }
   })
 
   it('入力欄の候補の一覧が開いているときの Esc は、一覧に任せて、欄からも抜けず面も閉じない', () => {

@@ -11,8 +11,10 @@ export function 直しかけを覚える(key: string, memo: MemoView, body: Memo
   直しかけ.set(key, { memo, body })
 }
 
-export function 直しかけを忘れる(key: string): void {
-  直しかけ.delete(key)
+export function 直しかけを忘れる(key: string, memoId: string): void {
+  if (直しかけ.get(key)?.memo.id === memoId) {
+    直しかけ.delete(key)
+  }
 }
 
 export function 直しかけを全部忘れる(): void {
