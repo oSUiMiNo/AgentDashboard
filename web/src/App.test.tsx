@@ -201,6 +201,29 @@ describe('App', () => {
     ).toBeTruthy()
   })
 
+  it('パーサが縮退するとアプリ上部に知らせが出て、戻ると消える', async () => {
+    useAuthStore.setState({
+      auth: { ...useAuthStore.getState().auth, authenticated: true },
+      loading: false,
+    })
+    render(<App />)
+    await screen.findByTestId('connection-status')
+    expect(screen.queryByTestId('parser-banner')).toBeNull()
+
+    act(() => {
+      useWsStore.setState({ parserState: 'degraded', parserDetail: 'パーサが終了しました' })
+    })
+    const 知らせ = screen.getAllByTestId('parser-banner')
+    expect(知らせ).toHaveLength(1)
+    expect(知らせ[0]).toHaveTextContent('構造化ビューは縮退中です')
+    expect(知らせ[0]).toHaveTextContent('パーサが終了しました')
+
+    act(() => {
+      useWsStore.setState({ parserState: 'ok', parserDetail: null })
+    })
+    expect(screen.queryByTestId('parser-banner')).toBeNull()
+  })
+
   it('自己修復の進行が段階つきでトーストに出る', () => {
     // 「勝手に直った」を黙って起こさないための表示（設計§9）。
     // **帯からトーストへ移った**（トーストとベル設計§2）——場所を押しのけずに出る

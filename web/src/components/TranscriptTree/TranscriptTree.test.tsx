@@ -195,10 +195,11 @@ describe('構造化ビュー', () => {
     await waitForRows(3)
   })
 
-  it('パーサが縮退していると知らせる', () => {
+  it('パーサが縮退していても、セッションごとには知らせない（アプリ上部の1つに任せる）', () => {
     useWsStore.setState({ parserState: 'degraded', parserDetail: 'パーサが終了しました' })
     renderTree()
-    expect(screen.getByTestId('parser-degraded')).toHaveTextContent('縮退しています')
+    expect(screen.queryByTestId('parser-degraded')).toBeNull()
+    expect(screen.queryByText(/縮退/)).toBeNull()
     useWsStore.setState({ parserState: 'ok', parserDetail: null })
   })
 })

@@ -59,8 +59,6 @@ const END_THRESHOLD = 80
 export function TranscriptTree({ cardId }: { cardId: CardId }) {
   const rows = useTranscript(cardId)
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
-  const parserState = useWsStore((state) => state.parserState)
-  const parserDetail = useWsStore((state) => state.parserDetail)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
 
@@ -325,16 +323,6 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
         data-row-count="0"
         className="sr-only"
       />
-
-      {parserState === 'degraded' && (
-        <div
-          data-testid="parser-degraded"
-          className="mb-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-200"
-        >
-          構造化ビューは縮退しています（ターミナルと状態表示は通常どおり動きます）
-          {parserDetail ? `：${parserDetail}` : ''}
-        </div>
-      )}
 
       {/*
         **【2026-09-04】「履歴」の帯を外した**（細かい修正 設計§5-2・要件2）。
