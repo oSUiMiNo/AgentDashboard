@@ -5,6 +5,8 @@ import { TERMINAL_GRID, TERMINAL_OPTIONS, TerminalPane } from './TerminalPane'
 import { KIND_PTY_OUTPUT, KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import { hasKeyboard, openKeyboard } from '@/lib/terminalBridge'
 import { useWsStore } from '@/stores/ws'
+import { getCardNotices } from '@/stores/sessions'
+import userEvent from '@testing-library/user-event'
 
 /**
  * WebGL レンダラの取り扱い（テスト計画フェーズ5「TerminalPane」）。
@@ -1812,15 +1814,31 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
   }
 
-  async function 合図を流す(触った直後: boolean, 列: string) {
-    const writeText = vi.fn().mockResolvedValue(undefined)
+  async function 合図を流す(
+    触った直後: boolean,
+    列: string,
+    { 触ったカード = CARD, writeText = vi.fn().mockResolvedValue(undefined) } = {},
+  ) {
     vi.stubGlobal('navigator', {
       ...navigator,
       clipboard: { writeText },
       userActivation: { isActive: 触った直後 },
     })
-    const { container } = render(<TerminalPane cardId={CARD} />)
+    const { container } = render(
+      <>
+        <section data-card-id={CARD}>
+          <TerminalPane cardId={CARD} />
+        </section>
+        <section data-card-id="ほかのカード">
+          <button type="button" data-testid="ほかの区画" />
+        </section>
+      </>,
+    )
     const 端末 = await 描かれた端末(container.querySelector('[data-testid="terminal"]') as HTMLElement)
+    fireEvent.keyDown(
+      触ったカード === CARD ? 端末.element ?? document.body : screen.getByTestId('ほかの区画'),
+      { key: 'c', ctrlKey: true },
+    )
     await new Promise<void>((resolve) => 端末.write(列, resolve))
     return writeText
   }
@@ -1843,6 +1861,25 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     const writeText = await 合図を流す(true, '\x1b]52;c;?\x07')
     expect(writeText).not.toHaveBeenCalled()
   })
+
+  it('ほかのセッションを触った直後に届いた合図では写さない（並んだ別のセッションの出力がクリップボードを書き換えない）', async () => {
+    const writeText = await 合図を流す(true, `\x1b]52;c;${b64('隣の字')}\x07`, {
+      触ったカード: 'ほかのカード',
+    })
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('写せなかったら、写したかった字を端末の上に出して選べるようにし、セッションの断りにも出す', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('拒否'))
+    await 合図を流す(true, `\x1b]52;c;${b64('写したかった字')}\x07`, { writeText })
+
+    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('写したかった字')
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContainEqual(
+      expect.stringContaining('コピーできませんでした'),
+    )
+    await userEvent.click(screen.getByTestId('terminal-copy-fallback-close'))
+    expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
+  })
   async function 届け口つきで描く() {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', {
@@ -1860,11 +1897,16 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
           return () => {}
         },
       })
-      container = render(<TerminalPane cardId={CARD} />).container
+      container = render(
+        <section data-card-id={CARD}>
+          <TerminalPane cardId={CARD} />
+        </section>,
+      ).container
     } finally {
       useWsStore.setState({ subscribeTerminal: original })
     }
     const 端末 = await 描かれた端末(container.querySelector('[data-testid="terminal"]') as HTMLElement)
+    fireEvent.pointerDown(container.querySelector('[data-testid="terminal"]') as HTMLElement)
     const 書き終わり = () => new Promise<void>((resolve) => 端末.write('', resolve))
     return { writeText, deliver: deliver as NonNullable<typeof deliver>, 書き終わり }
   }

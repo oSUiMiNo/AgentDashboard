@@ -25,3 +25,24 @@ export function 利用者が触った直後(): boolean {
   }
   return document.hasFocus()
 }
+
+let 最後に触ったカード: string | null = null
+let 見張っている = false
+
+function 触った所を覚える(event: Event) {
+  const 的 = event.target instanceof Element ? event.target.closest('[data-card-id]') : null
+  最後に触ったカード = 的?.getAttribute('data-card-id') ?? null
+}
+
+export function 触った所を見張る() {
+  if (見張っている) {
+    return
+  }
+  見張っている = true
+  document.addEventListener('keydown', 触った所を覚える, true)
+  document.addEventListener('pointerdown', 触った所を覚える, true)
+}
+
+export function このカードを触った直後(cardId: string): boolean {
+  return 最後に触ったカード === cardId && 利用者が触った直後()
+}

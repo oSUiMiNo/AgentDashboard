@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { osc52Text, 利用者が触った直後 } from './osc52'
+import { osc52Text, このカードを触った直後, 触った所を見張る, 利用者が触った直後 } from './osc52'
 
 function b64(text: string): string {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
@@ -38,5 +38,38 @@ describe('利用者が触った直後か', () => {
     expect(利用者が触った直後()).toBe(false)
     vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive: true } })
     expect(利用者が触った直後()).toBe(true)
+  })
+})
+
+describe('このカードを触った直後か', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    document.body.replaceChildren()
+  })
+
+  it('いちばん最後にキーかポインタで触った区画のカードだけを、触った直後と見る', () => {
+    vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive: true } })
+    触った所を見張る()
+    document.body.innerHTML =
+      '<section data-card-id="a"><button id="a"></button></section><section data-card-id="b"><button id="b"></button></section><button id="外"></button>'
+
+    document.getElementById('a')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
+    expect(このカードを触った直後('a')).toBe(true)
+    expect(このカードを触った直後('b')).toBe(false)
+
+    document.getElementById('b')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    expect(このカードを触った直後('a')).toBe(false)
+    expect(このカードを触った直後('b')).toBe(true)
+
+    document.getElementById('外')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
+    expect(このカードを触った直後('b')).toBe(false)
+  })
+
+  it('ブラウザの操作の合図が切れていれば、同じカードでも写さない', () => {
+    vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive: false } })
+    触った所を見張る()
+    document.body.innerHTML = '<section data-card-id="a"><button id="a"></button></section>'
+    document.getElementById('a')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
+    expect(このカードを触った直後('a')).toBe(false)
   })
 })

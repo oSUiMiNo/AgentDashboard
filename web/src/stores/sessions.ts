@@ -852,6 +852,10 @@ export function setCardError(cardId: CardId, message: string, kind: ErrorKind = 
  *
  * ベルを押したときに出す一覧がこれ。**新しい順**なのは、いま起きたことから読みたいためである。
  */
+export function getCardNotices(cardId: CardId): readonly Notice[] {
+  return cardNotices.get(cardId) ?? 空の溜まり
+}
+
 export function useCardNotices(cardId: CardId): readonly Notice[] {
   return useSyncExternalStore(
     (listener) => subscribeCard(cardId, listener),
