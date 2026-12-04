@@ -26,8 +26,10 @@ import {
 import type { CardId } from '@/lib/protocol'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
 import { toggleActivity, toggleBody, toggleNode, toggleRewound, useTranscript } from '@/stores/transcript'
+import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { TranscriptRow } from './TranscriptRow'
+import { showsWorking, TranscriptWorking, WORKING_FOOTER_PX } from './TranscriptWorking'
 
 /**
  * 行の見込み高さ。実測（`measureElement`）が入るまでの当たり。
@@ -61,6 +63,9 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
+  const sessionStatus = useSessionCard(cardId)?.status
+  const working = showsWorking(sessionStatus) && rows.length > 0
+  const footer = working ? WORKING_FOOTER_PX : 0
 
   // 開いている間だけ購読する。閉じたカードの履歴を受け取り続けない
   useEffect(() => subscribeTranscript(cardId), [cardId, subscribeTranscript])
@@ -149,7 +154,26 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     // 開け閉めの間だけ負にして、末尾へ引き直す枝を黙らせる（`lib/tailAnchor.ts`）
     scrollEndThreshold: resolveEndThreshold(anchorSuppressed, END_THRESHOLD),
     overscan: 8,
+    paddingEnd: footer,
+    scrollPaddingEnd: footer,
   })
+
+  const 前の足 = useRef(footer)
+  useLayoutEffect(() => {
+    const 前 = 前の足.current
+    前の足.current = footer
+    if (footer <= 前) {
+      return
+    }
+    const container = scrollRef.current
+    if (!container || container.clientHeight === 0) {
+      return
+    }
+    const 残り = container.scrollHeight - container.clientHeight - container.scrollTop
+    if (残り <= END_THRESHOLD + footer) {
+      virtualizer.scrollToEnd({ behavior: 'auto' })
+    }
+  }, [footer, virtualizer])
 
   /*
     **抑制を下ろす。** 総高が2フレーム続けて同じになったら落ち着いたとみなす。
@@ -387,6 +411,18 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                 </div>
               )
             })}
+            {working && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  width: '100%',
+                  top: virtualizer.getTotalSize() - footer,
+                }}
+              >
+                <TranscriptWorking status={sessionStatus} />
+              </div>
+            )}
           </div>
         )}
       </div>

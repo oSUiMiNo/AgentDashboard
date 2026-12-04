@@ -2247,3 +2247,37 @@ test('吹き出しとアシスタントの本文に送られた時刻が出て�
     expect(行).toBeLessThanOrEqual(箱 + 4.5)
   }
 })
+
+test('作業中のあいだだけ、履歴のいちばん下に走る人が出る', async ({ page }) => {
+  // 修正ラッシュ_2026-1206 要望17。末尾に居れば、走る人まで見えている（下に隠れない）こと、
+  // 終わったら消えることを、本物の状態の変化（フック）で見る
+  await startSession(page)
+  const view = page.getByTestId('session-view')
+
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await reply(page, '調べています')
+  await fireHook(page, 'UserPromptSubmit')
+  await expect(view).toHaveAttribute('data-status', 'working')
+
+  await showTranscript(page)
+  const 走る人 = page.getByTestId('transcript-working')
+  await expect(走る人).toBeVisible(届くまで)
+  await expect(走る人).toContainText('作業中')
+
+  const 箱 = (await page.getByTestId('transcript-tree').boundingBox())!
+  const 人 = (await 走る人.boundingBox())!
+  const 最後 = (await page.locator('[data-testid="transcript-row"]').last().boundingBox())!
+  expect(人.y + 人.height, '走る人が下に隠れていないこと').toBeLessThanOrEqual(箱.y + 箱.height + 1)
+  expect(人.y, '最後の行より下にあること').toBeGreaterThanOrEqual(最後.y + 最後.height - 1)
+  expect(
+    await 走る人.locator('.transcript-working-run i').first().evaluate((el) => getComputedStyle(el).animationName),
+    'カードの走る人と同じ動きで走っていること',
+  ).toBe('tile-run')
+
+  await showTerminal(page)
+  await fireHook(page, 'Stop', '{"last_assistant_message":"終わりました"}')
+  await expect(view).toHaveAttribute('data-status', 'waiting_input')
+  await showTranscript(page)
+  await expect(走る人).toHaveCount(0)
+})

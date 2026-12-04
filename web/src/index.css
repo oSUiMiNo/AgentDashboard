@@ -21,6 +21,7 @@
 /* 端末の文字を指で選べるようにする。位置の理由は上と同じ（コピー設計§9） */
 @import './terminal.css';
 @import './folderTree.css';
+@import './transcriptWorking.css';
 
 @custom-variant dark (&:is(.dark *));
 
