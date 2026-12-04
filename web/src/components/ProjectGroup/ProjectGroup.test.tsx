@@ -190,6 +190,21 @@ describe('ProjectGroup', () => {
     expect(screen.queryByTestId('project-remove-ask')).toBeNull()
   })
 
+  it('アカウントで絞って見えていないセッションも、ボタンの説明と確かめで数え、増えたら数え直す', async () => {
+    applySessionSnapshot([meta('a'), meta('b')])
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <ProjectGroup host="local" project={PROJECT} projectId="p1" cards={[]} />
+      </MemoryRouter>,
+    )
+    const remove = screen.getByTestId('project-remove')
+    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
+
+    act(() => applySessionSnapshot([meta('a'), meta('b'), meta('c')]))
+    await userEvent.click(remove)
+    expect(screen.getByTestId('project-remove-ask')).toHaveTextContent('中の 3セッションも止めて')
+  })
+
   it('ハーネスの枠は、外すボタンも読み上げも設定フォルダと言う', () => {
     renderGroup([meta('a')], 'p1', 'harness')
 

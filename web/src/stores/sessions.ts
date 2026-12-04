@@ -999,6 +999,10 @@ function subscribeStructure(listener: () => void): () => void {
   return () => structureListeners.delete(listener)
 }
 
+export function subscribeSessionList(listener: () => void): () => void {
+  return subscribeStructure(listener)
+}
+
 /** カード1枚を購読する。他のカードが変わっても呼び出し側は再描画されない。 */
 export function useSessionCard(cardId: CardId): SessionMeta | undefined {
   return useSyncExternalStore(

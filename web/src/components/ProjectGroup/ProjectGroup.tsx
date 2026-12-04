@@ -46,7 +46,7 @@ import { Button } from '@/components/ui/button'
 import { TrashGlyph } from '@/components/ui/glyphs'
 import type { CardId, ProjectKind } from '@/lib/protocol'
 import { projectPath } from '@/lib/routes'
-import { PJTを消す, 枠のセッション } from '@/lib/projectRemove'
+import { PJTを消す, useProjectSessionCount, 枠のセッション } from '@/lib/projectRemove'
 import { sectionText } from '@/lib/sectionText'
 import { useWsStore } from '@/stores/ws'
 import { RemoveConfirm } from './RemoveConfirm'
@@ -105,7 +105,7 @@ export function ProjectGroup({
   const projects = useProjects()
   const 名前 = projectDisplayName(project, projects)
   const [error, setError] = useState<string | null>(null)
-  const busy = cards.length > 0
+  const 中のセッション数 = useProjectSessionCount(host, project)
   /*
     **枠に効く押し分け。** 記録を持たない箱（カードから逆算したもの）は選べない
     ——まとめて削除の相手にならないので、選んでも何もできない
@@ -326,7 +326,7 @@ export function ProjectGroup({
         {projectId !== undefined && (
           <RemoveConfirm
             問い={text.removeAsk(名前)}
-            添え書き={text.removeDetail(枠のセッション(host, project).length)}
+            添え書き={text.removeDetail(中のセッション数)}
             testId="project-remove"
             onConfirm={() => {
               void remove()
@@ -340,7 +340,7 @@ export function ProjectGroup({
               data-no-grab=""
               disabled={外している}
               aria-label={text.removeLabel}
-              title={text.removeTitle(busy)}
+              title={text.removeTitle(中のセッション数 > 0)}
               className="text-muted-foreground hover:text-foreground -my-1.5 shrink-0 self-center"
               onClick={(event) => {
                 // 余白のクリック（＝画面を開く）と取り違えない
