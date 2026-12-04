@@ -74,8 +74,6 @@ test('複数行の指示は bracketed paste で包まれて届く', async ({ pag
 })
 
 test('長い指示を書いても、入力欄は画面の4割で止まり、中でスクロールする', async ({ page }) => {
-  // 上限が無いと、40行で 800px を越えて窓より背が高くなり、セッションの頭も送信の
-  // ボタンも画面の外へ押し出されていた
   await page.setViewportSize({ width: 1280, height: 720 })
   await openDashboard(page)
   const tile = await spawnSession(page)

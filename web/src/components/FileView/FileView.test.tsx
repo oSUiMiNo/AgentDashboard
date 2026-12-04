@@ -289,7 +289,6 @@ describe("ファイルの見せ方", () => {
     expect(await screen.findByTestId("file-markdown")).toBeInTheDocument();
     expect(screen.queryByTestId("file-editor")).toBeNull();
     expect(screen.getByTestId("file-heavy")).toBeInTheDocument();
-    // 大きさはバイトの数のまま出さず、MB などの単位で出す（修正ラッシュ_2026-1206 要望2）
     expect(screen.getByTestId("file-heavy")).toHaveTextContent("0.5 MB");
     expect(screen.getByTestId("file-heavy")).not.toHaveTextContent("バイト");
   });

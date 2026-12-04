@@ -403,7 +403,6 @@
     inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 28%, transparent);
 }
 
-/* 開いている間は沈めたまま（メモのボタン。修正ラッシュ_2026-1206 要望6） */
 .ops-raised[aria-expanded='true'] {
   color: var(--color-foreground);
   box-shadow:

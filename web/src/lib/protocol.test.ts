@@ -944,8 +944,6 @@ describe('状態のラベル', () => {
   })
 
   it('選択欄の色は、枠ではなく地で出す（枠は見えないくらいの薄さだけ）', () => {
-    // 修正ラッシュ_2026-1206 要望1：「枠線ベースではなく背景色ベースにして、ただし、
-    // 必要に応じて極細の（見えないくらいの）枠線を付けることは許可する。」
     const modes = [null, ...PERMISSION_MODES.map((mode) => mode.value)]
     for (const mode of modes) {
       const face = permissionModeFace(mode)
@@ -962,8 +960,6 @@ describe('状態のラベル', () => {
   })
 
   it('一覧のカードの札は、左の太い帯の形を保つために枠の色を持ち続ける', () => {
-    // 札は `border-l-[3px]` の帯で形を作っている。地の版（permissionModeFace）へ
-    // 寄せると帯が消えるので、札だけは permissionModeTone のまま
     expect(permissionModeTone('bypassPermissions')).toContain('border-red-500/60')
   })
 

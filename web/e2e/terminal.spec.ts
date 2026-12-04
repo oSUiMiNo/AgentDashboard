@@ -1176,12 +1176,6 @@ test('claude が流したコピーの合図（OSC 52）で、ブラウザのク�
   page,
   context,
 }) => {
-  /*
-    本物の claude は、端末の中で選んだ文字を写すとき、動いている PC のクリップボードへ
-    写したうえで OSC 52 の合図も流す。手元のブラウザなら PC 側の写しで足りるが、
-    Cloudflare などのリモートから開いた端末には PC のクリップボードが届かないので、
-    ブラウザが合図を受けて写す。**直しを外すと、ここが空のままで落ちる**
-  */
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await openDashboard(page)
   const tile = await spawnSession(page)

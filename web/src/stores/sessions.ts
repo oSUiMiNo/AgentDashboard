@@ -847,15 +847,15 @@ export function setCardError(cardId: CardId, message: string, kind: ErrorKind = 
   pushCardNotice(cardId, message, kind)
 }
 
+export function getCardNotices(cardId: CardId): readonly Notice[] {
+  return cardNotices.get(cardId) ?? 空の溜まり
+}
+
 /**
  * そのカードに溜まっている断り（**新しい順**）。
  *
  * ベルを押したときに出す一覧がこれ。**新しい順**なのは、いま起きたことから読みたいためである。
  */
-export function getCardNotices(cardId: CardId): readonly Notice[] {
-  return cardNotices.get(cardId) ?? 空の溜まり
-}
-
 export function useCardNotices(cardId: CardId): readonly Notice[] {
   return useSyncExternalStore(
     (listener) => subscribeCard(cardId, listener),

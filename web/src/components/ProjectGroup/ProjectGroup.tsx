@@ -343,7 +343,6 @@ export function ProjectGroup({
               title={text.removeTitle(中のセッション数 > 0)}
               className="text-muted-foreground hover:text-foreground -my-1.5 shrink-0 self-center"
               onClick={(event) => {
-                // 余白のクリック（＝画面を開く）と取り違えない
                 event.stopPropagation()
               }}
             >

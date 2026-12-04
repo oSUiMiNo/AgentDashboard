@@ -135,7 +135,6 @@ interface 控え {
 interface Props {
   /** 外から寸法を決める（帯へ横並びに置くため） */
   className?: string
-  /** 入力欄の箱の左端に一緒に入れる操作（修正ラッシュ_2026-1206 要望3。Esc とキーボードのボタン） */
   leading?: ReactNode
   cardId: CardId
   status: SessionStatus

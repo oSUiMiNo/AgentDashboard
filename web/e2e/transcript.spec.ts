@@ -2243,14 +2243,11 @@ test('吹き出しとアシスタントの本文に送られた時刻が出て�
     }),
   )
   for (const { 行, 箱 } of 高さ) {
-    // 吹き出しの上の余白（mt-1 = 4px）より高くならない
     expect(行).toBeLessThanOrEqual(箱 + 4.5)
   }
 })
 
 test('作業中のあいだだけ、履歴のいちばん下に走る人が出る', async ({ page }) => {
-  // 修正ラッシュ_2026-1206 要望17。末尾に居れば、走る人まで見えている（下に隠れない）こと、
-  // 終わったら消えることを、本物の状態の変化（フック）で見る
   await startSession(page)
   const view = page.getByTestId('session-view')
 
@@ -2283,9 +2280,6 @@ test('作業中のあいだだけ、履歴のいちばん下に走る人が出�
 })
 
 test('作業が始まったとき、末尾に居れば走る人まで見せ、上を読んでいれば動かさない', async ({ page }) => {
-  // 修正ラッシュ_2026-1206 要望17。走る人の高さぶん末尾が伸びるので、履歴があふれている
-  // ときに「末尾に居たのに走る人が下に隠れる」「上を読んでいたのに引き戻される」を見る。
-  // 状態は入力欄から擬似 claude へ打って変える（端末へ切り替えると構造化ビューが隠れる）
   await page.setViewportSize({ width: 1280, height: 600 })
   await startSession(page)
   const view = page.getByTestId('session-view')

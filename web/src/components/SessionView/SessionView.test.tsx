@@ -604,7 +604,6 @@ describe('SessionView の操作列は、区画の真上', () => {
     expect(screen.getByTestId('nickname-edit').nextElementSibling).not.toBe(メモ)
     cleanup()
 
-    // 単独の画面（枝分かれが無い）でも、電源と同じ側の並びに居る
     show(meta({ agent_connected: true, claude_session_id: 'sess-1' }))
     const 並び = screen.getByTestId('power-card').parentElement?.parentElement
     expect(並び?.contains(screen.getByTestId('memo-toggle'))).toBe(true)

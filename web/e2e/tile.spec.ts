@@ -678,10 +678,6 @@ test('②行の札と復旧ボタンが、板として浮いている', async ({
 test('セッションの居る PJT 枠も、ゴミ箱からその場で確かめて、中のセッションごと外せる（修正ラッシュ_2026-1206 要望10）', async ({
   page,
 }) => {
-  /*
-    以前はセッションが1本でも居る枠は外せず、ボタンが押せないまま理由も分からなかった
-    （利用者の指摘）。押せるようにし、中のセッションも止めて外すことをその場で言ってから外す
-  */
   await openDashboard(page)
   const tile = await spawnSession(page)
   const 枠 = page.locator('[data-testid="project-group"]').filter({ has: tile })

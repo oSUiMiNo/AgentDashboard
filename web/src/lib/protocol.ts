@@ -1029,10 +1029,6 @@ const MODE_FACES = new Map<string, string>([
   ['plan', 'border-blue-400/15 bg-blue-400/20 text-blue-300'],
 ])
 
-/**
- * モードの色を地の色で出す版。選択欄・起動フォーム・復旧の札が使う
- * （修正ラッシュ_2026-1206 要望1。決め方は `permissionModeTone` と同じ2段で、DESIGN.md §42.1）。
- */
 export function permissionModeFace(mode: PermissionMode | null): string {
   if (mode === null) {
     return NEUTRAL_FACE

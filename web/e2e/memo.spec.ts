@@ -1077,11 +1077,6 @@ test('外から変えられたときの消す道が、2つとも効く（§47.5�
 })
 
 test('Esc の1回目で書く欄から抜け、2回目で欄を閉じる（全体のメモ・セッションのメモ。修正ラッシュ_2026-1206 要望7・8）', async ({ page }) => {
-  /*
-    全体のメモは Radix の Popover の中にある。Popover は文書全体で Esc を先に受けて
-    閉じるので、書く欄の中に居る間だけ閉じさせない（`App.tsx` の `onEscapeKeyDown`）。
-    jsdom では Radix の層と BlockNote の Esc の扱いが揃わないので、実ブラウザで通す
-  */
   await openDashboard(page)
 
   const 全体 = await 全体メモを開く(page)
@@ -1098,8 +1093,6 @@ test('Esc の1回目で書く欄から抜け、2回目で欄を閉じる（全�
   const { tile } = await メモを書けるセッション(page)
   await openSession(page, tile)
   const 面 = await セッションのメモを開く(page)
-  // セッションのメモの欄は、試験のブラウザではクリックしても焦点が入らない（修正ラッシュより前からの
-  // 別の不具合。実行レポートの要望7・8）。ここで見たいのは Esc なので、焦点は直接当てる
   await 入力欄(面).focus()
   await page.keyboard.type('セッションの書きかけ')
   await expect(入力欄(面)).toHaveText('セッションの書きかけ')
