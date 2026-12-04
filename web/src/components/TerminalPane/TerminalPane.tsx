@@ -36,6 +36,8 @@ import {
   terminalKeyOverride,
 } from '@/lib/keys'
 import { isCoarsePointer } from '@/lib/pointer'
+import { copyToClipboard } from '@/lib/clipboard'
+import { osc52Text, 利用者が触った直後 } from '@/lib/osc52'
 import { visibleLines, visibleRows, visibleScreen } from '@/lib/screen'
 import {
   hasWatcher,
@@ -581,6 +583,14 @@ export function TerminalPane({ cardId }: Props) {
       **端末の遡りが死ぬ**（要件は「通してよいのは横だけ」）。純横は
       `deltaY === 0` で向こうが自ら抜けるので、塞ぐ必要が無い。
     */
+    const osc52 = term.parser.registerOscHandler(52, (data) => {
+      const 写す文字 = osc52Text(data)
+      if (写す文字 !== null && 利用者が触った直後()) {
+        void copyToClipboard(写す文字)
+      }
+      return true
+    })
+
     term.attachCustomWheelEventHandler((event) => {
       if (event.shiftKey && event.deltaY !== 0) {
         return false
@@ -1094,6 +1104,7 @@ export function TerminalPane({ cardId }: Props) {
       // 滑っている最中に捨てられることがある。止めないと、消えた端末を触り続ける
       scroller.stop()
       parsed.dispose()
+      osc52.dispose()
       // 端の印を追う購読（`term` より先に外す）
       縁の購読.dispose()
       // 受け口・送信待ちの列・選択待ちの値の3つとも片付く

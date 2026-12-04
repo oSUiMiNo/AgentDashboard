@@ -1806,3 +1806,41 @@ describe('TerminalPane の行数', () => {
     })
   })
 })
+
+describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-1206 要望9）', () => {
+  function b64(text: string): string {
+    return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+  }
+
+  async function 合図を流す(触った直後: boolean, 列: string) {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText },
+      userActivation: { isActive: 触った直後 },
+    })
+    const { container } = render(<TerminalPane cardId={CARD} />)
+    const 端末 = await 描かれた端末(container.querySelector('[data-testid="terminal"]') as HTMLElement)
+    await new Promise<void>((resolve) => 端末.write(列, resolve))
+    return writeText
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('claude が流したコピーの合図を受けて、ブラウザのクリップボードへ写す（リモートで開いた端末にも届く）', async () => {
+    const writeText = await 合図を流す(true, `\x1b]52;c;${b64('選んだ文字')}\x07`)
+    expect(writeText).toHaveBeenCalledWith('選んだ文字')
+  })
+
+  it('利用者が触っていないときの合図では写さない（裏で流れた出力がクリップボードを書き換えない）', async () => {
+    const writeText = await 合図を流す(false, `\x1b]52;c;${b64('勝手に')}\x07`)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('読み出しの問い合わせには答えない', async () => {
+    const writeText = await 合図を流す(true, '\x1b]52;c;?\x07')
+    expect(writeText).not.toHaveBeenCalled()
+  })
+})

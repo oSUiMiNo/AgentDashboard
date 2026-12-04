@@ -21,6 +21,7 @@
 //!   queue <本文>  待ち行列へ1件入れる（`queue-operation` の `enqueue` を書く）
 //!   dequeue       待ち行列から1件取り出す（本文を持たない）
 //!   said <本文>   読まれた指示を、本物の発言レコードとして書く
+//!   copy <本文>   本物が文字を写すときと同じ、コピーの合図（OSC 52）を流す
 //!   /branch       会話を枝分かれさせる（**名乗るIDだけが新しくなり、席はそのまま**）
 //!   ask / unask   選択式の質問を画面のいちばん下へ描く／空行で消す（画面読みの検証用）
 //!   crash <N>     終了コード N で自ら異常終了する
@@ -768,6 +769,13 @@ fn main() {
             continue;
         }
 
+        if let Some(rest) = line.strip_prefix("copy ") {
+            let _ = write!(out, "\x1b]52;c;{}\x07", base64(rest.trim().as_bytes()));
+            let _ = writeln!(out, "copied");
+            let _ = out.flush();
+            continue;
+        }
+
         // 読まれた指示を、本物の発言レコードとして書く
         if let Some(rest) = line.strip_prefix("said ") {
             let text = rest.trim();
@@ -826,6 +834,21 @@ fn main() {
 }
 
 /// 作業ディレクトリに信頼の確認の目印があれば、その並びの選択肢を返す。
+fn base64(bytes: &[u8]) -> String {
+    const 字: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut 出 = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for 組 in bytes.chunks(3) {
+        let n = (u32::from(組[0]) << 16)
+            | (u32::from(*組.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*組.get(2).unwrap_or(&0));
+        出.push(字[(n >> 18) as usize & 63] as char);
+        出.push(字[(n >> 12) as usize & 63] as char);
+        出.push(if 組.len() > 1 { 字[(n >> 6) as usize & 63] as char } else { '=' });
+        出.push(if 組.len() > 2 { 字[n as usize & 63] as char } else { '=' });
+    }
+    出
+}
+
 fn trust_options_from_cwd() -> Option<&'static [&'static str]> {
     let text = std::fs::read_to_string(TRUST_MARKER_FILE).ok()?;
     Some(if text.trim() == "yes-first" {
