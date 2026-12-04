@@ -1883,6 +1883,7 @@
   bottom: 0;
   z-index: 2;
   padding-top: 28px;
+  padding-inline: 0.75rem;
   background: linear-gradient(
     to top,
     var(--background) 0,
@@ -1894,6 +1895,11 @@
 /* **隙間は裏へ通す。** 押せるのは浮いているものだけ（効果線の層と同じ作法） */
 .session-dock-float {
   pointer-events: none;
+}
+@media (width >= 48rem) {
+  .session-dock-float {
+    padding-inline: 0;
+  }
 }
 .session-dock-float > * {
   pointer-events: auto;

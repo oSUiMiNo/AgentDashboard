@@ -1425,6 +1425,17 @@ test('入力欄は履歴の上に浮き、末尾まで送ると最後の行が�
   ).toBeLessThanOrEqual(伸びた入力!.y + 1)
 })
 
+test('狭い窓でも、浮かせた入力欄は面の左右の余白の内側に収まる', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await loadMarkdownBodies(page)
+  const layer = page.locator('[data-dock-layer]')
+  await expect(layer).toHaveClass(/session-dock-float/)
+  const 入力 = await page.getByTestId('input-dock').boundingBox()
+  expect(入力, '入力欄が画面に出ていること').not.toBeNull()
+  expect(入力!.x, '左の端に接しないこと').toBeGreaterThanOrEqual(12)
+  expect(入力!.x + 入力!.width, '右の端に接しないこと').toBeLessThanOrEqual(390 - 12)
+})
+
 test('別のページへ行って戻ってきても、最新から始まる', async ({ page }) => {
   await loadMarkdownBodies(page)
   const tree = page.getByTestId('transcript-tree')
