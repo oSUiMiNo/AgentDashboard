@@ -3,6 +3,7 @@ import {
   formatDuration,
   formatElapsed,
   formatScreenInterval,
+  formatSentAt,
   formatUntil,
 } from './time'
 
@@ -138,5 +139,26 @@ describe('formatDuration', () => {
 
   it('負は 0 へ丸める', () => {
     expect(formatDuration(-1)).toBe('0秒')
+  })
+})
+
+describe('formatSentAt（吹き出しの時刻。修正ラッシュ_2026-1206 要望16）', () => {
+  const いま = new Date(2026, 11, 5, 14, 30).getTime()
+
+  it('今日のものは時と分だけ', () => {
+    expect(formatSentAt(new Date(2026, 11, 5, 9, 5).getTime(), いま)).toBe('09:05')
+  })
+
+  it('今年の別の日は月日を添える', () => {
+    expect(formatSentAt(new Date(2026, 11, 4, 23, 59).getTime(), いま)).toBe('12/4 23:59')
+  })
+
+  it('去年より前は年も添える', () => {
+    expect(formatSentAt(new Date(2025, 0, 2, 7, 0).getTime(), いま)).toBe('2025/1/2 07:00')
+  })
+
+  it('時刻が分からないもの（0・非数）は出さない', () => {
+    expect(formatSentAt(0, いま)).toBeNull()
+    expect(formatSentAt(Number.NaN, いま)).toBeNull()
   })
 })

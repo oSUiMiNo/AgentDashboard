@@ -148,3 +148,19 @@ export function formatDuration(durationMs: number): string {
   }
   return `${hours}時間${minutes}分`
 }
+
+export function formatSentAt(epochMs: number, now: number = Date.now()): string | null {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) {
+    return null
+  }
+  const at = new Date(epochMs)
+  const today = new Date(now)
+  const 時刻 = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+  if (at.toDateString() === today.toDateString()) {
+    return 時刻
+  }
+  if (at.getFullYear() === today.getFullYear()) {
+    return `${at.getMonth() + 1}/${at.getDate()} ${時刻}`
+  }
+  return `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()} ${時刻}`
+}

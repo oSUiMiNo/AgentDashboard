@@ -2212,3 +2212,38 @@ test('アシスタントの本文は普通の太さで描かれ、利用者の�
   expect(await 太さ(返事)).toBe('400')
   expect(await 太さ(発言)).toBe('500')
 })
+
+test('吹き出しとアシスタントの本文に送られた時刻が出て、1行の吹き出しの行は時刻のぶん高くならない（修正ラッシュ_2026-1206 要望16）', async ({
+  page,
+}) => {
+  await startSession(page)
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 'synthetic/message-origin/session.jsonl')
+  await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
+  await showTranscript(page)
+
+  const 人 = page.locator('[data-testid="user-bubble"]:not(.speech-bubble-machine)').first()
+  const 機械 = page.locator('[data-testid="user-bubble"].speech-bubble-machine').first()
+  await expect(人).toBeVisible(届くまで)
+  await expect(機械).toBeVisible(届くまで)
+  for (const 吹き出し of [人, 機械]) {
+    const 行 = 吹き出し.locator('xpath=..')
+    await expect(行.getByTestId('sent-at')).toHaveText(/^\d{1,2}(\/\d{1,2})? ?\d{2}:\d{2}$|^\d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}$/)
+  }
+  const 本文 = page.locator('[data-testid="transcript-row"][data-kind="assistant_text"]').first()
+  await expect(本文.getByTestId('sent-at')).toBeVisible()
+  await expect(page.locator('[data-testid="transcript-row"][data-kind="thinking"] [data-testid="sent-at"]')).toHaveCount(0)
+
+  const 高さ = await page.locator('[data-testid="user-bubble"]').evaluateAll((all) =>
+    all.map((吹き出し) => {
+      const 行 = 吹き出し.parentElement!.getBoundingClientRect().height
+      const 箱 = 吹き出し.getBoundingClientRect().height
+      return { 行, 箱 }
+    }),
+  )
+  for (const { 行, 箱 } of 高さ) {
+    // 吹き出しの上の余白（mt-1 = 4px）より高くならない
+    expect(行).toBeLessThanOrEqual(箱 + 4.5)
+  }
+})

@@ -30,6 +30,7 @@ export interface NodeRow {
   kind: 'node'
   id: NodeId
   node: Node
+  ts: number
   /** 入れ子の深さ（インデントに使う） */
   depth: number
   /** 開け閉めできるか */
@@ -609,6 +610,7 @@ function flatten(state: CardState): FlatRow[] {
       kind: 'node',
       id,
       node: node.node,
+      ts: node.ts,
       depth,
       expandable: isExpandable(node.node, ownChildren),
       expanded,

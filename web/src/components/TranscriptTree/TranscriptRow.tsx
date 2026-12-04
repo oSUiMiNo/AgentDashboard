@@ -75,6 +75,7 @@ import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
 import { SlashCommandLine } from './SlashCommandLine'
+import { formatDateTime, formatSentAt } from '@/lib/time'
 import { CopyMessageButton } from './CopyMessageButton'
 import { RecordFields } from './RecordFields'
 
@@ -845,6 +846,23 @@ function UnknownRecordBody({
  * 貼れば同じ見え方になる。**`rehype-raw` は入れない**——入れないこと自体が「任意の HTML を
  * 描く道が無い」の実体になっている。
  */
+function SentAt({ ts, className = '' }: { ts: number; className?: string }) {
+  const 字 = formatSentAt(ts)
+  if (字 === null) {
+    return null
+  }
+  return (
+    <time
+      data-testid="sent-at"
+      dateTime={new Date(ts).toISOString()}
+      title={formatDateTime(ts) ?? undefined}
+      className={`text-muted-foreground/80 text-[11px] leading-none whitespace-nowrap tabular-nums ${className}`}
+    >
+      {字}
+    </time>
+  )
+}
+
 function MarkdownBody({
   text,
   copyText,
@@ -1028,8 +1046,11 @@ function MarkdownBody({
       <div className={machine ? 'flex justify-start pl-2' : 'flex justify-end pr-2'}>
         {/* **吹き出しの横の空きに置く**（人は左・機械は右）。吹き出しの幅は 70%／77% までなので
             空きが残り、行の高さは吹き出しが決める。上端は吹き出しの1行目にそろえる */}
-        {copyText !== undefined && !machine && (
-          <CopyMessageButton text={copyText} className="mt-3 mr-1 self-start" />
+        {!machine && (
+          <div className="mt-3 mr-1 flex items-center gap-1.5 self-start">
+            <SentAt ts={row.ts} />
+            {copyText !== undefined && <CopyMessageButton text={copyText} />}
+          </div>
         )}
         <div
           data-testid="user-bubble"
@@ -1065,8 +1086,11 @@ function MarkdownBody({
           )}
           {inner}
         </div>
-        {copyText !== undefined && machine && (
-          <CopyMessageButton text={copyText} className="mt-3 ml-1 self-start" />
+        {machine && (
+          <div className="mt-3 ml-1 flex items-center gap-1.5 self-start">
+            {copyText !== undefined && <CopyMessageButton text={copyText} />}
+            <SentAt ts={row.ts} />
+          </div>
         )}
       </div>
     )
@@ -1086,9 +1110,10 @@ function MarkdownBody({
 
             **`z-10` が要る。** フェードを敷く本文（`row-body`）はマスクで重なりの文脈を
             作るので、浮かせただけでは本文の下に隠れて押せない（実物で、見出しが押す点を奪った） */}
-        {copyText !== undefined && (
-          <CopyMessageButton text={copyText} className="float-right z-10 mt-0.5 ml-2" />
-        )}
+        <div className="relative float-right z-10 mt-0.5 ml-2 flex items-center gap-1.5">
+          <SentAt ts={row.ts} />
+          {copyText !== undefined && <CopyMessageButton text={copyText} />}
+        </div>
         {inner}
       </div>
     )
