@@ -345,9 +345,6 @@ test('アプリの帯は 27.5px（25px の1.1倍）で、下端に1px の線が�
     なので、ロゴを縮めても細くならなかった（28px のまま）。`icon-xs`（24px）へ下げ、
     下の線は器の縁に持たせて、中身24px＋線1px＝25px にした。
 
-    **修正ラッシュ_2026-1206 の要望5で1.1倍（27.5px）に戻した**（利用者の原文「ここの帯の太さを
-    今の1.1 倍にして」）。押しボタンは 24px のまま、器の最小の高さ（`min-h-[27.5px]`）で太くする。
-
     **jsdom では測れない**（CSS を1バイトも当てない）。実ブラウザでしか確かめられない。
   */
   await page.setViewportSize({ width: 1000, height: 780 })
@@ -361,7 +358,6 @@ test('アプリの帯は 27.5px（25px の1.1倍）で、下端に1px の線が�
   const 線 = await 帯.evaluate((el) => getComputedStyle(el).borderBottomWidth)
   expect(線, '帯の下に極細の線があること').toBe('1px')
 
-  // 押しボタンは 24px のまま（帯を太くしたのは器の最小の高さ）
   const 押す = await page.getByTestId('settings-link').boundingBox()
   expect(押す, '設定の導線が見えていること').not.toBeNull()
   expect(押す!.height).toBeCloseTo(24, 0)

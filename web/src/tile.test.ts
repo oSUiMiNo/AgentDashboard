@@ -1246,7 +1246,7 @@ describe('接続断のカードで、右下の札も、輪とまったく同じ�
       const 濃さ = (Number.parseFloat(色['--tile-dim']) / 100) * DISCONNECTED_INK_SCALE
       return contrast(composite(rgb(色['--tile-accent']), カードの地, 濃さ), 文字)
     })
-    // 実測 1.67〜3.15（地を濃紺にした修正ラッシュ_2026-1206 要望12 の値）。**全状態で床（4.5）を割る**——これが承知のうえの姿
+    // 実測 1.67〜3.15。**全状態で床（4.5）を割る**——これが承知のうえの姿
     expect(Math.min(...比)).toBeGreaterThan(1.4)
     expect(Math.max(...比)).toBeLessThan(4.5)
   })

@@ -205,9 +205,6 @@ export function FilesResizer({
         見せ方（設計§4）。Default は 1px の静かな線、Hover で Primary Accent が現れ、
         Dragging で太く明るくなる。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
         前2つは「物を掴んで運ぶ」ための候補で、境界線には意味を持たない
-
-        **サイドバーの縁だけは、止まっているときに線を出さない**（修正ラッシュ_2026-1206
-        要望14）。境目はサイドバーの面の色と影が見せる。掴めることは Hover の線で分かる
       */}
       <span
         aria-hidden
