@@ -716,12 +716,12 @@ describe('SessionTile の権限モード', () => {
     renderTile(meta({ permission_mode: 'bypassPermissions' }))
 
     const badge = screen.getByTestId('permission-mode')
-    expect(badge).toHaveTextContent('全承認をスキップ')
+    expect(badge).toHaveTextContent('全承認スキップ')
     expect(badge.dataset.mode).toBe('bypassPermissions')
   })
 
   it('危険なモードは既定のモードより目立つ', () => {
-    // 全承認をスキップしているセッションが並んでいるのに気づかない、を作らない
+    // 全承認スキップのセッションが並んでいるのに気づかない、を作らない
     renderTile(meta({ permission_mode: 'bypassPermissions' }))
     const danger = screen.getByTestId('permission-mode').className
     cleanup()

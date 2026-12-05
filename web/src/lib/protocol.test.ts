@@ -892,7 +892,7 @@ describe('状態のラベル', () => {
 
   it('権限モードの表から表示名と危険度を引ける', () => {
     expect(permissionModeLabel('default')).toBe('手動確認')
-    expect(permissionModeLabel('bypassPermissions')).toBe('全承認をスキップ')
+    expect(permissionModeLabel('bypassPermissions')).toBe('全承認スキップ')
     // まだ分からない状態を「不明」と出せること（空欄にしない）
     expect(permissionModeLabel(null)).toBe('不明')
 
@@ -926,7 +926,7 @@ describe('状態のラベル', () => {
 
   it('他の5モードの色は変わっていない', () => {
     // 直すのはプランだけ（設計§3-2）。6つのうち4つは Claude Code と既に一致しており、
-    // 「編集を自動承認」は §3-4 の理由で据え置いている
+    // 「編集自動承認」は §3-4 の理由で据え置いている
     expect(permissionModeTone('default')).toBe('border-border text-muted-foreground')
     expect(permissionModeTone('acceptEdits')).toBe(
       'border-amber-500/50 bg-amber-500/10 text-amber-300',
@@ -938,7 +938,7 @@ describe('状態のラベル', () => {
 
   it('危険度の関係は保たれている（プランが全承認スキップより目立たない）', () => {
     // 一覧の目的は「見るべきものが埋もれないこと」。プランへ色を付けたせいで
-    // 全承認をスキップしているセッションが埋もれたら、この工事は失敗である
+    // 全承認スキップのセッションが埋もれたら、この工事は失敗である
     expect(permissionModeTone('bypassPermissions')).toContain('red')
     expect(permissionModeTone('plan')).not.toContain('red')
   })

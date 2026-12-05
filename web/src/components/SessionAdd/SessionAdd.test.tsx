@@ -62,7 +62,7 @@ describe('枠からセッションを起こす', () => {
     expect(modeSelect().value).toBe('')
   })
 
-  it('トグルが ON なら既定が「全承認をスキップ」になる（選択肢は減らない）', async () => {
+  it('トグルが ON なら既定が「全承認スキップ」になる（選択肢は減らない）', async () => {
     // トグルは**既定を決めるだけ**。他のモードで起こす道は残す
     setToggle(true)
     await open()

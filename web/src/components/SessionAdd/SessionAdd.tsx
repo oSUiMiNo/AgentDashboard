@@ -63,7 +63,7 @@ const LAUNCH_MODES: LaunchMode[] = [
   },
   {
     mode: 'bypassPermissions',
-    label: '全承認をスキップ',
+    label: '全承認スキップ',
     hint: '権限確認そのものを行いません',
   },
 ]

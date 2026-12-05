@@ -22,7 +22,7 @@ import {
 test.afterEach(async ({ page }) => {
   // **設定を先に戻す。** 後片付けの途中で失敗しても、トグルだけは必ず戻る。
   // 設定はアカウントごとの記録に残るので、残すと次のテストの権限モードの既定が
-  // 「全承認をスキップ」に変わり、無関係なテストが全承認スキップで
+  // 「全承認スキップ」に変わり、無関係なテストが全承認スキップで
   // セッションを起こすことになる（実際に一度そうなった）
   await page.request.put('/api/settings', {
     data: { always_bypass_permissions: false },
@@ -47,7 +47,7 @@ test('ドロップダウンで選んだモードが小窓に出る', async ({ pa
     'data-mode',
     'acceptEdits',
   )
-  await expect(tile.getByTestId('permission-mode')).toHaveText('編集を自動承認')
+  await expect(tile.getByTestId('permission-mode')).toHaveText('編集自動承認')
 })
 
 test('セッション画面から切り替えると一覧の小窓にも反映される', async ({
@@ -207,7 +207,7 @@ test('設定のトグルはリロードしても別タブでも保たれる', as
   await page.reload()
   await expect(page.getByTestId('always-bypass-toggle')).toBeChecked()
 
-  // 起動時の権限モードの既定が「全承認をスキップ」になる（選択肢は減らない）
+  // 起動時の権限モードの既定が「全承認スキップ」になる（選択肢は減らない）
   await page.goto('/')
   const group = await addProject(page, WORK_DIR)
   await group.getByTestId('spawn-open').click()
@@ -256,7 +256,7 @@ test('既定が全承認スキップでも別のモードで起こせて、起�
   )
 })
 
-test('全承認をスキップで起動すると、確認に自動で答えて起動しきる', async ({
+test('全承認スキップで起動すると、確認に自動で答えて起動しきる', async ({
   page,
 }) => {
   await openDashboard(page)

@@ -120,7 +120,7 @@ describe('PermissionModePicker', () => {
       screen.getByRole('option', { name: '確認しない' }),
     ).toHaveTextContent('起動時にしか選べません')
     expect(
-      screen.getByRole('option', { name: '全承認をスキップ' }),
+      screen.getByRole('option', { name: '全承認スキップ' }),
     ).toHaveTextContent('起動時に選んだ場合のみ')
     // いつでも行けるものには何も足さない
     expect(screen.getByRole('option', { name: 'プラン' })).toHaveTextContent(

@@ -896,7 +896,7 @@ export const PERMISSION_MODES: PermissionModeInfo[] = [
   },
   {
     value: 'acceptEdits',
-    label: '編集を自動承認',
+    label: '編集自動承認',
     description: 'ファイル編集だけ確認を飛ばす',
     danger: 'medium',
     reach: 'cycle',
@@ -924,7 +924,7 @@ export const PERMISSION_MODES: PermissionModeInfo[] = [
   },
   {
     value: 'bypassPermissions',
-    label: '全承認をスキップ',
+    label: '全承認スキップ',
     description: '権限確認そのものを行わない',
     danger: 'high',
     reach: 'launch-required',
@@ -995,7 +995,7 @@ const MODE_TONES = new Map<string, string>([
  * モードのバッジの見た目。
  *
  * **危険なモードほど目立たせ、既定のモードは静かに出す。** 一覧の目的は
- * 「見るべきものが埋もれないこと」なので、全承認をスキップしているセッションが
+ * 「見るべきものが埋もれないこと」なので、全承認スキップのセッションが
  * 並んでいるのに気づかない、という状態を作らない。逆に全部を目立たせると
  * 何も目立たなくなる。
  *
