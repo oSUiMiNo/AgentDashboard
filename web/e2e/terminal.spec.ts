@@ -1104,12 +1104,12 @@ test('端末の上下の端は、遡れる側だけ地の色へぼける', async
   await expect(端).toHaveAttribute('data-edge-y', 'end')
 
   /*
-    **xterm 自身の帯も、触れている間だけ見える**（2026-12-02 のレビュー対応）。
+    **xterm 自身の帯は、スクロールしている間だけ見える**（修正ラッシュ_2026-1206-0342
+    要望20。2026-12-02 の「触れている間だけ」から変わった）。
 
-    xterm 6 は自前の帯を描き、書いた直後に見せてしばらくすると消す。全体の作法
-    （触れた箱だけ）へ合わせた規則が効いていることを、計算値で見る。**触れていない
-    ときは `0`、端末に載せると `1`**——xterm の `visible` / `invisible` の切り替えに
-    関係なく、こちらが上書きしていることを確かめる。
+    xterm 6 は自前の帯を描き、書いた直後に見せてしばらくすると消す。こちらの規則が
+    それを上書きしていることを、計算値で見る。**載せただけでは `0`、ホイールで送ると
+    `1`、止めてしばらくすると `0`**。
   */
   const 帯 = page.locator(
     '[data-testid="terminal"] .xterm-scrollable-element > .scrollbar.vertical',
@@ -1117,7 +1117,12 @@ test('端末の上下の端は、遡れる側だけ地の色へぼける', async
   await page.mouse.move(5, 5)
   await expect(帯).toHaveCSS('opacity', '0')
   await page.getByTestId('terminal').hover()
+  await page.waitForTimeout(400)
+  await expect(帯).toHaveCSS('opacity', '0')
+  await page.mouse.wheel(0, 200)
   await expect(帯).toHaveCSS('opacity', '1')
+  await page.mouse.move(5, 5)
+  await expect(帯).toHaveCSS('opacity', '0', { timeout: 5_000 })
 })
 
 test('端末のスクロールバーは、他の箱と同じ見た目で、帯を押しても遡る', async ({ page }) => {
@@ -1126,9 +1131,12 @@ test('端末のスクロールバーは、他の箱と同じ見た目で、帯�
     なぜか角が四角いし、ドラッグで掴んだ時しか動かない」。
 
     xterm 6 のつまみは自前の `<div>` で、既定は**帯いっぱいの14px・直角**。他の箱の
-    作法（見えるつまみ6px・角丸）が効かず、さらに**つまみが帯の大半を覆う**ので、
-    帯を押したつもりのクリックがつまみに当たって何も起きない。見える幅を6pxへ細め、
-    左右に帯を残すと、そこを押した xterm 本来の頁送りが効く。
+    作法（角丸）が効かず、さらに**つまみが帯の大半を覆う**ので、帯を押したつもりの
+    クリックがつまみに当たって何も起きない。つまみを細め、左右に帯を残すと、そこを
+    押した xterm 本来の頁送りが効く。
+
+    **2026-12-06 から、つまみは他の箱と同じガラスの8px**（要望20）。帯はスクロール
+    している間だけ見えるので、ホイールで出してから押す。
 
     **計算値と、実際に押して動くことを両方見る。** 幅だけ直しても、帯が
     `pointer-events: none` のままだと押せない（xterm は消すときに自分で `none` を書く）。
@@ -1148,11 +1156,13 @@ test('端末のスクロールバーは、他の箱と同じ見た目で、帯�
   )
   const つまみ = 帯.locator('.slider')
   await page.getByTestId('terminal').hover()
+  await page.mouse.wheel(0, -200)
   await expect(帯).toHaveCSS('opacity', '1')
 
-  // 見た目：見える幅6px・角丸（§40.6）。xterm のインライン指定に負けないこと
-  await expect(つまみ).toHaveCSS('width', '6px')
+  // 見た目：他の箱と同じガラスの8px・角丸。xterm のインライン指定に負けないこと
+  await expect(つまみ).toHaveCSS('width', '8px')
   await expect(つまみ).toHaveCSS('border-radius', '999px')
+  expect(await つまみ.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')
 
   /*
     **つまみより上（帯の上端）を押す。** 位置を決めてから押すのは、ホバーで

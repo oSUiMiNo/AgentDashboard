@@ -647,10 +647,10 @@ describe('帯の手触り', () => {
     expect(帯).not.toHaveAttribute('data-overflow')
   })
 
-  it('帯の横スクロールバーは CSS で隠し、Chromium には標準のプロパティを渡さない', () => {
-    const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8')
-    expect(css).toMatch(/\.file-tabs::-webkit-scrollbar\s*\{\s*display:\s*none;/)
-    expect(css).toMatch(/@supports not selector\(::-webkit-scrollbar\)\s*\{\s*\.file-tabs\s*\{\s*scrollbar-width:\s*none;/)
+  it('帯の横スクロールバーは場所を取らない（全体の規則に任せ、帯だけの上書きを持たない）', () => {
+    const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).toMatch(/(^|\n)\*\s*\{\s*scrollbar-width:\s*none;/)
+    expect(css).not.toMatch(/\.file-tabs::-webkit-scrollbar/)
   })
 })
 

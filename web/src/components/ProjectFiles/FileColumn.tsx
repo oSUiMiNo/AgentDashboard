@@ -124,17 +124,14 @@ export function FileColumn({
         **利用者の指定で、PJT 専用画面も1画面ぶんへ揃えた**ので、**選ぶ相手が居なくなり
         受け口ごと消した**。読む面の幅は「並びの都合」ではなく「読みやすさ」で決まる。
 
-        # 右の余白は `md` 以上だけ
+        # 右の余白は置かない
 
-        `pr` は**縁（`FilesResizer`）の場所取り**で、縁は `md` 未満では出ない
-        （`hidden md:block`）。狭い窓に残すと、**中身の右端に地が見える**（追加要望2）。
-
-        **12 → 4px に詰めた**（利用者の要望 2026-12-02「この3か所、余白多すぎ」）。
-        ここが 12px あると、レールの `gap-4`（16px）と足されて、ファイルとセッションの
-        間に 28px 空いていた。**縁の当たり判定（8px を半分ずつ）はまだ収まる**——
-        右端から 4px 内側までしか重ならない。
+        **12 → 4 → 0px に詰めた**（利用者の要望 2026-12-02「この3か所、余白多すぎ」・
+        修正ラッシュ_2026-1206-0342 要望20）。縁（`FilesResizer`）は列の外、レールの
+        隙間（`gap-4`）の中央に立つ（要望25）ので、列の中に場所を取らない。
+        スクロールバーも場所を取らず、中身の上に重ねて出る。
       */
-      className="relative flex w-full min-h-0 shrink-0 snap-start snap-always flex-col gap-2 md:w-[var(--files-file-w,42rem)] md:pr-1"
+      className="relative flex w-full min-h-0 shrink-0 snap-start snap-always flex-col gap-2 md:w-[var(--files-file-w,42rem)]"
     >
       {/*
         **高さの鎖の最後の輪**（設計§7）。`FileView` の `h-full` はこの段に対して

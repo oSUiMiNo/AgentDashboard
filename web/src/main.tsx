@@ -4,7 +4,7 @@ import './index.css'
 import App from './App.tsx'
 import { installClientLogs, reactErrorHandlers } from '@/lib/clientLogs'
 import { installEdgeFades } from '@/lib/edgeFade'
-import { installScrollHot } from '@/lib/scrollHot'
+import { installOverlayScroll } from '@/lib/overlayScroll'
 
 // **画面を作る前に据える**（設計§12-1）。描き始めてから据えると、最初の1描画で
 // 起きたエラーだけが誰にも拾われない
@@ -17,7 +17,7 @@ const root = document.getElementById('root')!
   （2026-12-02 のレビュー対応。メモは `PopoverContent` の中でも繰る）。
 */
 installEdgeFades(document.body)
-installScrollHot()
+installOverlayScroll()
 
 createRoot(root, reactErrorHandlers()).render(
   <StrictMode>

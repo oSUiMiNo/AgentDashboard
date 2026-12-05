@@ -211,7 +211,6 @@ describe('地の色は、青から作る（要件1-3）', () => {
     expect(INDEX).toMatch(
       /\.speech-bubble \{\s*--code-ground: color-mix\(in srgb, var\(--bubble-ground\)/,
     )
-    expect(INDEX).toContain('--code-thumb: color-mix(in srgb, var(--bubble-ground)')
   })
 
   it('特異度で並ばず、2クラスで上書きしている', () => {

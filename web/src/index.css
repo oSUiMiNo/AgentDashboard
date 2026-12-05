@@ -442,169 +442,95 @@
   color: var(--muted-foreground);
   white-space: pre;
 }
-/*
-  **スクロールバーは、アプリ全体で1つの作法に揃える**（ui_design §78・`DESIGN.md` §40.5・§40.6・§48.19）。
-
-  | 決め | 値 |
-  |---|---|
-  | 帯 | 12px（縦も横も） |
-  | 見えるつまみ | 6px（縁を3px透かして、帯の中央へ置く） |
-  | 溝（`-track`） | **透明。** 地と別の色の帯を立てない |
-  | 矢印のボタン | **出さない** |
-  | 色 | `--scroll-ink`（地＋白19%）・つまみに載せると `--scroll-ink-hover`（地＋白30%） |
-  | 見えるとき | **その箱の上にポインタが載っている間だけ**（素は透明。帯の幅は常に取る） |
-
-  **ここで全体に当てる。** 前は `.file-scroll`・`.slash-card`・Markdown のソースブロックだけが
-  自前の寸法を持ち、**それ以外の箱（一覧・会話・サイドバー・設定・ダイアログ・メモ）は
-  ブラウザの既定のまま**だった。同じ画面に太さの違うバーが並び、OS によっては矢印の
-  ボタンまで出ていた（2026-12-02 の総点検）。
-
-  **標準プロパティ（`scrollbar-width` / `scrollbar-color`）は、`::-webkit-scrollbar` を
-  持たないブラウザにだけ渡す**（§40.6）。ここ以外の場所に素で書くと、その要素では
-  擬似要素の指定が丸ごと無視される（`session-screen.test.ts` が数を数えている）。
-
-  **横にだけ送る箱は、下のより強い規則でバーを消す**（コード・表・タブ・`[data-edge-fade]`）。
-  消した箱は、続きがあることを端のぼかしで示す（§40.8）。
-*/
-:root {
-  --scroll-band: 12px;
-  /* **帯は常にあるが、つまみは触れている間だけ見える**（2026-12-02 の利用者の指定）。
-     素の値は透明で、色は「触れたとき」の2つだけを持つ */
-  --scroll-ink: rgb(255 255 255 / 19%);
-  --scroll-ink-hover: rgb(255 255 255 / 30%);
+* {
+  scrollbar-width: none;
 }
 ::-webkit-scrollbar {
-  width: var(--scroll-band);
-  height: var(--scroll-band);
-  /* **帯そのものの地も塗らない。** 溝（`-track`）だけでなく帯の地も空けておくと、
-     作法（つまみだけ見える）がブラウザの既定の塗りに左右されない */
-  background: transparent;
-}
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-::-webkit-scrollbar-button {
   display: none;
+  width: 0;
+  height: 0;
 }
-::-webkit-scrollbar-thumb {
-  background: transparent;
+:root {
+  --glass-thumb-y: linear-gradient(90deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 10%) 55%, rgb(255 255 255 / 22%));
+  --glass-thumb-x: linear-gradient(180deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 10%) 55%, rgb(255 255 255 / 22%));
+  --glass-thumb-tint: rgb(255 255 255 / 8%);
+  --glass-thumb-tint-hot: rgb(255 255 255 / 20%);
+  --glass-thumb-edge: rgb(255 255 255 / 42%);
+  --glass-thumb-shadow: inset 0 1px 0 rgb(255 255 255 / 55%), inset 0 -1px 1px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 14%), 0 2px 10px rgb(0 0 0 / 45%);
+  --glass-thumb-blur: blur(10px) saturate(180%) brightness(1.15);
+}
+.overlay-scroll-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+}
+.overlay-scroll-frame {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+}
+.overlay-scroll-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--glass-thumb-edge);
   border-radius: 999px;
-  border: 3px solid transparent;
-  background-clip: content-box;
+  background-color: var(--glass-thumb-tint);
+  box-shadow: var(--glass-thumb-shadow);
+  -webkit-backdrop-filter: var(--glass-thumb-blur);
+  backdrop-filter: var(--glass-thumb-blur);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity 320ms ease, background-color 120ms ease;
+  will-change: transform;
 }
-/*
-  **つまみは、その箱の上にポインタが載っている間だけ見える。** 印（`data-scroll-hot`）は
-  `lib/scrollHot.ts` が、載っている箱とその祖先に付ける（入れ子の箱でも、外側の箱が
-  「いま触れている範囲」であることに変わりはない）。
-
-  **`:hover` では駄目だった。** Chromium は帯を合成器の側で描くので、`:hover` が
-  変わっても描き直さない——計算値だけが変わり、画素は1つも変わらなかった
-  （2026-12-02 に実測）。印なら描き直る。
-*/
-[data-scroll-hot]::-webkit-scrollbar-thumb {
-  background: var(--scroll-ink);
+.overlay-scroll-thumb[data-axis='y'] {
+  background-image: var(--glass-thumb-y);
 }
-[data-scroll-hot]::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scroll-ink-hover);
+.overlay-scroll-thumb[data-axis='x'] {
+  background-image: var(--glass-thumb-x);
 }
-@supports not selector(::-webkit-scrollbar) {
-  /*
-    **Firefox は擬似要素を持たないので、色を箱ごとに渡す。** `scrollbar-color` は
-    継承するが、**`*` で全要素に宣言しておく**ので継承は効かない（宣言の無い要素だけが
-    親から受け取る）。触れていない箱は透明、印の付いた箱だけ色が付く。
-  */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-  [data-scroll-hot] {
-    scrollbar-color: var(--scroll-ink) transparent;
-  }
+.overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-active] {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 90ms, 120ms;
 }
-/*
-  **端末（xterm 6）の帯も、触れている間だけ見える。** xterm 6 は `::-webkit-scrollbar`
-  ではなく自前の帯（`.xterm-scrollable-element > .scrollbar.vertical`）を描き、
-  書いた直後に見せて、しばらくすると自分で消す。**触れていないのに出る時間**ができるので、
-  全体の作法（`data-scroll-hot` の箱だけ見せる）へ合わせる。
-
-  **触る端末（hover の無い機械）は除く。** あちらはホバーが無いので、そのままだと
-  帯を一度も見せられない——指を離した後に見えている方がよい。
-
-  **`transition: none` を付ける。** xterm 自身が `invisible.fade` で800msかけて消すので、
-  そのままだと、触れていないのに見えている時間が残る。
-
-  **隠れている間は、当たり判定も外す**（`pointer-events: none`）。xterm は自分で消す
-  ときに `invisible` を付け、そこへ `none` を書いてくる——こちらも同じにする。
-  `auto` を残すと、**スクロールバックがまだ無い端末**（`data-edge-y` が付かず、帯が
-  一度も見えない）で**右端の14pxがクリックを吸い**、端末の文字を選べなくなる
-  （2026-12-03 のレビューで指摘）。
-
-  **隠れていても、触れば出る。** 帯に `pointer-events: none` があっても、指がその上へ
-  来たときの `pointerover` は**下の端末（`.xterm`）**に当たるので、印が付いて帯が現れる
-  ——「見えないと触れない」は成り立たない（2026-12-03 に実測）。
-*/
-@media (hover: hover) and (pointer: fine) {
-  .xterm .xterm-scrollable-element > .scrollbar.vertical {
-    opacity: 0 !important;
-    pointer-events: none !important;
-    transition: none !important;
-  }
-  .xterm[data-scroll-hot][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical {
-    opacity: 1 !important;
-    pointer-events: auto !important;
-  }
+.overlay-scroll-thumb:hover,
+.overlay-scroll-thumb[data-dragging='true'] {
+  background-color: var(--glass-thumb-tint-hot);
 }
-/*
-  **端末のつまみ（xterm 6 の `.slider`）を、アプリの作法に揃える**（2026-12-03 の
-  利用者の指摘「角が四角いし、ドラッグで掴んだ時しか動かない」）。
-
-  xterm のつまみは自前の `<div>` で、`::-webkit-scrollbar-thumb` の規則が届かない。
-  既定は **帯いっぱいの 14px・角は直角**で、他の箱の「帯12px・見えるつまみ6px・角丸」と
-  並ぶと別物に見える。**帯いっぱいに広がるので、帯そのものがつまみに見え**、
-  「掴んでドラッグしたときしか動かない」という見え方になっていた。
-
-  **xterm の帯は、つまみの上下のトラックを押せば押した位置へ送る**（元から）。
-  つまみ自身を押しても動かないのは、ブラウザの帯と同じ。**セッションのアプリ
-  （claude の TUI）がホイールを自分で受ける間は、端末のバッファが動かないので
-  帯も動かない**——この帯は端末のバッファを映すもので、アプリの送りには追随しない。
-
-  そこで **見える幅を6pxへ細め、帯の中央へ置く**（左右に4pxずつ帯が残る）。
-  **寸法は xterm がインラインで書く**（`left: 0; width: 14px`）ので、`left: auto` と
-  `!important` が要る。右の位置は**帯の幅14pxから導く**——xterm の帯幅は
-  `verticalScrollbarSize = overviewRuler.width || 14` で決まるので、`overviewRuler` を
-  有効にすると帯が広がる（2026-12-03 のレビュー）。そのときはこの式と `4px` の帯の
-  前提も見直すこと（検査は幅6pxしか見ていない）。
-*/
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  background: transparent !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 320ms ease !important;
+}
+.xterm[data-overlay-scrolling][data-edge-y] .xterm-scrollable-element > .scrollbar.vertical,
+.xterm[data-edge-y] .xterm-scrollable-element > .scrollbar.vertical:hover,
+.xterm[data-edge-y] .xterm-scrollable-element > .scrollbar.vertical:has(> .slider.active) {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transition-duration: 90ms !important;
+}
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
   left: auto !important;
-  right: calc((14px - 6px) / 2) !important;
-  width: 6px !important;
+  right: 2px !important;
+  width: 8px !important;
+  box-sizing: border-box !important;
+  border: 1px solid var(--glass-thumb-edge) !important;
   border-radius: 999px !important;
-  background: var(--scroll-ink) !important;
+  background-color: var(--glass-thumb-tint) !important;
+  background-image: var(--glass-thumb-y) !important;
+  box-shadow: var(--glass-thumb-shadow) !important;
+  -webkit-backdrop-filter: var(--glass-thumb-blur);
+  backdrop-filter: var(--glass-thumb-blur);
 }
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
-  background: var(--scroll-ink-hover) !important;
-}
-.prose-dashboard pre > code::-webkit-scrollbar,
-.prose-dashboard table::-webkit-scrollbar,
-.markdown-block-editor .cm-scroller::-webkit-scrollbar,
-.markdown-block-editor .table-wrapper::-webkit-scrollbar,
-[data-edge-fade]::-webkit-scrollbar {
-  display: none;
-}
-.file-scroll.file-editor::-webkit-scrollbar {
-  height: 0;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .prose-dashboard pre > code,
-  .prose-dashboard table,
-  .markdown-block-editor .cm-scroller,
-  .markdown-block-editor .table-wrapper,
-  [data-edge-fade] {
-    scrollbar-width: none;
-  }
+  background-color: var(--glass-thumb-tint-hot) !important;
 }
 [data-edge='start'] {
   --edge-x-mask: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px));
@@ -617,14 +543,6 @@
 [data-edge='both'] {
   --edge-x-mask: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px), #000 calc(100% - var(--edge-end, 0px) - 24px), transparent calc(100% - var(--edge-end, 0px)), #000 calc(100% - var(--edge-end, 0px)));
   mask-image: var(--edge-x-mask);
-}
-.file-tabs::-webkit-scrollbar {
-  display: none;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .file-tabs {
-    scrollbar-width: none;
-  }
 }
 .file-tabs[data-overflow='end'] {
   mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
@@ -666,10 +584,6 @@
 .open-in-opened:hover {
   background-color: color-mix(in srgb, var(--accent-solid) 30%, var(--background));
 }
-/*
-  `.file-scroll` は、寸法も色も**上の全体の作法に任せる。** ここで上書きすると、
-  同じ画面に太さの違うバーがまた並ぶ（2026-12-02）。
-*/
 /*
   **読み取り専用の生テキストは、横に送らせない。** `whitespace-pre-wrap` で折り返すが、
   区切りの無い長い塊（ハッシュ・長い URL）は折れずにはみ出し、**この箱だけブラウザ既定の
@@ -938,26 +852,6 @@
   padding: 0.85em 1em;
   overflow: hidden;
 }
-/*
-  **横スクロールバーは参考そのままを再現する**（利用者の指定・2026-09-06）。
-  **軌道は透明**にして、つまみだけを見せる。
-
-  **目分量ではなく画素で測って当てた。** 参考の画面写しは2倍で撮られている
-  （箱の中のコードの行送りが 42px ＝ CSS 21px の2倍）。つまみは**純色で10px・
-  縁のぼけまで入れて14px**なので、CSS では**つまみ6px**にあたる。帯を12pxにして
-  つまみを縁3pxぶん透かすと、この見え方になる。
-
-  # `scrollbar-width` を Chromium へ書いてはいけない
-  標準プロパティ（`scrollbar-width` / `scrollbar-color`）を初期値以外にすると、
-  Chromium は**`::-webkit-scrollbar` を丸ごと無視する**。前はここに両方を書いて
-  いたので、**`height: 8px` は1度も効かず**、Chromium が決めた `thin` の細さが
-  そのまま出ていた——**利用者が「太さが足りない」と言っていたのはこれである。**
-
-  そこで**標準プロパティは `::-webkit-scrollbar` を持たないブラウザにだけ**渡す。
-  Firefox 系はそちら（`thin`）、Chromium 系は下の擬似要素で寸法まで決める。
-  **`@supports not selector(...)` で分ける**のは、ブラウザ名を書かずに
-  「その書き方が効くか」で分けるためである。
-*/
 .prose-dashboard pre code { display: block; overflow-x: auto; background: none; padding: 0; }
 .prose-dashboard blockquote {
   border-left: 3px solid var(--color-border);
@@ -1205,13 +1099,12 @@
 /*
   **【2026-09-06】参考（ChatGPT）の実測値へ寄せた。**
 
-  参考は吹き出しの地 `#173e76` の上で、**インラインもブロックも `#2e5183`**、
-  つまみが `#436390` だった。sRGB で解くと**どちらも「地 ＋ 白」の単純な混色**で、
-  白の割合はそれぞれ **10%** と **19%**（3チャンネルとも同じ係数で一致した）。
+  参考は吹き出しの地 `#173e76` の上で、**インラインもブロックも `#2e5183`**
+  だった。sRGB で解くと**「地 ＋ 白」の単純な混色**で、白の割合は **10%**
+  （3チャンネルとも同じ係数で一致した）。
 
   ```
   #173e76 + 白10% = #2e5183   ← 参考のインライン／ブロックと完全一致
-  #173e76 + 白19% = #436390   ← 参考のつまみと完全一致
   ```
 
   **`in srgb` で書く。** 係数を sRGB のチャンネル値から解いたので、`in oklch` に
@@ -1222,21 +1115,7 @@
 */
 .speech-bubble {
   --code-ground: color-mix(in srgb, var(--bubble-ground) 90%, white);
-  --code-thumb: color-mix(in srgb, var(--bubble-ground) 81%, white);
-  /*
-    **吹き出しの中のスクロールバーは、地の青に合わせる。** 全体の作法（地＋白19%）は
-    暗い地の上でしか合わない——青の上では灰色のつまみが沈む。色だけを差し替え、
-    帯の太さ・溝の透明・矢印を消すは全体の作法のまま使う。
-  */
-  --scroll-ink: var(--code-thumb);
-  --scroll-ink-hover: color-mix(in srgb, var(--bubble-ground) 72%, white);
 }
-/*
-  **Firefox 用の書き直しは要らなくなった**（2026-12-02）。前は親（`html`）で解決された
-  `scrollbar-color` がそのまま子へ渡るため、ここで色をもう一度宣言していた。いまは
-  色が `[data-scroll-hot]` の側にあり、`--scroll-ink` は要素ごとに解決される——**ここで宣言すると
-  「触れていないときも見える」に戻る**ので、足さないこと。
-*/
 .speech-bubble .prose-dashboard blockquote {
   border-left-color: color-mix(in oklch, var(--bubble-ground) 40%, white 25%);
   /* 引用の文字だけ沈めない。**青の上では、くすんだ灰は読みにくい** */
@@ -1475,11 +1354,6 @@
   max-height: 32rem;
   overflow: auto;
 }
-/*
-  スクロールバーは、**全体の作法に任せる**（上部の「アプリ全体で1つの作法に揃える」）。
-  吹き出しの中だけは、地の青に合わせたつまみへ差し替える（`.speech-bubble` が
-  `--scroll-ink` を上書きしている）。
-*/
 
 
 /*

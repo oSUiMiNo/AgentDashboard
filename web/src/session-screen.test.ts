@@ -171,7 +171,6 @@ describe('コードの見せ方（2026-09-06・参考へそっくり寄せた）
 
       ```
       #173e76 + 白10% = #2e5183   （インライン／ブロック）
-      #173e76 + 白19% = #436390   （つまみ）
       ```
 
       **`in srgb` で書く。** 係数を sRGB のチャンネル値から解いたので、`in oklch` に
@@ -180,51 +179,28 @@ describe('コードの見せ方（2026-09-06・参考へそっくり寄せた）
     const 規則 = /\.speech-bubble \{\n\s*--code-ground([\s\S]*?)\n\}/.exec(INDEX)
     expect(規則, '--code-ground を定める規則が見つからない').not.toBeNull()
     expect(規則![0]).toContain('in srgb, var(--bubble-ground) 90%, white')
-    expect(規則![0]).toContain('in srgb, var(--bubble-ground) 81%, white')
   })
 
-  it('コードと表は横スクロールバーを出さず、見切れている側をぼかす', () => {
+  it('コードと表は横スクロールバーの場所を取らず、見切れている側をぼかす', () => {
     /*
       **2026-09-30 に覆った。** 前は参考（2026-09-06）どおり 12px の帯を出していたが、
       利用者の指定で出さなくした（見切れている側をぼかせば送れることは分かる、帯の分だけ
       下に余白ができる）。スクロールしているのは `pre` ではなく中の `code`——`pre` の地と
       角丸まで一緒に薄くしないため。
+
+      **2026-12-06 から、スクロールバーはどの箱でも場所を取らない**（要望20。全体の規則は
+      `scrollbar.test.ts`）。送っている間だけ、ガラスのつまみが中身の上に重なる。
     */
     expect(INDEX).toMatch(/\.prose-dashboard pre \{[^}]*overflow: hidden;/)
     expect(INDEX).toMatch(/\.prose-dashboard pre code \{[^}]*display: block; overflow-x: auto;/)
-    const 隠す = /\.prose-dashboard pre > code::-webkit-scrollbar,\n\.prose-dashboard table::-webkit-scrollbar,[\s\S]*?\{\n\s*display: none;\n\}/.exec(INDEX)
-    expect(隠す, 'コードと表のスクロールバーを隠す規則が見つからない').not.toBeNull()
     expect(INDEX).toMatch(/\[data-edge='end'\] \{\n\s*--edge-x-mask: linear-gradient\(to right/)
     expect(INDEX).toMatch(/\[data-edge='start'\] \{\n\s*--edge-x-mask: linear-gradient\(to right/)
     // **横と縦が同じ箱に要るときは、2枚を交差させる**（エディタの横送りと縦送り）
     expect(INDEX).toMatch(
       /\[data-edge\]\[data-edge-y\] \{\n\s*mask-image: var\(--edge-x-mask\), var\(--edge-y-mask\);/,
     )
-    expect(INDEX).not.toMatch(/\.prose-dashboard pre::-webkit-scrollbar/)
   })
 
-  it('標準プロパティは、擬似要素を持たないブラウザにだけ渡す', () => {
-    /*
-      **これが「太さが足りない」の原因だった**（2026-09-06）。`scrollbar-width` /
-      `scrollbar-color` を初期値以外にすると、**Chromium は `::-webkit-scrollbar` を
-      丸ごと無視する**。前は両方を素で書いていたので `height` が1度も効かず、
-      Chromium が決めた `thin` の細さがそのまま出ていた。
-
-      **数えるのは「素で書かれた `scrollbar-width` が0個」。** 規則を1つ直しても
-      別の規則に残っていれば意味が無いので、**ファイル全体で数える**——ここだけは
-      全体を見るのが正しい（上の空振りとは向きが逆で、**残っていたら落とす**）。
-    */
-    const 素 = INDEX.replace(/\/\*[\s\S]*?\*\//g, '')
-    const 全部 = [...素.matchAll(/scrollbar-width:/g)]
-    expect(全部.length, 'scrollbar-width が1つも無い（較正が外れている）').toBeGreaterThan(0)
-    for (const 当たり of 全部) {
-      const 手前 = 素.slice(0, 当たり.index)
-      const 直前の門 = 手前.lastIndexOf('@supports not selector(::-webkit-scrollbar)')
-      expect(直前の門, `素で書かれた scrollbar-width がある（位置 ${当たり.index}）`).toBeGreaterThan(-1)
-      // その門の中に居ること——門より後に閉じ括弧だけの行が来ていたら外へ出ている
-      expect(手前.slice(直前の門)).not.toMatch(/\n\}\n\}/)
-    }
-  })
 })
 
 describe('APIのエラーの地（§14-2）', () => {

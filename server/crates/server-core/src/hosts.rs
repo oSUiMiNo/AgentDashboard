@@ -153,93 +153,56 @@ pub const RAW_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src
 const FINDER_JS: &str = include_str!("finder.js");
 
 /// プレビューの箱（`iframe`）の中へ入れる、スクロールバーの作法1枚
-/// （`web/src/index.css` の「アプリ全体で1つの作法に揃える」と同じ決め）。
+/// （`web/src/index.css` と同じ決め：ブラウザのスクロールバーは場所を取らない）。
 ///
 /// # なぜ中へ入れるのか
 ///
 /// **箱は別の出自を名乗る**（`allow-same-origin` を持たない）ので、親の `index.css` は
-/// 1バイトも届かない。触れていない箱のバーが既定の太さ・矢印つきのまま残っていた
-/// （2026-12-02、利用者の指摘）。
+/// 1バイトも届かない。
 ///
 /// # 足すのは `as=preview` のときだけ
 ///
 /// **「ブラウザで開く」（`as=raw`）には足さない**（[`FINDER_JS`] と同じ理由）。
 ///
-/// # 色だけは中性にする
+/// # 帯は描かない
 ///
-/// 地は利用者の文書が決める（明るいことも暗いこともある）ので、白でも黒でも沈まない
-/// 灰にする。帯は **`data-scroll-hot` の印が付いた箱だけ**色が出る——印を付ける係は
-/// [`PREVIEW_HOT_JS`]（`:hover` では Chromium が描き直さないことを実測した）。
-///
-/// # 帯そのものの地も透明にする
-///
-/// アプリ全体の作法（`index.css` の `::-webkit-scrollbar`）と揃える。`-track` だけ
-/// 透明にしても、帯そのものの地は別に描かれるので、両方を空けておく。
+/// 帯の幅も地も持たせない（修正ラッシュ_2026-1206-0342 要望20）。つまみは
+/// [`PREVIEW_SCROLL_JS`] が、スクロールしている間だけ中身の上に重ねて描く。
 ///
 /// # 白い地は、文書が持っていないときだけ足す
 ///
-/// **プレビューの `iframe` に `bg-white` を置いてはいけない。** 箱の地は
-/// スクロールバーの溝にも回り込むので、溝を透明にしていると**暗い画面の右端に白い帯**
-/// が残る（2026-12-03 の実測。利用者の指摘「背景色はつけないで」）。
+/// **プレビューの `iframe` に `bg-white` を置いてはいけない。** 箱の地は暗い画面の
+/// 右端に回り込む（2026-12-03 の実測。利用者の指摘「背景色はつけないで」）。
 ///
 /// **`html` に無条件で白を敷いてもいけない。** `body` にだけ地を書いた文書では、
 /// body の地がキャンバスへ伝播しなくなり、body の箱の外（左右・下）が白くなる
 /// （レビューで指摘・2026-12-03）。**どちらにも地が無いときだけ**、末尾の係
-/// （[`PREVIEW_HOT_JS`]）が `html` を白くする。
+/// （[`PREVIEW_SCROLL_JS`]）が `html` を白くする。
 const PREVIEW_CHROME_CSS: &str = "<style>\n\
-html{--ad-scroll-ink:rgb(128 128 128/45%);--ad-scroll-ink-hover:rgb(128 128 128/70%)}\n\
-*::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}\n\
-*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent!important}\n\
-*::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important}\n\
-*::-webkit-scrollbar-thumb{background:transparent!important;border-radius:999px!important;border:3px solid transparent!important;background-clip:content-box!important}\n\
-[data-scroll-hot]::-webkit-scrollbar-thumb{background:var(--ad-scroll-ink)!important}\n\
-[data-scroll-hot]::-webkit-scrollbar-thumb:hover{background-color:var(--ad-scroll-ink-hover)!important}\n\
-@supports not selector(::-webkit-scrollbar){\n\
-*{scrollbar-width:thin!important;scrollbar-color:transparent transparent!important}\n\
-[data-scroll-hot]{scrollbar-color:var(--ad-scroll-ink) transparent!important}\n\
-}\n\
+*{scrollbar-width:none!important}\n\
+*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}\n\
 </style>\n";
 
-/// プレビューの中の箱に、ポインタが載っている間だけ帯を出す印を付ける係
-/// （`web/src/lib/scrollHot.ts` と同じ理屈を、箱の中だけで動く小さな形にしたもの）。
+/// プレビューの中で、スクロールしている間だけガラスのつまみを中身の上に重ねる係
+/// （`web/src/lib/overlayScroll.ts` と同じ決めを、箱の中だけで動く小さな形にしたもの）。
 ///
-/// **`:hover` では駄目**な理由は [`PREVIEW_CHROME_CSS`] の注記のとおり。**指を離したら
-/// 外す**のも本体と同じ——ホバーの無い機械では `pointerout` が次のタップまで来ない。
-///
-/// **変わった箱だけ触る。** スクロールするとポインタの下の要素は入れ替わるが、
-/// `html` までの祖先はほとんど同じままである。毎回すべてを外して付け直すと、
-/// **文書の根の属性まで書き換わり**、そのたびに文書全体の様式が計算し直される
-/// （本体の `scrollHot.ts` で実測したのと同じ形）。
-const PREVIEW_HOT_JS: &str = "(function(){\
-var 印='data-scroll-hot',付けている=[];\
-function 付ける(的){\
-var 次=[],el;\
-for(el=的;el&&el.setAttribute;el=el.parentElement)次.push(el);\
-for(var i=0;i<付けている.length;i++){if(次.indexOf(付けている[i])<0)付けている[i].removeAttribute(印)}\
-for(var j=0;j<次.length;j++){if(付けている.indexOf(次[j])<0)次[j].setAttribute(印,'')}\
-付けている=次;\
-}\
-document.addEventListener('pointerover',function(e){付ける(e.target)},true);\
-document.addEventListener('pointerout',function(e){if(e.relatedTarget===null)付ける(null)},true);\
-document.addEventListener('pointerup',function(e){if(e.pointerType!=='mouse')付ける(null)},true);\
-document.addEventListener('pointercancel',function(){付ける(null)},true);\
-var 地=function(el){return el?getComputedStyle(el).backgroundColor:'rgba(0, 0, 0, 0)'};\
-if(地(document.documentElement)==='rgba(0, 0, 0, 0)'&&地(document.body)==='rgba(0, 0, 0, 0)')document.documentElement.style.background='#fff';\
-})()";
+/// **ガラスの値はアプリと同じ**（`web/src/scrollbar.test.ts` が突き合わせる）。
+/// 文書の CSS に負けないよう、つまみの様式はすべて `!important` の style 属性で書く。
+const PREVIEW_SCROLL_JS: &str = include_str!("preview_scroll.js");
 
 /// プレビューの HTML の末尾へ継ぐ1塊。**丸ごと返す道と流して返す道で同じもの**を使う。
 fn preview_tail() -> Vec<u8> {
     let mut tail = Vec::with_capacity(
         PREVIEW_CHROME_CSS.len()
             + FINDER_TAIL_OPEN.len()
-            + PREVIEW_HOT_JS.len()
+            + PREVIEW_SCROLL_JS.len()
             + FINDER_JS.len()
             + FINDER_TAIL_CLOSE.len()
             + 16,
     );
     tail.extend_from_slice(PREVIEW_CHROME_CSS.as_bytes());
     tail.extend_from_slice(FINDER_TAIL_OPEN);
-    tail.extend_from_slice(PREVIEW_HOT_JS.as_bytes());
+    tail.extend_from_slice(PREVIEW_SCROLL_JS.as_bytes());
     tail.extend_from_slice(FINDER_TAIL_CLOSE);
     tail.extend_from_slice(FINDER_TAIL_OPEN);
     tail.extend_from_slice(FINDER_JS.as_bytes());
@@ -2364,20 +2327,24 @@ mod tests {
         assert_eq!(range.length, 7, "最大の内側はそのまま");
     }
 
-    /// プレビューの中のスクロールバーは、**溝にも帯そのものにも地を塗らない**。
+    /// プレビューの中のスクロールバーは、**場所も地も持たない**。
     ///
-    /// 箱（`iframe`）の地は白くしない——白い地は溝に回り込み、暗い画面の右端に
-    /// 白い帯が残る（2026-12-03 の実測）。かといって `html` に無条件で白を敷くと、
-    /// `body` にだけ地を書いた文書で body の地の伝播が壊れる。**どちらにも地が
-    /// 無いときだけ**、末尾の係が `html` を白くする。
+    /// 箱（`iframe`）の地は白くしない——白い地は暗い画面の右端に回り込む
+    /// （2026-12-03 の実測）。かといって `html` に無条件で白を敷くと、`body` にだけ
+    /// 地を書いた文書で body の地の伝播が壊れる。**どちらにも地が無いときだけ**、
+    /// 末尾の係が `html` を白くする。つまみはスクロールしている間だけ、係が重ねて描く
+    /// （修正ラッシュ_2026-1206-0342 要望20）。触れただけでは出さない。
     #[test]
     fn プレビューの帯は地を塗らず白い地は文書が持つ() {
         assert!(!PREVIEW_CHROME_CSS.contains(":where(html)"));
-        assert!(PREVIEW_HOT_JS.contains("document.documentElement.style.background='#fff'"));
+        assert!(PREVIEW_SCROLL_JS.contains("document.documentElement.style.background='#fff'"));
+        assert!(PREVIEW_CHROME_CSS.contains("*{scrollbar-width:none!important}"));
         assert!(PREVIEW_CHROME_CSS.contains(
-            "*::-webkit-scrollbar{width:12px!important;height:12px!important;background:transparent!important}"
+            "*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}"
         ));
-        assert!(PREVIEW_CHROME_CSS
-            .contains("*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent!important}"));
+        assert!(!PREVIEW_CHROME_CSS.contains("-thumb"));
+        assert!(PREVIEW_SCROLL_JS.contains("backdrop-filter:var(--glass-thumb-blur)!important"));
+        assert!(PREVIEW_SCROLL_JS.contains("document.addEventListener('scroll'"));
+        assert!(!PREVIEW_SCROLL_JS.contains("pointerover"));
     }
 }

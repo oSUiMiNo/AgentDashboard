@@ -188,15 +188,16 @@ async fn プレビューにだけ探す係が足される() {
     /*
       **箱の中のスクロールバーも、アプリの作法に揃える**（2026-12-02 の利用者の指定）。
       箱は別の出自なので親の CSS が届かない——中の文書へ1枚だけ入れる。
-      触れている間だけ見えることが、この1枚の肝である。
+      2026-12-06 から、帯は場所を取らず、スクロールしている間だけガラスのつまみを
+      重ねる（修正ラッシュ_2026-1206-0342 要望20）。
     */
     assert!(
-        中身.contains("[data-scroll-hot]::-webkit-scrollbar-thumb"),
-        "触れたときだけ出るスクロールバーの作法が足されていること"
+        中身.contains("*{scrollbar-width:none!important}"),
+        "ブラウザのスクロールバーが場所を取らない作法が足されていること"
     );
     assert!(
-        中身.contains("rgb(128 128 128/45%)"),
-        "色は中性の灰で、地が明るくても暗くても沈まないこと"
+        中身.contains("--glass-thumb-blur"),
+        "ガラスのつまみを重ねる係が足されていること"
     );
     assert!(中身.contains("<script>"), "係は本文の末尾へ継ぐこと");
     assert!(
@@ -651,9 +652,9 @@ async fn htmlは画像の上限ではなくテキストの道を通る() {
         "末尾にスクロールバーの作法が継がること"
     );
     assert!(
-        rest.windows(b"[data-scroll-hot]::-webkit-scrollbar-thumb".len())
-            .any(|window| window == b"[data-scroll-hot]::-webkit-scrollbar-thumb"),
-        "触れたときだけ出る作法が入っていること"
+        rest.windows(b"*{scrollbar-width:none!important}".len())
+            .any(|window| window == b"*{scrollbar-width:none!important}"),
+        "スクロールバーが場所を取らない作法が入っていること"
     );
     assert!(
         rest.windows(b"<script>".len())
