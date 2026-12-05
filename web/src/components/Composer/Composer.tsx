@@ -687,7 +687,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           placeholder={
             ended
               ? 'このセッションは終了しています'
-              : 'Ctrl+Enter で送信 / Enter で改行'
+              : 'Ctrl+Enter で送信'
           }
           onChange={(event) => {
             setText(event.target.value)

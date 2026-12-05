@@ -74,7 +74,7 @@ describe('入力欄まわり', () => {
 
   it('空のときの薄い字は送り方だけ（修正ラッシュ_2026-1206-0342 要望4）', () => {
     置く()
-    expect(screen.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ctrl+Enter で送信 / Enter で改行')
+    expect(screen.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ctrl+Enter で送信')
   })
 
   it('入力欄そのものの器は残っている', () => {
