@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -90,7 +90,7 @@ pub struct Progress {
 pub fn advance(path: &Path, progress: &mut Progress) -> io::Result<CompactionCounts> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    if len < progress.offset {
+    if len < progress.offset || !ends_line_at(&mut file, progress.offset)? {
         *progress = Progress::default();
     }
     if len == progress.offset {
@@ -103,6 +103,16 @@ pub fn advance(path: &Path, progress: &mut Progress) -> io::Result<CompactionCou
     progress.offset += consumed;
     progress.counts = counts;
     Ok(counts)
+}
+
+fn ends_line_at(file: &mut File, offset: u64) -> io::Result<bool> {
+    if offset == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::Start(offset - 1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    Ok(last[0] == b'\n')
 }
 
 #[derive(Debug, Default)]
@@ -439,6 +449,34 @@ mod tests {
         assert_eq!(tally.count(&path).expect("読めること").auto, 3);
 
         std::fs::write(&path, format!("{}\n", boundary(Some("manual")))).expect("書けること");
+        assert_eq!(
+            tally.count(&path).expect("読めること"),
+            CompactionCounts {
+                auto: 0,
+                manual: 1,
+                other: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn 置き換わって控えより長くなったファイルも最初から数え直す() {
+        let scratch = Scratch::new("replaced");
+        let path = scratch.file();
+        append(&path, &format!("{}\n", boundary(Some("auto"))));
+        let tally = CompactionTally::new();
+        assert_eq!(tally.count(&path).expect("読めること").auto, 1);
+
+        std::fs::write(
+            &path,
+            format!(
+                "{}{}\n{}\n",
+                "x".repeat(7),
+                boundary(Some("manual")),
+                boundary(Some("manual"))
+            ),
+        )
+        .expect("書けること");
         assert_eq!(
             tally.count(&path).expect("読めること"),
             CompactionCounts {
