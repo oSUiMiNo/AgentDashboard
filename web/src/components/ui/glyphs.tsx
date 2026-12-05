@@ -256,6 +256,25 @@ export function GearGlyph({ className }: { className?: string }) {
  * どちらも三角と線でできているので、**折り目の線を必ず入れる**——これが無いと、
  * 小さくしたときにただの三角になる。
  */
+export function BranchGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 21V4" />
+      <path d="M5 12c0-3 3-4 6-4h5" />
+      <circle cx="19" cy="8" r="2.5" />
+    </svg>
+  )
+}
+
 export function SendGlyph({ className }: { className?: string }) {
   return (
     <svg

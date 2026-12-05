@@ -742,6 +742,12 @@ describe('SessionView の操作列は、区画の真上', () => {
     expect(screen.getByTestId('branch-badge')).toBeInTheDocument()
     cleanup()
 
+    show(meta({ branched_from: '11111111-1111-4111-8111-111111111111' }), true)
+    const 札の印 = screen.getByTestId('branch-badge').querySelector('svg')!.innerHTML
+    expect(screen.getByTestId('branch-badge')).not.toHaveTextContent('枝')
+    expect(screen.getByTestId('branch-card').querySelector('svg')!.innerHTML).toBe(札の印)
+    cleanup()
+
     show(meta(), true)
     expect(screen.queryByTestId('branch-badge')).toBeNull()
   })

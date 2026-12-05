@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ArrowUpGlyph,
   BellGlyph,
+  BranchGlyph,
   ChevronGlyph,
   CloseGlyph,
   CopyGlyph,
@@ -44,6 +45,7 @@ const 印 = {
   ArrowUpGlyph: <ArrowUpGlyph />,
   FolderOutGlyph: <FolderOutGlyph />,
   EditorOutGlyph: <EditorOutGlyph />,
+  BranchGlyph: <BranchGlyph />,
 }
 
 /**
@@ -61,7 +63,7 @@ const 太さの例外: Readonly<Record<string, string>> = {
 }
 
 describe('印の作法', () => {
-  it('16 そろっている', () => {
+  it('17 そろっている', () => {
     // 既存4つ＋フェーズ1の5つ＋`PlusGlyph`＋`KeyboardGlyph`＋`ArrowUpGlyph`
     // ＋`ExternalLinkGlyph`＋`LanAddressGlyph`。
     // **`KeyboardGlyph` はここへ足し忘れられていた**（コミットはされていたが、
@@ -73,8 +75,8 @@ describe('印の作法', () => {
     // 実物では細い `^` がパスの文字に紛れていた（2026-09-05 の指定）
     //
     // ＋`FolderOutGlyph`・`EditorOutGlyph`（エクスプローラ・VSCode で開く。
-    // サイドバーにエクスプローラで開くボタンが欲しい 設計§7-3）
-    expect(Object.keys(印)).toHaveLength(16)
+    // サイドバーにエクスプローラで開くボタンが欲しい 設計§7-3）＋`BranchGlyph`
+    expect(Object.keys(印)).toHaveLength(17)
   })
 
   it.each(Object.entries(印))('%s が作法どおりに描かれている', (_name, node) => {

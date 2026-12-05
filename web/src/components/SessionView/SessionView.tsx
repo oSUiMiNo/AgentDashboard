@@ -27,7 +27,7 @@ import {
 import { useLocation, useNavigate } from 'react-router'
 import { sessionTarget } from '@/lib/annotationTarget'
 import { Button } from '@/components/ui/button'
-import { CloseGlyph, NoteGlyph, PencilGlyph, TrashGlyph } from '@/components/ui/glyphs'
+import { BranchGlyph, CloseGlyph, NoteGlyph, PencilGlyph, TrashGlyph } from '@/components/ui/glyphs'
 import { NoticeBell } from '@/components/NoticeBell/NoticeBell'
 import { PowerButton } from '@/components/ui/power-button'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
@@ -490,10 +490,12 @@ export function SessionView({
               */
               <span
                 data-testid="branch-badge"
-                className="shrink-0 rounded border border-cyan-500/40 px-1 text-[0.65rem] text-cyan-300"
+                role="img"
+                aria-label="枝"
+                className="flex size-4 shrink-0 items-center justify-center rounded border border-cyan-500/40 text-cyan-300"
                 title="この会話は、別の会話から枝分かれしたものです"
               >
-                枝
+                <BranchGlyph className="size-3" />
               </span>
             )}
             {draft === null ? (
@@ -1218,22 +1220,7 @@ function BranchButton({
       className="ops-raised shrink-0"
       onClick={onPress}
     >
-      <svg
-        aria-hidden
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {/* 幹（下から上へ） */}
-        <path d="M5 21V4" />
-        {/* 枝（幹の途中から右上へ分かれる） */}
-        <path d="M5 12c0-3 3-4 6-4h5" />
-        {/* 分かれた先の芽 */}
-        <circle cx="19" cy="8" r="2.5" />
-      </svg>
+      <BranchGlyph />
     </Button>
   )
 }
