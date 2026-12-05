@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,8 @@ use std::sync::{Arc, Mutex};
 const MARKER: &str = "compact_boundary";
 
 const READ_BUFFER_BYTES: usize = 1 << 20;
+
+const HEAD_BYTES: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionCounts {
@@ -85,12 +88,16 @@ pub fn count_lines<R: BufRead>(reader: &mut R, counts: &mut CompactionCounts) ->
 pub struct Progress {
     pub offset: u64,
     pub counts: CompactionCounts,
+    pub head: u64,
 }
 
 pub fn advance(path: &Path, progress: &mut Progress) -> io::Result<CompactionCounts> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    if len < progress.offset || !ends_line_at(&mut file, progress.offset)? {
+    if len < progress.offset
+        || !ends_line_at(&mut file, progress.offset)?
+        || head_of(&mut file, progress.offset)? != progress.head
+    {
         *progress = Progress::default();
     }
     if len == progress.offset {
@@ -100,9 +107,25 @@ pub fn advance(path: &Path, progress: &mut Progress) -> io::Result<CompactionCou
     let mut reader = BufReader::with_capacity(READ_BUFFER_BYTES, file);
     let mut counts = progress.counts;
     let consumed = count_lines(&mut reader, &mut counts)?;
+    let mut file = reader.into_inner();
     progress.offset += consumed;
     progress.counts = counts;
+    progress.head = head_of(&mut file, progress.offset)?;
     Ok(counts)
+}
+
+fn head_of(file: &mut File, offset: u64) -> io::Result<u64> {
+    if offset == 0 {
+        return Ok(0);
+    }
+    let mut head = Vec::new();
+    file.seek(SeekFrom::Start(0))?;
+    file.by_ref()
+        .take(offset.min(HEAD_BYTES))
+        .read_to_end(&mut head)?;
+    let mut hasher = DefaultHasher::new();
+    head.hash(&mut hasher);
+    Ok(hasher.finish())
 }
 
 fn ends_line_at(file: &mut File, offset: u64) -> io::Result<bool> {
@@ -138,10 +161,13 @@ impl CompactionTally {
             .as_ref()
             .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
         {
-            self.files
-                .lock()
-                .expect("ロックが壊れていない")
-                .remove(path);
+            let mut files = self.files.lock().expect("ロックが壊れていない");
+            if files
+                .get(path)
+                .is_some_and(|current| Arc::ptr_eq(current, &slot))
+            {
+                files.remove(path);
+            }
         }
         result
     }
@@ -356,7 +382,9 @@ mod tests {
     fn 控えた位置からは続きだけを読む() {
         let scratch = Scratch::new("resume");
         let path = scratch.file();
-        let first = format!("{}\n{}\n", user("はじめ"), boundary(Some("auto")));
+        let head = user(&"あ".repeat(2000));
+        let first = format!("{head}\n{}\n", boundary(Some("auto")));
+        assert!(head.len() as u64 > HEAD_BYTES);
         append(&path, &first);
 
         let tally = CompactionTally::new();
@@ -366,7 +394,8 @@ mod tests {
             first.len() as u64
         );
 
-        let filler = format!("{}\n", " ".repeat(first.len() - 1));
+        let filler = format!("{head}\n{}\n", " ".repeat(first.len() - head.len() - 2));
+        assert_eq!(filler.len(), first.len());
         std::fs::write(&path, &filler).expect("書けること");
         let second = format!("{}\n{}\n", boundary(Some("manual")), user("つづき"));
         append(&path, &second);
@@ -477,6 +506,28 @@ mod tests {
             ),
         )
         .expect("書けること");
+        assert_eq!(
+            tally.count(&path).expect("読めること"),
+            CompactionCounts {
+                auto: 0,
+                manual: 1,
+                other: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn 置き換わった中身の同じ位置に改行があっても最初から数え直す() {
+        let scratch = Scratch::new("replaced-aligned");
+        let path = scratch.file();
+        let first = format!("{}\n", boundary(Some("auto")));
+        append(&path, &first);
+        let tally = CompactionTally::new();
+        assert_eq!(tally.count(&path).expect("読めること").auto, 1);
+
+        let filler = format!("{}\n", "y".repeat(first.len() - 1));
+        std::fs::write(&path, format!("{filler}{}\n", boundary(Some("manual"))))
+            .expect("書けること");
         assert_eq!(
             tally.count(&path).expect("読めること"),
             CompactionCounts {
