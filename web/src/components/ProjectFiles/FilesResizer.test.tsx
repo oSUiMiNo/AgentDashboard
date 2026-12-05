@@ -4,7 +4,7 @@ import {
   RESIZER_HIT_COARSE_PX,
   RESIZER_HIT_PX,
 } from './FilesResizer'
-import type { PanelEdge } from '@/lib/panelWidth'
+import { PANEL_GAP_PX, type PanelEdge } from '@/lib/panelWidth'
 
 /**
  * 幅を変える縁の握り方（テスト計画フェーズ3「縁を掴む」）。
@@ -74,6 +74,12 @@ describe('縁の見た目と印', () => {
     expect(RESIZER_HIT_PX).toBeGreaterThan(1)
     // 線を中心に左右へ均等に広げる
     expect(縁.style.right).toBe(`${-RESIZER_HIT_PX / 2}px`)
+  })
+
+  it('中身の列の縁は、列とセッションの隙間の中央に立つ（セッション同士の線と同じ位置）', () => {
+    const { 縁 } = 置く('file', 672)
+    expect(縁.style.right).toBe(`${-RESIZER_HIT_PX / 2 - PANEL_GAP_PX / 2}px`)
+    expect(縁.querySelector('span')!.className).toContain('rail-divider-line')
   })
 
   it('指で触る端末では、当たり判定をさらに広く取る', () => {

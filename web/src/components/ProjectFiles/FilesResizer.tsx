@@ -39,7 +39,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { passedThreshold, widthFromDrag, type PanelEdge } from '@/lib/panelWidth'
+import { PANEL_GAP_PX, passedThreshold, widthFromDrag, type PanelEdge } from '@/lib/panelWidth'
 import { useCoarsePointer } from '@/lib/pointer'
 
 /**
@@ -156,7 +156,7 @@ export function FilesResizer({
       */
       className="group/resizer absolute inset-y-0 z-10 hidden cursor-col-resize md:block"
       // 当たり判定の幅と位置は指かマウスかで変わるので、クラスではなく素のスタイルで渡す
-      style={{ ...GRIP_STYLE, width: `${hit}px`, right: `${-hit / 2}px` }}
+      style={{ ...GRIP_STYLE, width: `${hit}px`, right: `${-hit / 2 - (edge === 'file' ? PANEL_GAP_PX / 2 : 0)}px` }}
       onPointerDown={(event) => {
         if (grip.current !== null) {
           // 既に別の指が掴んでいる。二本目で乗っ取らない
@@ -203,12 +203,14 @@ export function FilesResizer({
     >
       {/*
         見せ方（設計§4）。Default は 1px の静かな線、Hover で Primary Accent が現れ、
-        Dragging で太く明るくなる。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
+        Dragging で太く明るくなる。**中身の列の縁は、セッション同士の区切り線と同じ線**
+        （上下が溶ける・隙間の中央・影で浮く。要望25・26）で、形は `index.css` の
+        `.rail-divider-line` が持つ。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
         前2つは「物を掴んで運ぶ」ための候補で、境界線には意味を持たない
       */}
       <span
         aria-hidden
-        className={`${edge === 'folder' ? 'bg-transparent' : 'bg-border'} group-hover/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 left-1/2 w-px -translate-x-1/2`}
+        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 left-1/2 w-px -translate-x-1/2`}
       />
     </div>
   )

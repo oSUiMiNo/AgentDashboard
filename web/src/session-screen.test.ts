@@ -535,6 +535,21 @@ describe('区画のあいだの仕切り線（項目4・`DESIGN.md`「区画の�
     expect(m![1]).toMatch(/opacity:\s*0/)
   })
 
+  it('中身の列の縁は、セッション同士の線と同じ形（溶ける長さ・色）で引く（要望25）', () => {
+    const m = /\.rail-divider-line \{([^}]*)\}/.exec(INDEX)
+    expect(m, '`.rail-divider-line` の規則が見つからない').not.toBeNull()
+    expect(m![1]).toContain('--divider-ink: var(--border)')
+    expect(m![1]).toMatch(/var\(--divider-ink\)\s+var\(--rail-divider-fade\)/)
+    expect(m![1]).toMatch(/var\(--divider-ink\)\s+calc\(100% - var\(--rail-divider-fade\)\)/)
+  })
+
+  it('どちらの線も、右へ影を落として浮く（要望26）', () => {
+    const m = /section\[data-reorder-kind='section'\] ~ section\[data-reorder-kind='section'\]::after,\s*\.rail-divider-line::after \{([^}]*)\}/.exec(INDEX)
+    expect(m, '線の影の規則が見つからない').not.toBeNull()
+    expect(m![1]).toContain('var(--divider-shade)')
+    expect(m![1]).toContain('var(--rail-divider-fade)')
+  })
+
   it('溶ける区間が固定長で書かれている', () => {
     // **割合だと区画の高さで平らな区間が動き、上の床の検査ができなくなる**
     const m = /--rail-divider-fade:\s*([^;]+);/.exec(INDEX)
