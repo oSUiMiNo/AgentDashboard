@@ -246,14 +246,6 @@ export function GearGlyph({ className }: { className?: string }) {
   )
 }
 
-/**
- * 「送信」の印（細かい修正 設計§6-1）。**入力欄まわりで唯一塗るもの**——
- * `DESIGN.md` §15.1「主要操作は1つだけ塗る」。
- *
- * **山形（`ChevronGlyph`）と見分けが付くこと**が、この絵に課された条件である（§18.4 の門）。
- * どちらも三角と線でできているので、**折り目の線を必ず入れる**——これが無いと、
- * 小さくしたときにただの三角になる。
- */
 export function InfoGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -292,6 +284,14 @@ export function BranchGlyph({ className }: { className?: string }) {
   )
 }
 
+/**
+ * 「送信」の印（細かい修正 設計§6-1）。**入力欄まわりで唯一塗るもの**——
+ * `DESIGN.md` §15.1「主要操作は1つだけ塗る」。
+ *
+ * **山形（`ChevronGlyph`）と見分けが付くこと**が、この絵に課された条件である（§18.4 の門）。
+ * どちらも三角と線でできているので、**折り目の線を必ず入れる**——これが無いと、
+ * 小さくしたときにただの三角になる。
+ */
 export function SendGlyph({ className }: { className?: string }) {
   return (
     <svg
