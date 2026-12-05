@@ -1,4 +1,6 @@
 import {
+  OVERLAY_FLING_GAP_MS,
+  OVERLAY_FLING_MAX_MS,
   OVERLAY_INSET_PX,
   OVERLAY_INTENT_MS,
   OVERLAY_SHOW_MS,
@@ -173,6 +175,111 @@ describe('スクロールしている間だけ、場所を取らないつまみ�
     expect(端末).toHaveAttribute('data-overlay-scrolling')
     vi.advanceTimersByTime(OVERLAY_SHOW_MS + 10)
     expect(端末).not.toHaveAttribute('data-overlay-scrolling')
+  })
+
+  it('つまみの上でホイールを回すと、下にある物へ渡し、それが受け止めたら箱は送らない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 帯 = document.createElement('div')
+    箱.appendChild(帯)
+    const 送った = vi.fn()
+    Object.defineProperty(箱, 'scrollBy', { configurable: true, value: 送った })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    const y = つまみ('y')!
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [y, 帯, 箱] })
+    try {
+      const 受けた = vi.fn((event: WheelEvent) => event.preventDefault())
+      帯.addEventListener('wheel', 受けた)
+      y.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 30, clientX: 390, clientY: 80 }))
+      expect(受けた).toHaveBeenCalledTimes(1)
+      expect(受けた.mock.calls[0][0].deltaY).toBe(30)
+      expect(送った).not.toHaveBeenCalled()
+
+      帯.removeEventListener('wheel', 受けた)
+      y.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 30, clientX: 390, clientY: 80 }))
+      expect(送った).toHaveBeenCalledWith({ left: 0, top: 30 })
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+    }
+  })
+
+  it('右ボタンで押してメニューが開いたまま離れなくても、後の自動のスクロールでは出さない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 }))
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + 10)
+    送る(箱, 300)
+    expect(枠()).toBeNull()
+  })
+
+  it('中ボタンで押したままの自動スクロールでは、つまみを出す', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 1 }))
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + 10)
+    送る(箱, 300)
+    expect(枠()).toHaveAttribute('data-shown')
+  })
+
+  it('左ボタンで押した後にメニューが開いて離した知らせが来なくても、押したままとは見なさない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    中.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + 10)
+    送る(箱, 300)
+    expect(枠()).toBeNull()
+  })
+
+  it('指で弾いた後の惰性のスクロールが続いている間は、つまみを出したままにする', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 4000 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new TouchEvent('touchend', { bubbles: true }))
+    expect(OVERLAY_INTENT_MS + OVERLAY_SHOW_MS + 500).toBeLessThan(OVERLAY_FLING_MAX_MS)
+    let 位置 = 0
+    for (let 経った = 0; 経った < OVERLAY_INTENT_MS + OVERLAY_SHOW_MS + 500; 経った += 100) {
+      位置 += 20
+      送る(箱, 位置)
+      vi.advanceTimersByTime(100)
+    }
+    送る(箱, 位置 + 20)
+    expect(枠()).toHaveAttribute('data-shown')
+
+    vi.advanceTimersByTime(OVERLAY_SHOW_MS + 10)
+    expect(枠()).not.toHaveAttribute('data-shown')
+    送る(箱, 位置 + 40)
+    expect(枠()).not.toHaveAttribute('data-shown')
+  })
+
+  it('指で触った後でも、惰性の上限を過ぎた自動のスクロールでは出したままにしない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new TouchEvent('touchend', { bubbles: true }))
+    let 位置 = 0
+    const 刻み = OVERLAY_FLING_GAP_MS - 50
+    for (let 経った = 0; 経った < OVERLAY_FLING_MAX_MS + OVERLAY_SHOW_MS + 200; 経った += 刻み) {
+      位置 += 5
+      送る(箱, 位置)
+      vi.advanceTimersByTime(刻み)
+    }
+    expect(枠()).not.toHaveAttribute('data-shown')
+  })
+
+  it('焦点が body のままキーで送っても、最後に押した箱につまみを出す', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    中.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + 10)
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }))
+    送る(箱, 200)
+    expect(枠()).toHaveAttribute('data-shown')
   })
 
   it('端末の上でポインタを動かしただけでは、印を付けない', () => {

@@ -1,10 +1,13 @@
 type 軸 = 'y' | 'x'
+type 意図の種 = '指' | 'その他'
 
 export const OVERLAY_SHOW_MS = 900
 export const OVERLAY_INTENT_MS = 1200
 export const OVERLAY_INSET_PX = 2
 export const OVERLAY_THICKNESS_PX = 8
 export const OVERLAY_MIN_LENGTH_PX = 28
+export const OVERLAY_FLING_GAP_MS = 150
+export const OVERLAY_FLING_MAX_MS = 3000
 
 const 送りのキー = new Set([
   'PageUp',
@@ -46,12 +49,14 @@ interface 状態 {
   掴み: 掴み | null
   時計: ReturnType<typeof setTimeout> | null
   書いた: Map<HTMLElement, Map<string, string>>
+  前の送り: number
 }
 
 let 層: HTMLDivElement | null = null
 const 状態たち = new Map<Element, 状態>()
-let 意図 = { 時刻: Number.NEGATIVE_INFINITY, 的: null as Node | null }
+let 意図 = { 時刻: Number.NEGATIVE_INFINITY, 的: null as Node | null, 種: 'その他' as 意図の種 }
 let 押している: Node | null = null
+let 最後に押した: Node | null = null
 let 回している = false
 const 端末の時計 = new WeakMap<Element, ReturnType<typeof setTimeout>>()
 
@@ -59,8 +64,8 @@ function 根(): Element {
   return document.scrollingElement ?? document.documentElement
 }
 
-function 意図を覚える(的: EventTarget | null): void {
-  意図 = { 時刻: performance.now(), 的: 的 instanceof Node ? 的 : null }
+function 意図を覚える(的: EventTarget | null, 種: 意図の種 = 'その他'): void {
+  意図 = { 時刻: performance.now(), 的: 的 instanceof Node ? 的 : null, 種 }
 }
 
 function 意図がある(el: Element): boolean {
@@ -198,6 +203,35 @@ function 置く(s: 状態): void {
   }
 }
 
+function 余りがある(el: Element, 軸: 軸, 量: number): boolean {
+  if (量 === 0 || !許す軸(el).has(軸)) {
+    return false
+  }
+  const 位置 = 軸 === 'y' ? el.scrollTop : el.scrollLeft
+  const 最大 = 軸 === 'y' ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth
+  return 量 > 0 ? 位置 < 最大 - 0.5 : 位置 > 0.5
+}
+
+function 連鎖で送る(始め: Element, 横: number, 縦: number): void {
+  for (let el: Element | null = 始め; el !== null; el = el.parentElement) {
+    if (余りがある(el, 'y', 縦) || 余りがある(el, 'x', 横)) {
+      el.scrollBy({ left: 横, top: 縦 })
+      return
+    }
+  }
+}
+
+function 下の要素(x: number, y: number, 外: Element): Element {
+  const 並び = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : []
+  for (const el of 並び) {
+    if (層 !== null && 層.contains(el)) {
+      continue
+    }
+    return 外.contains(el) ? el : 外
+  }
+  return 外
+}
+
 function 時計を止める(s: 状態): void {
   if (s.時計 !== null) {
     clearTimeout(s.時計)
@@ -322,10 +356,36 @@ function つまみを繋ぐ(s: 状態, 軸: 軸): void {
     'wheel',
     (event) => {
       event.preventDefault()
-      const 倍 =
-        event.deltaMode === 1 ? 行の高さ(s.el) : event.deltaMode === 2 ? (軸 === 'y' ? s.el.clientHeight : s.el.clientWidth) : 1
-      意図を覚える(s.el)
-      s.el.scrollBy({ left: event.deltaX * 倍, top: event.deltaY * 倍 })
+      const 下 = 下の要素(event.clientX, event.clientY, s.el)
+      意図を覚える(下)
+      const 写し = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaZ: event.deltaZ,
+        deltaMode: event.deltaMode,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+      })
+      if (!下.dispatchEvent(写し)) {
+        return
+      }
+      const 行 = event.deltaMode === 1 ? 行の高さ(下) : 1
+      let 横 = event.deltaMode === 2 ? event.deltaX * s.el.clientWidth : event.deltaX * 行
+      let 縦 = event.deltaMode === 2 ? event.deltaY * s.el.clientHeight : event.deltaY * 行
+      if (event.shiftKey && 横 === 0) {
+        横 = 縦
+        縦 = 0
+      }
+      連鎖で送る(下, 横, 縦)
     },
     { passive: false },
   )
@@ -360,6 +420,7 @@ function 状態を作る(el: Element): 状態 | null {
     掴み: null,
     時計: null,
     書いた: new Map(),
+    前の送り: performance.now(),
   }
   for (const 軸 of 軸たち) {
     つまみを繋ぐ(s, 軸)
@@ -368,13 +429,42 @@ function 状態を作る(el: Element): 状態 | null {
   return s
 }
 
+function 外れたものを捨てる(): void {
+  for (const s of [...状態たち.values()]) {
+    if (!s.el.isConnected) {
+      捨てる(s)
+    }
+  }
+}
+
+function 指の続き(s: 状態, 前: number, 今: number): boolean {
+  return (
+    s.見えている &&
+    意図.種 === '指' &&
+    意図.的 !== null &&
+    s.el.contains(意図.的) &&
+    今 - 意図.時刻 <= OVERLAY_FLING_MAX_MS &&
+    今 - 前 <= OVERLAY_FLING_GAP_MS
+  )
+}
+
 function 送られた(event: Event): void {
   const 的 = event.target === document ? 根() : event.target
   if (!(的 instanceof Element)) {
     return
   }
+  外れたものを捨てる()
+  const 今 = performance.now()
   const 既に = 状態たち.get(的)
+  const 前 = 既に?.前の送り ?? Number.NEGATIVE_INFINITY
+  if (既に) {
+    既に.前の送り = 今
+  }
   if (既に && 既に.掴み !== null) {
+    見せる(既に)
+    return
+  }
+  if (既に && 指の続き(既に, 前, 今)) {
     見せる(既に)
     return
   }
@@ -386,7 +476,7 @@ function 送られた(event: Event): void {
   }
   const s = 既に ?? 状態を作る(的)
   if (s) {
-    if (既に) {
+    if (既に && !既に.見えている) {
       s.切る = 切る祖先(的)
     }
     見せる(s)
@@ -413,10 +503,6 @@ function 端末に印す(的: EventTarget | null): void {
   )
 }
 
-export function markScrollIntent(target: Element): void {
-  意図を覚える(target)
-}
-
 export function installOverlayScroll(): void {
   const 指で = { capture: true, passive: true } as const
   document.addEventListener(
@@ -430,25 +516,31 @@ export function installOverlayScroll(): void {
   document.addEventListener(
     'touchmove',
     (event) => {
-      意図を覚える(event.target)
+      意図を覚える(event.target, '指')
       端末に印す(event.target)
     },
     指で,
   )
-  document.addEventListener('touchend', (event) => 意図を覚える(event.target), 指で)
+  document.addEventListener('touchend', (event) => 意図を覚える(event.target, '指'), 指で)
   document.addEventListener(
     'keydown',
     (event) => {
-      if (送りのキー.has(event.key)) {
-        意図を覚える(event.target)
+      if (!送りのキー.has(event.key)) {
+        return
       }
+      const 素通り = event.target === document.body || event.target === document.documentElement
+      意図を覚える(素通り && 最後に押した !== null && 最後に押した.isConnected ? 最後に押した : event.target)
     },
     { capture: true },
   )
   document.addEventListener(
     'pointerdown',
     (event) => {
+      if (event.button !== 0 && event.button !== 1) {
+        return
+      }
       押している = event.target instanceof Node ? event.target : null
+      最後に押した = 押している
       意図を覚える(event.target)
     },
     指で,
@@ -458,6 +550,8 @@ export function installOverlayScroll(): void {
   }
   document.addEventListener('pointerup', 離した, 指で)
   document.addEventListener('pointercancel', 離した, 指で)
+  document.addEventListener('contextmenu', 離した, 指で)
+  window.addEventListener('blur', 離した)
   document.addEventListener('scroll', 送られた, 指で)
 }
 
@@ -467,7 +561,8 @@ export function resetOverlayScrollForTest(): void {
   }
   層?.remove()
   層 = null
-  意図 = { 時刻: Number.NEGATIVE_INFINITY, 的: null }
+  意図 = { 時刻: Number.NEGATIVE_INFINITY, 的: null, 種: 'その他' }
   押している = null
+  最後に押した = null
   回している = false
 }

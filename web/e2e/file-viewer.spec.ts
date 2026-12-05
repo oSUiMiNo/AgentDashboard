@@ -93,6 +93,35 @@ test('タブが帯からあふれても、開いたタブは ✕ まで見える
   expect(await strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
 })
 
+test('タブの帯の上でガラスのつまみが出ても、ホイールで帯を横へ送り続けられる（修正ラッシュ_2026-1206-0342 要望20 のレビュー）', async ({
+  page,
+}) => {
+  const sidebar = await openProject(page)
+  for (let i = 0; i < 9; i++) {
+    await sidebar.getByTestId('folder-entry').filter({ hasText: `長いタブの名前_${i}.txt` }).click()
+    await expect(page.getByRole('tab', { selected: true })).toHaveText(`長いタブの名前_${i}.txt`)
+  }
+  await closeSidebar(page)
+  const strip = page.locator('.file-tabs')
+  await strip.evaluate((element) => {
+    element.scrollLeft = 0
+  })
+  const 帯 = (await strip.boundingBox())!
+  await page.mouse.move(帯.x + 帯.width / 2, 帯.y + 帯.height / 2)
+  await page.mouse.wheel(0, 100)
+  const つまみ = page.locator('.overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-axis="x"][data-active]')
+  await expect(つまみ).toHaveCount(1)
+  const 位置 = (await つまみ.boundingBox())!
+  await page.mouse.move(位置.x + 位置.width / 2, 位置.y + 位置.height / 2)
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('overlay-scroll-thumb'), {
+    x: 位置.x + 位置.width / 2,
+    y: 位置.y + 位置.height / 2,
+  })).toBe(true)
+  const 前 = await strip.evaluate((element) => element.scrollLeft)
+  await page.mouse.wheel(0, 100)
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeGreaterThan(前 + 20)
+})
+
 test('文書の中の相対リンクは、ファイルのタブで開く', async ({ page }) => {
   const sidebar = await openProject(page)
   await sidebar.getByTestId('folder-entry').filter({ hasText: 'README.md' }).click()
