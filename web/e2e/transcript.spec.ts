@@ -236,6 +236,38 @@ function foldableRow(page: Parameters<typeof openDashboard>[0]) {
   return page.locator('[data-testid="transcript-row"][data-foldable="true"]').first()
 }
 
+test('1つ下がった箇条書きの上下も、同じ段どうしと同じ行間で並ぶ（修正ラッシュ_2026-1206-0342 要望36）', async ({ page }) => {
+  await loadBodies(page, 'synthetic/nested-lists/session.jsonl')
+  const 行 = page.locator('[data-testid="transcript-row"][data-kind="assistant_text"]').first()
+  await expect(行.getByText('1つ下がった項目')).toBeVisible(届くまで)
+
+  const 空き = await 行.evaluate((row) => {
+    const 字の箱 = (text: string) => {
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if (node.textContent?.trim() === text) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          return range.getBoundingClientRect()
+        }
+      }
+      throw new Error(`${text} が見つからない`)
+    }
+    const 間 = (上: string, 下: string) => Math.round(字の箱(下).top - 字の箱(上).bottom)
+    return {
+      同じ段: 間('同じ段の1つ目', '同じ段の2つ目'),
+      下がる: 間('同じ段の2つ目', '1つ下がった項目'),
+      戻る: 間('1つ下がった項目', '同じ段の3つ目'),
+      番号の下: 間('番号の項目', '下の1つ目'),
+      番号の下どうし: 間('下の1つ目', '下の2つ目'),
+    }
+  })
+  expect(空き.同じ段).toBeGreaterThan(0)
+  expect(Math.abs(空き.下がる - 空き.同じ段), JSON.stringify(空き)).toBeLessThanOrEqual(1)
+  expect(Math.abs(空き.戻る - 空き.同じ段), JSON.stringify(空き)).toBeLessThanOrEqual(1)
+  expect(Math.abs(空き.番号の下 - 空き.番号の下どうし), JSON.stringify(空き)).toBeLessThanOrEqual(1)
+})
+
 test('長い本文は畳まれて出て、押すと全文になる', async ({ page }) => {
   await loadFoldLines(page)
 

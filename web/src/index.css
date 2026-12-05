@@ -799,6 +799,7 @@
   余白も無いので、`p` の余白と**相殺して大きいほうだけが残る**。
 */
 .prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) / 2); }
+.prose-dashboard li > ul, .prose-dashboard li > ol { margin: calc(var(--prose-gap, 0.6em) / 2) 0; }
 /*
   **点だけを 1.2 倍にする**（利用者の指定・2026-09-08）。印の字の大きさを変えるので、
   **本文の字も行の詰まりも動かない**——`list-style` は外側なので、点は字下げの余白の
