@@ -424,6 +424,47 @@ function NodeRowView({
   const mark = toolMark(row.node)
   const alwaysBody = showsBodyAlways(row.node)
   const withHeading = showsHeading(row.node)
+  const beside = row.node.kind === 'thinking'
+  const head = withHeading && (
+    <button
+      type="button"
+      disabled={!row.expandable}
+      onClick={onToggle}
+      // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（子の無い思考・
+      // 画像など）の見出しは札にすぎず、明るくすると押せるものに見える
+      className={`enabled:hover:bg-muted/40 flex items-start gap-2 rounded px-1 text-left disabled:cursor-default ${beside ? 'shrink-0' : 'w-full'}`}
+    >
+      <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
+      {/* **種別名は等幅の札で分ける**（未知のレコード）。
+          括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
+      {recordTypeTag(row.node)}
+      {mark && (
+        <span
+          data-testid="tool-status"
+          className={row.node.kind === 'tool_call' && row.node.status === 'error' ? 'text-red-400' : 'text-muted-foreground'}
+        >
+          {mark}
+        </span>
+      )}
+      <span className="text-fold-muted min-w-0 shrink truncate">{summary(row.node)}</span>
+      {/* 記号は**テキストのすぐ後ろ**。右端へ寄せない（設計§5-2） */}
+      {row.expandable && (
+        <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
+          {chevron(row.expanded)}
+        </span>
+      )}
+    </button>
+  )
+
+  // 本文を持つ種別は開け閉めに関わらず常に出す。ここを `row.expanded` で囲うと、
+  // 子を畳んだ瞬間に本文まで消えて操作が1つに戻ってしまう
+  //
+  // **器の作り分けは `MarkdownBody` が持つ**（フェーズ11・設計§6-7-2）。帯を器そのものへ
+  // 敷くようになったので、器を知っているのは帯を出す側でなければならない——ここで
+  // 吹き出しを巻くと、**帯を出す判断と器が別の部品に分かれて必ずずれる**
+  const body = (alwaysBody || row.expanded) && (
+    <RowBody node={row.node} cardId={cardId} row={row} onToggleBody={onToggleBody} />
+  )
 
   return (
     <div
@@ -441,44 +482,16 @@ function NodeRowView({
       style={{ paddingLeft: `${row.depth * 1.25}rem` }}
       className="py-1 text-sm"
     >
-      {withHeading && (
-        <button
-          type="button"
-          disabled={!row.expandable}
-          onClick={onToggle}
-          // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（子の無い思考・
-          // 画像など）の見出しは札にすぎず、明るくすると押せるものに見える
-          className="enabled:hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left disabled:cursor-default"
-        >
-          <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
-          {/* **種別名は等幅の札で分ける**（未知のレコード）。
-              括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
-          {recordTypeTag(row.node)}
-          {mark && (
-            <span
-              data-testid="tool-status"
-              className={row.node.kind === 'tool_call' && row.node.status === 'error' ? 'text-red-400' : 'text-muted-foreground'}
-            >
-              {mark}
-            </span>
-          )}
-          <span className="text-fold-muted min-w-0 shrink truncate">{summary(row.node)}</span>
-          {/* 記号は**テキストのすぐ後ろ**。右端へ寄せない（設計§5-2） */}
-          {row.expandable && (
-            <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
-              {chevron(row.expanded)}
-            </span>
-          )}
-        </button>
-      )}
-
-      {/* 本文を持つ種別は開け閉めに関わらず常に出す。ここを `row.expanded` で囲うと、
-          子を畳んだ瞬間に本文まで消えて操作が1つに戻ってしまう */}
-      {/* **器の作り分けは `MarkdownBody` が持つ**（フェーズ11・設計§6-7-2）。帯を器そのものへ
-          敷くようになったので、器を知っているのは帯を出す側でなければならない——ここで
-          吹き出しを巻くと、**帯を出す判断と器が別の部品に分かれて必ずずれる** */}
-      {(alwaysBody || row.expanded) && (
-        <RowBody node={row.node} cardId={cardId} row={row} onToggleBody={onToggleBody} />
+      {beside ? (
+        <div className="flex items-baseline gap-1">
+          {head}
+          <div className="min-w-0 flex-1">{body}</div>
+        </div>
+      ) : (
+        <>
+          {head}
+          {body}
+        </>
       )}
     </div>
   )
@@ -703,7 +716,6 @@ function RowBody({
           // 渡すのは畳む前の全文で、畳んでいても見えているぶんだけにならない
           copyText={node.kind === 'queued_message' ? undefined : copyTextOf(node)}
           row={row}
-          inset={false}
           shell={node.kind === 'assistant_text' ? 'panel' : 'bubble'}
           // **エラーは赤い字にする**（利用者の指定。設計§14-2）。色は `DESIGN.md` §11.2 の
           // Negative で、**この画面で既にエラーへ当てている `text-red-400` をそのまま使う**
@@ -743,7 +755,6 @@ function RowBody({
         <MarkdownBody
           text={bodyTextOf(node)}
           row={row}
-          inset
           shell="none"
           tone="text-muted-foreground"
           onToggleBody={onToggleBody}
@@ -867,7 +878,6 @@ function MarkdownBody({
   text,
   copyText,
   row,
-  inset,
   shell,
   tone,
   error = false,
@@ -879,8 +889,6 @@ function MarkdownBody({
   copyText?: string
   /** 行そのもの。畳むかどうかと、誰が入れたかをここから引く */
   row: NodeRow
-  /** 見出しの行がある種別だけ、見出しのぶん字下げする */
-  inset: boolean
   /**
    * 帯を敷く器（フェーズ11・設計§6-7-2）。
    *
@@ -1123,7 +1131,7 @@ function MarkdownBody({
   // 「続きを読む」を包む `position: relative` と帯の高さ（`--fade-band`）を持つので、
   // 付け忘れるとどちらも思考の外へ飛ぶ
   return (
-    <div className={`${inset ? 'row-shell mt-1 ml-6' : 'row-shell mt-1'}${fadeClass}`}>{inner}</div>
+    <div className={`row-shell mt-1${fadeClass}`}>{inner}</div>
   )
 }
 

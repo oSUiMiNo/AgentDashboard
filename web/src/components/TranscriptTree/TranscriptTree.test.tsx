@@ -428,7 +428,7 @@ describe('二重が消えて、全文が読める', () => {
     expect(within(row).getAllByTestId('row-body')).toHaveLength(1)
   })
 
-  it('思考の本文が、見出しの横に出ない', async () => {
+  it('思考の本文は、見出しのボタンの中に入らない', async () => {
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
     renderTree()
     await waitForRows(1)
@@ -437,6 +437,19 @@ describe('二重が消えて、全文が読める', () => {
     const headingButton = within(rowByKind('thinking')).getAllByRole('button')[0]
     expect(headingButton.textContent).not.toContain('一度きりの文')
     expect(rowByKind('thinking').textContent).toContain('一度きりの文')
+  })
+
+  it('「思考」の札は本文の左に並び、1行を取らない（修正ラッシュ_2026-1206-0342 要望33）', async () => {
+    appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
+    renderTree()
+    await waitForRows(1)
+
+    const 札 = within(rowByKind('thinking')).getAllByRole('button')[0]!
+    const 本文 = within(rowByKind('thinking')).getByTestId('row-body')
+    const 並び = 札.parentElement!
+    expect(並び.className).toContain('flex')
+    expect(並び.contains(本文)).toBe(true)
+    expect(札.className).not.toContain('w-full')
   })
 
   it('利用者の発言は右寄せの吹き出しになる', async () => {
