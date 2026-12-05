@@ -1028,8 +1028,12 @@ export function FileView({
       /*
         **`pt-2` と `gap-2`（どちらも 8px）は、タブ帯が当てにしている。** 帯は掴んだ
         1枚のために上下へ 6px はみ出す箱を持ち、`-my-1.5` で外形だけ戻している
-        （`FileTabs.tsx`・`DESIGN.md` §48.18）。**ここを詰めると、はみ出した箱が
-        下の本文へ被さる**——帯は `onPointerMove` を持つので、当たり判定も一緒に降りる。
+        （`FileTabs.tsx`・`DESIGN.md` §48.18）。
+        **本文がタブ帯の真下に来るときだけ、下の 8px を本文の `[header+&]:-mt-2` で打ち消す**
+        （利用者の要望 2026-12-06「この上部の余白も不要」）。ふだんは本文が帯の箱の下端に
+        重なって手前に描かれ、当たり判定も本文が取る。**掴んでいる間と着地の間だけ、ヘッダを
+        本文より手前へ出す**（`has-[[data-dragging=true]]`）——出さないと、持ち上がったタブの
+        下の縁が本文に隠れる。
       */
       className="file-zoom relative flex h-full min-h-0 flex-col gap-2 pt-2"
     >
@@ -1050,7 +1054,7 @@ export function FileView({
         **`items-center` を外さないこと。** 伸ばす（既定の `items-stretch`）に変えると、
         タブ帯の負の余白が「外形を戻す」意味を失い、帯だけが段から溢れる（§48.18）。
       */}
-      <header className="border-border flex items-center gap-1.5 border-b">
+      <header className="border-border flex items-center gap-1.5 border-b has-[[data-dragging=true]]:relative has-[[data-dragging=true]]:z-10 has-[[data-landing=true]]:relative has-[[data-landing=true]]:z-10">
         {/*
           **タブ帯が、もとの相対パスの chip を置き換える**（`FileTabs`）。
           役目が同じ（いま何を見ているか）で、`title` も引き継いでいるので、
@@ -1493,7 +1497,7 @@ export function FileView({
       )}
 
       {!loading && picture !== null && (
-        <div data-testid="file-body" data-edge-fade-y="" className="file-scroll min-h-0 flex-1 overflow-auto">
+        <div data-testid="file-body" data-edge-fade-y="" className="file-scroll min-h-0 flex-1 overflow-auto [header+&]:-mt-2">
           {/*
             **既定は入れ物の幅まで縮める**（設計§8）。原寸で出すと横スクロールが二重に
             なる——ただし**倍率と原寸の切り替えでそこを越えられる**（`index.css` の
@@ -1581,7 +1585,7 @@ export function FileView({
            **`relative` は探す窓の基準**（`FileFind` を右上へ浮かせる）。位置は
            指定していないので、**見た目は `static` と1ピクセルも変わらない**。
            段を足さずに窓を出すために、ここが基準になっている必要がある */
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 flex-1 flex-col [header+&]:-mt-2">
           {/*
             **探す窓は、遡る箱の「外側」へ置く。**
 
