@@ -187,9 +187,6 @@ describe('コードの見せ方（2026-09-06・参考へそっくり寄せた）
       利用者の指定で出さなくした（見切れている側をぼかせば送れることは分かる、帯の分だけ
       下に余白ができる）。スクロールしているのは `pre` ではなく中の `code`——`pre` の地と
       角丸まで一緒に薄くしないため。
-
-      **2026-12-06 から、スクロールバーはどの箱でも場所を取らない**（要望20。全体の規則は
-      `scrollbar.test.ts`）。送っている間だけ、ガラスのつまみが中身の上に重なる。
     */
     expect(INDEX).toMatch(/\.prose-dashboard pre \{[^}]*overflow: hidden;/)
     expect(INDEX).toMatch(/\.prose-dashboard pre code \{[^}]*display: block; overflow-x: auto;/)

@@ -199,11 +199,6 @@ export function Sidebar({
         style={{ '--files-folder-w': `${width}px` } as CSSProperties}
         /* **広い窓では余白を詰める**（利用者の要望 2026-12-02「この3か所、
            余白多すぎ」）。
-
-           **左右は同じ 8px。** スクロールバーは場所を取らず、スクロールしている間だけ
-           中身の上に重ねて出る（修正ラッシュ_2026-1206-0342 要望20）ので、右に帯のぶんを
-           空けない。つまみは画面のいちばん上の層に描くので、出ている間は縁
-           （`FilesResizer`）より手前で掴める。
  */
         className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[14px_0_32px_-8px_var(--lift-ink)] md:absolute md:-left-3 md:w-[var(--files-folder-w,20rem)] md:px-2 md:py-2"
       >

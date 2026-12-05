@@ -153,21 +153,17 @@ pub const RAW_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src
 const FINDER_JS: &str = include_str!("finder.js");
 
 /// プレビューの箱（`iframe`）の中へ入れる、スクロールバーの作法1枚
-/// （`web/src/index.css` と同じ決め：ブラウザのスクロールバーは場所を取らない）。
+/// （`web/src/index.css` と同じ決め）。
 ///
 /// # なぜ中へ入れるのか
 ///
 /// **箱は別の出自を名乗る**（`allow-same-origin` を持たない）ので、親の `index.css` は
-/// 1バイトも届かない。
+/// 1バイトも届かない。触れていない箱のバーが既定の太さ・矢印つきのまま残っていた
+/// （2026-12-02、利用者の指摘）。
 ///
 /// # 足すのは `as=preview` のときだけ
 ///
 /// **「ブラウザで開く」（`as=raw`）には足さない**（[`FINDER_JS`] と同じ理由）。
-///
-/// # 帯は描かない
-///
-/// 帯の幅も地も持たせない（修正ラッシュ_2026-1206-0342 要望20）。つまみは
-/// [`PREVIEW_SCROLL_JS`] が、スクロールしている間だけ中身の上に重ねて描く。
 ///
 /// # 白い地は、文書が持っていないときだけ足す
 ///
@@ -183,11 +179,6 @@ const PREVIEW_CHROME_CSS: &str = "<style>\n\
 *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}\n\
 </style>\n";
 
-/// プレビューの中で、スクロールしている間だけガラスのつまみを中身の上に重ねる係
-/// （`web/src/lib/overlayScroll.ts` と同じ決めを、箱の中だけで動く小さな形にしたもの）。
-///
-/// **ガラスの値はアプリと同じ**（`web/src/scrollbar.test.ts` が突き合わせる）。
-/// 文書の CSS に負けないよう、つまみの様式はすべて `!important` の style 属性で書く。
 const PREVIEW_SCROLL_JS: &str = include_str!("preview_scroll.js");
 
 /// プレビューの HTML の末尾へ継ぐ1塊。**丸ごと返す道と流して返す道で同じもの**を使う。
@@ -2332,8 +2323,7 @@ mod tests {
     /// 箱（`iframe`）の地は白くしない——白い地は暗い画面の右端に回り込む
     /// （2026-12-03 の実測）。かといって `html` に無条件で白を敷くと、`body` にだけ
     /// 地を書いた文書で body の地の伝播が壊れる。**どちらにも地が無いときだけ**、
-    /// 末尾の係が `html` を白くする。つまみはスクロールしている間だけ、係が重ねて描く
-    /// （修正ラッシュ_2026-1206-0342 要望20）。触れただけでは出さない。
+    /// 末尾の係が `html` を白くする。
     #[test]
     fn プレビューの帯は地を塗らず白い地は文書が持つ() {
         assert!(!PREVIEW_CHROME_CSS.contains(":where(html)"));

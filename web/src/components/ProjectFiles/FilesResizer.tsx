@@ -205,9 +205,7 @@ export function FilesResizer({
     >
       {/*
         見せ方（設計§4）。Default は 1px の静かな線、Hover で Primary Accent が現れ、
-        Dragging で太く明るくなる。**中身の列の縁は、セッション同士の区切り線と同じ線**
-        （上下が溶ける・隙間の中央・影で浮く。要望25・26）で、形は `index.css` の
-        `.rail-divider-line` が持つ。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
+        Dragging で太く明るくなる。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
         前2つは「物を掴んで運ぶ」ための候補で、境界線には意味を持たない
       */}
       <span
