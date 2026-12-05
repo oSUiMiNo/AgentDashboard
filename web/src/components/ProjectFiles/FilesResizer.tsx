@@ -141,6 +141,8 @@ export function FilesResizer({
   }, [dragging])
 
   const hit = coarse ? RESIZER_HIT_COARSE_PX : RESIZER_HIT_PX
+  const 線の位置 = edge === 'file' ? PANEL_GAP_PX / 2 : 0
+  const 右端 = edge === 'file' ? Math.min(線の位置 + hit / 2, PANEL_GAP_PX) : hit / 2
 
   return (
     <div
@@ -156,7 +158,7 @@ export function FilesResizer({
       */
       className="group/resizer absolute inset-y-0 z-10 hidden cursor-col-resize md:block"
       // 当たり判定の幅と位置は指かマウスかで変わるので、クラスではなく素のスタイルで渡す
-      style={{ ...GRIP_STYLE, width: `${hit}px`, right: `${-hit / 2 - (edge === 'file' ? PANEL_GAP_PX / 2 : 0)}px` }}
+      style={{ ...GRIP_STYLE, width: `${hit}px`, right: `${-右端}px` }}
       onPointerDown={(event) => {
         if (grip.current !== null) {
           // 既に別の指が掴んでいる。二本目で乗っ取らない
@@ -210,7 +212,8 @@ export function FilesResizer({
       */}
       <span
         aria-hidden
-        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 left-1/2 w-px -translate-x-1/2`}
+        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 w-px -translate-x-1/2`}
+        style={{ left: `${線の位置 - 右端 + hit}px` }}
       />
     </div>
   )

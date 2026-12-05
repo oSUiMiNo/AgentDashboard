@@ -79,7 +79,30 @@ describe('縁の見た目と印', () => {
   it('中身の列の縁は、列とセッションの隙間の中央に立つ（セッション同士の線と同じ位置）', () => {
     const { 縁 } = 置く('file', 672)
     expect(縁.style.right).toBe(`${-RESIZER_HIT_PX / 2 - PANEL_GAP_PX / 2}px`)
-    expect(縁.querySelector('span')!.className).toContain('rail-divider-line')
+    const 線 = 縁.querySelector('span')!
+    expect(線.className).toContain('rail-divider-line')
+    expect(線.style.left).toBe(`${RESIZER_HIT_PX / 2}px`)
+  })
+
+  it('指で触る端末でも、中身の列の縁の当たり判定は隣のセッションの区画へはみ出さない', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === '(pointer: coarse) and (hover: none)'
+      },
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    try {
+      const { 縁 } = 置く('file', 672)
+      expect(縁.style.width).toBe(`${RESIZER_HIT_COARSE_PX}px`)
+      expect(縁.style.right).toBe(`${-PANEL_GAP_PX}px`)
+      const 線 = 縁.querySelector('span')!
+      const 列の縁から線まで = parseFloat(線.style.left) - (RESIZER_HIT_COARSE_PX - PANEL_GAP_PX)
+      expect(列の縁から線まで).toBe(PANEL_GAP_PX / 2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('指で触る端末では、当たり判定をさらに広く取る', () => {
