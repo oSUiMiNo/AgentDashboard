@@ -62,8 +62,6 @@ export const SESSION_MIN_PX = 240
 /** 区画と区画の隙間（`gap-4`）。中身の列とセッションの間はこれ。 */
 export const PANEL_GAP_PX = 16
 
-export const SIDEBAR_GAP_PX = 8
-
 /**
  * アプリの地の左右の余白の合計（`App.tsx` の `main` の `md:pl-3`＋`md:pr-0` の左右ぶん）。
  *
@@ -80,7 +78,7 @@ const PAGE_PADDING_PX = 12
  * サイドバーの幅も呼び元だけが知っている（ここは `window` も状態も読まない）。
  */
 export function sidebarTaken(open: boolean, folderWidth: number): number {
-  return open ? folderWidth + SIDEBAR_GAP_PX : 0
+  return open ? folderWidth : 0
 }
 
 /**

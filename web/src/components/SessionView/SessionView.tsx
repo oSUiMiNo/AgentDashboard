@@ -386,7 +386,7 @@ export function SessionView({
         下の右列が持つ `relative isolate` はそのまま——あれは十字ボタンを端末の脇へ
         重ねるための基準で、こちらとは別の話
       */}
-      <div className="relative flex min-h-0 flex-1 gap-2">
+      <div className="relative flex min-h-0 flex-1">
         {/*
           **横並び（compact）では丸ごと出さない。** サイドバーも中身の列も切り替えボタンも
           出さない——あちらは PJT 専用画面が既に持っており、宛先が一意でない操作を
