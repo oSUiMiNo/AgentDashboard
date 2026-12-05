@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button'
 import { KeyboardGlyph } from '@/components/ui/glyphs'
 import { Composer } from '@/components/Composer/Composer'
 import { Dpad } from '@/components/Dpad/Dpad'
+import { EscHoldButton } from '@/components/InputDock/EscHoldButton'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { useCoarsePointer, useLandscape } from '@/lib/pointer'
@@ -192,25 +193,12 @@ export function InputDock({
           className="min-w-0 flex-1"
           leading={
             <>
-              <Button
+              <EscHoldButton
                 ref={escRef}
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="esc-key"
-                aria-label="中断"
-                title="走っている作業を止める（Esc を送ります）"
                 disabled={ended}
-                /*
-                  **端末からフォーカスを奪わない。** `term.input()` はフォーカスと無関係に
-                  届くので、戻す必要は無い——奪わなければよい
-                */
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => sendTerminalKey(cardId, 'esc')}
-                className="bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground h-7 rounded-lg px-2 text-xs"
-              >
-                Esc
-              </Button>
+                touch={coarse}
+                onFire={() => sendTerminalKey(cardId, 'esc')}
+              />
 
               {/*
                 **端末へ打つための、唯一の入口**（設計§12）。

@@ -194,7 +194,8 @@ describe('十字ボタンを出す条件', () => {
     dock({ kind: 'waiting_input' })
 
     const box = screen.getByTestId('composer-box')
-    expect(box.firstElementChild).toBe(screen.getByTestId('esc-key'))
+    expect(box.firstElementChild).toBe(screen.getByTestId('esc-hold'))
+    expect(screen.getByTestId('esc-hold')).toContainElement(screen.getByTestId('esc-key'))
   })
 
   it('構造化ビューを見ていても Esc は出る', () => {

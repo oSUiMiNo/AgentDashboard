@@ -46,6 +46,12 @@ import {
 
 test.use({ hasTouch: true })
 
+const ESC_HOLD_MS = 1500
+
+async function 長押し(page: Page, testId: string) {
+  await holdTouch(page, page.getByTestId(testId), { holdMs: ESC_HOLD_MS + 300 })
+}
+
 test.afterEach(async ({ page }) => {
   await archiveAll(page)
 })
@@ -301,11 +307,32 @@ test('キーを送っても遡り位置が下端へ飛ばない', async ({ page 
   expect(before.viewportY, '遡れていること').toBeLessThan(before.baseY)
 
   await takeSentFrames(page)
-  await page.getByTestId('esc-key').click()
+  await 長押し(page, 'esc-key')
   await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBe(1)
 
   const after = await terminalScroll(page)
   expect(after.viewportY, 'キーを送っても位置が動かないこと').toBe(before.viewportY)
+})
+
+test('Esc ボタンは、押してすぐ離すと送らず、1.5秒押し続けると送る（要望27）', async ({ page }) => {
+  await watchSentFrames(page)
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+
+  await takeSentFrames(page)
+  const 箱 = (await page.getByTestId('esc-key').boundingBox())!
+  await page.mouse.move(箱.x + 箱.width / 2, 箱.y + 箱.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(300)
+  await page.mouse.up()
+  await page.waitForTimeout(ESC_HOLD_MS + 300)
+  expect((await takeSentFrames(page)).keys.length, '短く押しただけでは送らない').toBe(0)
+
+  await 長押し(page, 'esc-key')
+  const sent = await takeSentFrames(page)
+  expect(sent.keys.length, '押し続けると1発だけ送る').toBe(1)
+  expect(keyPayload(sent.keys[0])).toEqual([0x1b])
 })
 
 test('書きかけはリロードしても残る', async ({ page }) => {
