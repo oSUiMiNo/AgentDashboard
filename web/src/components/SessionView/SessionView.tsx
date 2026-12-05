@@ -343,11 +343,20 @@ export function SessionView({
         断りはそのカードに出す（設計§9-5）。画面全体の帯へ出すと、横並びのときに
         **どのカードの話なのか分からなくなる**
       */}
-      {(cardError !== null || notices.length > 0) && (
+      {(cardError !== null || notices.length > 0 || (branching && !幕)) && (
         // **ベルは右端に留める**（`justify-end`）。文言が行から下りると `flex-1` の相手が
         // 居なくなるので、そのままだとベルが右から左へ飛ぶ——**同じものが動いただけ**
         // なのに、別の何かが出たように見える
         <div className="flex items-center justify-end gap-2">
+          {branching && !幕 && (
+            <p
+              data-testid="branch-progress"
+              aria-live="polite"
+              className="text-muted-foreground min-w-0 flex-1 text-xs"
+            >
+              {`ブランチを作成しています：${枝分かれの途中経過(session.status.kind)}`}
+            </p>
+          )}
           {cardError !== null && (
             // **`aria-live` を付ける**（細かい修正 設計§7-4）。5秒で消える形にすると、
             // 見ていない人には存在しなかったのと同じになる。遮らないよう `polite`
@@ -764,7 +773,7 @@ export function SessionView({
             )}
             <SessionInfo
               cardId={session.card_id}
-              usage={session.context_usage ?? null}
+              usage={isEnded(session.status) ? null : (session.context_usage ?? null)}
               cost={session.cost ?? null}
             />
             {/* **更新間隔だけが残る。** ボタンは1行目の操作の群へ移った（設計§17-6） */}

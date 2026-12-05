@@ -746,6 +746,7 @@ describe('SessionView の操作列は、区画の真上', () => {
     await userEvent.click(screen.getByTestId('branch-overlay-dismiss'))
     expect(screen.queryByTestId('branch-overlay')).toBeNull()
     expect(screen.getByTestId('session-ops').hasAttribute('inert')).toBe(false)
+    expect(screen.getByTestId('branch-progress')).toHaveTextContent('ブランチを作成しています')
 
     act(() => {
       applySessionSnapshot([{ ...席, status: { kind: 'waiting_input' } }])
@@ -1578,6 +1579,19 @@ describe('「i」の吹き出し（修正ラッシュ_2026-1206-0342 要望29）
     expect(screen.queryByTestId('ctx-gauge')).toBeNull()
     await 開く()
     expect(screen.getByTestId('session-info-cost')).toHaveTextContent('$64.77')
+  })
+
+  it('終了したカードのコンテキストは、最後の値を今の値のように出さず「—」にする（修正ラッシュ_2026-1206-0342 要望29 のレビュー対応）', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
+    show(
+      meta({
+        status: { kind: 'ended', ok: true },
+        context_usage: { total_input_tokens: 241_500, context_window_size: 1_000_000, used_percentage: 24 },
+      }),
+    )
+    await 開く()
+    expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('—')
+    expect(screen.getByTestId('session-info-tokens')).not.toHaveTextContent('24%')
   })
 
   it('2行目に居る（1行目の押すものを押し出さない）', () => {
