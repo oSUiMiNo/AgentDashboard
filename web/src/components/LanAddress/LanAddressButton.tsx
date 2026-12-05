@@ -210,7 +210,7 @@ export function LanAddressButton() {
       {copied !== null && (
         <span
           data-testid="lan-address-result"
-          className="bg-popover text-popover-foreground absolute top-full right-0 z-50 mt-1 w-max max-w-[min(22rem,90vw)] rounded-md border p-2 shadow-md"
+          className="bg-popover text-popover-foreground absolute top-full right-0 z-50 mt-1 w-max max-w-[min(22rem,90vw)] rounded-md border p-2 shadow-md [text-shadow:none]"
         >
           {copied.state === 'done' ? (
             <span

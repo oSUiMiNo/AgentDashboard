@@ -184,6 +184,9 @@
     --raised: oklch(0.237 0.008 286);
     --band: oklch(0.210 0.006 286);
     --lift-ink: oklch(0.04 0.004 286);
+    --lift-1: 0 7px 16px -4px var(--lift-ink);
+    --lift-2: 0 2px 4px -1px var(--lift-ink), 0 12px 28px -8px var(--lift-ink);
+    --lift-2-text: 0 1px 2px var(--lift-ink), 0 5px 12px var(--lift-ink);
     --frame: oklch(0.210 0.006 286);
     --frame-hover: oklch(0.237 0.008 286);
     --popover: oklch(0.271 0.009 286);

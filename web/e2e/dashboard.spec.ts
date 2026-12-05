@@ -339,11 +339,11 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
-test('アプリの帯は 27.5px（25px の1.1倍）で、下端に1px の線がある', async ({ page }) => {
+test('アプリの帯は 27.5px で、線ではなく面と影で浮いている', async ({ page }) => {
   /*
-    **レイアウト修正_2026-1202 の要望6・7。** 帯の高さを決めていたのは押しボタンの段
-    なので、ロゴを縮めても細くならなかった（28px のまま）。`icon-xs`（24px）へ下げ、
-    下の線は器の縁に持たせて、中身24px＋線1px＝25px にした。
+    **レイアウト修正_2026-1202 の要望6・7** で高さを 27.5px に詰めた。**修正ラッシュ_2026-1206-0342
+    の要望24** で、下の縁の1px の線をやめ、帯を面（`--band`）と影で浮かせ、中のボタンを
+    さらに一段浮かせた。帯は窓の上端と左右の端まで届く。
 
     **jsdom では測れない**（CSS を1バイトも当てない）。実ブラウザでしか確かめられない。
   */
@@ -354,13 +354,27 @@ test('アプリの帯は 27.5px（25px の1.1倍）で、下端に1px の線が�
   const 箱 = await 帯.boundingBox()
   expect(箱, 'アプリの帯が見えていること').not.toBeNull()
   expect(箱!.height).toBeCloseTo(27.5, 1)
+  expect(箱!.y, '帯は窓の上端に付く').toBeCloseTo(0, 0)
+  expect(箱!.x, '帯は窓の左端まで届く').toBeCloseTo(0, 0)
+  expect(箱!.width, '帯は窓の右端まで届く').toBeCloseTo(1000, 0)
 
-  const 線 = await 帯.evaluate((el) => getComputedStyle(el).borderBottomWidth)
-  expect(線, '帯の下に極細の線があること').toBe('1px')
+  const 見た目 = await 帯.evaluate((el) => {
+    const s = getComputedStyle(el)
+    const 地 = getComputedStyle(document.body).backgroundColor
+    return { 線: s.borderBottomWidth, 影: s.boxShadow, 面: s.backgroundColor, 地 }
+  })
+  expect(見た目.線, '下の縁の線はもう引かない').toBe('0px')
+  expect(見た目.影, '帯は影を落とす').not.toBe('none')
+  expect(見た目.面, '帯は地と違う面を持つ').not.toBe(見た目.地)
 
-  const 押す = await page.getByTestId('settings-link').boundingBox()
-  expect(押す, '設定の導線が見えていること').not.toBeNull()
-  expect(押す!.height).toBeCloseTo(24, 0)
+  const 押す = page.getByTestId('settings-link')
+  const 押す箱 = await 押す.boundingBox()
+  expect(押す箱, '設定の導線が見えていること').not.toBeNull()
+  expect(押す箱!.height).toBeCloseTo(24, 0)
+  expect(
+    await 押す.evaluate((el) => getComputedStyle(el).boxShadow),
+    '帯の上のボタンは、帯よりさらに浮く（影を持つ）',
+  ).not.toBe('none')
 })
 
 test('地の余白は左12・右0で、帯のボタンだけ 8px 戻す', async ({ page }) => {

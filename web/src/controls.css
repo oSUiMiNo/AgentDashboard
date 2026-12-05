@@ -417,6 +417,49 @@
   後ろ」が、この位置のせいで落ちる**（実際に踏んだ）。
 */
 
+/* --- 浮かせる段（`DESIGN.md`「浮かせる段」・修正ラッシュ_2026-1206-0342 要望23・24） --- */
+
+/*
+  **段は3つ。** 地（0段）→ 帯と区切り線（1段＝サイドバーの半分）→ サイドバーと、
+  帯の上の字とボタン（2段）。影の値は `index.css` の `--lift-1`・`--lift-2` から取り、
+  ここで数字を持たない——段ごとの影が場所によって食い違うのを防ぐ。
+*/
+.band-face {
+  background-color: var(--band);
+  box-shadow: var(--lift-1);
+}
+
+.band-float {
+  text-shadow: var(--lift-2-text);
+}
+
+.band-float [data-slot='button'][data-variant='ghost'] {
+  background-color: var(--raised);
+  background-image: linear-gradient(
+    160deg,
+    color-mix(in oklch, white 6%, transparent),
+    color-mix(in oklch, black 8%, transparent)
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 22%, transparent),
+    inset 0 1px 0 color-mix(in oklch, white 8%, transparent),
+    var(--lift-2);
+}
+
+.band-float [data-slot='button'][data-variant='ghost']:where(:hover):not(:disabled) {
+  background-color: var(--accent);
+}
+
+.band-float [data-slot='button'][data-variant='ghost']:not(:disabled):active {
+  box-shadow:
+    inset 0 1px 2px color-mix(in oklch, black 40%, transparent),
+    inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 28%, transparent);
+}
+
+.band-float [data-band-dot] {
+  box-shadow: var(--lift-2);
+}
+
 /* --- コンテキストの使い具合（コンテキスト残量設計§6） -------------------- */
 
 /*

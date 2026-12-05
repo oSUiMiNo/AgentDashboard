@@ -162,7 +162,8 @@ function Shell() {
 
         **2026-12-02 に、さらに詰めた**（利用者の要望「上部に余白が多い。帯も各ビューも
         サイドバーも、もっと上に詰められるはず」）。段の間隔を 16 → 8px（`md`）、上を
-        16 → 4px、下を 24 → 12px にした。**内側も同じ比で詰め直す**（`GroupView` は
+        16 → 4px、下を 24 → 12px にした。**2026-12-06 に上を 0 にした**（要望24）——帯が
+        面と影を持って窓の上端に付くので、その上に地を残すと帯が宙に浮いた帯に見えない。**内側も同じ比で詰め直す**（`GroupView` は
         4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
 
         **左右は別扱い**（利用者の要望「右の余白はゼロにして」「ビューの見える範囲は
@@ -172,7 +173,7 @@ function Shell() {
         **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（12）** が前提にしている
         （狭い窓のレールの `-mx-3` は `p-3` のまま）。
       */
-      className="flex h-dvh flex-col gap-1 p-3 pt-1 md:gap-2 md:pt-1 md:pb-3 md:pl-3 md:pr-0"
+      className="flex h-dvh flex-col gap-1 p-3 pt-0 md:gap-2 md:pt-0 md:pb-3 md:pl-3 md:pr-0"
     >
       {/*
         **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。
@@ -187,14 +188,15 @@ function Shell() {
         「5個を超えるなら畳む」だが、いまは 5個ちょうどなので、畳まずに2段目へ送る。
       */}
       {/*
-        **帯の下に極細の線を引く**（利用者の要望 2026-12-02）。参考にした
-        ProjectContext の帯（`topbar`）と同じ作法で、`border-b` の1pxだけにする
-        ——下に余白（`pb`）を足すと帯が高くなる。**0.9倍の指示と両立させるため、
-        線は帯の器の縁そのものに持たせる**（中身24px＋線1px＝25px。前の28pxの0.89倍）。
+        **帯は線で区切らず、浮かせる**（要望24「この帯はサイドバーの半分の高さまで浮かせて、
+        中に表示されている文字やボタンはもう半分浮かせて」）。帯は1段（`band-face`）、
+        中の字とボタンは2段（`band-float`）。前は下の縁に1px の線を引いていた（2026-12-02）。
+        **窓の左右の端まで伸ばす**（`-mx-3`）——帯だけが地の余白の内側で止まると、面の端が
+        宙に切れて見える。高さは 27.5px のまま
       */}
       {/* **右端のボタンは端に貼り付けない**（利用者の要望「歯車は少しだけ寄せて」）。
           ビューは右端まで伸ばす（`main` の `md:pr-0`）が、帯の操作だけは 8px 戻す */}
-      <header className="border-border/60 flex min-h-[27.5px] flex-wrap items-center gap-2 border-b md:pr-2">
+      <header className="band-face band-float relative z-20 -mx-3 flex min-h-[27.5px] flex-wrap items-center gap-2 px-3 md:mr-0 md:pr-2">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>
@@ -228,6 +230,7 @@ function Shell() {
             >
               <span
                 aria-hidden
+                data-band-dot=""
                 className={`size-2 rounded-full ${connectionDot(status)}`}
               />
               {/* **色は読み上げられない。** 文字を消しても、意味は残す */}

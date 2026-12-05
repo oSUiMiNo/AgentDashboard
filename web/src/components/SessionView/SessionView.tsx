@@ -277,7 +277,7 @@ export function SessionView({
       {!compact && (
         <header
           data-testid="screen-bar"
-          className="flex min-w-0 items-center gap-2 text-sm"
+          className="band-float flex min-w-0 items-center gap-2 text-sm"
         >
           <FilesToggle open={filesOpen} onToggle={toggleFiles} />
 
