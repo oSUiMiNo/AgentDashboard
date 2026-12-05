@@ -122,4 +122,31 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
     vi.advanceTimersByTime(ESC_HOLD_MS)
     expect(fire).not.toHaveBeenCalled()
   })
+
+  it('押している途中でセッションが終わったら、1.5 秒に届いても送らない', () => {
+    const { rerender } = render(<EscHoldButton disabled={false} touch onFire={fire} />)
+    fireEvent.pointerDown(screen.getByTestId('esc-hold'), { pointerType: 'touch' })
+    vi.advanceTimersByTime(ESC_HOLD_MS / 2)
+    rerender(<EscHoldButton disabled touch onFire={fire} />)
+    vi.advanceTimersByTime(ESC_HOLD_MS)
+    expect(fire).not.toHaveBeenCalled()
+    expect(vibrate).not.toHaveBeenCalled()
+    expect(screen.getByTestId('esc-key')).not.toHaveAttribute('data-holding')
+  })
+
+  it('押したまま指をボタンの外へずらすと、やめたことになる', () => {
+    const { 包み, 押す } = 置く()
+    Object.defineProperty(包み, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        ({ left: 0, top: 0, right: 40, bottom: 28, width: 40, height: 28, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect,
+    })
+    fireEvent.pointerDown(包み, { pointerType: 'touch', clientX: 20, clientY: 14 })
+    fireEvent.pointerMove(包み, { pointerType: 'touch', clientX: 30, clientY: 20 })
+    expect(押す).toHaveAttribute('data-holding', 'true')
+    fireEvent.pointerMove(包み, { pointerType: 'touch', clientX: 90, clientY: 20 })
+    expect(押す).not.toHaveAttribute('data-holding')
+    vi.advanceTimersByTime(ESC_HOLD_MS)
+    expect(fire).not.toHaveBeenCalled()
+  })
 })

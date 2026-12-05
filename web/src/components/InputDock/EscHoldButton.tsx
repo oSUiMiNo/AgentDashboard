@@ -28,6 +28,8 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fired = useRef(false)
   const 元の焦点 = useRef<Element | null>(null)
+  const 止めてある = useRef(disabled)
+  止めてある.current = disabled
 
   const やめる = () => {
     if (timer.current !== null) {
@@ -42,6 +44,17 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
       clearTimeout(timer.current)
     }
   }, [])
+
+  useEffect(() => {
+    if (!disabled) {
+      return
+    }
+    if (timer.current !== null) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
+    setHolding(false)
+  }, [disabled])
 
   return (
     <span
@@ -59,11 +72,28 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
         setHolding(true)
         timer.current = setTimeout(() => {
           timer.current = null
-          fired.current = true
           setHolding(false)
+          if (止めてある.current) {
+            return
+          }
+          fired.current = true
           鳴らす()
           onFire()
         }, ESC_HOLD_MS)
+      }}
+      onPointerMove={(event) => {
+        if (timer.current === null) {
+          return
+        }
+        const 枠 = event.currentTarget.getBoundingClientRect()
+        if (
+          event.clientX < 枠.left ||
+          event.clientX > 枠.right ||
+          event.clientY < 枠.top ||
+          event.clientY > 枠.bottom
+        ) {
+          やめる()
+        }
       }}
       onPointerUp={やめる}
       onPointerCancel={やめる}
