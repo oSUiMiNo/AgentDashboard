@@ -76,6 +76,7 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
   })
 
   it('iPhone 用の隠したスイッチは、満ちる前に離した click では切り替えない（鳴らさない）', () => {
+    Reflect.deleteProperty(navigator, 'vibrate')
     const { 包み } = 置く()
     const 鳴らす口 = screen.getByTestId('esc-hold-touch')
     fireEvent.pointerDown(包み, { pointerType: 'touch' })
@@ -85,6 +86,7 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
   })
 
   it('iPhone 用の隠したスイッチは、満ち切った後の click で切り替える（鳴らす）', () => {
+    Reflect.deleteProperty(navigator, 'vibrate')
     const { 包み } = 置く()
     const 鳴らす口 = screen.getByTestId('esc-hold-touch')
     fireEvent.pointerDown(包み, { pointerType: 'touch' })
@@ -98,6 +100,7 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
     render(<textarea data-testid="元の入力欄" />)
     const 元 = screen.getByTestId('元の入力欄')
     元.focus()
+    Reflect.deleteProperty(navigator, 'vibrate')
     const { 包み } = 置く()
     fireEvent.pointerDown(包み, { pointerType: 'touch' })
     screen.getByTestId('esc-hold-touch').querySelector('input')!.focus()
@@ -105,8 +108,22 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
   })
 
   it('PC（指で触らない端末）では、隠したスイッチを置かない', () => {
+    Reflect.deleteProperty(navigator, 'vibrate')
     置く(false, false)
     expect(screen.queryByTestId('esc-hold-touch')).toBeNull()
+  })
+
+  it('震わせられる端末（Android）では、隠したスイッチを置かず、焦点を動かさない', () => {
+    render(<textarea data-testid="元の入力欄" />)
+    const 元 = screen.getByTestId('元の入力欄')
+    元.focus()
+    const { 包み } = 置く()
+    expect(screen.queryByTestId('esc-hold-touch')).toBeNull()
+    fireEvent.pointerDown(包み, { pointerType: 'touch' })
+    vi.advanceTimersByTime(ESC_HOLD_MS)
+    expect(fire).toHaveBeenCalledTimes(1)
+    expect(vibrate).toHaveBeenCalledWith(ESC_HAPTIC_MS)
+    expect(document.activeElement).toBe(元)
   })
 
   it('押しても端末からフォーカスを奪わない', () => {

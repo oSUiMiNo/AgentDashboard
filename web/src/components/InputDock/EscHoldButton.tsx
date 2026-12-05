@@ -30,6 +30,7 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
   const 元の焦点 = useRef<Element | null>(null)
   const 止めてある = useRef(disabled)
   止めてある.current = disabled
+  const 揺らせる = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function'
 
   const やめる = () => {
     if (timer.current !== null) {
@@ -124,7 +125,7 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
         />
         <span className="relative">Esc</span>
       </Button>
-      {touch && !disabled && (
+      {touch && !disabled && !揺らせる && (
         <label
           aria-hidden
           data-testid="esc-hold-touch"
