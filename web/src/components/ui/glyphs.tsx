@@ -75,9 +75,7 @@ export function TrashGlyph({ className }: { className?: string }) {
  * 決めておく」と定めている——共有してよいが、**共有すると決めて書く**。だからここへ書く。
  * どちらも「この文字列をこれから書き換える」ことを指しており、**同じ画面には並ばない**。
  *
- * 鉛筆の軸と先端の2本だけで描く。`DESIGN.md` §18.2 の下限（線の太さはグリッドの
- * 1/8 以上）を満たすため、24 のグリッドで `strokeWidth={2}` にしてある——
- * 小さく置いても消えない。
+ * 鉛筆の軸と頭を、すき間を空けて塗りつぶす（利用者の指定・2026-12-06）。
  */
 export function PencilGlyph({ className }: { className?: string }) {
   return (
@@ -91,8 +89,8 @@ export function PencilGlyph({ className }: { className?: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-      <path d="M15 5l4 4" />
+      <path fill="currentColor" d="M11.5 6.5 14.5 9.5 7 17 3 20 4 14Z" />
+      <path fill="currentColor" d="M16 5 17.5 3.5a2.1 2.1 0 0 1 3 3L19 8Z" />
     </svg>
   )
 }
