@@ -1239,7 +1239,7 @@ describe('接続断のカードで、右下の札も、輪とまったく同じ�
       同じ形の判断は §8-4 にもある（輪が 3:1 を割ることを、判別を記号と文言が
       担っているという理由で受け入れた）。
     */
-    const カードの地 = rgb('#192331')
+    const カードの地 = rgb('#202024')
     const 文字 = rgb('#171717')
     const 比 = 全状態.map((status) => {
       const 色 = statusAccent(status) as Record<string, string>

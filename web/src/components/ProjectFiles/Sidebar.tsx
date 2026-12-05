@@ -204,7 +204,7 @@ export function Sidebar({
            当たり判定は 8px を半分ずつ跨ぐので、**0 にすると一覧のスクロールバーの
            右端 4px が縁に取られる**（2026-12-02 のレビュー対応）。
  */
-        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[14px_0_32px_-8px_oklch(0.06_0.03_256/0.95)] md:absolute md:-left-3 md:w-[var(--files-folder-w,20rem)] md:py-2 md:pr-1 md:pl-2"
+        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[14px_0_32px_-8px_var(--lift-ink)] md:absolute md:-left-3 md:w-[var(--files-folder-w,20rem)] md:py-2 md:pr-1 md:pl-2"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>

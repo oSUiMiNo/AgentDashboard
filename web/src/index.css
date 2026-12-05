@@ -43,6 +43,7 @@
     --color-sidebar-foreground: var(--sidebar-foreground);
     --color-sidebar: var(--sidebar);
     --color-raised: var(--raised);
+    --color-band: var(--band);
     --color-frame: var(--frame);
     --color-frame-hover: var(--frame-hover);
     --color-chart-5: var(--chart-5);
@@ -124,7 +125,7 @@
     --type-document: #a3abb6;
     --type-code: #a58bd6;
     --type-image: #d48b98;
-    --type-folder-closed: color-mix(in oklch, var(--type-folder) 55%, var(--card));
+    --type-folder-closed: color-mix(in oklab, var(--type-folder) 55%, var(--card));
     --accent-face: color-mix(in oklch, #3dd9e6 18%, transparent);
     --accent-edge: color-mix(in oklch, #3dd9e6 40%, transparent);
 
@@ -176,23 +177,25 @@
     /* 選ばれた枠に、さらにマウスを乗せたとき。**選択を消さずに一段だけ上げる** */
     --select-field-hover: color-mix(in srgb, var(--select) 20%, var(--frame));
 
-    --background: oklch(0.215 0.028 256);
-    --foreground: oklch(0.955 0.010 256);
-    --card: oklch(0.255 0.030 256);
-    --card-foreground: oklch(0.955 0.010 256);
-    --raised: oklch(0.250 0.034 256);
-    --frame: oklch(0.238 0.033 256);
-    --frame-hover: oklch(0.250 0.034 256);
-    --popover: oklch(0.285 0.030 256);
-    --popover-foreground: oklch(0.955 0.010 256);
-    --primary: oklch(0.93 0.012 256);
-    --primary-foreground: oklch(0.255 0.030 256);
-    --secondary: oklch(0.315 0.030 256);
-    --secondary-foreground: oklch(0.955 0.010 256);
-    --muted: oklch(0.315 0.030 256);
-    --muted-foreground: oklch(0.745 0.025 256);
+    --background: oklch(0.183 0.004 286);
+    --foreground: oklch(0.955 0.004 286);
+    --card: oklch(0.245 0.008 286);
+    --card-foreground: oklch(0.955 0.004 286);
+    --raised: oklch(0.237 0.008 286);
+    --band: oklch(0.210 0.006 286);
+    --lift-ink: oklch(0.04 0.004 286);
+    --frame: oklch(0.210 0.006 286);
+    --frame-hover: oklch(0.237 0.008 286);
+    --popover: oklch(0.271 0.009 286);
+    --popover-foreground: oklch(0.955 0.004 286);
+    --primary: oklch(0.93 0.005 286);
+    --primary-foreground: oklch(0.245 0.008 286);
+    --secondary: oklch(0.295 0.008 286);
+    --secondary-foreground: oklch(0.955 0.004 286);
+    --muted: oklch(0.295 0.008 286);
+    --muted-foreground: oklch(0.745 0.010 286);
     /*
-      **畳まれた行の要約だけを沈める**（細かい修正 項目8）。地に対して 6.09:1。
+      **畳まれた行の要約だけを沈める**（細かい修正 項目8）。地に対して 6.48:1。
 
       **`--muted-foreground` そのものは動かさない。** あれは30ファイル・117箇所で
       使われており、動かすと**画面中が同じだけ沈む**。ここで欲しいのは「畳まれた行は
@@ -201,26 +204,26 @@
       **下限ぎりぎり（4.5:1 ちょうど＝ oklch(0.5736 0 0)）は採らない。** あとで地の色が
       動いたときに一発で割る。
     */
-    --fold-muted: oklch(0.68 0.022 256);
-    --accent: oklch(0.315 0.030 256);
-    --accent-foreground: oklch(0.955 0.010 256);
+    --fold-muted: oklch(0.68 0.010 286);
+    --accent: oklch(0.295 0.008 286);
+    --accent-foreground: oklch(0.955 0.004 286);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(0.88 0.03 256 / 10%);
-    --input: oklch(0.88 0.03 256 / 15%);
-    --ring: oklch(0.58 0.03 256);
+    --border: oklch(0.88 0.01 286 / 10%);
+    --input: oklch(0.88 0.01 286 / 15%);
+    --ring: oklch(0.58 0.01 286);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.315 0.030 256);
+    --chart-5: oklch(0.295 0.008 286);
     --sidebar: var(--raised);
-    --sidebar-foreground: oklch(0.955 0.010 256);
+    --sidebar-foreground: oklch(0.955 0.004 286);
     --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.955 0.010 256);
-    --sidebar-accent: oklch(0.295 0.034 256);
-    --sidebar-accent-foreground: oklch(0.955 0.010 256);
-    --sidebar-border: oklch(0.88 0.03 256 / 10%);
-    --sidebar-ring: oklch(0.58 0.03 256);
+    --sidebar-primary-foreground: oklch(0.955 0.004 286);
+    --sidebar-accent: oklch(0.282 0.008 286);
+    --sidebar-accent-foreground: oklch(0.955 0.004 286);
+    --sidebar-border: oklch(0.88 0.01 286 / 10%);
+    --sidebar-ring: oklch(0.58 0.01 286);
 }
 
 
@@ -1088,7 +1091,7 @@
     単色で、**役割表（§11.2）のどの色でもない**——だから「Primary Accent を種別の区別に
     使わない」には当たらない。**文字は本文色のまま**（比 10.13）。暗い文字は床を割る。
 
-    **カードの地（`#192331`）との差は、ChatGPT（真っ黒）より縮む。** 目立たなければ
+    **カードの地（`#202024`）との差は、ChatGPT（真っ黒）より縮む。** 目立たなければ
     **動かすのは地の側**で、青は動かせない（「参考画像と全く同じ青」が指定のため）。
   */
   /*
