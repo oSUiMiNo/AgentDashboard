@@ -336,32 +336,11 @@ export function SessionView({
         断りはそのカードに出す（設計§9-5）。画面全体の帯へ出すと、横並びのときに
         **どのカードの話なのか分からなくなる**
       */}
-      {(cardError !== null || notices.length > 0 || branching) && (
+      {(cardError !== null || notices.length > 0) && (
         // **ベルは右端に留める**（`justify-end`）。文言が行から下りると `flex-1` の相手が
         // 居なくなるので、そのままだとベルが右から左へ飛ぶ——**同じものが動いただけ**
         // なのに、別の何かが出たように見える
         <div className="flex items-center justify-end gap-2">
-          {branching && (
-            /*
-              **待っている間、待っていると分かるようにする**（ブランチ設計§7-4。
-              2026-09-07 の指定）。押したあと何も出ないまま数十秒が過ぎると、
-              **効かなかったのか待てばよいのかが区別できない。**
-
-              **段は増やさない。** ここは断りのために既に空けてある段で、
-              `DESIGN.md` §39.4 が「空の段を作らない」と決めている。
-
-              **いま何を待っているかは、カードの状態から導く。** サーバから段を
-              運ばせると共有境界が増えるが、**待っている理由は状態がそのまま語る**
-              ——作業中なら「ターンの終わり」、それ以外なら「枝ができるの」を待っている。
-            */
-            <p
-              data-testid="branch-progress"
-              aria-live="polite"
-              className="text-muted-foreground min-w-0 flex-1 text-xs"
-            >
-              {枝分かれの途中経過(session.status.kind)}
-            </p>
-          )}
           {cardError !== null && (
             // **`aria-live` を付ける**（細かい修正 設計§7-4）。5秒で消える形にすると、
             // 見ていない人には存在しなかったのと同じになる。遮らないよう `polite`
@@ -431,8 +410,25 @@ export function SessionView({
         <div
           data-rail-pane=""
           data-rail-title="セッション"
+          inert={branching}
           className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0"
         >
+        {branching && (
+          <div
+            data-testid="branch-overlay"
+            className="bg-background/65 absolute inset-0 z-10 flex items-center justify-center backdrop-blur-[2px] [@media(prefers-reduced-transparency:reduce)]:bg-background/95"
+          >
+            <div className="bg-popover/95 flex max-w-[min(22rem,90%)] items-center gap-3 rounded-lg px-4 py-3 shadow-lg">
+              <BranchGlyph className="size-5 shrink-0 text-cyan-300" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium">ブランチを作成しています</p>
+                <p data-testid="branch-progress" className="text-muted-foreground mt-0.5 text-xs">
+                  {枝分かれの途中経過(session.status.kind)}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
         {/*
           **セッションに効く行は、端末／履歴と同じ列の中に置く**（設計§17-1・
           `DESIGN.md` §39.3）。
@@ -1060,7 +1056,7 @@ function 枝分かれの途中経過(kind: SessionMeta['status']['kind']): strin
     case 'starting':
       return '元のセッションを起こしています…'
     default:
-      return '枝分かれしています…（少し時間がかかります）'
+      return '少し時間がかかります'
   }
 }
 

@@ -15,6 +15,7 @@ import type { SessionMeta } from '@/lib/protocol'
 import {
   applySessionSnapshot,
   clearSessions,
+  clearBranching,
   markBranching,
   markReviving,
   setCardError,
@@ -683,7 +684,7 @@ describe('SessionView の操作列は、区画の真上', () => {
     expect(screen.getByTestId('branch-progress').textContent ?? '').toContain('作業が終わって')
 
     cleanup()
-    // 入力待ちなら「枝分かれを待っている」と読める
+    // 入力待ちなら、時間がかかることだけを言う
     const 待ち = meta({
       status: { kind: 'waiting_input' },
       last_assistant_message: 'はい',
@@ -692,7 +693,7 @@ describe('SessionView の操作列は、区画の真上', () => {
     act(() => {
       markBranching(待ち.card_id, 待ち.claude_session_id)
     })
-    expect(screen.getByTestId('branch-progress').textContent ?? '').toContain('枝分かれしています')
+    expect(screen.getByTestId('branch-progress').textContent ?? '').toContain('少し時間がかかります')
 
     cleanup()
     // **寝ている親では「起こしている」と読める**（§3-4-2）。段が長い（起こす → 枝 →
@@ -706,6 +707,28 @@ describe('SessionView の操作列は、区画の真上', () => {
       markBranching(寝ている.card_id, 寝ている.claude_session_id)
     })
     expect(screen.getByTestId('branch-progress').textContent ?? '').toContain('起こしています')
+  })
+
+  it('ブランチを作っている間は、操作の行から入力欄までを幕で覆って押せなくする（修正ラッシュ_2026-1206-0342 要望34）', () => {
+    const 席 = meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい' })
+    show(席, true)
+    expect(screen.queryByTestId('branch-overlay')).toBeNull()
+
+    act(() => {
+      markBranching(席.card_id, 席.claude_session_id)
+    })
+    const 幕 = screen.getByTestId('branch-overlay')
+    expect(幕.textContent ?? '').toContain('ブランチを作成しています')
+    const 区画 = 幕.parentElement!
+    expect(区画.hasAttribute('inert')).toBe(true)
+    expect(区画.contains(screen.getByTestId('session-ops'))).toBe(true)
+    expect(区画.querySelector('[data-dock-layer]')).not.toBeNull()
+
+    act(() => {
+      clearBranching(席.card_id)
+    })
+    expect(screen.queryByTestId('branch-overlay')).toBeNull()
+    expect(区画.hasAttribute('inert')).toBe(false)
   })
 
   it('入力待ちとサブ待ちでは押せる', () => {

@@ -162,6 +162,27 @@ test('作業中でも押せて、待っていると分かる', async ({ page }) 
   const 進行 = page.getByTestId('branch-progress')
   await expect(進行).toBeVisible()
   await expect(進行).toContainText('作業が終わって')
+
+  // **操作の行から入力欄までを幕が覆い、押せない**（修正ラッシュ_2026-1206-0342 要望34）
+  const 幕 = page.getByTestId('branch-overlay')
+  await expect(幕).toContainText('ブランチを作成しています')
+  const 覆い = await 幕.evaluate((overlay) => {
+    const 区画 = overlay.parentElement!
+    const 幕の箱 = overlay.getBoundingClientRect()
+    const 中 = (element: Element | null) => {
+      const r = element!.getBoundingClientRect()
+      return r.top >= 幕の箱.top - 0.5 && r.bottom <= 幕の箱.bottom + 0.5 && r.left >= 幕の箱.left - 0.5 && r.right <= 幕の箱.right + 0.5
+    }
+    return {
+      inert: 区画.hasAttribute('inert'),
+      操作の行: 中(区画.querySelector('[data-testid="session-ops"]')),
+      入力欄: 中(区画.querySelector('[data-dock-layer]')),
+    }
+  })
+  expect(覆い).toEqual({ inert: true, 操作の行: true, 入力欄: true })
+  const 入力 = page.getByTestId('session-view').filter({ has: 幕 }).getByTestId('composer-input')
+  await 入力.click({ force: true })
+  await expect(入力).not.toBeFocused()
 })
 
 test('操作列は、枝分かれを足しても2行のまま', async ({ page }) => {
