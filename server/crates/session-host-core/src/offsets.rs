@@ -22,7 +22,7 @@
 //!
 //! 監視を頼むとき（[`OffsetStore::resume`]）に読むのはパーサの世話役、記録に入ったと
 //! 分かったとき（[`OffsetStore::commit`]）に書くのは報告の運び手。**同じ置き場所を
-//! 2人が使う**ので、共有できる形（`Arc` ＋ 内側の錠）にしてある。
+//! 使う**ので、共有できる形（`Arc` ＋ 内側の錠）にしてある。
 
 use protocol::CardId;
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,16 @@ impl OffsetStore {
             .filter(|saved| saved.path == path)
             .map(|saved| saved.files.clone())
             .unwrap_or_default()
+    }
+
+    pub fn transcript_path(&self, card_id: CardId) -> Option<String> {
+        self.state
+            .lock()
+            .expect("ロックが壊れていない")
+            .cards
+            .get(&card_id.to_string())
+            .map(|saved| saved.path.clone())
+            .filter(|path| !path.is_empty())
     }
 
     /// **記録に入ったことが確かめられたので**位置を進める（設計§6-1）。
@@ -237,6 +247,31 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("一時ディレクトリを作れること");
         dir
+    }
+
+    #[test]
+    fn 控えた履歴の場所を読み直せて忘れたら消える() {
+        let dir = temp_dir("transcript-path");
+        let card_id = CardId::new();
+        let store = OffsetStore::open(dir.clone());
+        assert_eq!(store.transcript_path(card_id), None);
+
+        store.commit(card_id, "/p/主.jsonl", "/p/主/subagents/子.jsonl", 10);
+        assert_eq!(
+            store.transcript_path(card_id).as_deref(),
+            Some("/p/主.jsonl")
+        );
+
+        let reopened = OffsetStore::open(dir.clone());
+        assert_eq!(
+            reopened.transcript_path(card_id).as_deref(),
+            Some("/p/主.jsonl")
+        );
+        assert_eq!(reopened.transcript_path(CardId::new()), None);
+
+        reopened.forget(card_id);
+        assert_eq!(reopened.transcript_path(card_id), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

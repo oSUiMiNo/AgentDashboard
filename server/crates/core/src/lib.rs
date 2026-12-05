@@ -21,6 +21,7 @@ pub mod client;
 pub mod client_logs;
 pub mod cloud;
 pub mod compact_api;
+pub mod compactions_api;
 pub mod config;
 pub mod gate;
 pub mod local;
@@ -96,6 +97,8 @@ pub struct LocalServer {
     /// エクスプローラ・VSCode で開く口（`サイドバーにエクスプローラで開くボタンが欲しい`
     /// 設計§4）。**既定は無い**——テストの `LocalServer` に本物の道具を起こす口を生やさない
     open_in: Option<open_api::OpenApiState>,
+    offsets: Option<Arc<OffsetStore>>,
+    compactions: Arc<session_host_core::compactions::CompactionTally>,
 }
 
 /// 版の口が要る、`state_dir` 以外の材料。
@@ -129,7 +132,14 @@ impl LocalServer {
             client_logs: None,
             file_view: server_core::file_view::FileViewPolicy::local(None),
             open_in: None,
+            offsets: None,
+            compactions: session_host_core::compactions::CompactionTally::new(),
         }
+    }
+
+    pub fn with_offsets(mut self, offsets: Arc<OffsetStore>) -> Self {
+        self.offsets = Some(offsets);
+        self
     }
 
     /// 縮小の口を繋いだ状態にする（縮小設計§9）。
@@ -235,9 +245,20 @@ impl LocalServer {
             Arc::clone(&self.auth),
         );
 
+        let compactions = server_core::guard(
+            compactions_api::routes(compactions_api::CompactionsApiState::local(
+                Arc::clone(&self.registry),
+                Arc::clone(&self.manager),
+                self.offsets.clone(),
+                Arc::clone(&self.compactions),
+            )),
+            Arc::clone(&self.auth),
+        );
+
         let mut router = server_core::routes(ws_state, Arc::clone(&self.auth))
             .merge(hooks::routes(Arc::clone(&self.manager)))
-            .merge(settings);
+            .merge(settings)
+            .merge(compactions);
         if let Some(state_dir) = &self.state_dir {
             router = router.merge(server_core::guard(
                 versions_api::routes(versions_api::VersionsState {
@@ -412,7 +433,10 @@ pub async fn serve_server(
                 }))
                 // エクスプローラ・VSCode で開く口も**サーバモードに生やして必ず 501**
                 // （設計§5）。縮小と同じく、断る道を両モードに置く
-                .merge(open_api::routes(open_api::OpenApiState::server_mode())),
+                .merge(open_api::routes(open_api::OpenApiState::server_mode()))
+                .merge(compactions_api::routes(
+                    compactions_api::CompactionsApiState::server_mode(Arc::clone(&registry)),
+                )),
             Arc::clone(&auth),
         ));
     let router = server_core::auth::with_sessions(router, &auth);
@@ -610,8 +634,11 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
     manager.start_sweeper();
 
     // 履歴を読むパーサは別プロセス。落ちてもターミナルと状態表示は無傷（設計§11）
-    let parser =
-        parser::ParserSupervisor::start(Arc::clone(&manager), Arc::clone(&agent_config), offsets);
+    let parser = parser::ParserSupervisor::start(
+        Arc::clone(&manager),
+        Arc::clone(&agent_config),
+        Arc::clone(&offsets),
+    );
     manager.attach_parser(parser.handle());
 
     // フォーマット変更に自分で追随する仕組み（設計§9）。
@@ -647,6 +674,7 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
     let file_view = cloud::policy(Deployment::Local, config.metered_cloud(), Path::new("/"));
     let server = LocalServer::new(manager, registry, Arc::clone(&server_config), auth)
         .with_parser(parser)
+        .with_offsets(offsets)
         .with_settings(settings)
         .with_file_view(file_view)
         // ブラウザで起きたことの受け皿（設計§12）。**同じ `logs/` へ落ちる**ので、

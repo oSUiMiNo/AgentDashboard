@@ -722,6 +722,13 @@ pub fn render_hosts(hosts: &[server_core::account::SessionHostView], now_ms: i64
     out
 }
 
+pub fn render_compactions(counts: &session_host_core::compactions::CompactionCounts) -> String {
+    format!(
+        "圧縮の回数：自動 {} 回・手動 {} 回・その他 {} 回",
+        counts.auto, counts.manual, counts.other
+    )
+}
+
 /// 本文の1行目だけを、長すぎない形で。
 fn first_line(text: &str, max_chars: usize) -> String {
     let line = text.lines().next().unwrap_or("");
@@ -735,6 +742,16 @@ fn first_line(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 圧縮の回数は3つの数を1行で出す() {
+        let line = render_compactions(&session_host_core::compactions::CompactionCounts {
+            auto: 3,
+            manual: 1,
+            other: 0,
+        });
+        assert_eq!(line, "圧縮の回数：自動 3 回・手動 1 回・その他 0 回");
+    }
 
     #[test]
     fn 枠の表に種類の列が出てハーネスと見分けられる() {

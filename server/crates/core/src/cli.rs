@@ -250,6 +250,13 @@ enum SessionCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    #[command(about = "会話が圧縮（コンパクション）された回数を、自動・手動・その他に分けて出す")]
+    Compactions {
+        #[arg(help = "カードID。先頭の数文字で足りる")]
+        id: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
     /// セッションを起こす。新しいカードのフルIDを標準出力へ返す
     Spawn {
         /// 作業ディレクトリ
@@ -1222,6 +1229,11 @@ async fn client_session(
                 let human = output::render_transcript(&page.nodes, page.has_more);
                 println!("{}", output::pick(out.json, &raw, &human));
             }
+        }
+        SessionCmd::Compactions { id, out } => {
+            let (counts, raw) = client::compactions(target, &id).await?;
+            let human = output::render_compactions(&counts);
+            println!("{}", output::pick(out.json, &raw, &human));
         }
         SessionCmd::Spawn {
             cwd,
@@ -2196,6 +2208,7 @@ mod tests {
             vec![
                 "attach",
                 "branch",
+                "compactions",
                 "key",
                 "kill",
                 "ls",

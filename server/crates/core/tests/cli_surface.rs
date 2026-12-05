@@ -34,6 +34,7 @@ const 鍵の内側: &[&str] = &[
     "crates/core/src/versions_api.rs",
     "crates/core/src/compact_api.rs",
     "crates/core/src/open_api.rs",
+    "crates/core/src/compactions_api.rs",
     "crates/server-core/src/account.rs",
 ];
 
@@ -95,7 +96,7 @@ const WS_VARIANTS: usize = 21;
 // 2026-12-01：フォルダとファイルの作成・名前変更で2口増やした
 // （`フォルダとファイルを追加できるようにしてほしい` 設計§5-1）。**鍵の内側**——
 // 利用者の機械の中身を変える口なので、素通しにしてよい理由が無い
-const INSIDE_DOORS: usize = 46;
+const INSIDE_DOORS: usize = 47;
 const OUTSIDE_DOORS: usize = 5;
 
 /// tenancy.rs の総当たりの本数。口が増えないなら総当たりも増えない（§1-1）。

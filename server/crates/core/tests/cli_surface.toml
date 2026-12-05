@@ -142,6 +142,11 @@ command = "session past"
 
 [[entry]]
 kind = "rest"
+target = "GET /api/sessions/{card_id}/compactions"
+command = "session compactions"
+
+[[entry]]
+kind = "rest"
 target = "GET /api/sessions/{card_id}/transcript"
 command = "session transcript"
 

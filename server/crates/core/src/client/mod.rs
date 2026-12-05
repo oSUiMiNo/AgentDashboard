@@ -403,6 +403,16 @@ pub async fn transcript(
     http::fetch_as(target, &path).await
 }
 
+pub async fn compactions(
+    target: &Target,
+    prefix: &str,
+) -> Result<(session_host_core::compactions::CompactionCounts, String), ClientError> {
+    let (list, _) = sessions(target).await?;
+    let ids: Vec<String> = list.iter().map(|meta| meta.card_id.to_string()).collect();
+    let id = resolve_card(prefix, &ids)?;
+    http::fetch_as(target, &format!("/api/sessions/{id}/compactions")).await
+}
+
 /// `GET /api/projects`（PJT 枠の一覧）。
 pub async fn projects(
     target: &Target,
