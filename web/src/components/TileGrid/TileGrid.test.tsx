@@ -1955,7 +1955,7 @@ describe('ハーネスの一覧', () => {
     expect(screen.getByTestId('bulk-remove').getAttribute('title')).not.toContain('PJT')
   })
 
-  it('セッションの居る枠を選んでも、まとめて外すは押せて、その場で中のセッション数を言って確かめる（修正ラッシュ_2026-1206 要望10）', async () => {
+  it('セッションの居る枠を選んでも、まとめて外すは押せて、その場で中のセッション数を言って確かめる（修正ラッシュ_2026-1206-0342 要望10）', async () => {
     applyProjectSnapshot([frame('p', '/dev/app', 'project')])
     applySessionSnapshot([meta('a', { project: '/dev/app' })])
     renderSection('project')

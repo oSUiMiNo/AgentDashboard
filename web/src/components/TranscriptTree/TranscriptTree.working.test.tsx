@@ -71,7 +71,7 @@ async function 置く(status: SessionStatus, 件数 = 1) {
 
 const 走る人 = () => document.querySelector('[data-testid="transcript-working"]')
 
-describe('作業中の走る人（修正ラッシュ_2026-1206 要望17）', () => {
+describe('作業中の走る人（修正ラッシュ_2026-1206-0342 要望17）', () => {
   it('作業中は、履歴のいちばん下に走る人と「作業中」が出る', async () => {
     await 置く({ kind: 'working' })
     expect(走る人()).not.toBeNull()

@@ -1809,7 +1809,7 @@ describe('TerminalPane の行数', () => {
   })
 })
 
-describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-1206 要望9）', () => {
+describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-1206-0342 要望9）', () => {
   function b64(text: string): string {
     return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
   }

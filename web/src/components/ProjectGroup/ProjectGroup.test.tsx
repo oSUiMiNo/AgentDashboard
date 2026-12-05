@@ -171,7 +171,7 @@ describe('ProjectGroup', () => {
     expect(screen.queryByTestId('project-remove')).toBeNull()
   })
 
-  it('追加した枠にはゴミ箱が出て、セッションが居ても押せる。押すとその場で確かめる（修正ラッシュ_2026-1206 要望10）', async () => {
+  it('追加した枠にはゴミ箱が出て、セッションが居ても押せる。押すとその場で確かめる（修正ラッシュ_2026-1206-0342 要望10）', async () => {
     renderGroup([meta('a')], 'p1')
 
     const remove = screen.getByTestId('project-remove')

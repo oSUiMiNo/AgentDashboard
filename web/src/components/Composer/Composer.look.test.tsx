@@ -51,7 +51,7 @@ describe('入力欄まわり', () => {
     expect(screen.getByTestId('composer-send')).toHaveAttribute('aria-label', '送信')
   })
 
-  it('入力欄・添付・送信は1つの箱に入っている（修正ラッシュ_2026-1206 要望3）', () => {
+  it('入力欄・添付・送信は1つの箱に入っている（修正ラッシュ_2026-1206-0342 要望3）', () => {
     置く()
     const box = screen.getByTestId('composer-box')
     for (const id of ['composer-attach', 'composer-input', 'composer-send']) {
@@ -72,7 +72,7 @@ describe('入力欄まわり', () => {
     expect(screen.getByTestId('composer-box').firstElementChild).toBe(screen.getByTestId('leading-probe'))
   })
 
-  it('空のときの薄い字は送り方だけ（修正ラッシュ_2026-1206 要望4）', () => {
+  it('空のときの薄い字は送り方だけ（修正ラッシュ_2026-1206-0342 要望4）', () => {
     置く()
     expect(screen.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ctrl+Enter で送信 / Enter で改行')
   })

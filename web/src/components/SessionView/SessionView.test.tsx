@@ -596,7 +596,7 @@ describe('SessionView の操作列は、区画の真上', () => {
     ).toBe('1')
   })
 
-  it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206 要望6）', () => {
+  it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206-0342 要望6）', () => {
     show(meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい', claude_session_id: 'sess-1' }), true)
     const メモ = screen.getByTestId('memo-toggle')
     expect(メモ.nextElementSibling).toBe(screen.getByTestId('branch-card'))

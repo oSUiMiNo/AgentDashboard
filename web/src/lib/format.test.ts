@@ -32,7 +32,7 @@ describe('formatBytes', () => {
 })
 
 describe('formatMegabytes', () => {
-  it('1 MB 未満も MB で出す（整形の待ちの知らせ。修正ラッシュ_2026-1206 要望2）', () => {
+  it('1 MB 未満も MB で出す（整形の待ちの知らせ。修正ラッシュ_2026-1206-0342 要望2）', () => {
     expect(formatMegabytes(1347644)).toBe('1.3 MB')
     expect(formatMegabytes(512 * 1024)).toBe('0.5 MB')
     expect(formatMegabytes(256 * 1024)).toBe('0.3 MB')

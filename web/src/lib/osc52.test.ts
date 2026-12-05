@@ -5,7 +5,7 @@ function b64(text: string): string {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
 }
 
-describe('OSC 52 の中身を読む（修正ラッシュ_2026-1206 要望9）', () => {
+describe('OSC 52 の中身を読む（修正ラッシュ_2026-1206-0342 要望9）', () => {
   it('claude が送る形（c;<base64>）から、日本語を含む文を取り出す', () => {
     expect(osc52Text(`c;${b64('選んだ文字 abc')}`)).toBe('選んだ文字 abc')
   })

@@ -24,7 +24,7 @@ describe('枠のセッション', () => {
   })
 })
 
-describe('PJT を消す（修正ラッシュ_2026-1206 要望10）', () => {
+describe('PJT を消す（修正ラッシュ_2026-1206-0342 要望10）', () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {

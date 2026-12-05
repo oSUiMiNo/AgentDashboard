@@ -142,7 +142,7 @@ describe('formatDuration', () => {
   })
 })
 
-describe('formatSentAt（吹き出しの時刻。修正ラッシュ_2026-1206 要望16）', () => {
+describe('formatSentAt（吹き出しの時刻。修正ラッシュ_2026-1206-0342 要望16）', () => {
   const いま = new Date(2026, 11, 5, 14, 30).getTime()
 
   it('今日のものは時と分だけ', () => {
