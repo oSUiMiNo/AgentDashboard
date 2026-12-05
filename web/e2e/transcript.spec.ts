@@ -2208,7 +2208,7 @@ test('コードブロックのコピーのボタンは右上に出て、横に�
   expect(写った.endsWith('const b = 2')).toBe(true)
 })
 
-test('アシスタントの本文は普通の太さで描かれ、利用者の吹き出しは据え置き', async ({ page }) => {
+test('アシスタントの本文はわずかに細く、太字は縁で少し太く描かれ、利用者の吹き出しは据え置き（修正ラッシュ_2026-1206-0342 要望32）', async ({ page }) => {
   // **利用者の指定（2026-12-03）**「ChatGPT の細字と同じか、わずかに細く」。jsdom は CSS を
   // 当てないので、組み上がった字の太さは実物のブラウザで測る
   await loadThinkingAndCode(page)
@@ -2220,8 +2220,20 @@ test('アシスタントの本文は普通の太さで描かれ、利用者の�
   await expect(発言).toHaveCount(1)
   const 太さ = (行: typeof 返事) =>
     行.evaluate((row) => getComputedStyle(row.querySelector('.prose-body p')!).fontWeight)
-  expect(await 太さ(返事)).toBe('400')
+  expect(await 太さ(返事)).toBe('350')
   expect(await 太さ(発言)).toBe('500')
+  const 太字 = (行: typeof 返事) =>
+    行.evaluate((row) => {
+      const 字 = document.createElement('strong')
+      字.textContent = '太字'
+      row.querySelector('.prose-body p')!.appendChild(字)
+      const cs = getComputedStyle(字)
+      const 答え = [cs.fontWeight, cs.getPropertyValue('-webkit-text-stroke-width')]
+      字.remove()
+      return 答え
+    })
+  expect(await 太字(返事)).toEqual(['700', '0.3px'])
+  expect((await 太字(発言))[1]).toBe('0px')
 })
 
 test('吹き出しとアシスタントの本文に送られた時刻が出て、1行の吹き出しの行は時刻のぶん高くならない（修正ラッシュ_2026-1206-0342 要望16）', async ({

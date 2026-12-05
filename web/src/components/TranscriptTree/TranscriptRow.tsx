@@ -709,15 +709,13 @@ function RowBody({
           // Negative で、**この画面で既にエラーへ当てている `text-red-400` をそのまま使う**
           // （ツールコールの失敗・差分の削除行と同じ）。新しい色を増やさない
           //
-          // **アシスタントの本文は普通の太さ（400）**（利用者の指定・2026-12-03「ChatGPT の
-          // 細字と同じか、わずかに細く」）。500 だと日本語が Medium の字形で描かれ、長い返事が
-          // 重く見えた。400 より細くしないのは、Light（300）しか持たない字形の環境で痩せすぎる
-          // ため。利用者の吹き出しは頼まれていないので 500 のまま
+          // **アシスタントの本文は 350**（利用者の指定・2026-12-03・2026-12-06）。500 だと日本語が Medium の字形で描かれ、長い返事が
+          // 重く見えた。利用者の吹き出しは頼まれていないので 500 のまま
           tone={
             isApiError(node)
               ? 'text-red-400 font-medium'
               : node.kind === 'assistant_text'
-                ? 'text-foreground font-normal'
+                ? 'text-foreground font-[350] [&_strong]:[-webkit-text-stroke:0.3px_currentColor]'
                 : 'text-foreground font-medium'
           }
           error={isApiError(node)}

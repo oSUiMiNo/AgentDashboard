@@ -685,9 +685,8 @@ describe('見出しと記号', () => {
 
     const 発言 = within(rowByKind('assistant_text')).getByTestId('row-body').className
     const 活動 = within(rowByKind('activity')).getByRole('button').textContent
-    // **アシスタントの本文は普通の太さ**（利用者の指定・2026-12-03「ChatGPT の細字と同じか、
-    // わずかに細く」）。主従は明度（`text-foreground` と `text-fold-muted`）で付けている
-    expect(発言).toContain('font-normal')
+    // **アシスタントの本文は 350**（利用者の指定・2026-12-03・2026-12-06）。主従は明度（`text-foreground` と `text-fold-muted`）で付けている
+    expect(発言).toContain('font-[350]')
     expect(発言).not.toContain('font-medium')
     expect(発言).toContain('text-foreground')
     // 利用者の吹き出しは頼まれていないので据え置き
