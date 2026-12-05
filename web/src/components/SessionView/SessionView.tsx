@@ -140,6 +140,7 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
+  const [待つ間は幕を外す, set待つ間は幕を外す] = useState(false)
   const メモの入口 = useRef<HTMLButtonElement>(null)
   // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
@@ -231,6 +232,12 @@ export function SessionView({
   // **押せる条件はサーバが正**（ブランチ設計§3-4）だが、押せないものを押せる形で
   // 出さないために画面も同じ判定を持つ
   const 枝分かれの可否 = 枝分かれできる理由(session)
+  const ターンを待っている =
+    branching && (session.status.kind === 'working' || session.status.kind === 'stalled')
+  if (待つ間は幕を外す && !ターンを待っている) {
+    set待つ間は幕を外す(false)
+  }
+  const 幕 = branching && !(待つ間は幕を外す && ターンを待っている)
   // **名前だけを出す**（設計§14-5）。同じ名前が複数あるときだけ番号が付く。
   // フルパスは `title` に残すので、確かめたいときは乗せれば読める
   const 名前 = projectDisplayName(session.project, projects)
@@ -410,21 +417,31 @@ export function SessionView({
         <div
           data-rail-pane=""
           data-rail-title="セッション"
-          inert={branching}
           className="relative isolate flex min-h-0 min-w-full flex-1 snap-start snap-always flex-col gap-1.5 px-3 md:min-w-0 md:px-0"
         >
-        {branching && (
+        {幕 && (
           <div
             data-testid="branch-overlay"
             className="bg-background/65 absolute inset-0 z-10 flex items-center justify-center backdrop-blur-[2px] [@media(prefers-reduced-transparency:reduce)]:bg-background/95"
           >
-            <div className="bg-popover/95 flex max-w-[min(22rem,90%)] items-center gap-3 rounded-lg px-4 py-3 shadow-lg">
-              <BranchGlyph className="size-5 shrink-0 text-cyan-300" />
-              <div className="min-w-0">
+            <div className="bg-popover/95 flex max-w-[min(22rem,90%)] items-start gap-3 rounded-lg px-4 py-3 shadow-lg">
+              <BranchGlyph className="mt-0.5 size-5 shrink-0 text-cyan-300" />
+              <div className="min-w-0" role="status" aria-live="polite">
                 <p className="text-sm font-medium">ブランチを作成しています</p>
                 <p data-testid="branch-progress" className="text-muted-foreground mt-0.5 text-xs">
                   {枝分かれの途中経過(session.status.kind)}
                 </p>
+                {ターンを待っている && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid="branch-overlay-dismiss"
+                    onClick={() => set待つ間は幕を外す(true)}
+                    className="text-muted-foreground -ml-2 mt-2"
+                  >
+                    待っている間は操作する
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -443,6 +460,7 @@ export function SessionView({
         */}
         <div
           data-testid="session-ops"
+          inert={幕}
           className="flex flex-col gap-0.5 text-sm"
           data-quiet={quiet === 'lively' ? undefined : quiet}
         >
@@ -759,10 +777,11 @@ export function SessionView({
           </div>
         </div>
         {/* 表示していない側もマウントしたまま隠す（作り直さないため） */}
-        <div className={`flex min-h-0 flex-1 flex-col ${view === 'transcript' ? '' : 'hidden'}`}>
+        <div inert={幕} className={`flex min-h-0 flex-1 flex-col ${view === 'transcript' ? '' : 'hidden'}`}>
           <TranscriptTree key={session.card_id} cardId={session.card_id} />
         </div>
         <div
+          inert={幕}
           className={`flex min-h-0 min-w-0 flex-1 flex-col ${view === 'terminal' ? '' : 'hidden'}`}
         >
           <TerminalPane key={session.card_id} cardId={session.card_id} />
@@ -786,7 +805,7 @@ export function SessionView({
             ので、**窓が低いときに 48rem を押し通すと他が潰れる。**
             スクロールは中の一覧だけが持つ（`MemoPane` の根に理由がある）。
           */
-          <div className="flex max-h-[min(48rem,60vh)] shrink-0 flex-col overflow-y-hidden rounded border p-2">
+          <div inert={幕} className="flex max-h-[min(48rem,60vh)] shrink-0 flex-col overflow-y-hidden rounded border p-2">
             <MemoPane
               target={sessionTarget(session.claude_session_id)}
               readOnly={isEnded(session.status)}
@@ -828,6 +847,7 @@ export function SessionView({
         */}
         <div
           ref={dockLayerRef}
+          inert={幕}
           data-dock-layer=""
           className={浮かせる ? 'session-dock-float' : 'shrink-0'}
         >
@@ -991,7 +1011,7 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
           />
         )}
       </span>
-      <span className="text-muted-foreground col-start-2 row-start-2 leading-none tabular-nums">
+      <span className="text-muted-foreground col-start-2 row-start-2 min-w-[4ch] leading-none tabular-nums">
         {usage === null ? '—' : `${usage.used_percentage}%`}
       </span>
     </span>

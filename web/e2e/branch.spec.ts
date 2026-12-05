@@ -174,15 +174,21 @@ test('作業中でも押せて、待っていると分かる', async ({ page }) 
       return r.top >= 幕の箱.top - 0.5 && r.bottom <= 幕の箱.bottom + 0.5 && r.left >= 幕の箱.left - 0.5 && r.right <= 幕の箱.right + 0.5
     }
     return {
-      inert: 区画.hasAttribute('inert'),
+      inert: [...区画.children].every((child) => child === overlay || child.hasAttribute('inert')),
       操作の行: 中(区画.querySelector('[data-testid="session-ops"]')),
       入力欄: 中(区画.querySelector('[data-dock-layer]')),
     }
   })
   expect(覆い).toEqual({ inert: true, 操作の行: true, 入力欄: true })
-  const 入力 = page.getByTestId('session-view').filter({ has: 幕 }).getByTestId('composer-input')
+  const カード = await page.getByTestId('session-view').filter({ has: 幕 }).getAttribute('data-card-id')
+  const 入力 = page.locator(`[data-testid="session-view"][data-card-id="${カード}"]`).getByTestId('composer-input')
   await 入力.click({ force: true })
   await expect(入力).not.toBeFocused()
+
+  await 幕.getByTestId('branch-overlay-dismiss').click()
+  await expect(幕).toHaveCount(0)
+  await 入力.click()
+  await expect(入力).toBeFocused()
 })
 
 test('操作列は、枝分かれを足しても2行のまま', async ({ page }) => {

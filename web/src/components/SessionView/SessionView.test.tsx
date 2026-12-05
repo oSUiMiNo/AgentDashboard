@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import userEvent from '@testing-library/user-event'
@@ -719,16 +720,39 @@ describe('SessionView の操作列は、区画の真上', () => {
     })
     const 幕 = screen.getByTestId('branch-overlay')
     expect(幕.textContent ?? '').toContain('ブランチを作成しています')
+    expect(within(幕).queryByTestId('branch-overlay-dismiss')).toBeNull()
     const 区画 = 幕.parentElement!
-    expect(区画.hasAttribute('inert')).toBe(true)
+    const 中身 = [...区画.children].filter((child) => child !== 幕)
+    expect(中身.length).toBeGreaterThan(0)
+    for (const child of 中身) {
+      expect(child.hasAttribute('inert'), child.outerHTML.slice(0, 80)).toBe(true)
+    }
     expect(区画.contains(screen.getByTestId('session-ops'))).toBe(true)
-    expect(区画.querySelector('[data-dock-layer]')).not.toBeNull()
+    expect(区画.querySelector('[data-dock-layer]')?.hasAttribute('inert')).toBe(true)
 
     act(() => {
       clearBranching(席.card_id)
     })
     expect(screen.queryByTestId('branch-overlay')).toBeNull()
-    expect(区画.hasAttribute('inert')).toBe(false)
+    expect(screen.getByTestId('session-ops').hasAttribute('inert')).toBe(false)
+  })
+
+  it('作業の終わりを待っている間だけ、幕を外して操作できる。枝分かれを撃つ段に進むと幕が戻る（修正ラッシュ_2026-1206-0342 要望34 のレビュー対応）', async () => {
+    const 席 = meta({ status: { kind: 'working' }, last_assistant_message: 'はい' })
+    show(席, true)
+    act(() => {
+      markBranching(席.card_id, 席.claude_session_id)
+    })
+    await userEvent.click(screen.getByTestId('branch-overlay-dismiss'))
+    expect(screen.queryByTestId('branch-overlay')).toBeNull()
+    expect(screen.getByTestId('session-ops').hasAttribute('inert')).toBe(false)
+
+    act(() => {
+      applySessionSnapshot([{ ...席, status: { kind: 'waiting_input' } }])
+    })
+    expect(screen.getByTestId('branch-overlay')).toBeTruthy()
+    expect(screen.queryByTestId('branch-overlay-dismiss')).toBeNull()
+    expect(screen.getByTestId('session-ops').hasAttribute('inert')).toBe(true)
   })
 
   it('入力待ちとサブ待ちでは押せる', () => {
