@@ -1126,29 +1126,29 @@ describe('状態から見た目を決める', () => {
     // **比の数値を書き添えるときは、この模型で引き直すこと。** 前の版はここに
     // 7.62 / 6.88 / 4.36 / 5.87 / 3.14 と書いてあったが、**どの模型でも再現できない
     // 数値**だった。値そのものは検査が守るが、**コメントの数字は誰も守らない**。
-    expect(floorOf({ kind: 'working' })).toBe('50%') // Cyan・最小α 0.466
+    expect(floorOf({ kind: 'working' })).toBe('50%') // Cyan・最小α 0.477
     expect(floorOf({ kind: 'waiting_input' })).toBe('55%') // Amber・0.523
-    expect(floorOf({ kind: 'starting' })).toBe('60%') // Slate・0.585
-    expect(floorOf({ kind: 'unknown' })).toBe('70%') // Coral・0.686
+    expect(floorOf({ kind: 'starting' })).toBe('60%') // Slate・0.589
+    expect(floorOf({ kind: 'unknown' })).toBe('70%') // Coral・0.676
 
     // **静止しているときに塗る濃さは、床より濃くてよい。** 見た目の明るさを揃える
     // ぶんだけ床から上げてある（実物を見た判断・2026-08-26）
-    expect(dimOf({ kind: 'working' })).toBe('70%') // Cyan・5.15:1
-    expect(dimOf({ kind: 'waiting_permission' })).toBe('75%') // Amber・4.88:1
+    expect(dimOf({ kind: 'working' })).toBe('70%') // Cyan・5.16:1
+    expect(dimOf({ kind: 'waiting_permission' })).toBe('75%') // Amber・4.97:1
     // **停滞は作業中と同じシアンなので、濃さで弱さを作る**（2026-08-26）。
     // `primary` の床（50%）は割らない
     expect(dimOf({ kind: 'stalled' })).toBe('55%') // Cyan・作業中の 70% より弱い
-    expect(dimOf({ kind: 'unknown' })).toBe('90%') // Coral・4.38:1
+    expect(dimOf({ kind: 'unknown' })).toBe('90%') // Coral・4.50:1
 
     // **起動中だけ床を割っていた**（55% で 2.77:1）。床まで上げた（フェーズ8）
-    expect(dimOf({ kind: 'starting' })).toBe('60%') // Slate・3.09:1
+    expect(dimOf({ kind: 'starting' })).toBe('60%') // Slate・3.07:1
 
     // **終了だけ群より静かにする。** 起動中と同じ灰だが、一覧でいちばん数が多く、
     // 対処が要らない唯一の群である（設計§8-3-1）。
     //
     // **これは床を割る。意図して割る**（設計§9-2-3）——判別は記号と文言が担って
     // おり、輪は補強にすぎない（§8-4。ハイコントラストでは丸ごと消える前提）
-    expect(dimOf({ kind: 'ended', ok: true })).toBe('35%') // 1.86:1・床(60%)を割る
+    expect(dimOf({ kind: 'ended', ok: true })).toBe('35%') // 1.80:1・床(60%)を割る
   })
 
   it('どの群にも、床と、床以上の濃さがある', () => {

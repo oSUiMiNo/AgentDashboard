@@ -343,7 +343,7 @@ test.describe("サイドバーのツリー（マウス）", () => {
     const 畳んだ後 = await 印の色(MYDOCS);
     const 試し札 = await page.evaluate(() => {
       const 札 = document.createElement("span");
-      札.style.color = "color-mix(in oklch, var(--type-folder) 55%, var(--card))";
+      札.style.color = "color-mix(in oklab, var(--type-folder) 55%, var(--card))";
       document.body.appendChild(札);
       const 色 = getComputedStyle(札).color;
       札.remove();
