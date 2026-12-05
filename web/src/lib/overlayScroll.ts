@@ -200,7 +200,31 @@ function 置く(s: 状態): void {
     書く(s, つまみ, 'width', `${軸 === 'y' ? OVERLAY_THICKNESS_PX : 長さ}px`)
     書く(s, つまみ, 'height', `${軸 === 'y' ? 長さ : OVERLAY_THICKNESS_PX}px`)
     書く(s, つまみ, 'transform', `translate(${x - 見える.左}px, ${y - 見える.上}px)`)
+    if (s.掴み === null) {
+      const 出る = 重ね(見える, {
+        左: x,
+        上: y,
+        右: x + (軸 === 'y' ? OVERLAY_THICKNESS_PX : 長さ),
+        下: y + (軸 === 'y' ? 長さ : OVERLAY_THICKNESS_PX),
+      })
+      if (覆われている(el, 出る)) {
+        つまみ.removeAttribute('data-active')
+      }
+    }
   }
+}
+
+function 覆われている(el: Element, 出る: 矩形): boolean {
+  if (el === 根() || 出る.右 - 出る.左 < 1 || 出る.下 - 出る.上 < 1 || typeof document.elementsFromPoint !== 'function') {
+    return false
+  }
+  for (const 上 of document.elementsFromPoint((出る.左 + 出る.右) / 2, (出る.上 + 出る.下) / 2)) {
+    if (層 !== null && 層.contains(上)) {
+      continue
+    }
+    return !el.contains(上)
+  }
+  return false
 }
 
 function 余りがある(el: Element, 軸: 軸, 量: number): boolean {
@@ -212,10 +236,22 @@ function 余りがある(el: Element, 軸: 軸, 量: number): boolean {
   return 量 > 0 ? 位置 < 最大 - 0.5 : 位置 > 0.5
 }
 
+function 連鎖を止める(el: Element, 横: number, 縦: number): boolean {
+  if (el === 根() || 許す軸(el).size === 0) {
+    return false
+  }
+  const 様 = getComputedStyle(el)
+  const 止め = (値: string) => 値 === 'contain' || 値 === 'none'
+  return (縦 !== 0 && 止め(様.overscrollBehaviorY)) || (横 !== 0 && 止め(様.overscrollBehaviorX))
+}
+
 function 連鎖で送る(始め: Element, 横: number, 縦: number): void {
   for (let el: Element | null = 始め; el !== null; el = el.parentElement) {
     if (余りがある(el, 'y', 縦) || 余りがある(el, 'x', 横)) {
       el.scrollBy({ left: 横, top: 縦 })
+      return
+    }
+    if (連鎖を止める(el, 横, 縦)) {
       return
     }
   }
@@ -278,6 +314,9 @@ function 回す(): void {
 }
 
 function 見せる(s: 状態): void {
+  if (!s.枠.isConnected) {
+    層を用意する().appendChild(s.枠)
+  }
   置く(s)
   if (!s.見えている) {
     s.見えている = true
@@ -355,6 +394,9 @@ function つまみを繋ぐ(s: 状態, 軸: 軸): void {
   t.addEventListener(
     'wheel',
     (event) => {
+      if (event.ctrlKey) {
+        return
+      }
       event.preventDefault()
       const 下 = 下の要素(event.clientX, event.clientY, s.el)
       意図を覚える(下)
@@ -478,6 +520,7 @@ function 送られた(event: Event): void {
   if (s) {
     if (既に && !既に.見えている) {
       s.切る = 切る祖先(的)
+      s.許す = 許す軸(的)
     }
     見せる(s)
   }
@@ -501,6 +544,25 @@ function 端末に印す(的: EventTarget | null): void {
       端末の時計.delete(端末)
     }, OVERLAY_SHOW_MS),
   )
+}
+
+function 書く欄(的: EventTarget | null): boolean {
+  return (
+    的 instanceof HTMLElement &&
+    (的.isContentEditable || 的.tagName === 'INPUT' || 的.tagName === 'TEXTAREA' || 的.tagName === 'SELECT')
+  )
+}
+
+function 層の外へ(的: EventTarget | null): EventTarget | null {
+  if (層 === null || !(的 instanceof Node) || !層.contains(的)) {
+    return 的
+  }
+  for (const s of 状態たち.values()) {
+    if (s.枠.contains(的)) {
+      return s.el
+    }
+  }
+  return null
 }
 
 export function installOverlayScroll(): void {
@@ -528,6 +590,9 @@ export function installOverlayScroll(): void {
       if (!送りのキー.has(event.key)) {
         return
       }
+      if (書く欄(event.target) && event.key !== 'PageUp' && event.key !== 'PageDown') {
+        return
+      }
       const 素通り = event.target === document.body || event.target === document.documentElement
       意図を覚える(素通り && 最後に押した !== null && 最後に押した.isConnected ? 最後に押した : event.target)
     },
@@ -539,9 +604,10 @@ export function installOverlayScroll(): void {
       if (event.button !== 0 && event.button !== 1) {
         return
       }
-      押している = event.target instanceof Node ? event.target : null
+      const 的 = 層の外へ(event.target)
+      押している = 的 instanceof Node ? 的 : null
       最後に押した = 押している
-      意図を覚える(event.target)
+      意図を覚える(的)
     },
     指で,
   )

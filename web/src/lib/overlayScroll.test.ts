@@ -282,6 +282,122 @@ describe('スクロールしている間だけ、場所を取らないつまみ�
     expect(枠()).toHaveAttribute('data-shown')
   })
 
+  it('吹き出しなど別の物が箱の上に重なっている所では、つまみを出さない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    const 吹き出し = document.createElement('div')
+    document.body.appendChild(吹き出し)
+    let 上にある: Element[] = [吹き出し, 箱]
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => 上にある })
+    try {
+      中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+      送る(箱, 100)
+      expect(つまみ('y')).not.toHaveAttribute('data-active')
+      上にある = [中, 箱]
+      中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+      送る(箱, 150)
+      expect(つまみ('y')).toHaveAttribute('data-active')
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+    }
+  })
+
+  it('Ctrl を押したままのホイール（拡大・ピンチ）は、つまみの上でも横取りしない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 送った = vi.fn()
+    Object.defineProperty(箱, 'scrollBy', { configurable: true, value: 送った })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    const 回す = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 30, ctrlKey: true })
+    つまみ('y')!.dispatchEvent(回す)
+    expect(回す.defaultPrevented).toBe(false)
+    expect(送った).not.toHaveBeenCalled()
+  })
+
+  it('渡したホイールは、連鎖を止める箱（overscroll-behavior: contain）の外へは送らない', () => {
+    const 外 = 箱を置く({ 高さ: 200, 中身: 200, 幅: 300, 中身の幅: 900 })
+    const 帯 = document.createElement('div')
+    帯.style.overflowX = 'auto'
+    外.appendChild(帯)
+    Object.defineProperty(帯, 'clientWidth', { configurable: true, get: () => 300 })
+    Object.defineProperty(帯, 'scrollWidth', { configurable: true, get: () => 600 })
+    帯.scrollLeft = 300
+    const 外へ送った = vi.fn()
+    Object.defineProperty(外, 'scrollBy', { configurable: true, value: 外へ送った })
+    const 本物 = window.getComputedStyle.bind(window)
+    const 様を見る = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, 擬似) => {
+      const 様 = 本物(el, 擬似)
+      return el === 帯
+        ? new Proxy(様, { get: (t, k) => (k === 'overscrollBehaviorX' ? 'contain' : Reflect.get(t, k)) })
+        : 様
+    })
+    try {
+      外.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX: 50 }))
+      外.scrollLeft = 10
+      外.dispatchEvent(new Event('scroll'))
+      const x = つまみ('x')!
+      Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [x, 帯, 外] })
+      x.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 40 }))
+      expect(外へ送った).not.toHaveBeenCalled()
+    } finally {
+      様を見る.mockRestore()
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+    }
+  })
+
+  it('書く欄の中の矢印・スペースでは送る意図と見なさず、PageDown は見なす', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 欄 = document.createElement('textarea')
+    箱.appendChild(欄)
+    欄.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
+    欄.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ' ' }))
+    送る(箱, 100)
+    expect(枠()).toBeNull()
+    欄.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }))
+    送る(箱, 300)
+    expect(枠()).toHaveAttribute('data-shown')
+  })
+
+  it('つまみを掴んで離した後の、焦点が body のままのキーでも、その箱につまみを出す', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    const y = つまみ('y')!
+    Object.defineProperty(y, 'setPointerCapture', { configurable: true, value: () => {} })
+    y.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 3 }))
+    y.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3 }))
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + OVERLAY_SHOW_MS + 10)
+    expect(枠()).not.toHaveAttribute('data-shown')
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }))
+    送る(箱, 200)
+    expect(枠()).toHaveAttribute('data-shown')
+  })
+
+  it('つまみの層が外されても、次に送ったときに付け直して出す', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    document.querySelector('.overlay-scroll-layer')!.remove()
+    vi.advanceTimersByTime(OVERLAY_INTENT_MS + OVERLAY_SHOW_MS + 10)
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+    expect(枠()!.isConnected).toBe(true)
+    expect(枠()).toHaveAttribute('data-shown')
+  })
+
+  it('後から送れなくなった向き（overflow: hidden）には、つまみを出さない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    expect(つまみ('y')).toHaveAttribute('data-active')
+    vi.advanceTimersByTime(OVERLAY_SHOW_MS + 10)
+    箱.style.overflowY = 'hidden'
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+    expect(つまみ('y')).not.toHaveAttribute('data-active')
+  })
+
   it('端末の上でポインタを動かしただけでは、印を付けない', () => {
     const 端末 = document.createElement('div')
     端末.className = 'xterm'

@@ -82,4 +82,53 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
     送る(箱, 300)
     expect(document.querySelectorAll('ad-scroll-frame')).toHaveLength(0)
   })
+
+  it('別の物が箱の上に重なっている所では、つまみを出さない', () => {
+    const 箱 = 箱を置く()
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    const 上の物 = document.createElement('nav')
+    document.body.appendChild(上の物)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [上の物, 箱] })
+    中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+    const つまみ = [...document.querySelectorAll('ad-scroll-thumb[data-axis="y"]')].at(-1)!
+    expect(つまみ.getAttribute('style')).toContain('display:none')
+  })
+
+  it('Ctrl を押したままのホイールは、つまみの上でも横取りしない', () => {
+    const 箱 = 箱を置く()
+    const 送った = vi.fn()
+    Object.defineProperty(箱, 'scrollBy', { configurable: true, value: 送った })
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    const つまみ = [...document.querySelectorAll('ad-scroll-thumb[data-axis="y"]')].at(-1)!
+    const 回す = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 30, ctrlKey: true })
+    つまみ.dispatchEvent(回す)
+    expect(回す.defaultPrevented).toBe(false)
+    expect(送った).not.toHaveBeenCalled()
+  })
+
+  it('文書の中で層が外されても、次に送ったときに付け直して出す', () => {
+    const 箱 = 箱を置く()
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 0)
+    const 枠 = [...document.querySelectorAll('ad-scroll-frame')].at(-1)!
+    document.querySelector('ad-scroll-layer')!.remove()
+    vi.advanceTimersByTime(2500)
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+    expect(枠.isConnected).toBe(true)
+    expect(枠.querySelector('ad-scroll-thumb[data-axis="y"]')!.getAttribute('style')).toContain('opacity:1')
+  })
+
+  it('書く欄の中の矢印では送る意図と見なさない', () => {
+    const 箱 = 箱を置く()
+    const 欄 = document.createElement('textarea')
+    箱.appendChild(欄)
+    vi.advanceTimersByTime(1300)
+    欄.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
+    送る(箱, 100)
+    expect(document.querySelectorAll('ad-scroll-frame')).toHaveLength(0)
+  })
 })
