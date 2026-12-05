@@ -496,9 +496,6 @@ describe('SessionView の操作列は、区画の真上', () => {
       セッション専用画面では**サイドバーごと跨いだ全幅の帯**になっていた。
       横並びはサイドバーが無いぶん**たまたま**区画の真上に来ていただけである。
     */
-    // **費用は材料が無いと1行も描かない**（`SessionCostLine` は `cost === null` で
-    // `null` を返す）。`meta()` の既定が `cost: null` なので、**持たせないと
-    // `session-cost` の行が必ず落ちる**——検査の不備ではなく材料不足である
     const 費用 = {
       total_cost_cents: 6_477,
       total_api_duration_ms: 1_234_567,
@@ -538,7 +535,7 @@ describe('SessionView の操作列は、区画の真上', () => {
         //
         // **1件目がここへ「次に操作列へ何かを足す人は、まずこのリストを見ること」と
         // 残していた。このイシューがその「次の人」だった。**
-        'session-cost',
+        'session-info',
       ]) {
         expect(列の中(目印), `${目印} が操作列の外に居る（compact=${compact}）`).toBe(true)
       }
@@ -1261,7 +1258,7 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
     expect(screen.getByTestId('ctx-gauge')).toHaveAttribute('data-known', 'false')
     expect(塗りが居る(), 'まだ分からないのに塗りが居る').toBe(false)
     expect(screen.getByTestId('ctx-gauge')).toHaveTextContent('—')
-    expect(screen.queryByTestId('ctx-gauge-raw'), '実数まで出ている').toBeNull()
+    expect(screen.getByTestId('ctx-gauge-limit').textContent?.trim(), '上限まで出ている').toBe('')
   })
 
   it('欄そのものが無い meta でも「まだ分からない」になる', () => {
@@ -1328,8 +1325,7 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
     expect(塗りが居る()).toBe(false)
   })
 
-  it('`/context` の見出しと同じ形で出す', () => {
-    // 実測した見出しは `241.5k / 1m tokens (24%)`。**利用者が突き合わせるのはここ**
+  it('ゲージの横には割合と上限だけを出し、使った数は出さない（修正ラッシュ_2026-1206-0342 要望29）', () => {
     show(
       meta({
         context_usage: {
@@ -1340,8 +1336,8 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
       }),
     )
     expect(screen.getByTestId('ctx-gauge')).toHaveTextContent('24%')
-    // 実数は従
-    expect(screen.getByTestId('ctx-gauge-raw')).toHaveTextContent('241.5k / 1m')
+    expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('1M')
+    expect(screen.getByTestId('ctx-gauge')).not.toHaveTextContent('241.5k')
   })
 
   it('`used_percentage` をそのまま出す（自分で割り直さない）', () => {
@@ -1428,13 +1424,7 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
   })
 })
 
-/**
- * セッションごとの費用と手間（status 設計§5。テスト計画フェーズ5）。
- *
- * **ゲージと同じ行の同じ場所に入るが、終了時の扱いだけが逆である。** 写して `!isEnded`
- * で囲むと**要件の完了条件2 が終了後に読めなくなる**ので、そこを名指しで見る。
- */
-describe('セッションごとの費用（status 設計§5）', () => {
+describe('「i」の吹き出し（修正ラッシュ_2026-1206-0342 要望29）', () => {
   function show(session: SessionMeta, compact = false) {
     clearSessions()
     applySessionSnapshot([session])
@@ -1449,95 +1439,148 @@ describe('セッションごとの費用（status 設計§5）', () => {
     total_lines_removed: 97,
   }
 
-  it('費用・所要時間・変更行数の3つが出る（完了条件2）', () => {
-    show(meta({ cost: 費用 }))
+  function 圧縮の答え(body: unknown, status = 200) {
+    return vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(body), { status }))
+  }
 
-    // **3つを別々に見る。** 1つだけ確かめると、残り2つを落としても緑になる。
-    // **整形済みの文字列で探す**——数値だけ見ると桁や単位の誤りを見逃す
-    expect(screen.getByTestId('session-cost-usd')).toHaveTextContent('$64.77')
-    expect(screen.getByTestId('session-cost-duration')).toHaveTextContent('2時間15分')
-    expect(screen.getByTestId('session-cost-lines')).toHaveTextContent('+320')
-    expect(screen.getByTestId('session-cost-lines')).toHaveTextContent('-97')
+  async function 開く() {
+    await userEvent.click(screen.getByTestId('session-info'))
+    return screen.findByTestId('session-info-card')
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
-  it('所要時間に「前」を付けない（formatElapsed との取り違え）', () => {
+  it('費用・時間・行数は操作列に出さず、吹き出しの中に出す', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
     show(meta({ cost: 費用 }))
+    expect(screen.getByTestId('session-ops')).not.toHaveTextContent('$64.77')
 
-    // **整形のテストが緑でも、画面が別の関数を呼んでいれば意味が無い。**
-    // `lib/time.test.ts` 側と対で置く
-    const 時間 = screen.getByTestId('session-cost-duration')
+    await 開く()
+    expect(screen.getByTestId('session-info-cost')).toHaveTextContent('$64.77')
+    expect(screen.getByTestId('session-info-duration')).toHaveTextContent('2時間15分')
+    expect(screen.getByTestId('session-info-lines')).toHaveTextContent('+320')
+    expect(screen.getByTestId('session-info-lines')).toHaveTextContent('-97')
+    expect(screen.getByTestId('session-info-card')).toHaveTextContent('概算')
+  })
+
+  it('使ったトークン数は吹き出しの中に出す', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
+    show(
+      meta({
+        context_usage: {
+          used_percentage: 24,
+          total_input_tokens: 241_479,
+          context_window_size: 1_000_000,
+        },
+      }),
+    )
+    await 開く()
+    expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('241.5k / 1M')
+    expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('24%')
+  })
+
+  it('時間に「前」を付けない（formatElapsed との取り違え）', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
+    show(meta({ cost: 費用 }))
+    await 開く()
+    const 時間 = screen.getByTestId('session-info-duration')
     expect(時間).not.toHaveTextContent('前')
     expect(時間).not.toHaveTextContent('あと')
   })
 
-  it('★ 終了したカードでも出る（ゲージとは逆。累計だから終わってから読みたい）', () => {
-    /*
-      **ゲージを隠す理由が、そのまま反証になっている。** あちらは「走っていない
-      セッションの使い具合は『いまの状態』ではない」から隠すが、費用は**累計**で
-      「このセッションはいくらかかったか」は終わってからこそ読みたい。
+  it('圧縮の回数を、自動と手動に分けて出す', async () => {
+    const 呼んだ = 圧縮の答え({ auto: 3, manual: 1, other: 0 })
+    show(meta({ cost: 費用 }))
+    await 開く()
+    await waitFor(() =>
+      expect(screen.getByTestId('session-info-compactions-auto')).toHaveTextContent('自動3回'),
+    )
+    expect(screen.getByTestId('session-info-compactions-manual')).toHaveTextContent('手動1回')
+    expect(screen.queryByTestId('session-info-compactions-other')).toBeNull()
+    expect(呼んだ.mock.calls.map(([url]) => String(url))).toContain(
+      `/api/sessions/${meta().card_id}/compactions`,
+    )
+  })
 
-      **同じ行に `isEnded` のときだけ出すもの（revive-mode）が既に在る**ので、
-      「2行目は終了したら空になる行」でもない。
-    */
+  it('どちらとも分からない圧縮があれば、別に出す', async () => {
+    圧縮の答え({ auto: 2, manual: 0, other: 1 })
+    show(meta())
+    await 開く()
+    await waitFor(() =>
+      expect(screen.getByTestId('session-info-compactions-other')).toHaveTextContent('その他1回'),
+    )
+  })
+
+  it('★ 数えられないときは 0 ではなく「—」を出す', async () => {
+    圧縮の答え({ error: 'not found' }, 404)
+    show(meta({ cost: 費用 }))
+    await 開く()
+    await waitFor(() =>
+      expect(screen.getByTestId('session-info-compactions')).toHaveTextContent('—'),
+    )
+    expect(screen.getByTestId('session-info-compactions')).not.toHaveTextContent('0')
+  })
+
+  it('★ 終了したカードでも開ける（ゲージとは逆。累計だから終わってから読みたい）', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
     show(meta({ status: { kind: 'ended', ok: true }, cost: 費用 }))
-
-    expect(screen.getByTestId('session-cost')).toBeInTheDocument()
-    expect(screen.getByTestId('session-cost-usd')).toHaveTextContent('$64.77')
-    // ゲージのほうは消えている（判定が逆であることを対で固める）
     expect(screen.queryByTestId('ctx-gauge')).toBeNull()
+    await 開く()
+    expect(screen.getByTestId('session-info-cost')).toHaveTextContent('$64.77')
   })
 
   it('2行目に居る（1行目の押すものを押し出さない）', () => {
     show(meta({ cost: 費用 }))
-
-    // **2行目に在ることだけ見ると弱い。** 1行目に無いことを対で見る
     expect(
-      screen.getByTestId('session-cost').closest('[data-row]')?.getAttribute('data-row'),
+      screen.getByTestId('session-info').closest('[data-row]')?.getAttribute('data-row'),
     ).toBe('2')
     const 一行目 = screen.getByTestId('power-card').closest('[data-row]')
     expect(一行目?.getAttribute('data-row')).toBe('1')
-    expect(一行目?.querySelector('[data-testid="session-cost"]')).toBeNull()
+    expect(一行目?.querySelector('[data-testid="session-info"]')).toBeNull()
   })
 
-  it('届いていなければ行ごと出さない（0円を並べない）', () => {
+  it('費用が届いていなければ「—」を出し、概算の断りも出さない', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
     show(meta({ cost: null }))
-
-    expect(screen.queryByTestId('session-cost')).toBeNull()
+    await 開く()
+    expect(screen.getByTestId('session-info-cost')).toHaveTextContent('—')
+    expect(screen.getByTestId('session-info-card')).not.toHaveTextContent('概算')
   })
 
-  it('欄を持たない古いサーバの meta でも壊れない', () => {
-    // `?? null` を落とすと `undefined` が素通りして `$NaN` が描かれる
+  it('欄を持たない古いサーバの meta でも壊れない', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
     const 古い = meta()
     delete (古い as { cost?: unknown }).cost
+    delete (古い as { context_usage?: unknown }).context_usage
     show(古い)
-
-    expect(screen.queryByTestId('session-cost')).toBeNull()
+    await 開く()
+    expect(screen.getByTestId('session-info-card')).not.toHaveTextContent('NaN')
+    expect(screen.getByTestId('session-info-card')).not.toHaveTextContent('undefined')
   })
 
   it('横並びでも出る（compact で分岐していない）', () => {
     for (const compact of [false, true]) {
       show(meta({ cost: 費用 }), compact)
-      expect(
-        screen.getByTestId('session-cost-usd'),
-        `compact=${compact} で出ていない`,
-      ).toHaveTextContent('$64.77')
+      expect(screen.getByTestId('session-info'), `compact=${compact} で出ていない`).toBeInTheDocument()
       cleanup()
     }
   })
 
-  it('アカウント単位の値（使用上限）を、この区画に混ぜない（完了条件6）', () => {
-    // **「セッションの区画に出ている」だけを見ると空になる。**
-    // 同じ区画に PC の使用上限が出ていないことまで見る（出す場所が違う）
+  it('アカウント単位の値（使用上限）を、吹き出しに混ぜない', async () => {
+    圧縮の答え({ auto: 0, manual: 0, other: 0 })
     show(
       meta({
         cost: 費用,
         rate_limits: { windows: [{ name: 'five_hour', used_percentage: 41, resets_at: 1 }] },
       }),
     )
-
-    const 区画 = screen.getByTestId('session-cost')
-    expect(区画).toHaveTextContent('$64.77')
-    expect(区画).not.toHaveTextContent('41')
+    const 吹き出し = await 開く()
+    expect(吹き出し).toHaveTextContent('$64.77')
+    expect(吹き出し).not.toHaveTextContent('41')
     expect(screen.queryByTestId('rate-limit-windows')).toBeNull()
   })
 })

@@ -37,12 +37,13 @@ import { ModelPicker } from '@/components/ModelPicker/ModelPicker'
 import { PermissionModePicker } from '@/components/PermissionModePicker/PermissionModePicker'
 import { TerminalPane } from '@/components/TerminalPane/TerminalPane'
 import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
-import { formatTokens } from '@/lib/contextUsage'
+import { SessionInfo } from '@/components/SessionView/SessionInfo'
+import { tokenText } from '@/lib/sessionInfo'
 import { dropDraft } from '@/lib/drafts'
 import { useSnapToFile } from '@/lib/snapToFile'
 import { RAIL_LABEL } from '@/lib/railPanes'
 import { useRailPanes } from '@/lib/useRailPanes'
-import { formatDuration, formatElapsed, formatScreenInterval } from '@/lib/time'
+import { formatElapsed, formatScreenInterval } from '@/lib/time'
 import {
   isEnded,
   isHookSilent,
@@ -62,7 +63,7 @@ import { useFilesPanel } from '@/lib/filesPanel'
 import { projectDisplayName } from '@/lib/path'
 import { backTargetFor, homeFor, projectPath, sessionPath } from '@/lib/routes'
 import { hostOf } from '@/lib/reviveBudget'
-import type { CardId, ContextUsage, SessionCost, SessionMeta } from '@/lib/protocol'
+import type { CardId, ContextUsage, SessionMeta } from '@/lib/protocol'
 import { useNow } from '@/lib/sessions'
 import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { useAuthStore } from '@/stores/auth'
@@ -729,10 +730,6 @@ export function SessionView({
               行で、右端の固定幅ボタンまで既に詰まっている。**ゲージは面を持つので、
               入れると押すものを押し出す。**
 
-              **`ml-auto` の直前に置く。** 右端の固定幅（更新間隔）から遠ざけると、
-              数字の桁が変わっても右端が動かない——`ModelPicker` を左へ寄せているのと
-              同じ理由である。
-
               **`compact` で分岐しない**（§39.3）。`session-ops` は横並び用の分岐の外に
               あるので、ここへ1つ置けば単独画面と横並びの両方に出る。
 
@@ -751,22 +748,11 @@ export function SessionView({
               // 責任が読む側すべてに散る
               <ContextGauge usage={session.context_usage ?? null} />
             )}
-            {/*
-              費用と手間（status 設計§5。要件の完了条件2）。
-
-              **ゲージと違い `!isEnded` で囲まない。** 同じ行の同じ場所へ同じ形で入るので
-              写したくなるが、**上のゲージがそうしている理由がそのまま反証になる**——
-              あちらを隠すのは「**走っていないセッションの使い具合は『いまの状態』では
-              ない**」からで、こちらは**累計**（費用・所要時間・行数はすべて積み上げ）で
-              ある。**「このセッションはいくらかかったか」は終わってからこそ読みたい。**
-
-              **2行目は終了したら空になる行ではない。** 同じ `data-row="2"` に
-              `isEnded` のときだけ出すもの（`revive-mode`）が既に在る。
-
-              **`?? null` はゲージと同じ理由で落とさない**（古いサーバの meta では
-              `undefined` になる）。
-            */}
-            <SessionCostLine cost={session.cost ?? null} />
+            <SessionInfo
+              cardId={session.card_id}
+              usage={session.context_usage ?? null}
+              cost={session.cost ?? null}
+            />
             {/* **更新間隔だけが残る。** ボタンは1行目の操作の群へ移った（設計§17-6） */}
             <div className="ml-auto shrink-0">
               <ScreenInterval
@@ -983,14 +969,20 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
     <span
       data-testid="ctx-gauge"
       data-known={usage !== null ? 'true' : 'false'}
-      className="flex shrink-0 items-center gap-1.5 text-xs"
+      className="grid shrink-0 grid-cols-[auto_auto] items-center gap-x-1.5 gap-y-[3px] text-xs"
       title={
         usage === null
           ? 'コンテキストの使い具合。まだ届いていません（起こした直後と /compact の直後は空になります）'
           : 'コンテキストの使い具合。/context の見出しと同じ数字です'
       }
     >
-      <span aria-hidden className="ctxgauge">
+      <span
+        data-testid="ctx-gauge-limit"
+        className="text-muted-foreground/80 col-start-1 row-start-1 justify-self-end text-[0.625rem] leading-none tracking-wide tabular-nums"
+      >
+        {usage === null ? '\u00a0' : tokenText(usage.context_window_size)}
+      </span>
+      <span aria-hidden className="ctxgauge col-start-1 row-start-2">
         {/*
           **長さは `used_percentage` をそのまま使う。自分で割り直さない**（設計§3）。
           分子と分母は両方届くので割ろうと思えば割れるが、丸めているのは CLI 側で、
@@ -1003,77 +995,8 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
           />
         )}
       </span>
-      <span className="text-muted-foreground tabular-nums">
+      <span className="text-muted-foreground col-start-2 row-start-2 leading-none tabular-nums">
         {usage === null ? '—' : `${usage.used_percentage}%`}
-      </span>
-      {/*
-        実数は**従**（要件）。**最後にパーセントが動いた時点の値**なので最大1%ぶん
-        古いが、これは意図した取引である（設計§3）——新しさを上げようとして
-        関門を細かくすると、3秒ごとの配信が戻ってくる。
-      */}
-      {usage !== null && (
-        <span
-          data-testid="ctx-gauge-raw"
-          className="text-muted-foreground/70 tabular-nums"
-        >
-          {formatTokens(usage.total_input_tokens)} / {formatTokens(usage.context_window_size)}
-        </span>
-      )}
-    </span>
-  )
-}
-
-/**
- * そのセッションが使った費用と手間（status 設計§5。要件の完了条件2）。
- *
- * # 届いていないときは出さない
- *
- * ゲージは「まだ分からない」を `—` で描き分けるが（起こした直後と `/compact` 直後に
- * **空と不明が別物**だから）、**こちらは累計なので届いていない＝まだ何も使っていない**
- * であり、0 と同じ意味になる。**「0円・0分・0行」を並べても読む人の判断は変わらない**
- * ので、行そのものを出さない。
- *
- * # 費用はセントで届く
- *
- * `total_cost_cents` が整数なのは、Rust 側の `SessionMeta` が `Eq` を導出していて
- * 小数を持てないことと、**毎ターン動く小数を関門の鍵にすると関門が素通しになる**ため
- * （protocol の doc）。**ここで 100 で割る**——桁は画面側の都合なので、運ぶ側は
- * 整数のままでよい。
- *
- * # 近似の断りは、この部品には書かない
- *
- * 公式が「クライアント側の計算で実際の請求と異なりうる」と明記しているので断りが要るが、
- * **部品ごとに書くと、同じ断りが画面に何度も出る。** ここは `title` に最小限だけ添える。
- *
- * **【訂正 2026-09-13・フェーズ7】「画面の一箇所にまとめる」を「画面ごとに一箇所」へ改める。**
- * 近似の数字が**2つの画面に分かれている**——費用はここ（カード／セッションの区画）、
- * 使用上限と活動の記録は設定画面。**画面をまたいで一箇所にすると、片方に断りが付かない。**
- *
- * **禁じた理由は「同じ断りが画面に何度も出る」ことなので、画面をまたぐときには当たらない**
- * （同時に目に入らない）。設定画面側には `data-testid="approx-note"` で1つ置いた。
- *
- * **ここが `title` のままでよいのは、数字が1つしか無いため。** 設定画面は枠が2つあるので
- * `title` に頼らず文字で出している（ホバーは狭い窓とタッチで読めない）。
- */
-function SessionCostLine({ cost }: { cost: SessionCost | null }) {
-  if (cost === null) {
-    return null
-  }
-  const dollars = (cost.total_cost_cents / 100).toFixed(2)
-  return (
-    <span
-      data-testid="session-cost"
-      className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
-      title="このセッションが使った費用と手間。費用はクライアント側の計算による概算です"
-    >
-      <span data-testid="session-cost-usd">${dollars}</span>
-      <span data-testid="session-cost-duration">{formatDuration(cost.total_duration_ms)}</span>
-      {/*
-        **足した行と消した行を1つにまとめない。** 「差し引き +3行」は、300行足して
-        297行消した工事と、3行足しただけの工事を同じに見せる。
-      */}
-      <span data-testid="session-cost-lines" className="text-muted-foreground/70">
-        +{cost.total_lines_added} -{cost.total_lines_removed}
       </span>
     </span>
   )
