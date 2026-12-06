@@ -389,7 +389,7 @@ describe('ターミナルの背景（§5-4）', () => {
 
   it('端末側はアプリの地と同じ値で塗る（透明にしない）', () => {
     // 透かすと裏の要素が透けて文字が読めなくなる。**同じ色で塗る**ほうが結果が安定する
-    expect(TERMINAL).toContain("theme: { background: '#121214' }")
+    expect(TERMINAL).toContain("theme: { background: '#151517' }")
     expect(素(TERMINAL)).not.toMatch(/background:\s*'transparent'/)
   })
 
@@ -428,8 +428,11 @@ describe('操作列（§5-5）', () => {
     // `dashboard.spec.ts` が「ボタンの見た目を変えても行の高さは変わらない」を見張っている。
     // **枠そのものを外した**ので、外へ広がる指定が無いことを見る
     const 規則 = /\.ops-raised \{([\s\S]*?)\n\}/.exec(CONTROLS)
-    expect(規則![1]).not.toMatch(/\n\s*border:/)
-    expect(規則![1]).not.toContain('box-shadow: inset 0 0 0 1px')
+    // **「枠を外した」ことを名指しで見る。** 「`inset 0 0 0 1px` が無い」だけだと、
+    // 影を丸ごと消しても・別表記（`border-width`）で枠を足しても緑のままになる
+    expect(規則![1]).toContain('box-shadow: none;')
+    expect(規則![1]).toContain('background-image: none;')
+    expect(規則![1]).not.toMatch(/\n\s*border(-[a-z]+)?:/)
   })
 
   it('電源を大きくしていない', () => {
