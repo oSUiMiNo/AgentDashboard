@@ -135,6 +135,10 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     expect(規則(".speech-bubble,\n.body-shell")).toContain("--body-size: 0.9rem")
   });
 
+  it("エラーの吹き出しは、他の吹き出しと同じ位置から出て同じだけ右を空ける（要望56）", () => {
+    expect(規則(".body-shell-error")).toContain("margin-inline: 0.5rem")
+  });
+
   it("10.8px（0.9倍そのもの）を採っていない", () => {
     // `DESIGN.md` の情報階層で Badge の帯（10〜12）へ落ち、**本文が札の大きさになる**。
     // 11px なら Secondary Info に留まるので、階層の表を書き換えずに済む
