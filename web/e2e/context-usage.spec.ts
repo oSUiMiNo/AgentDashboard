@@ -59,6 +59,22 @@ test('コンテキストのゲージが、擬似 claude の値で動く', async 
   await expect(ゲージ).toContainText('24%', 届くまで)
 
   /*
+    **割合と上限はゲージの上に並ぶ**（修正ラッシュ_2026-1206-0342 要望38）。
+    横に置くと、操作の列の幅を食ううえ「帯の横の数字」に見える。
+  */
+  const 並び = await ゲージ.evaluate((el) => {
+    const 割合 = el.querySelector('[data-testid="ctx-gauge-percent"]')!.getBoundingClientRect()
+    const 上限 = el.querySelector('[data-testid="ctx-gauge-limit"]')!.getBoundingClientRect()
+    const 帯 = el.querySelector('.ctxgauge')!.getBoundingClientRect()
+    return {
+      割合が上: 割合.bottom <= 帯.top + 0.5,
+      同じ段: Math.abs(割合.top - 上限.top) <= 1,
+      割合が左: 割合.left < 上限.left,
+    }
+  })
+  expect(並び).toEqual({ 割合が上: true, 同じ段: true, 割合が左: true })
+
+  /*
     **値が動くこと。** 固定値が1度届くだけなら、関門（値が変わったときだけ配る）が
     素通しでも通ってしまう。**動かして初めて「配る側」が生きていると言える。**
   */

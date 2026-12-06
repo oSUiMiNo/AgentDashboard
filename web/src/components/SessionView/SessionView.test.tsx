@@ -1393,6 +1393,25 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
     expect(screen.getByTestId('ctx-gauge')).not.toHaveTextContent('241.5k')
   })
 
+  it('割合は、上限と同じ段でゲージの上に並ぶ（修正ラッシュ_2026-1206-0342 要望38）', () => {
+    show(
+      meta({
+        context_usage: {
+          used_percentage: 27,
+          total_input_tokens: 270_000,
+          context_window_size: 1_000_000,
+        },
+      }),
+    )
+    const 割合 = screen.getByTestId('ctx-gauge-percent')
+    const 上限 = screen.getByTestId('ctx-gauge-limit')
+    expect(割合).toHaveTextContent('27%')
+    expect(割合.parentElement).toBe(上限.parentElement)
+    const 段 = screen.getByTestId('ctx-gauge')
+    expect(段.firstElementChild).toBe(割合.parentElement)
+    expect(段.querySelector('.ctxgauge')?.parentElement).toBe(段)
+  })
+
   it('`used_percentage` をそのまま出す（自分で割り直さない）', () => {
     /*
       **割り直すと答えが変わる組を流す。** 分子と分母から出すと `24.6%` で、

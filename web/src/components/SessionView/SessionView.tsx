@@ -161,12 +161,14 @@ export function SessionView({
   const homeOrNull = useHomeFor(host, session?.project)
   const goHome = useGoHome(homeOrNull)
   const home = homeOrNull ?? homeFor('project')
+  const 題の的 = useRef<HTMLHeadingElement>(null)
   const { sidebar, column, 選んだ回数 } = useFilesParts({
     host,
     project: session?.project ?? '',
     open: filesOpen,
     onToggle: toggleFiles,
     sessionBeside: true,
+    menuAnchor: 題の的,
   })
   const railRef = useRef<HTMLDivElement>(null)
   useSnapToFile(railRef, 選んだ回数)
@@ -313,6 +315,7 @@ export function SessionView({
             同じものが画面によって違う顔で出る。
           */}
           <h2
+            ref={題の的}
             data-testid="project-name"
             className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
             title={session.project}
@@ -483,7 +486,7 @@ export function SessionView({
         <div
           data-testid="session-ops"
           inert={幕}
-          className="flex flex-col gap-0.5 text-sm"
+          className="band-face flex flex-col gap-0.5 rounded-md text-sm"
           data-quiet={quiet === 'lively' ? undefined : quiet}
         >
           {/*
@@ -1007,18 +1010,26 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
     <span
       data-testid="ctx-gauge"
       data-known={usage !== null ? 'true' : 'false'}
-      className="grid shrink-0 grid-cols-[auto_auto] items-center gap-x-1.5 gap-y-[3px] text-xs"
+      className="grid shrink-0 grid-cols-[auto] items-center gap-y-[3px] text-xs"
       title={
         usage === null
           ? 'コンテキストの使い具合。まだ届いていません（起こした直後と /compact の直後は空になります）'
           : 'コンテキストの使い具合。/context の見出しと同じ数字です'
       }
     >
-      <span
-        data-testid="ctx-gauge-limit"
-        className="text-muted-foreground/80 col-start-1 row-start-1 justify-self-end text-[0.625rem] leading-none tracking-wide tabular-nums"
-      >
-        {usage === null ? '\u00a0' : tokenText(usage.context_window_size)}
+      <span className="col-start-1 row-start-1 flex items-baseline justify-between gap-1.5">
+        <span
+          data-testid="ctx-gauge-percent"
+          className="text-muted-foreground/80 text-[0.625rem] leading-none tabular-nums"
+        >
+          {usage === null ? '—' : `${usage.used_percentage}%`}
+        </span>
+        <span
+          data-testid="ctx-gauge-limit"
+          className="text-muted-foreground/80 text-[0.625rem] leading-none tracking-wide tabular-nums"
+        >
+          {usage === null ? '\u00a0' : tokenText(usage.context_window_size)}
+        </span>
       </span>
       <span aria-hidden className="ctxgauge col-start-1 row-start-2">
         {/*
@@ -1032,9 +1043,6 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
             style={{ inlineSize: `${usage.used_percentage}%` }}
           />
         )}
-      </span>
-      <span className="text-muted-foreground col-start-2 row-start-2 min-w-[4ch] leading-none tabular-nums">
-        {usage === null ? '—' : `${usage.used_percentage}%`}
       </span>
     </span>
   )
