@@ -38,6 +38,7 @@
  * **大きさが逆に見えても戻さないこと。** 主従はウェイトと色が引き続き担っている。
  */
 
+import { ImagePreview } from '@/components/ImagePreview'
 import { requestOpenFile } from '@/lib/openFile'
 import { createContext, memo, useContext, useEffect, useState } from 'react'
 import type { ComponentProps } from 'react'
@@ -580,6 +581,7 @@ function ImageBody({
   const host = hostOf(session?.agent_id)
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [拡大, set拡大] = useState(false)
   const path = node.path
 
   useEffect(() => {
@@ -647,20 +649,34 @@ function ImageBody({
       <p className="text-muted-foreground mt-1 ml-6 text-xs">読み込み中…</p>
     )
   }
+  // **正方形の小さな札にして、省スペースに並べる**（2026-12-07 の要望64。手本は
+  // Discord）。実際の絵の縦横比によらず 96px の正方形に切り抜いて並べ、
+  // 押すと大きく見る窓が開く（入力欄の添付画像と同じ部品・同じ道）
   return (
-    <img
-      src={url}
-      alt={node.file_name ?? '添付した画像'}
-      // **`max-w-full` では 24px はみ出す。** `max-width: 100%` が測るのは
-      // **入れ物の幅**で、`ml-6` で右へずらしたぶんは引かれない——画素で確かめると、
-      // 幅は入れ物ちょうど（850px）なのに右端だけが 24px 外へ出て、
-      // **構造化ビューに横スクロールバーが立つ**（利用者の実機報告・2026-09-06）。
-      // 隣の `<p>` が平気なのは、あちらが block で「余った幅」に収まるため。
-      // **置いた寄せ幅と、引く幅は同じ 1.5rem。** 片方だけ変えると、また出る
-      // **`_` は空白になる。** `calc()` は `-` の前後に空白が要るので、
-      // 詰めて書くと **CSS ごと無効**になり、直したつもりで 24px のまま出る（実測）
-      className="mt-1 ml-6 max-h-96 max-w-[calc(100%_-_1.5rem)] rounded border border-border object-contain"
-    />
+    <div className="mt-1 ml-6 flex flex-wrap gap-2">
+      <button
+        type="button"
+        data-testid="transcript-image"
+        aria-label={`${node.file_name ?? '添付した画像'} を大きく見る`}
+        title={node.file_name ?? '添付した画像'}
+        onClick={() => set拡大(true)}
+        className="border-border size-24 shrink-0 overflow-hidden rounded border"
+      >
+        <img
+          src={url}
+          alt={node.file_name ?? '添付した画像'}
+          className="size-full object-cover"
+        />
+      </button>
+      {拡大 && (
+        <ImagePreview
+          name={node.file_name ?? 'image.png'}
+          src={url}
+          testId="transcript-image-preview"
+          onClose={() => set拡大(false)}
+        />
+      )}
+    </div>
   )
 }
 

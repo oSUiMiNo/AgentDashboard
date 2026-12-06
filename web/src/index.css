@@ -177,7 +177,9 @@
     /* 選ばれた枠に、さらにマウスを乗せたとき。**選択を消さずに一段だけ上げる** */
     --select-field-hover: color-mix(in srgb, var(--select) 20%, var(--frame));
 
-    --background: oklch(0.183 0.004 286);
+    /* **地をわずかに明るく**（2026-12-07 の要望65「アプリ全体の背景をわずかに明るくして」）。
+       0.183 → 0.196。面（--band 0.210 以上）との差は残す */
+    --background: oklch(0.196 0.004 286);
     --foreground: oklch(0.955 0.004 286);
     --card: oklch(0.245 0.008 286);
     --card-foreground: oklch(0.955 0.004 286);
@@ -185,8 +187,8 @@
     --band: oklch(0.210 0.006 286);
     --lift-ink: oklch(0.04 0.004 286);
     --lift-0: 0 1px 2px var(--lift-ink), 0 4px 10px -6px var(--lift-ink);
-    --lift-1: 0 7px 16px -4px var(--lift-ink);
-    --lift-2: 0 2px 4px -1px var(--lift-ink), 0 12px 28px -8px var(--lift-ink);
+    --lift-1: 0 10px 24px -6px var(--lift-ink);
+    --lift-2: 0 3px 6px -1px var(--lift-ink), 0 16px 36px -10px var(--lift-ink);
     --lift-2-text: 0 1px 2px var(--lift-ink), 0 5px 12px var(--lift-ink);
     --frame: oklch(0.210 0.006 286);
     --frame-hover: oklch(0.237 0.008 286);

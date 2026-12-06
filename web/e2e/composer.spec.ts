@@ -139,11 +139,11 @@ test('添付した画像が履歴の行として出る', async ({ page }) => {
   await expect(page.getByTestId('composer-attachments')).toBeHidden()
   await expectTerminalToContain(page, '[fake-claude] received: これを見て')
 
-  // 履歴に画像の行が出ること。**絵そのものは生ファイルの口から取り返す**ので、
-  // ここで見るのは「行が出たか」まで
-  // 履歴は**フックを契機に**読まれるので、届くまで少し待つ（`transcript.spec.ts` と同じ）
+  // 履歴に画像の行（正方形の札）が出ること。**絵そのものは生ファイルの口から
+  // 取り返す**ので、ここで見るのは「行が出たか」まで（2026-12-07 の要望58で
+  // 「画像」の文字は消し、要望64で正方形の札にした）
   await showTranscript(page)
-  await expect(page.getByText('画像').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('transcript-image').first()).toBeVisible({ timeout: 30_000 })
 })
 
 test('付けてから外すと、添付なしの送信になる', async ({ page }) => {
@@ -185,7 +185,7 @@ test('2枚付けると、2枚とも履歴に出る', async ({ page }) => {
   await expectTerminalToContain(page, '[Image #2]')
 
   await showTranscript(page)
-  await expect(page.getByText('画像')).toHaveCount(2, { timeout: 30_000 })
+  await expect(page.getByTestId('transcript-image')).toHaveCount(2, { timeout: 30_000 })
 })
 
 /**

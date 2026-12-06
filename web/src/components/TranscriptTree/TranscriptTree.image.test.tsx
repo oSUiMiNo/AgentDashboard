@@ -13,7 +13,7 @@
  * 載っているのは置き場所だけで、絵は生ファイルの口から取り返す（設計§10-3）。
  * だから `readBlob` を差し替えて、**取りに行ったか**と**渡した先**を見る。
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, TreeNode } from '@/lib/protocol'
 import { TranscriptTree } from './TranscriptTree'
@@ -100,6 +100,22 @@ describe('画像の行', () => {
     await waitFor(() => expect(screen.getByText(/スクショ\.png/)).toBeTruthy())
     // 採番した名前は出さない——押した人には何のことか分からない
     expect(screen.queryByText(/20260902-010203/)).toBeNull()
+  })
+
+  it('正方形の札で出て、押すと大きく見る窓が開く（2026-12-07 の要望64）', async () => {
+    vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+    置く(画像ノード())
+    const 札 = await screen.findByTestId('transcript-image')
+    expect(札.className).toContain('size-24')
+    expect(札.querySelector('img')?.className).toContain('object-cover')
+    fireEvent.click(札)
+    expect(await screen.findByTestId('transcript-image-preview')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('transcript-image-preview-close'))
+    expect(screen.queryByTestId('transcript-image-preview')).toBeNull()
   })
 
   it('「画像」の名乗りは出さない（2026-12-07 の利用者の指定）', async () => {

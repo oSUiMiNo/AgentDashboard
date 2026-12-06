@@ -68,8 +68,9 @@
  */
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ImagePreview } from '@/components/ImagePreview'
 import { Button } from '@/components/ui/button'
-import { CloseGlyph, PlusGlyph, SendGlyph } from '@/components/ui/glyphs'
+import { PlusGlyph, SendGlyph } from '@/components/ui/glyphs'
 import { Textarea } from '@/components/ui/textarea'
 import {
   ACCEPT_ATTRIBUTE,
@@ -852,52 +853,12 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       </div>
 
       {拡大中 !== null && (
-        <>
-          {/* 暗い幕。**押したら閉じる**——見るだけの窓なので、取り違えても害が無い
-              （`ReviveBudgetDialog` は「全部戻す」を抱えているので閉じない側だった） */}
-          <button
-            type="button"
-            data-testid="composer-preview-backdrop"
-            aria-label="閉じる"
-            onClick={() => set拡大中(null)}
-            className="fixed inset-0 z-40 cursor-default bg-black/70"
-          />
-          <div
-            data-testid="composer-preview"
-            role="dialog"
-            aria-label={`${拡大中.name} を大きく見る`}
-            className="bg-background fixed inset-4 z-50 flex flex-col gap-2 rounded-xl
-              border p-3 shadow-xl sm:inset-x-auto sm:inset-y-10 sm:left-1/2
-              sm:w-[min(48rem,92vw)] sm:-translate-x-1/2"
-          >
-            <header className="flex shrink-0 items-center justify-between gap-2">
-              <span className="truncate text-sm font-semibold">
-                {拡大中.name}
-              </span>
-              {/*
-                **`outline` をやめて他の ✕ と揃える**（設計§9-1）。ここだけ濃かった
-                のは、6箇所が別々に書かれていたころの名残である。
-              */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="composer-preview-close"
-                aria-label="閉じる"
-                title="閉じる"
-                onClick={() => set拡大中(null)}
-              >
-                <CloseGlyph />
-              </Button>
-            </header>
-            {/* **ここでも切り抜かない。** 確かめるために開いた窓で端が切れては意味が無い */}
-            <img
-              src={拡大中.preview}
-              alt={拡大中.name}
-              className="min-h-0 flex-1 rounded object-contain"
-            />
-          </div>
-        </>
+        <ImagePreview
+          name={拡大中.name}
+          src={拡大中.preview}
+          testId="composer-preview"
+          onClose={() => set拡大中(null)}
+        />
       )}
     </form>
   )
