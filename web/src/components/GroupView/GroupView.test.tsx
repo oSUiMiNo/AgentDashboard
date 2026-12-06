@@ -140,8 +140,12 @@ describe('PJT 専用画面', () => {
     expect(panel.className).not.toContain('inset-0 ')
     // どれだけ狭い機械でも、裏が15%は見えている
     expect(panel.className).toContain('w-[min(85vw,20rem)]')
-    expect(panel.className).toContain('md:absolute')
-    expect(panel.className).not.toContain('md:static')
+    // **広い画面では `fixed` で、アプリの上の帯のすぐ下から窓の下端まで**
+    // （2026-12-06 の要望51）。`absolute` だと取り合いの器の上端で切れ、
+    // PJT 名の行の背面に背景が回らない
+    expect(panel.className).toContain('md:fixed')
+    expect(panel.className).toContain('md:top-[27.5px]')
+    expect(panel.className).toContain('md:bottom-0')
     expect(panel.className).toContain('md:w-[var(--files-folder-w,20rem)]')
     // 狭い画面用の閉じる操作がある（参考の ✕ にあたるもの）
     expect(screen.getByTestId('project-files-close')).toBeInTheDocument()
