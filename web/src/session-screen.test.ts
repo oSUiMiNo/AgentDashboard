@@ -354,10 +354,10 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
       **印は器から降りたが、器そのものは残す。** ここは帯を敷く場所でもあるので、
       外すと畳みの見た目が壊れる。
 
-      内訳：`MarkdownBody` が4（吹き出し・`body-shell`・素を字下げの有無で2度）、
+      内訳：`MarkdownBody` が3（吹き出し・`body-shell`・素）、
       ツールコールが1、未知が1。**サブエージェントは本文を持たない**ので対象外。
     */
-    expect(ROW.match(/row-shell/g) ?? []).toHaveLength(6)
+    expect(ROW.match(/row-shell/g) ?? []).toHaveLength(5)
     expect(ROW).toContain('speech-bubble row-shell')
     expect(ROW).toContain('body-shell row-shell')
     expect(ROW).toContain('row-shell mt-1 ml-6 space-y-2')
@@ -377,7 +377,7 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
   it('押せない見出しは、乗せても明るくならない', () => {
     // 2026-12-03。開けない行（子の無い思考・画像など）の見出しは札にすぎない。素の `hover:` だと
     // `disabled` でも明るくなり、押せるものに見える（ガイドラインの床「押せないものを押せる見た目にしない」）
-    expect(ROW).toContain('enabled:hover:bg-muted/40 flex w-full')
+    expect(ROW).toContain('enabled:hover:bg-muted/40 flex items-start gap-2')
   })
 })
 
