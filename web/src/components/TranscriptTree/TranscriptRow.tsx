@@ -1113,8 +1113,26 @@ function MarkdownBody({
     // **エラーのときだけ地を持たせる**（設計§14-2）。この器は普段 `--shell-ground` が
     // 透明で、字だけが地の上に浮いている——**赤い字にするだけでは「もう少し目立たせて」に
     // 届かない**ので、器を1段だけ見えるようにする
+    // **エラーのときは、時刻とコピーを吹き出しの外へ出す**（2026-12-07 の要望60
+    // 「他の吹き出しと同様に吹き出しの外に置いて」）。地を持つのはエラーだけなので、
+    // 中へ浮かせると地の上に乗って「別の部品」に見える。吹き出しは残りの幅で折り返す
+    if (error) {
+      return (
+        <div className="flex justify-start">
+          <div
+            className={`body-shell row-shell mt-1 body-shell-error min-w-0 flex-1${fadeClass}`}
+          >
+            {inner}
+          </div>
+          <div className="mt-3 ml-1 flex shrink-0 items-center gap-1.5 self-start">
+            <SentAt ts={row.ts} />
+            {copyText !== undefined && <CopyMessageButton text={copyText} />}
+          </div>
+        </div>
+      )
+    }
     return (
-      <div className={`body-shell row-shell mt-1${error ? ' body-shell-error' : ''}${fadeClass}`}>
+      <div className={`body-shell row-shell mt-1${fadeClass}`}>
         {/* **本文の右上に浮かせる。** 流れの外なので行の高さは増えず、本文は最初の1行だけが
             ボタンのぶん折り返す。右に空きの列を作ると、全部の本文の幅が狭くなる。
 
