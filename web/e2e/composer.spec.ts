@@ -186,6 +186,21 @@ test('2枚付けると、2枚とも履歴に出る', async ({ page }) => {
 
   await showTranscript(page)
   await expect(page.getByTestId('transcript-image')).toHaveCount(2, { timeout: 30_000 })
+
+  // **押すと、画面いっぱいの窓が開く**（2026-12-07 の要望64・レビュー第1回）。
+  // 履歴の行は仮想化で `transform` を持つので、窓を `body` へ出していないと
+  // 行の箱を基準にした細い帯になる——jsdom では分からない
+  await page.getByTestId('transcript-image').first().click()
+  const 窓 = page.getByTestId('transcript-image-preview')
+  await expect(窓).toBeVisible()
+  const 枠 = (await 窓.boundingBox())!
+  const 画面 = page.viewportSize()!
+  expect(枠.width, '窓は広い（行の幅に閉じ込められていない）').toBeGreaterThan(600)
+  expect(枠.height).toBeGreaterThan(400)
+  // **画面の真ん中に出る**（行の箱が基準なら、横の位置がずれる）
+  expect(Math.abs(枠.x + 枠.width / 2 - 画面.width / 2)).toBeLessThan(8)
+  await page.getByTestId('transcript-image-preview-close').click()
+  await expect(窓).toHaveCount(0)
 })
 
 /**

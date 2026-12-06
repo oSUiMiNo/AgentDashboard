@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph } from '@/components/ui/glyphs'
 
@@ -23,11 +24,16 @@ export function ImagePreview({
 }) {
   const [答え, set答え] = useState<string | null>(null)
 
+  const コピーできる =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.clipboard?.write === 'function' &&
+    typeof ClipboardItem !== 'undefined'
+
   const コピー = async () => {
     try {
       const blob = await (await fetch(src)).blob()
-      if (typeof ClipboardItem === 'undefined') {
-        throw new Error('このブラウザではコピーできません')
+      if (!コピーできる) {
+        throw new Error('この開き方（http の LAN など）ではコピーできません。「保存」で落としてください')
       }
       await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
       set答え('コピーしました')
@@ -36,7 +42,10 @@ export function ImagePreview({
     }
   }
 
-  return (
+  // **画面の一番上へ出す**（レビュー第1回）。履歴の行は仮想化で `transform` を持ち、
+  // 送る箱は `overflow` で切るので、行の中に置くと `position: fixed` が行を基準に
+  // なり、窓が細い帯に化ける
+  return createPortal(
     <>
       {/* 暗い幕。**押したら閉じる**——見るだけの窓なので、取り違えても害が無い */}
       <button
@@ -60,26 +69,26 @@ export function ImagePreview({
                 {答え}
               </span>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid={`${testId}-copy`}
-              aria-label="画像をコピー"
-              title="画像をコピー"
-              onClick={() => void コピー()}
-            >
-              <span aria-hidden className="text-[11px]">
+            {コピーできる && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid={`${testId}-copy`}
+                aria-label="画像をコピー"
+                title="画像をコピー"
+                onClick={() => void コピー()}
+              >
                 コピー
-              </span>
-            </Button>
+              </Button>
+            )}
             <a
               href={src}
               download={name}
               data-testid={`${testId}-download`}
               aria-label="画像をダウンロード"
               title="画像をダウンロード"
-              className="rounded px-2 py-1 text-[11px] hover:bg-muted"
+              className="hover:bg-muted flex h-6 items-center rounded px-2 text-xs"
             >
               保存
             </a>
@@ -99,6 +108,7 @@ export function ImagePreview({
         {/* **ここでも切り抜かない。** 確かめるために開いた窓で端が切れては意味が無い */}
         <img src={src} alt={name} className="min-h-0 flex-1 rounded object-contain" />
       </div>
-    </>
+    </>,
+    document.body,
   )
 }

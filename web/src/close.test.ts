@@ -24,7 +24,10 @@ function 読む(rel: string): string {
 
 /** 目印から、その部品の終わりまでを切り出す。属性と中身の両方をここで見る */
 function 部品(src: string, testId: string, 終わり: string): string {
-  const 頭 = src.indexOf(`data-testid="${testId}"`)
+  // **組み立てる id もある**（`ImagePreview` の `` `${testId}-close` ``）。
+  // そのときは目印をバッククォートのまま渡し、`{}` の形で探す
+  const 目印 = testId.startsWith('`') ? `data-testid={${testId}}` : `data-testid="${testId}"`
+  const 頭 = src.indexOf(目印)
   expect(頭, `${testId} が見つからない`).toBeGreaterThan(-1)
   const 尻 = src.indexOf(終わり, 頭)
   expect(尻, `${testId} の閉じタグが見つからない`).toBeGreaterThan(-1)
@@ -41,7 +44,9 @@ function 部品(src: string, testId: string, 終わり: string): string {
  */
 const 閉じる: ReadonlyArray<readonly [string, string]> = [
   ['components/ToastLayer/ToastLayer.tsx', 'toast-close'],
-  ['components/Composer/Composer.tsx', 'composer-preview-close'],
+  // **拡大窓は共通の部品へ切り出した**（2026-12-07 の要望64）。id は
+  // `${testId}-close` の形で組み立てるので、`composer-preview` を渡す側と対で見る
+  ['components/ImagePreview.tsx', '`${testId}-close`'],
   ['components/ProjectFiles/Sidebar.tsx', 'project-files-close'],
   ['components/FileView/FileView.tsx', 'file-close'],
   ['components/ProjectAdd/ProjectAdd.tsx', 'project-add-close'],

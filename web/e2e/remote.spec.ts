@@ -486,7 +486,7 @@ test('添付した画像はセッションホストのディスクへ置かれ�
   await expectTerminalToContain(page, '[fake-claude] received: リモートで見て')
 
   await showTranscript(page)
-  await expect(page.getByText('画像').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('transcript-image').first()).toBeVisible({ timeout: 30_000 })
 })
 
 /**
