@@ -424,11 +424,12 @@ describe('操作列（§5-5）', () => {
     expect(規則![1]).not.toContain('--power-lit')
   })
 
-  it('28px の箱の外へはみ出さない（枠は内側に描く）', () => {
-    // `dashboard.spec.ts` が「ボタンの見た目を変えても行の高さは変わらない」を見張っている
+  it('「i」のボタンは枠を持たず、28px の箱を超えない（要望62）', () => {
+    // `dashboard.spec.ts` が「ボタンの見た目を変えても行の高さは変わらない」を見張っている。
+    // **枠そのものを外した**ので、外へ広がる指定が無いことを見る
     const 規則 = /\.ops-raised \{([\s\S]*?)\n\}/.exec(CONTROLS)
     expect(規則![1]).not.toMatch(/\n\s*border:/)
-    expect(規則![1]).toContain('inset 0 0 0 1px')
+    expect(規則![1]).not.toContain('box-shadow: inset 0 0 0 1px')
   })
 
   it('電源を大きくしていない', () => {

@@ -33,7 +33,7 @@
  * 完結する。配置を選んだ理由そのものなので、右側の横並びには手を入れていない。
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
@@ -127,7 +127,7 @@ export function GroupView({ host, project }: Props) {
     中身の列はレールの中のいちばん左。**横ホイールの受け渡しは要らなくなった**
     ——列がレールの中に居れば、ブラウザのスクロール連鎖がそのまま届く
   */
-  const { sidebar, column, 選んだ回数 } = useFilesParts({
+  const { sidebar, column, 選んだ回数, sidebarWidth } = useFilesParts({
     host,
     project,
     open: filesOpen,
@@ -155,7 +155,7 @@ export function GroupView({ host, project }: Props) {
         外側（`<main>` の `md:gap-2`＝8px）の半分の 4px にする（`DESIGN.md` §39.4 の
         「内側は外側の半分以下」）。狭い窓は外側 4px なので 2px。
       */
-      className="flex min-h-0 flex-1 flex-col gap-0.5 md:gap-1"
+      className="relative flex min-h-0 flex-1 flex-col gap-0.5 md:gap-1"
     >
       {/*
         **セッション専用画面の1行目と同じ骨格にする**（設計§16-1）。
@@ -173,7 +173,16 @@ export function GroupView({ host, project }: Props) {
         帯のロゴとブラウザの戻るで戻る。**帯を詰めて、その分をセッションと
         ファイルビュアの高さへ回す**（同じ要望）。
       */}
-      <header className="band-float relative md:z-50 flex items-center gap-1.5">
+      <header
+        // **サイドバーを開いている広い窓では、帯を一覧の上に重ねる**（2026-12-07 の
+        // 要望63「上部の区は無駄。ビューの頭をもっと上まで持ってきて」）。帯のぶんの
+        // 高さを、セッションとファイルビュアの縦幅へ回す。閉じているときは流れのまま
+        // （重ねるとファイルのタブの上に載ってしまう）
+        style={{ '--pjt-title-w': `${sidebarWidth}px` } as CSSProperties}
+        className={`band-float relative md:z-50 flex items-center gap-1.5${
+          filesOpen ? ' md:absolute md:top-0 md:left-0 md:w-[var(--pjt-title-w,20rem)]' : ''
+        }`}
+      >
         <FilesToggle open={filesOpen} onToggle={toggleFiles} />
 
         {/* **画面の主題**なので見出しのまま。フルパスは `title` に残す（設計§16-2）。

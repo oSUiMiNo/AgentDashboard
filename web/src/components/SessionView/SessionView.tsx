@@ -533,10 +533,10 @@ export function SessionView({
                 data-testid="branch-badge"
                 role="img"
                 aria-label="枝"
-                className="flex size-4 shrink-0 items-center justify-center rounded border border-cyan-500/40 text-cyan-300"
+                className="flex size-4 shrink-0 items-center justify-center text-cyan-300"
                 title="この会話は、別の会話から枝分かれしたものです"
               >
-                <BranchGlyph className="size-3" />
+                <BranchGlyph className="size-4" />
               </span>
             )}
             {draft === null ? (

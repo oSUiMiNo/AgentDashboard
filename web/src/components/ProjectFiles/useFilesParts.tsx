@@ -155,6 +155,11 @@ export interface FilesParts {
    * ではない）。
    */
   選んだ回数: number
+  /**
+   * サイドバーのいまの幅（px）。**画面の帯を、サイドバーの上に重ねる幅**に使う
+   * （2026-12-07 の要望63。ビューの頭を上まで上げるため）。
+   */
+  sidebarWidth: number
 }
 
 export function useFilesParts({
@@ -492,6 +497,7 @@ export function useFilesParts({
   const 見えている = 見えているもの(開いている.tabs)
 
   return {
+    sidebarWidth: widths.folder,
     sidebar: (
       // `initial={false}` で、開いた状態で読み込み直したときに滑らせない
       <AnimatePresence initial={false}>

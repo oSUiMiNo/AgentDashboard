@@ -375,17 +375,13 @@
   **枠は内側に描く**（`inset`）。`icon-sm` の 28px を1ピクセルも超えないためで、
   `dashboard.spec.ts` が「ボタンの見た目を変えても行の高さは変わらない」を見張っている。
 */
+/*
+  **枠を持たない**（2026-12-07 の要望62。「i」のボタンも同じ扱いにする）。
+  触ったときだけ輪郭が立つ
+*/
 .ops-raised {
-  background-image: linear-gradient(
-    160deg,
-    color-mix(in oklch, white 5%, transparent),
-    color-mix(in oklch, black 8%, transparent)
-  );
-  box-shadow:
-    /* 枠。**外へ広げない**——`border` にすると 28px を超える */
-    inset 0 0 0 1px color-mix(in oklch, var(--color-muted-foreground) 28%, transparent),
-    inset 0 1px 0 color-mix(in oklch, white 8%, transparent),
-    0 1px 2px color-mix(in oklch, black 30%, transparent);
+  background-image: none;
+  box-shadow: none;
 }
 
 /* 触ると輪郭だけ立つ。**塗らない**——塗るのは電源の点灯だけ（§15.1） */
