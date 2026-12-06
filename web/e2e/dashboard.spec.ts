@@ -339,7 +339,7 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
-test('アプリの帯は 27.5px で、線ではなく面と影で浮いている', async ({ page }) => {
+test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた字で出来ている（2026-12-06 の要望45）', async ({ page }) => {
   /*
     **レイアウト修正_2026-1202 の要望6・7。** 帯の高さを決めていたのは押しボタンの段
     なので、ロゴを縮めても細くならなかった（28px のまま）。`icon-xs`（24px）へ下げた。
@@ -362,9 +362,9 @@ test('アプリの帯は 27.5px で、線ではなく面と影で浮いている
     const 地 = getComputedStyle(document.body).backgroundColor
     return { 線: s.borderBottomWidth, 影: s.boxShadow, 面: s.backgroundColor, 地 }
   })
-  expect(見た目.線, '下の縁の線はもう引かない').toBe('0px')
-  expect(見た目.影, '帯は影を落とす').not.toBe('none')
-  expect(見た目.面, '帯は地と違う面を持つ').not.toBe(見た目.地)
+  expect(見た目.線, '境目に線を引く').not.toBe('0px')
+  expect(見た目.影, '帯そのものは影を落とさない（塗らない）').toBe('none')
+  expect(見た目.面, '帯は地を塗らない（透けている）').toBe('rgba(0, 0, 0, 0)')
 
   const 押す = page.getByTestId('settings-link')
   const 押す箱 = await 押す.boundingBox()
@@ -534,7 +534,12 @@ test('ボタンの見た目を変えても、行の高さは変わらない', as
   // モデルとモードの行
   const 選ぶ行 = await 高さ(ops.locator('[data-row="2"]'))
   const ピッカー = await 高さ(view.getByTestId('model-picker'))
-  expect(選ぶ行, 'この行の高さはドロップダウンが決めている').toBeCloseTo(ピッカー, 0)
+  const 案内 = await 高さ(view.getByTestId('session-info'))
+  expect(ピッカー, 'ドロップダウンの高さは変えない').toBe(22)
+  expect(選ぶ行, 'この行の高さは、いちばん高い部品（「i」のボタン）が決めている').toBeCloseTo(
+    Math.max(ピッカー, 案内),
+    0,
+  )
 
   // 操作列は2行、帯は1行（設計§17-1・§39.4）
   await expect(ops.locator('[data-row]')).toHaveCount(2)

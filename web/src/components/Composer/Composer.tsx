@@ -637,7 +637,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
 
       <div
         data-testid="composer-box"
-        className="border-foreground/10 bg-input/30 has-[textarea:focus-visible]:border-ring/60 flex items-end gap-1 rounded-xl border p-1 transition-colors"
+        className="border-foreground/10 bg-input/30 shadow-[var(--lift-1)] has-[textarea:focus-visible]:border-ring/60 flex items-end gap-1 rounded-xl border p-1 transition-colors"
       >
         {leading}
         {添付できる && (
