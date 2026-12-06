@@ -120,7 +120,9 @@ function heading(node: Node): { label: string; tone: string } {
     case 'subagent':
       return { label: `サブエージェント ${node.agent_type}`, tone: 'text-amber-300' }
     case 'image':
-      return { label: '画像', tone: 'text-sky-300' }
+      // **名乗りは出さない**（2026-12-07 の利用者の指定「この文字要らない」）。
+      // 絵そのものが本文なので、上の「画像」の札は要らない
+      return { label: '', tone: 'text-sky-300' }
     case 'unknown':
       // 同上。**未知のレコードは、いちばん静かでよい**（読む相手が居ないことのほうが多い）。
       //

@@ -102,14 +102,15 @@ describe('画像の行', () => {
     expect(screen.queryByText(/20260902-010203/)).toBeNull()
   })
 
-  it('見出しが出る（発言と違って主ではない）', async () => {
+  it('「画像」の名乗りは出さない（2026-12-07 の利用者の指定）', async () => {
     vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
       url: 'blob:picture',
       bytes: 8,
       mediaType: 'image/png',
     })
     置く(画像ノード())
-    await waitFor(() => expect(screen.getByText('画像')).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('img')).toBeTruthy())
+    expect(screen.queryByText('画像')).toBeNull()
   })
 
   it('使い終わった blob: を捨てる', async () => {
