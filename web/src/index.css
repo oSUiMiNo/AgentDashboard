@@ -788,6 +788,24 @@
 .prose-dashboard ul { list-style: disc; }
 .prose-dashboard ol { list-style: decimal; }
 /*
+  **箇条書きの上の空きを少し詰め、下の空きを少し広げる**（2026-12-07 の要望61
+  「上の方が広くて下の方が狭い。逆にしてほしい」）。
+
+  **`:has()` は使わない**（`DESIGN.md` §40.9。広い範囲に当たる様式へ書くと、
+  画面のどこかが動くたびに全部を作り直す）。余白は相殺で決まる（隣と自分の
+  うち、正の最大＋負の最小）ので、**箇条書きの上の余白を負にして**、
+  前の見出し・段落の余白から差し引く。下は正で広げる
+*/
+.prose-dashboard * + ul,
+.prose-dashboard * + ol {
+  margin-top: calc(var(--prose-gap, 0.6em) * -0.35);
+}
+.prose-dashboard ul,
+.prose-dashboard ol {
+  margin-bottom: calc(var(--prose-gap, 0.6em) * 1.25);
+}
+
+/*
   **項目と項目のあいだは、行の送りより少しだけ開ける**（利用者の指定・2026-09-08）。
 
   `li` に余白が1つも無かったので、**項目の切れ目が、1つの項目が折り返した行間と
@@ -803,26 +821,6 @@
   **緩い箇条書き（項目が `p` を持つ形）でも二重には開かない。** `li` に境も内側の
   余白も無いので、`p` の余白と**相殺して大きいほうだけが残る**。
 */
-/*
-  **箇条書きの上の空きを少し詰め、下の空きを少し広げる**（2026-12-07 の要望61
-  「上の方が広くて下の方が狭い。逆にしてほしい」）。`margin` は隣と相殺して大きいほうが
-  残るので、**箇条書きの前の見出し・段落の下の余白も一緒に詰める**——片方だけ縮めても、
-  隣の余白が勝って効かない（実測で確かめた）
-*/
-.prose-dashboard :is(h1, h2, h3, h4):has(+ ul),
-.prose-dashboard :is(h1, h2, h3, h4):has(+ ol),
-.prose-dashboard p:has(+ ul),
-.prose-dashboard p:has(+ ol) {
-  margin-bottom: calc(var(--prose-gap, 0.6em) * 0.5);
-}
-.prose-dashboard ul,
-.prose-dashboard ol {
-  margin-top: calc(var(--prose-gap, 0.6em) * 0.5);
-}
-.prose-dashboard ul + p,
-.prose-dashboard ol + p {
-  margin-top: calc(var(--prose-gap, 0.6em) * 1.25);
-}
 .prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) / 2); }
 .prose-dashboard li > ul, .prose-dashboard li > ol { margin: calc(var(--prose-gap, 0.6em) / 2) 0; }
 /*
