@@ -123,6 +123,18 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     for (const 行 of 大きさ) expect(行).not.toContain("px");
   });
 
+  it("機械の記録と思考の本文だけ、0.9倍に縮めてある（要望54。正式な回答はそのまま）", () => {
+    expect(規則(".record-fields")).toContain("font-size: calc(0.75rem * 0.9)")
+    expect(規則(".record-fields")).toContain("line-height: calc(1.15rem * 0.9)")
+    // **器（`.body-shell`）へ当てる。** 行そのものへ当てても、器が自分で
+    // `--body-size` を持っているので負ける（実測で 14.4px のままだった）
+    expect(規則("[data-testid='transcript-row'][data-kind='thinking'] .body-shell")).toContain(
+      "--body-size: calc(0.9rem * 0.9)",
+    )
+    // **アシスタントの正式な回答は縮めない。** 0.9rem のまま
+    expect(規則(".speech-bubble,\n.body-shell")).toContain("--body-size: 0.9rem")
+  });
+
   it("10.8px（0.9倍そのもの）を採っていない", () => {
     // `DESIGN.md` の情報階層で Badge の帯（10〜12）へ落ち、**本文が札の大きさになる**。
     // 11px なら Secondary Info に留まるので、階層の表を書き換えずに済む

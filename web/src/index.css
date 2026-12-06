@@ -1626,8 +1626,29 @@
   font-family:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     'Courier New', monospace;
-  font-size: 0.75rem;
-  line-height: 1.15rem;
+  /* **機械の記録は0.9倍**（2026-12-06 の要望54「思考やこれらの文字サイズを0.9倍に」）。
+     素の値から掛けて書く——0.675rem と直書きすると、元の大きさを変えたときに
+     片方だけ古くなる */
+  font-size: calc(0.75rem * 0.9);
+  line-height: calc(1.15rem * 0.9);
+}
+
+/*
+  **正式な回答（アシスタントの本文）は0.95倍**（2026-12-06 の要望55）。行は本文の比の
+  ままなので、行の送りも0.95倍になる。**箇条書きの項目どうしの間は今のまま**にする——
+  `--prose-gap` は `em` なので、字を縮めると一緒に縮む。ここだけ元の画素に戻す。
+*/
+.body-shell {
+  --body-size: calc(0.9rem * 0.95);
+  --prose-gap: calc(0.78em / 0.95);
+}
+
+/* 思考の本文も0.9倍（同じ要望）。**正式な回答（アシスタントの本文）は変えない**——
+   種別で絞るのはそのためである */
+[data-testid='transcript-row'][data-kind='thinking'] .body-shell {
+  /* 行間は本文の比（1.625）のまま。字を0.9倍にすると、行の送りもそれに比例して
+     0.9倍になる（比を保つ） */
+  --body-size: calc(0.9rem * 0.9);
 }
 
 /*
