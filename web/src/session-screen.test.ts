@@ -412,7 +412,9 @@ describe('操作列（§5-5）', () => {
   })
 
   it('平らな器を、電源側の質感へ寄せてある', () => {
-    expect(CONTROLS).toMatch(/\.ops-raised \{[\s\S]*?box-shadow:/)
+    // **枠を外したので、盛り上がりは持たない**（2026-12-07 の要望62）。
+    // `box-shadow:` の有無だけを見ると `none` でも通ってしまうので、名指しで見る
+    expect(CONTROLS).toMatch(/\.ops-raised \{[\s\S]*?box-shadow: none;/)
     // 拡大縮小・終了・**枝分かれ**（ブランチ設計§7-2）・**メモ**の4つ。電源は別の器を持っている
     expect(SESSION.match(/ops-raised/g) ?? []).toHaveLength(4)
   })

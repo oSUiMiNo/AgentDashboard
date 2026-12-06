@@ -180,7 +180,9 @@ export function GroupView({ host, project }: Props) {
         // （重ねるとファイルのタブの上に載ってしまう）
         style={{ '--pjt-title-w': `${sidebarWidth}px` } as CSSProperties}
         className={`band-float relative md:z-50 flex items-center gap-1.5${
-          filesOpen ? ' md:absolute md:top-0 md:left-0 md:w-[var(--pjt-title-w,20rem)]' : ''
+          // **重ねている間は、帯そのものはポインタを取らない**（レビュー第2回）。
+          // 取ると、右端の幅を変える縁の上 28px が掴めなくなる
+          filesOpen ? ' pjt-band-overlay md:absolute md:top-0 md:left-0 md:w-[var(--pjt-title-w,20rem)]' : ''
         }`}
       >
         <FilesToggle open={filesOpen} onToggle={toggleFiles} />
