@@ -30,15 +30,18 @@ export function ImagePreview({
     typeof ClipboardItem !== 'undefined'
 
   const コピー = async () => {
+    // **使えない環境では取りに行かない**（レビュー第2回）。ボタンも出していない
+    if (!コピーできる) {
+      set答え('この開き方ではコピーできません。「保存」で落としてください')
+      return
+    }
     try {
       const blob = await (await fetch(src)).blob()
-      if (!コピーできる) {
-        throw new Error('この開き方（http の LAN など）ではコピーできません。「保存」で落としてください')
-      }
       await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
       set答え('コピーしました')
-    } catch (err) {
-      set答え(err instanceof Error ? err.message : 'コピーできませんでした')
+    } catch {
+      // **ブラウザの長い英語の文をそのまま出さない**（窓の幅を越える）
+      set答え('コピーできませんでした。「保存」で落としてください')
     }
   }
 
@@ -65,7 +68,10 @@ export function ImagePreview({
           <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
           <div className="flex shrink-0 items-center gap-1">
             {答え !== null && (
-              <span data-testid={`${testId}-answer`} className="text-muted-foreground text-xs">
+              <span
+                data-testid={`${testId}-answer`}
+                className="text-muted-foreground max-w-[14rem] min-w-0 truncate text-xs"
+              >
                 {答え}
               </span>
             )}
