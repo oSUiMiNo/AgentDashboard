@@ -148,6 +148,13 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     expect(規則(".body-shell-error")).toContain("border-top-left-radius: var(--bubble-square, 0.25rem)")
   });
 
+  it("箇条書きの上は詰め、下は広げる（要望61）", () => {
+    // **隣の余白も一緒に詰める。** 相殺で大きいほうが残るので、片方だけでは効かない
+    expect(素).toMatch(/\.prose-dashboard :is\(h1, h2, h3, h4\):has\(\+ ul\)[\s\S]*?margin-bottom: calc\(var\(--prose-gap, 0\.6em\) \* 0\.5\);/)
+    expect(素).toMatch(/\.prose-dashboard ul,\s*\n\.prose-dashboard ol \{\s*\n\s*margin-top: calc\(var\(--prose-gap, 0\.6em\) \* 0\.5\);/)
+    expect(素).toMatch(/\.prose-dashboard ul \+ p,\s*\n\.prose-dashboard ol \+ p \{\s*\n\s*margin-top: calc\(var\(--prose-gap, 0\.6em\) \* 1\.25\);/)
+  });
+
   it("10.8px（0.9倍そのもの）を採っていない", () => {
     // `DESIGN.md` の情報階層で Badge の帯（10〜12）へ落ち、**本文が札の大きさになる**。
     // 11px なら Secondary Info に留まるので、階層の表を書き換えずに済む
