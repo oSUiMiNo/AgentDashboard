@@ -458,7 +458,7 @@
   --glass-thumb-tint-hot: rgb(255 255 255 / 10%);
   --glass-thumb-edge: transparent;
   --glass-thumb-shadow: none;
-  --glass-thumb-blur: blur(14px) saturate(150%) brightness(1.25) contrast(1.08);
+  --glass-thumb-blur: blur(14px);
 }
 .overlay-scroll-layer {
   position: fixed;
@@ -1649,10 +1649,11 @@
 
 /* 思考の本文も0.9倍（同じ要望）。**正式な回答（アシスタントの本文）は変えない**——
    種別で絞るのはそのためである */
-[data-testid='transcript-row'][data-kind='thinking'] .body-shell {
-  /* 行間は本文の比（1.625）のまま。字を0.9倍にすると、行の送りもそれに比例して
-     0.9倍になる（比を保つ） */
-  --body-size: calc(0.9rem * 0.9);
+[data-testid='transcript-row'][data-kind='thinking'] .prose-body {
+  /* **思考の行は `.body-shell` を持たない**（器を持たない本文）。`prose-body` の
+     既定は `0.75rem` なので、そこから0.9倍する。行間は本文の比（1.625）のまま
+     ——字を0.9倍にすると、行の送りもそれに比例して0.9倍になる */
+  font-size: calc(0.75rem * 0.9);
 }
 
 /*

@@ -1,5 +1,5 @@
 (function(){
-var 硝子='--glass-thumb-y:none;--glass-thumb-x:none;--glass-thumb-tint:rgb(255 255 255 / 4%);--glass-thumb-tint-hot:rgb(255 255 255 / 10%);--glass-thumb-edge:transparent;--glass-thumb-shadow:none;--glass-thumb-blur:blur(14px) saturate(150%) brightness(1.25) contrast(1.08);';
+var 硝子='--glass-thumb-y:none;--glass-thumb-x:none;--glass-thumb-tint:rgb(255 255 255 / 4%);--glass-thumb-tint-hot:rgb(255 255 255 / 10%);--glass-thumb-edge:transparent;--glass-thumb-shadow:none;--glass-thumb-blur:blur(14px);';
 var 太=10,余=1,短=28,見せる=900,窓=1200,続く=150,長く=3000;
 var 層=null,状態=[],意図時=-1e9,意図的=null,意図指=false,押す=null,最後=null,回る=false;
 function 根(){return document.scrollingElement||document.documentElement}

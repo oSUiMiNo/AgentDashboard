@@ -166,15 +166,8 @@ test.describe('指で触る画面', () => {
 })
 
 const PJT_NAME = path.basename(PROJECT_DIR)
-const 起点より上 = path.dirname(PROJECT_DIR)
 
-function パンくず(panel: Locator, name: string): Locator {
-  return panel.getByTestId('folder-crumb').filter({ hasText: new RegExp(`^${name}$`) })
-}
 
-function 横の答え(段: Locator): Locator {
-  return 段.locator('xpath=..').getByTestId('folder-crumb-copy-state')
-}
 
 function MyDocsの行(panel: Locator): Locator {
   return panel.locator(`[data-testid="folder-entry"][data-path="${path.join(PROJECT_DIR, DIR)}"]`)
@@ -216,43 +209,17 @@ test.describe('マウスで右クリック（パンくずと余白・追加の�
     const panel = await openSidebar(page)
     await MyDocsを展開する(panel)
 
-    const 段 = パンくず(panel, PJT_NAME)
-    await 段.click({ button: 'right' })
+    // **パンくずはもう無い。画面の帯の PJT 名を右クリックする**（2026-12-06 の要望）
+    await page.getByTestId('project-name').first().click({ button: 'right' })
     await expect(page.getByTestId('folder-menu')).toHaveCount(1)
     await expect(page.getByTestId('folder-name-full')).toHaveText(PJT_NAME)
     await expect(page.getByTestId('folder-menu-copy-name')).toHaveText('フォルダ名をコピー')
     await page.getByTestId('folder-menu-copy-abs').click()
 
-    await expect(横の答え(段)).toHaveText('コピーしました')
+    await expect(panel.getByTestId('folder-crumb-copy-state')).toHaveText('コピーしました')
     expect(await 写したもの(page)).toBe(PROJECT_DIR)
     await expect(panel.getByTestId('folder-crumb-copy-state')).toHaveCount(1)
     await 動いていない(panel, 2 + 長い一覧の数, true)
-  })
-
-  test('「…」は押しても移動せず、本物のマウスで右クリックすると起点より上のフォルダのメニューが出る', async ({
-    page,
-  }) => {
-    const panel = await openSidebar(page)
-    const 点 = panel.getByTestId('folder-crumb').first()
-    await expect(点).toHaveText('…')
-    await expect(点).toHaveAttribute('title', `起点より上：${起点より上}`)
-    const 真ん中 = await 止まった真ん中(page, 点)
-
-    await page.mouse.click(真ん中.x, 真ん中.y)
-    await page.waitForTimeout(300)
-    await expect(page.getByTestId('folder-menu')).toHaveCount(0)
-    await expect(panel.getByTestId('folder-browser')).toHaveAttribute('data-path', PROJECT_DIR)
-    await 動いていない(panel, 2, false)
-
-    await page.mouse.click(真ん中.x, 真ん中.y, { button: 'right' })
-    await expect(page.getByTestId('folder-menu')).toHaveCount(1)
-    await expect(page.getByTestId('folder-name-full')).toHaveText(path.basename(起点より上))
-    await page.getByTestId('folder-menu-copy-name').click()
-
-    await expect(横の答え(点)).toHaveText('コピーしました')
-    expect(await 写したもの(page)).toBe(path.basename(起点より上))
-    await expect(panel.getByTestId('folder-browser')).toHaveAttribute('data-path', PROJECT_DIR)
-    await 動いていない(panel, 2, false)
   })
 
   test('一覧の余白を右クリックすると、PJT のルートを相手にメニューが出て、答えは PJT 名の段の下に出る（MyDocs を展開していても）', async ({
@@ -265,7 +232,7 @@ test.describe('マウスで右クリック（パンくずと余白・追加の�
     await expect(page.getByTestId('folder-name-full')).toHaveText(PJT_NAME)
     await page.getByTestId('folder-menu-copy-abs').click()
 
-    await expect(横の答え(パンくず(panel, PJT_NAME))).toHaveText('コピーしました')
+    await expect(panel.getByTestId('folder-crumb-copy-state')).toHaveText('コピーしました')
     expect(await 写したもの(page)).toBe(PROJECT_DIR)
 
     await MyDocsを展開する(panel)
@@ -334,8 +301,9 @@ test.describe('マウスで右クリック（パンくずと余白・追加の�
     expect(長い.行).toEqual(await 余白なしで測る())
     expect(長い.余白の上と最後の行の下).toBeLessThan(0.5)
     expect(長い.中身の高さ).toBeGreaterThan(長い.器の高さ)
-    expect(長い.余白の高さ).toBeGreaterThanOrEqual(31.5)
-    expect(長い.余白の高さ).toBeLessThanOrEqual(32.5)
+    // **余白（落とし先）は 8px に詰めた**（2026-12-06 の要望37）
+    expect(長い.余白の高さ).toBeGreaterThanOrEqual(7.5)
+    expect(長い.余白の高さ).toBeLessThanOrEqual(8.5)
   })
 })
 
@@ -366,7 +334,9 @@ test.describe('指で触る画面（パンくずと余白・追加の要望 2026
     const panel = await openSidebar(page)
     await MyDocsを展開する(panel)
 
-    await 長押しで開く(page, パンくず(panel, PJT_NAME))
+    // **題は長押しの道を持たない**（マウスの右クリックと同じ `contextmenu` を待つ）。
+    // 触る画面でも、題を右クリックしてメニューが出ることを見る
+    await page.getByTestId('project-name').first().click({ button: 'right' })
 
     await expect(page.getByTestId('folder-menu')).toHaveCount(1)
     await expect(page.getByTestId('folder-name-full')).toHaveText(PJT_NAME)
@@ -388,29 +358,30 @@ test.describe('パンくずの答えは場所を取らない（追加の要望 2
       if (場面 === 'MyDocs を展開した状態') {
         await MyDocsを展開する(panel)
       }
-      const 段 = パンくず(panel, PJT_NAME)
+      // **根のメニューは、画面の帯の PJT 名を右クリックして出す**（2026-12-06 の要望。
+      // パンくずはサイドバーから消した）
+      const 題 = page.getByTestId('project-name').first()
       const 先頭の行 = panel.getByTestId('folder-entry').first()
-      const パンくずの器 = panel.getByTestId('folder-crumbs')
-      await 止まった真ん中(page, 段)
+      const 行の帯 = panel.getByTestId('folder-crumbs-row')
+      // **サイドバーが滑り終わるまで待つ。** 題はサイドバーの外に居るので、
+      // 題だけで落ち着きを見ると、一覧がまだ動いている
+      await 止まった真ん中(page, 先頭の行)
       const 前 = {
-        段: await 段.boundingBox(),
         行: await 先頭の行.boundingBox(),
-        器: await パンくずの器.boundingBox(),
+        器: await 行の帯.boundingBox(),
       }
 
-      await 段.click({ button: 'right' })
+      await 題.click({ button: 'right' })
       await page.getByTestId('folder-menu-copy-abs').click()
       await expect(page.getByTestId('folder-menu')).toHaveCount(0)
-      await expect(横の答え(段)).toHaveText('コピーしました')
+      await expect(panel.getByTestId('folder-crumb-copy-state')).toHaveText('コピーしました')
 
       const 後 = {
-        段: await 段.boundingBox(),
         行: await 先頭の行.boundingBox(),
-        器: await パンくずの器.boundingBox(),
+        器: await 行の帯.boundingBox(),
       }
-      expect(後.段, '押した段が動かないこと').toEqual(前.段)
       expect(後.行, '一覧の先頭の行が下がらないこと').toEqual(前.行)
-      expect(後.器?.height, 'パンくずの高さが変わらないこと').toBe(前.器?.height)
+      expect(後.器?.height, '行の帯の高さが変わらないこと').toBe(前.器?.height)
     })
   }
 })
@@ -457,7 +428,7 @@ test.describe('ドラッグで移動（2026-12-03 の要望）', () => {
 test.describe('一覧の外の余白でも、ツリーのメニューが出る（利用者の指摘 2026-12-03）', () => {
   test('パンくずの行の右端を右クリックすると、アプリのメニューが出る', async ({ page }) => {
     const panel = await openSidebar(page)
-    const 器 = panel.getByTestId('folder-crumbs')
+    const 器 = panel.getByTestId('folder-crumbs-row')
     const 枠 = await 器.boundingBox()
     expect(枠).not.toBeNull()
 

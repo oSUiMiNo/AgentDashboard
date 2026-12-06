@@ -156,7 +156,22 @@ function 重ね(a: 矩形, b: 矩形): 矩形 {
 }
 
 function 下の空き(el: Element): number {
-  const 値 = getComputedStyle(el).getPropertyValue('--overlay-scroll-bottom-inset')
+  // **その箱が自分で名乗ったときだけ効かせる。** 継承で子孫の箱（コードの `pre` など）まで
+  // 同じ値を受け取ると、そちらのつまみまで入力欄の高さぶん上へずれる（レビュー第1回）。
+  //
+  // ただし、名乗りは `var(--dock-h, 0px)` の形で来る。**インラインのままでは解決されない**
+  // ので、指している変数を同じ箱の計算値から引いてから読む
+  if (!(el instanceof HTMLElement)) {
+    return 0
+  }
+  const 名乗り = el.style.getPropertyValue('--overlay-scroll-bottom-inset')
+  if (名乗り === '') {
+    return 0
+  }
+  const 参照 = /^var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)$/.exec(名乗り.trim())
+  const 値 = 参照
+    ? getComputedStyle(el).getPropertyValue(参照[1]).trim() || (参照[2] ?? '')
+    : 名乗り
   const 数 = Number.parseFloat(値)
   return Number.isFinite(数) && 数 > 0 ? 数 : 0
 }

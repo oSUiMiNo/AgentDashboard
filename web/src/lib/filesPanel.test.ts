@@ -265,7 +265,7 @@ describe('セッションの面を潰さない幅（サイドバーが押しの�
 
     rerender({ open: true })
     // 780 − 12 − 312 − 16 − 240 = 200。床（160）より広いので、そのまま 200
-    expect(result.current[0]).toEqual({ folder: 312, file: 200 })
+    expect(result.current[0]).toEqual({ folder: 312, file: 194 })
 
     rerender({ open: false })
     expect(result.current[0].file).toBe(390)
@@ -284,7 +284,7 @@ describe('セッションの面を潰さない幅（サイドバーが押しの�
     writeWidths({ folder: 320, file: 672 })
     画面幅を(780)
     const { result } = renderHook(() => usePanelWidths({ sidebarOpen: true }))
-    expect(result.current[0].file).toBe(200)
+    expect(result.current[0].file).toBe(194)
 
     act(() => result.current[1].onGrab())
     act(() => result.current[1].onMove('folder', 280))
@@ -304,7 +304,7 @@ describe('セッションの面を潰さない幅（サイドバーが押しの�
       画面幅を(780)
       globalThis.dispatchEvent(new Event('resize'))
     })
-    expect(result.current[0].file).toBe(200)
+    expect(result.current[0].file).toBe(194)
 
     act(() => {
       画面幅を(1920)

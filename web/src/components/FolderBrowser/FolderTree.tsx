@@ -1126,7 +1126,8 @@ function Tree({
             }}
           />
         </ContextMenu>
-        {札(root)}
+        {/* **パンくずを出さない画面では、答えは行の側に出す**（二重に出さない） */}
+        {aboveRoot && 札(root)}
       </span>
     </nav>
   )
@@ -1177,6 +1178,9 @@ function Tree({
         ) : (
           <div data-testid="folder-crumbs-row" className="flex items-center gap-1">
             {パンくず}
+            {/* **パンくずを出さない画面では、写した答えをこの行に出す**（レビュー第1回）。
+                隠した nav の中に出すと「コピーしました」が見えない */}
+            {!aboveRoot && <span className="relative">{札(root)}</span>}
             <OpenInButtons root={root} view={開く口.view} open={開く口.open} busy={開く口.busy} />
           </div>
         )}

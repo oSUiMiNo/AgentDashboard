@@ -96,29 +96,6 @@ async function 行のメニューを開く(page: Page, 器: Locator) {
   await expect(page.getByTestId("folder-menu")).toBeVisible();
 }
 
-/** 位置が落ち着くまで待ってから、その真ん中を返す（`folder-menu.spec.ts` と同じ作法） */
-async function 止まった真ん中(
-  page: Page,
-  target: Locator,
-): Promise<{ x: number; y: number }> {
-  let 前 = await target.boundingBox();
-  for (let i = 0; i < 60; i++) {
-    await page.waitForTimeout(50);
-    const 今 = await target.boundingBox();
-    if (
-      前 &&
-      今 &&
-      前.x === 今.x &&
-      前.y === 今.y &&
-      前.width === 今.width &&
-      前.height === 今.height
-    ) {
-      return { x: 今.x + 今.width / 2, y: 今.y + 今.height / 2 };
-    }
-    前 = 今;
-  }
-  throw new Error("位置が落ち着きません");
-}
 
 test("パンくずと一覧の間は詰まっていて、名前の入力は枠で分かる", async ({ page }) => {
   /*
@@ -129,19 +106,19 @@ test("パンくずと一覧の間は詰まっていて、名前の入力は枠�
   */
   const panel = await サイドバーを開く(page);
   const パンくずの行 = panel.getByTestId("folder-crumbs-row");
+  // **パンくずそのものは出さない**（2026-12-06 の要望。根のメニューは PJT 名の右クリック）
   const パンくず = panel.getByTestId("folder-crumbs");
   const 一覧 = panel.locator('[data-testid="folder-children"]').first();
   await expect(一覧).toBeVisible();
 
   const 行箱 = await パンくずの行.boundingBox();
-  const パンくず箱 = await パンくず.boundingBox();
   const 一覧箱 = await 一覧.boundingBox();
-  expect(行箱, "パンくずの行が見えていること").not.toBeNull();
-  expect(パンくず箱, "パンくずが見えていること").not.toBeNull();
+  expect(行箱, "パンくずの行（開くボタンの行）が見えていること").not.toBeNull();
+  await expect(パンくず, "パンくずは出さない").toBeHidden();
   expect(一覧箱, "一覧が見えていること").not.toBeNull();
   expect(行箱!.height, "パンくずの行は 30px まで").toBeLessThanOrEqual(30);
-  const 下 = パンくず箱!.y + パンくず箱!.height;
-  expect(一覧箱!.y - 下, "パンくずの下から一覧の先頭まで").toBeLessThanOrEqual(12);
+  const 下 = 行箱!.y + 行箱!.height;
+  expect(一覧箱!.y - 下, "行の下から一覧の先頭まで").toBeLessThanOrEqual(12);
 
   await 行のメニューを開く(page, 行の器(panel, MYDOCS));
   await page.getByTestId("folder-menu-new-dir").click();
@@ -306,31 +283,6 @@ test.describe("右クリックのメニューから作る・名前を変える",
     await expect(入力).toHaveCount(0);
     expect(await panel.getByTestId("folder-entry").count(), "行は増えない").toBe(前);
     expect(fs.readdirSync(MYDOCS).every((n) => n !== ""), "空の名前の実体は無い").toBe(true);
-  });
-
-  test("起点より上のフォルダでは、作る・名前を変えるの項目が出ない（TP5-5）", async ({ page }) => {
-    const panel = await サイドバーを開く(page);
-    /*
-      **一覧が落ち着いてから押す。** 読み込み・折り返しでパンくずの位置は動く。
-      動いている最中に押すと、**押した先が「…」でなく空白**になり、メニューが
-      出ないまま5秒待つ（実際に1回落ちた）。種の行は MyDocs を開いたときだけ
-      現れるので、先に開いて「読み終えた」印にする。
-    */
-    await フォルダを展開した状態にする(panel, "MyDocs", MYDOCS);
-    await expect(行(panel, path.join(MYDOCS, "種.md"))).toBeVisible();
-    // 「…」は押せない部品（`pointer-events-none`）なので、**本物のマウスで右クリック**
-    const 点 = panel.getByTestId("folder-crumb").first();
-    await expect(点).toHaveAttribute("title", `起点より上：${path.dirname(ROOT)}`);
-    const 真ん中 = await 止まった真ん中(page, 点);
-    await page.mouse.click(真ん中.x, 真ん中.y, { button: "right" });
-
-    await expect(page.getByTestId("folder-menu")).toBeVisible();
-    // **根の外なので、作る・名前を変えるは1本も出ない**（サーバの `writable` が偽）
-    await expect(page.getByTestId("folder-menu-new-dir")).toHaveCount(0);
-    await expect(page.getByTestId("folder-menu-new-file")).toHaveCount(0);
-    await expect(page.getByTestId("folder-menu-rename")).toHaveCount(0);
-    // コピーは使える（メニュー自体は出ている）
-    await expect(page.getByTestId("folder-menu-copy-abs")).toBeVisible();
   });
 });
 

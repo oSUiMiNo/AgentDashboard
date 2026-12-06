@@ -128,8 +128,10 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     expect(規則(".record-fields")).toContain("line-height: calc(1.15rem * 0.9)")
     // **器（`.body-shell`）へ当てる。** 行そのものへ当てても、器が自分で
     // `--body-size` を持っているので負ける（実測で 14.4px のままだった）
-    expect(規則("[data-testid='transcript-row'][data-kind='thinking'] .body-shell")).toContain(
-      "--body-size: calc(0.9rem * 0.9)",
+    // **思考の行は `.body-shell` を持たない**（`TranscriptRow` の `shell="none"`）ので、
+    // 実際に描かれる `.prose-body` を狙う。既定 0.75rem から0.9倍
+    expect(規則("[data-testid='transcript-row'][data-kind='thinking'] .prose-body")).toContain(
+      "font-size: calc(0.75rem * 0.9)",
     )
     // **アシスタントの正式な回答は縮めない。** 0.9rem のまま
     expect(規則(".speech-bubble,\n.body-shell")).toContain("--body-size: 0.9rem")
