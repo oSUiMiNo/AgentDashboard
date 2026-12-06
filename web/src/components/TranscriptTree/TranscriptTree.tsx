@@ -15,7 +15,7 @@
  */
 
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
 import {
   SETTLE_FRAME_LIMIT,
@@ -376,6 +376,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
           4辺を囲っていた。囲むと、読む面の左右が細るうえ、区画の区切り線と二重になる。
         */
         data-edge-fade-y=""
+        style={{ '--overlay-scroll-bottom-inset': 'var(--dock-h, 0px)' } as CSSProperties}
         className="transcript-panel min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {rows.length === 0 ? (
