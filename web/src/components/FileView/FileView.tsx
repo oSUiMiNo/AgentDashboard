@@ -1050,7 +1050,7 @@ export function FileView({
         **`items-center` を外さないこと。** 伸ばす（既定の `items-stretch`）に変えると、
         タブ帯の負の余白が「外形を戻す」意味を失い、帯だけが段から溢れる（§48.18）。
       */}
-      <header className="border-border flex items-center gap-1.5 border-b has-[[data-dragging=true]]:relative has-[[data-dragging=true]]:z-10 has-[[data-landing=true]]:relative has-[[data-landing=true]]:z-10">
+      <header className="band-face flex items-center gap-1.5 has-[[data-dragging=true]]:relative has-[[data-dragging=true]]:z-10 has-[[data-landing=true]]:relative has-[[data-landing=true]]:z-10">
         {/*
           **タブ帯が、もとの相対パスの chip を置き換える**（`FileTabs`）。
           役目が同じ（いま何を見ているか）で、`title` も引き継いでいるので、
