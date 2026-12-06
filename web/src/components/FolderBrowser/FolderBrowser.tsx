@@ -260,7 +260,7 @@ export function FolderBrowser({
     ひとつ上 !== undefined &&
     (root === undefined || isUnder(root, ひとつ上.path))
   const いまの段 = path === undefined ? undefined : 内側.at(-1)
-  const 余白 = <li aria-hidden data-testid="folder-blank" className="min-h-8 flex-1" />
+  const 余白 = <li aria-hidden data-testid="folder-blank" className="min-h-2 flex-1" />
   const パンくずの答え = (at: string) => (
     <CrumbCopyState show={copied?.場所 === "パンくず" && copied.path === at && copied.state === "done"} />
   )

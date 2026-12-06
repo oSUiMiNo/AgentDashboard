@@ -420,7 +420,7 @@ test.describe("サイドバーのツリー（マウス）", () => {
     高さを揃えて見る(値, 28);
   });
 
-  test("余白の行は最上段の末尾にだけあり、最低 32px で、右クリックの相手は PJT のルート", async ({ page }) => {
+  test("余白の行は最上段の末尾にだけあり、最低 8px で、右クリックの相手は PJT のルート", async ({ page }) => {
     const panel = await PJT専用画面を開く(page);
     const menu = page.getByTestId("folder-menu");
     const 見る = async (名: string) => {
@@ -429,7 +429,7 @@ test.describe("サイドバーのツリー（マウス）", () => {
       expect(値).not.toBeNull();
       if (値 === null) return null;
       expect(値.lastTestid).toBe("folder-blank");
-      expect(値.height).toBeGreaterThanOrEqual(32);
+      expect(値.height).toBeGreaterThanOrEqual(8);
       expect(値.blanksInBranches).toBe(0);
       expect(値.blanks).toBe(1);
       await panel.getByTestId("folder-blank").click({ button: "right" });

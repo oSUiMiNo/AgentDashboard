@@ -58,6 +58,17 @@ interface Props {
    * 受け取った側の仕事**——ツリーはタブを知らない（`onRenamed` と同じ分け方）。
    */
   onDeleted?: (path: string) => void
+  /**
+   * パンくずの左に「…」（PJT より上の段）を出すか。**サイドバーでは出さない**
+   * （2026-12-06 の利用者の指定「ここ要らない。」）。プロジェクトを選ぶ画面は既定のまま。
+   */
+  aboveRoot?: boolean
+  /**
+   * **PJT の名前（画面の帯）を右クリックしたら、根のフォルダのメニューを出す**
+   * ための目印（2026-12-06 の利用者の指定）。パンくずを消した代わりに、ここから
+   * 同じメニュー（コピー・移動・改名・削除・上へ）へ行けるようにする。
+   */
+  menuAnchor?: RefObject<HTMLElement | null>
 }
 
 /* **パンくずと一覧の間は 4px**（利用者の指摘 2026-12-03「ここ余白広すぎ」）。
@@ -547,15 +558,52 @@ type 編集 =
       断り?: string
     }
 
-function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current, openIn, onRenamed, onDeleted }: Props) {
+function Tree({
+  host,
+  root,
+  loadExpanded,
+  onExpandedChange,
+  onPickFile,
+  current,
+  openIn,
+  onRenamed,
+  onDeleted,
+  aboveRoot = true,
+  menuAnchor,
+}: Props) {
   const { expanded, branches, toggle, refresh, forgetUnder } = useFolderTree({ host, root, loadExpanded, onExpandedChange })
   const 展開 = useMemo(() => new Set(expanded), [expanded])
   const { copied, copy, dismiss } = useCopyAnswer()
   const 開く口 = useSteadyOpenIn(openIn)
   const 段 = crumbsOf(root)
   const 根 = 段.at(-1) ?? { label: root, path: root }
-  const 外側 = 段.length >= 2 ? 段[段.length - 2] : undefined
+  const 外側 = aboveRoot && 段.length >= 2 ? 段[段.length - 2] : undefined
   const 器 = useRef<HTMLUListElement>(null)
+  const 根の的 = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const 外 = menuAnchor?.current
+    if (!外) {
+      return
+    }
+    const 押した = (event: MouseEvent) => {
+      const 的 = 根の的.current
+      if (!的) {
+        return
+      }
+      event.preventDefault()
+      的.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        }),
+      )
+    }
+    外.addEventListener('contextmenu', 押した)
+    return () => 外.removeEventListener('contextmenu', 押した)
+  }, [menuAnchor])
   useRevealCurrent(器, current, () => branchesSettled(root, expanded, branches))
   const [編集, set編集] = useState<編集 | null>(null)
   // 根のメニューから作成を選んだときも、フォーカスを戻さない（行のメニューと同じ理由）
@@ -1000,7 +1048,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
     <nav
       data-testid="folder-crumbs"
       aria-label="PJT のフォルダ"
-      className={`flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs${開く口 === undefined ? '' : ' min-w-0 flex-1'}`}
+      className={`${aboveRoot ? '' : 'hidden '}flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs${開く口 === undefined ? '' : ' min-w-0 flex-1'}`}
     >
       {外側 !== undefined && (
         <AboveRootCrumb
@@ -1019,6 +1067,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
               的の側にしたので、止めないと2つのメニューが同時に開く
             */}
             <span
+              ref={根の的}
               data-testid="folder-crumb"
               title={root}
               data-drop-target={落とし先 === root ? 'true' : undefined}
@@ -1201,7 +1250,7 @@ function Tree({ host, root, loadExpanded, onExpandedChange, onPickFile, current,
           onDrop={(event) => 落とした(root, 根の書けるか, event)}
         >
           {中身(root, 0)}
-          <li aria-hidden data-testid="folder-blank" className="min-h-8 flex-1" />
+          <li aria-hidden data-testid="folder-blank" className="min-h-2 flex-1" />
         </ul>
       </div>
     </TreeMenu>
