@@ -355,7 +355,7 @@ test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた
   expect(箱!.height).toBeCloseTo(27.5, 1)
   expect(箱!.y, '帯は窓の上端に付く').toBeCloseTo(0, 0)
   expect(箱!.x, '帯は窓の左端まで届く').toBeCloseTo(0, 0)
-  expect(箱!.width, '帯は窓の右端まで届く').toBeCloseTo(1000, 0)
+  expect(箱!.width, '帯は右端の少し手前まで届く（2026-12-06 の要望52で右に6pxの余白）').toBeCloseTo(994, 0)
 
   const 見た目 = await 帯.evaluate((el) => {
     const s = getComputedStyle(el)
@@ -376,7 +376,7 @@ test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた
   ).not.toBe('none')
 })
 
-test('地の余白は左12・右0で、帯のボタンだけ 8px 戻す', async ({ page }) => {
+test('地の余白は左12・右6で、帯のボタンだけ 8px 戻す（2026-12-06 の要望52）', async ({ page }) => {
   /*
     **利用者の要望「右の余白はゼロにして」「ビューの見える範囲はぎちぎちに右に伸ばして」
     「歯車は少しだけ寄せて」**（レイアウト修正_2026-1202）。右を 0 にすると、いちばん右の
@@ -391,7 +391,7 @@ test('地の余白は左12・右0で、帯のボタンだけ 8px 戻す', async 
     return [s.paddingLeft, s.paddingRight]
   })
   expect(左, '左の余白').toBe('12px')
-  expect(右, '右の余白は 0').toBe('0px')
+  expect(右, '右の余白は 6px（2026-12-06 の要望52「一番右端に少しだけ余白を入れて」）').toBe('6px')
 
   const 帯 = page.locator('header').first()
   expect(

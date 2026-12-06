@@ -172,7 +172,7 @@ function Shell() {
         **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（12）** が前提にしている
         （狭い窓のレールの `-mx-3` は `p-3` のまま）。
       */
-      className="flex h-dvh flex-col gap-1 p-3 pt-0 md:gap-2 md:pt-0 md:pb-3 md:pl-3 md:pr-0"
+      className="flex h-dvh flex-col gap-1 p-3 pt-0 md:gap-2 md:pt-0 md:pb-3 md:pl-3 md:pr-1.5"
     >
       {/*
         **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。
