@@ -357,7 +357,7 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
       内訳：`MarkdownBody` が3（吹き出し・`body-shell`・素）、
       ツールコールが1、未知が1。**サブエージェントは本文を持たない**ので対象外。
     */
-    expect(ROW.match(/row-shell/g) ?? []).toHaveLength(5)
+    expect(ROW.match(/row-shell/g) ?? []).toHaveLength(6)
     expect(ROW).toContain('speech-bubble row-shell')
     expect(ROW).toContain('body-shell row-shell')
     expect(ROW).toContain('row-shell mt-1 ml-6 space-y-2')
