@@ -207,7 +207,7 @@ describe('会話からファイルを開く', () => {
 })
 
 describe('サイドバー', () => {
-  it('起点から始まり、起点より上の行は出ない', async () => {
+  it('起点から始まり、起点より上の行は出ない（サイドバーのパンくずは出さない・2026-12-06 の要望）', async () => {
     置く()
 
     await waitFor(() =>
@@ -218,13 +218,11 @@ describe('サイドバー', () => {
     )
     await waitFor(() => expect(行(`${ROOT}/MyDocs`)).toBeInTheDocument())
 
-    // 上の段は出るが押せない。**出しても押せない段は作らない**のではなく、
-    // 現在地までの道筋は見せたうえで、外側だけを塞ぐ
-    const crumbs = screen.getAllByTestId('folder-crumb')
-    expect(crumbs.map((crumb) => crumb.textContent)).toEqual(['…', 'app'])
-    expect(crumbs[0]).toHaveAttribute('title', '起点より上：/home/me/dev')
-    expect(crumbs[0]).toBeDisabled()
-    expect(screen.getByTestId('folder-crumbs').textContent).toBe('…/app')
+    // **サイドバーではパンくずを出さない**（2026-12-06 の利用者の指定「ここ要らない」）。
+    // 根の段のメニューは、画面の帯の PJT 名を右クリックすると出る
+    expect(screen.getByTestId('folder-crumbs').className).toContain('hidden')
+    const 根の段 = screen.getByTestId('folder-crumb')
+    expect(根の段).toHaveAttribute('title', ROOT)
     expect(screen.queryByTestId('folder-up')).toBeNull()
     expect(
       screen.getAllByTestId('folder-entry').map((row) => row.getAttribute('data-path')),

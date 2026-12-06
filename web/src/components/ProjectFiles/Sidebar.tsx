@@ -84,7 +84,7 @@
  */
 
 import { motion } from 'motion/react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 import { FolderTree } from '@/components/FolderBrowser/FolderTree'
 import { useOpenIn } from '@/components/OpenIn/useOpenIn'
 import { FilesResizer } from '@/components/ProjectFiles/FilesResizer'
@@ -138,6 +138,8 @@ interface Props {
   onGrab: () => void
   onMove: (edge: PanelEdge, width: number) => void
   onDrop: () => void
+  /** PJT の名（画面の帯）——右クリックで根のメニューを出す的（2026-12-06 の指定） */
+  menuAnchor?: RefObject<HTMLElement | null>
 }
 
 export function Sidebar({
@@ -155,6 +157,7 @@ export function Sidebar({
   onGrab,
   onMove,
   onDrop,
+  menuAnchor,
 }: Props) {
   // **サイドバーを開いている間だけ問い合わせる**（畳むと木から消えて止まる）。追加シートの
   // `FolderBrowser` は開く口を持たないので、エクスプローラ・VSCode で開く口はここにしか出ない
@@ -200,7 +203,7 @@ export function Sidebar({
         /* **広い窓では余白を詰める**（利用者の要望 2026-12-02「この3か所、
            余白多すぎ」）。
  */
-        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 rounded-r-xl p-3 shadow-[14px_0_32px_-8px_var(--lift-ink)] md:absolute md:-left-3 md:w-[var(--files-folder-w,20rem)] md:px-2 md:py-2"
+        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 shadow-[14px_0_32px_-8px_var(--sidebar)] md:absolute md:-left-3 md:w-[var(--files-folder-w,20rem)] md:px-2 md:py-2"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>
@@ -234,6 +237,8 @@ export function Sidebar({
             current={current}
             onRenamed={onRenamed}
             onDeleted={onDeleted}
+            aboveRoot={false}
+            menuAnchor={menuAnchor}
             openIn={
               開く口.view === null
                 ? undefined

@@ -152,12 +152,17 @@ test('テキストでないファイルは、落ち着いた案内とブラウ�
   await expect(page.getByTestId('file-zoom')).toHaveCount(1)
 })
 
-test('サイドバーのパンくずは、PJT より上を1つにまとめる', async ({ page }) => {
+test('サイドバーはパンくずの行を出さず、根の段のメニューは PJT の名を右クリックすると出る（2026-12-06 の要望）', async ({ page }) => {
   const sidebar = await openProject(page)
   const crumbs = sidebar.getByTestId('folder-crumbs')
-  await expect(crumbs).toHaveText(`…/${path.basename(projectDir)}`)
-  await expect(sidebar.getByTestId('folder-crumb').first()).toHaveAttribute('title', `起点より上：${path.dirname(projectDir)}`)
-  expect((await crumbs.boundingBox())!.height).toBeLessThanOrEqual(40)
+  await expect(crumbs, 'パンくずは出さない').toBeHidden()
+  const 題 = page.getByTestId('project-name').first()
+  await 題.click({ button: 'right' })
+  const メニュー = page.getByRole('menu')
+  await expect(メニュー, 'PJT の名の右クリックで、根のフォルダのメニューが出る').toBeVisible()
+  await expect(メニュー.getByTestId('folder-name-full')).toHaveText(path.basename(projectDir))
+  await page.keyboard.press('Escape')
+  await expect(メニュー).toHaveCount(0)
 })
 
 test('ファイルの上部は1段で、器を持つのは選んだタブだけ', async ({ page }) => {

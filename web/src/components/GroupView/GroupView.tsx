@@ -98,6 +98,8 @@ export function GroupView({ host, project }: Props) {
     なので、帯も余白も範囲の中である。**張る先と送る先が違うので、引数も2つに分かれる。**
   */
   const rootRef = useRef<HTMLElement>(null)
+  // **PJT の名を右クリックしたら、根のフォルダのメニューを出す**（2026-12-06 の指定）
+  const 題の的 = useRef<HTMLHeadingElement>(null)
   /*
     **張る先は画面の外枠（`<main>`）であって、この画面の枠ではない。**
 
@@ -130,6 +132,7 @@ export function GroupView({ host, project }: Props) {
     project,
     open: filesOpen,
     onToggle: toggleFiles,
+    menuAnchor: 題の的,
   })
   /*
     **開いたファイルが変わったら、レールをファイル側へ寄せる**（同 設計§5）。
@@ -176,7 +179,12 @@ export function GroupView({ host, project }: Props) {
         {/* **画面の主題**なので見出しのまま。フルパスは `title` に残す（設計§16-2）。
             **大きさは §13.2 の Section Title**——セッション専用画面と揃える（§39.2）。
             構造化ビューの「履歴」の帯を外したぶん、§8 の床の見出しはここが引き受ける */}
-        <h2 className="min-w-0 truncate text-[15px] font-semibold tracking-wide" title={project}>
+        <h2
+          ref={題の的}
+          data-testid="project-name"
+          className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
+          title={project}
+        >
           {名前}
         </h2>
 

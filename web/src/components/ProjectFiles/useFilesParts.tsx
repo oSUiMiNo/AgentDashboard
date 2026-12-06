@@ -32,7 +32,7 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { FileColumn } from '@/components/ProjectFiles/FileColumn'
 import { Sidebar } from '@/components/ProjectFiles/Sidebar'
 import { usePanelWidths } from '@/lib/filesPanel'
@@ -163,7 +163,8 @@ export function useFilesParts({
   open,
   onToggle,
   sessionBeside = false,
-}: Args): FilesParts {
+  menuAnchor,
+}: Args & { menuAnchor?: RefObject<HTMLElement | null> }): FilesParts {
   /*
     いま出しているファイル。**覚える**——読み込み直すと戻る
     （`イシューグループ_2026-0813-1804` 設計§5-1）。鍵は PC と PJT の組で、
@@ -516,6 +517,7 @@ export function useFilesParts({
             onDeleted={消された}
             onPickFile={ファイルを選ぶ}
             onClose={onToggle}
+            menuAnchor={menuAnchor}
             {...grip}
           />
         )}
