@@ -1,6 +1,6 @@
 (function(){
-var 硝子='--glass-thumb-y:linear-gradient(90deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 10%) 55%, rgb(255 255 255 / 22%));--glass-thumb-x:linear-gradient(180deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 10%) 55%, rgb(255 255 255 / 22%));--glass-thumb-tint:rgb(255 255 255 / 8%);--glass-thumb-tint-hot:rgb(255 255 255 / 20%);--glass-thumb-edge:rgb(255 255 255 / 42%);--glass-thumb-shadow:inset 0 1px 0 rgb(255 255 255 / 55%), inset 0 -1px 1px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 14%), 0 2px 10px rgb(0 0 0 / 45%);--glass-thumb-blur:blur(10px) saturate(180%) brightness(1.15);';
-var 太=8,余=2,短=28,見せる=900,窓=1200,続く=150,長く=3000;
+var 硝子='--glass-thumb-y:none;--glass-thumb-x:none;--glass-thumb-tint:rgb(255 255 255 / 4%);--glass-thumb-tint-hot:rgb(255 255 255 / 10%);--glass-thumb-edge:transparent;--glass-thumb-shadow:none;--glass-thumb-blur:blur(14px) saturate(150%) brightness(1.25) contrast(1.08);';
+var 太=10,余=1,短=28,見せる=900,窓=1200,続く=150,長く=3000;
 var 層=null,状態=[],意図時=-1e9,意図的=null,意図指=false,押す=null,最後=null,回る=false;
 function 根(){return document.scrollingElement||document.documentElement}
 function 覚(t,指){意図時=Date.now();意図的=t&&t.nodeType?t:null;意図指=!!指}
@@ -21,7 +21,7 @@ function 箱(el){
 if(el===根())return{l:0,t:0,r:el.clientWidth,b:el.clientHeight};
 var q=el.getBoundingClientRect(),l=q.left+el.clientLeft,t=q.top+el.clientTop;
 return{l:l,t:t,r:l+el.clientWidth,b:t+el.clientHeight}}
-function 基(a,出){return 'all:initial!important;display:block!important;position:absolute!important;left:0!important;top:0!important;box-sizing:border-box!important;border:1px solid var(--glass-thumb-edge)!important;border-radius:999px!important;background-image:var(--glass-thumb-'+a+')!important;box-shadow:var(--glass-thumb-shadow)!important;-webkit-backdrop-filter:var(--glass-thumb-blur)!important;backdrop-filter:var(--glass-thumb-blur)!important;touch-action:none!important;transition:opacity '+(出?90:320)+'ms ease,background-color 120ms ease!important;'}
+function 基(a,出){return 'all:initial!important;display:block!important;position:absolute!important;left:0!important;top:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;background-image:var(--glass-thumb-'+a+')!important;box-shadow:var(--glass-thumb-shadow)!important;-webkit-backdrop-filter:var(--glass-thumb-blur)!important;backdrop-filter:var(--glass-thumb-blur)!important;touch-action:none!important;transition:opacity '+(出?90:320)+'ms ease,background-color 120ms ease!important;'}
 function 置(s){
 var el=s.el,b=箱(el),v={l:Math.max(b.l,0),t:Math.max(b.t,0),r:Math.min(b.r,innerWidth),b:Math.min(b.b,innerHeight)};
 if(v.r-v.l<1||v.b-v.t<1){s.f.setAttribute('style','all:initial!important;display:none!important');return}

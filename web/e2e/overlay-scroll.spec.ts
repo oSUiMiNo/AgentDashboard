@@ -64,12 +64,36 @@ test('スクロールバーは場所を取らず、ホイールで送ってい�
   await expect(つまみ).toHaveCount(1)
   await expect(つまみ).toHaveCSS('opacity', '1')
   const 位置 = (await つまみ.boundingBox())!
-  expect(位置.width).toBe(8)
+  expect(位置.width).toBe(10)
   expect(Math.abs(位置.x + 位置.width - (矩形.x + 矩形.width - 2))).toBeLessThanOrEqual(1)
   expect(await つまみ.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')
 
   await page.mouse.move(5, 5)
   await expect(page.locator('.overlay-scroll-frame[data-shown]')).toHaveCount(0, { timeout: 5_000 })
+})
+
+test('構造化ビューでは、つまみは入力欄の上で止まる（修正ラッシュ_2026-1206-0342 要望39）', async ({
+  page,
+}) => {
+  const 箱 = await 会話を流す(page)
+  const 矩形 = (await 箱.boundingBox())!
+  const 入力欄 = (await page.getByTestId('session-view').getByTestId('composer-input').boundingBox())!
+  expect(入力欄.y, '入力欄は履歴の下に浮いていること').toBeLessThan(矩形.y + 矩形.height)
+
+  await 箱.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  await page.waitForTimeout(300)
+  await page.mouse.move(矩形.x + 矩形.width / 2, 矩形.y + 矩形.height / 2)
+  await page.mouse.move(矩形.x + 矩形.width / 2, 矩形.y + 矩形.height / 2 - 20)
+  await page.waitForTimeout(300)
+  await page.mouse.wheel(0, -120)
+  const つまみ = page.locator(出ているつまみ)
+  await expect(つまみ).toHaveCount(1)
+  const 位置 = (await つまみ.boundingBox())!
+  const 枠 = (await page.locator('.overlay-scroll-frame').boundingBox())!
+  expect(位置.y + 位置.height, 'つまみが入力欄の横まで落ちないこと').toBeLessThanOrEqual(入力欄.y + 1)
+  expect(枠.y + 枠.height, 'つまみの枠も入力欄の上で終わること').toBeLessThanOrEqual(入力欄.y + 1)
 })
 
 test('出ているつまみを掴んで動かすと、その分だけ送られる（修正ラッシュ_2026-1206-0342 要望20）', async ({

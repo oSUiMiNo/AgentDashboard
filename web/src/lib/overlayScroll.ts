@@ -3,8 +3,8 @@ type 意図の種 = '指' | 'その他'
 
 export const OVERLAY_SHOW_MS = 900
 export const OVERLAY_INTENT_MS = 1200
-export const OVERLAY_INSET_PX = 2
-export const OVERLAY_THICKNESS_PX = 8
+export const OVERLAY_INSET_PX = 1
+export const OVERLAY_THICKNESS_PX = 10
 export const OVERLAY_MIN_LENGTH_PX = 28
 export const OVERLAY_FLING_GAP_MS = 150
 export const OVERLAY_FLING_MAX_MS = 3000
@@ -155,13 +155,21 @@ function 重ね(a: 矩形, b: 矩形): 矩形 {
   }
 }
 
+function 下の空き(el: Element): number {
+  const 値 = getComputedStyle(el).getPropertyValue('--overlay-scroll-bottom-inset')
+  const 数 = Number.parseFloat(値)
+  return Number.isFinite(数) && 数 > 0 ? 数 : 0
+}
+
 function 置く(s: 状態): void {
   const el = s.el
   const 箱 = 箱の矩形(el)
+  const 空き = 下の空き(el)
   let 見える = 重ね(箱, { 左: 0, 上: 0, 右: window.innerWidth, 下: window.innerHeight })
   for (const 祖先 of s.切る) {
     見える = 重ね(見える, 箱の矩形(祖先))
   }
+  見える = { ...見える, 下: Math.max(見える.上, 見える.下 - 空き) }
   const 空 = 見える.右 - 見える.左 < 1 || 見える.下 - 見える.上 < 1
   書く(s, s.枠, 'display', 空 ? 'none' : 'block')
   if (空) {
@@ -173,7 +181,7 @@ function 置く(s: 状態): void {
   書く(s, s.枠, 'height', `${見える.下 - 見える.上}px`)
 
   const 幅 = 箱.右 - 箱.左
-  const 高さ = 箱.下 - 箱.上
+  const 高さ = Math.max(0, 箱.下 - 箱.上 - 空き)
   const 縦に = s.許す.has('y') && el.scrollHeight - el.clientHeight > 1
   const 横に = s.許す.has('x') && el.scrollWidth - el.clientWidth > 1
   const 角 = OVERLAY_THICKNESS_PX + OVERLAY_INSET_PX
@@ -196,7 +204,7 @@ function 置く(s: 状態): void {
     const 進み = 全長 - 見長 > 0 ? Math.min(1, Math.max(0, 位置 / (全長 - 見長))) : 0
     s.道[軸] = 道
     const x = 軸 === 'y' ? 箱.右 - OVERLAY_INSET_PX - OVERLAY_THICKNESS_PX : 箱.左 + OVERLAY_INSET_PX + 道 * 進み
-    const y = 軸 === 'y' ? 箱.上 + OVERLAY_INSET_PX + 道 * 進み : 箱.下 - OVERLAY_INSET_PX - OVERLAY_THICKNESS_PX
+    const y = 軸 === 'y' ? 箱.上 + OVERLAY_INSET_PX + 道 * 進み : 見える.下 - OVERLAY_INSET_PX - OVERLAY_THICKNESS_PX
     書く(s, つまみ, 'width', `${軸 === 'y' ? OVERLAY_THICKNESS_PX : 長さ}px`)
     書く(s, つまみ, 'height', `${軸 === 'y' ? 長さ : OVERLAY_THICKNESS_PX}px`)
     書く(s, つまみ, 'transform', `translate(${x - 見える.左}px, ${y - 見える.上}px)`)

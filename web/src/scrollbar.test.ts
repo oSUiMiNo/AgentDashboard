@@ -44,13 +44,15 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(全部).toEqual(['none'])
   })
 
-  it('つまみはガラス：後ろをぼかして透かし、縁の光と濃淡を持つ', () => {
+  it('つまみは平らな板：丸みも枠線も持たず、後ろをぼかして透かす（2026-12-06 の要望48）', () => {
     const つまみ = 規則('.overlay-scroll-thumb')
     expect(つまみ, 'つまみの規則が見つからない').not.toBeNull()
     expect(つまみ!).toMatch(/backdrop-filter:\s*var\(--glass-thumb-blur\)/)
     expect(つまみ!).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-thumb-blur\)/)
-    expect(つまみ!).toMatch(/border:\s*1px solid var\(--glass-thumb-edge\)/)
-    expect(つまみ!).toMatch(/box-shadow:\s*var\(--glass-thumb-shadow\)/)
+    expect(つまみ!).toMatch(/border:\s*0;/)
+    expect(つまみ!).toMatch(/border-radius:\s*0;/)
+    expect(変数('--glass-thumb-edge')).toBe('transparent')
+    expect(変数('--glass-thumb-shadow')).toBe('none')
     expect(つまみ!).toMatch(/opacity:\s*0/)
     expect(つまみ!).toMatch(/pointer-events:\s*none/)
     expect(変数('--glass-thumb-blur')).toMatch(/blur\(/)
@@ -89,10 +91,10 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
 
     const つまみ = 規則('.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider')
     expect(つまみ).not.toBeNull()
-    expect(つまみ!).toMatch(/width:\s*8px !important/)
-    expect(つまみ!).toMatch(/border-radius:\s*999px !important/)
+    expect(つまみ!).toMatch(/width:\s*10px !important/)
+    expect(つまみ!).toMatch(/border-radius:\s*0 !important/)
     expect(つまみ!).toMatch(/background-image:\s*var\(--glass-thumb-y\) !important/)
-    expect(つまみ!).toMatch(/border:\s*1px solid var\(--glass-thumb-edge\) !important/)
+    expect(つまみ!).toMatch(/border:\s*0 !important/)
     expect(つまみ!).toMatch(/backdrop-filter:\s*var\(--glass-thumb-blur\)/)
   })
 
