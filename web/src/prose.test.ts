@@ -123,7 +123,7 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     for (const 行 of 大きさ) expect(行).not.toContain("px");
   });
 
-  it("機械の記録と思考の本文だけ、0.9倍に縮めてある（要望54。正式な回答はそのまま）", () => {
+  it("機械の記録と思考の本文は0.9倍、正式な回答は0.95倍（要望54・55）", () => {
     expect(規則(".record-fields")).toContain("font-size: calc(0.75rem * 0.9)")
     expect(規則(".record-fields")).toContain("line-height: calc(1.15rem * 0.9)")
     // **器（`.body-shell`）へ当てる。** 行そのものへ当てても、器が自分で
@@ -133,8 +133,13 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     expect(規則("[data-testid='transcript-row'][data-kind='thinking'] .prose-body")).toContain(
       "font-size: calc(0.75rem * 0.9)",
     )
-    // **アシスタントの正式な回答は縮めない。** 0.9rem のまま
+    // **正式な回答は、このあと 0.95 倍の規則で上書きされる**（要望55）
     expect(規則(".speech-bubble,\n.body-shell")).toContain("--body-size: 0.9rem")
+    // **`.body-shell` の規則は2つある**（器のトークンと、0.95倍の上書き）。後者を
+    // 名指しで見る——`規則()` は最初の1つしか返さない
+    expect(素).toMatch(
+      /\.body-shell \{\s*--body-size: calc\(0\.9rem \* 0\.95\);\s*--prose-gap: calc\(0\.78em \/ 0\.95\);\s*\}/,
+    )
   });
 
   it("エラーの吹き出しは、他の吹き出しと同じ位置から出て同じだけ右を空ける（要望56）", () => {

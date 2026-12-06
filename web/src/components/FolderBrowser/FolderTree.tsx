@@ -1173,6 +1173,9 @@ function Tree({
           set落とし先(null)
         }}
       >
+        {/* **答えは分岐の外に置く**（レビュー第2回）。開くボタンが無い画面
+            （別の PC のセッション）でも「コピーしました」を出す */}
+        {!aboveRoot && 開く口 === undefined && <span className="relative">{札(root)}</span>}
         {開く口 === undefined ? (
           パンくず
         ) : (
@@ -1254,7 +1257,20 @@ function Tree({
           onDrop={(event) => 落とした(root, 根の書けるか, event)}
         >
           {中身(root, 0)}
-          <li aria-hidden data-testid="folder-blank" className="min-h-2 flex-1" />
+          <li
+            data-testid="folder-blank"
+            aria-hidden={移動の相手 === null || undefined}
+            // **移動先を選んでいる間は、根へ移す的になる**（レビュー第2回）。サイドバーでは
+            // パンくずの根の段を消したので、指で触る画面が根へ移す道をここへ残す
+            onClick={() => {
+              const 元 = 移動の相手
+              if (元 === null || (元.kind !== 'dir' && 元.kind !== 'file')) {
+                return
+              }
+              void 移す({ path: 元.path, name: 元.name, kind: 元.kind, 親: 元.親 ?? root }, root)
+            }}
+            className="min-h-2 flex-1"
+          />
         </ul>
       </div>
     </TreeMenu>

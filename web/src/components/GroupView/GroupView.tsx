@@ -173,7 +173,7 @@ export function GroupView({ host, project }: Props) {
         帯のロゴとブラウザの戻るで戻る。**帯を詰めて、その分をセッションと
         ファイルビュアの高さへ回す**（同じ要望）。
       */}
-      <header className="band-float relative z-50 flex items-center gap-1.5">
+      <header className="band-float relative md:z-50 flex items-center gap-1.5">
         <FilesToggle open={filesOpen} onToggle={toggleFiles} />
 
         {/* **画面の主題**なので見出しのまま。フルパスは `title` に残す（設計§16-2）。

@@ -166,10 +166,10 @@ function Shell() {
         4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
 
         **左右は別扱い**（利用者の要望「右の余白はゼロにして」「ビューの見える範囲は
-        ぎちぎちに右に伸ばして」「歯車は少しだけ寄せて」）。**左は 24 → 12px、右は 0**。
-        右を 0 にすると、いちばん右のセッション・ファイルビュアの面が窓の端まで届く。
-        帯の右端のボタンだけは、端に貼り付かないよう `header` 側で少し戻す。
-        **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（12）** が前提にしている
+        ぎちぎちに右に伸ばして」「歯車は少しだけ寄せて」）。**左は 24 → 12px、右は
+        2026-12-06 の要望52（「一番右端に少しだけ余白を入れて」）で 0 → 6px**。
+        帯の右端のボタンだけは、端に貼り付かないよう `header` 側でさらに 8px 戻す。
+        **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（18）** が前提にしている
         （狭い窓のレールの `-mx-3` は `p-3` のまま）。
       */
       className="flex h-dvh flex-col gap-1 p-3 pt-0 md:gap-2 md:pt-0 md:pb-3 md:pl-3 md:pr-1.5"
@@ -187,7 +187,7 @@ function Shell() {
         「5個を超えるなら畳む」だが、いまは 5個ちょうどなので、畳まずに2段目へ送る。
       */}
       {/* **右端のボタンは端に貼り付けない**（利用者の要望「歯車は少しだけ寄せて」）。
-          ビューは右端まで伸ばす（`main` の `md:pr-0`）が、帯の操作だけは 8px 戻す */}
+          ビューは右の6px手前まで（`main` の `md:pr-1.5`）、帯の操作はさらに 8px 戻す */}
       <header className="band-float border-border relative z-20 -mx-3 flex min-h-[27.5px] flex-wrap items-center gap-2 border-b px-3 md:mr-0 md:pr-2">
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>

@@ -52,7 +52,9 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(つまみ!).toMatch(/border:\s*0;/)
     expect(つまみ!).toMatch(/border-radius:\s*0;/)
     expect(変数('--glass-thumb-edge')).toBe('transparent')
-    expect(変数('--glass-thumb-shadow')).toBe('none')
+    // **白い文書の上でも消えない**（レビュー第2回）。外枠ではなく、内側の1本の線
+    expect(変数('--glass-thumb-shadow')).toContain('inset')
+    expect(変数('--glass-thumb-shadow')).not.toContain('0 0 0 1px rgb(0 0 0 / 14%)')
     expect(つまみ!).toMatch(/opacity:\s*0/)
     expect(つまみ!).toMatch(/pointer-events:\s*none/)
     expect(変数('--glass-thumb-blur')).toMatch(/blur\(/)
