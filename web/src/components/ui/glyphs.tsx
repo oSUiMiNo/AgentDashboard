@@ -89,8 +89,11 @@ export function PencilGlyph({ className }: { className?: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path fill="currentColor" d="M11.5 6.5 14.5 9.5 7 17 3 20 4 14Z" />
-      <path fill="currentColor" d="M16 5 17.5 3.5a2.1 2.1 0 0 1 3 3L19 8Z" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M3 21l1.2-4.2L16.8 4.2a2.4 2.4 0 0 1 3.4 3.4L7.2 19.8 3 21z"
+      />
     </svg>
   )
 }
