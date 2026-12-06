@@ -175,6 +175,8 @@ const reviving = new Set<CardId>()
  */
 const branching = new Map<CardId, string | null>()
 
+const branchVeilLifted = new Set<CardId>()
+
 /**
  * そのカードに溜まっている断り（復旧設計§9-5・細かい修正 設計§7-1）。
  *
@@ -698,6 +700,7 @@ export function markBranching(cardId: CardId, claudeSessionId: string | null) {
     return
   }
   branching.set(cardId, claudeSessionId)
+  branchVeilLifted.delete(cardId)
   // 前の理由は消す。押し直したのに古い断りが残っていると、今回の結果と読めてしまう
   clearCardNotices(cardId, 'branch')
   // **鳴らすのは、消す断りが無くても**（`markReviving` と同じ理由）
@@ -716,6 +719,28 @@ export function useBranching(cardId: CardId): boolean {
   return useSyncExternalStore(
     (listener) => subscribeCard(cardId, listener),
     () => branching.has(cardId),
+    () => false,
+  )
+}
+
+export function liftBranchVeil(cardId: CardId) {
+  if (!branching.has(cardId) || branchVeilLifted.has(cardId)) {
+    return
+  }
+  branchVeilLifted.add(cardId)
+  notifyCard(cardId)
+}
+
+export function lowerBranchVeil(cardId: CardId) {
+  if (branchVeilLifted.delete(cardId)) {
+    notifyCard(cardId)
+  }
+}
+
+export function useBranchVeilLifted(cardId: CardId): boolean {
+  return useSyncExternalStore(
+    (listener) => subscribeCard(cardId, listener),
+    () => branching.has(cardId) && branchVeilLifted.has(cardId),
     () => false,
   )
 }
@@ -965,6 +990,7 @@ export function clearSessions() {
   // **枝分かれの印も畳む。** `reviving` の隣に足し忘れていた（2026-09-07 に気づいた）
   // ——残ると、次に同じカードを見たときにボタンが押せないまま居座る
   branching.clear()
+  branchVeilLifted.clear()
   cardNotices.clear()
   // **時計を取り消してから捨てる。** 変数だけ `null` にすると本体は生き残り、
   // 以後に張った時計を誰も取り消せなくなる（古いほうが発火して印を消すため）

@@ -748,6 +748,11 @@ describe('SessionView の操作列は、区画の真上', () => {
     expect(screen.getByTestId('session-ops').hasAttribute('inert')).toBe(false)
     expect(screen.getByTestId('branch-progress')).toHaveTextContent('ブランチを作成しています')
 
+    cleanup()
+    renderView({ compact: false })
+    expect(screen.queryByTestId('branch-overlay')).toBeNull()
+    expect(screen.getByTestId('branch-progress')).toHaveTextContent('ブランチを作成しています')
+
     act(() => {
       applySessionSnapshot([{ ...席, status: { kind: 'waiting_input' } }])
     })

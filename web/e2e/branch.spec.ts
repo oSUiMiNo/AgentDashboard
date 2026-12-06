@@ -185,10 +185,22 @@ test('作業中でも押せて、待っていると分かる', async ({ page }) 
   await 入力.click({ force: true })
   await expect(入力).not.toBeFocused()
 
+  const 元の窓 = page.viewportSize()!
+  await page.setViewportSize({ width: 400, height: 800 })
+  const 札 = await 幕.getByTestId('branch-overlay-card').boundingBox()
+  expect(札!.x).toBeGreaterThanOrEqual(0)
+  expect(札!.x + 札!.width).toBeLessThanOrEqual(400.5)
+  await page.setViewportSize(元の窓)
+
   await 幕.getByTestId('branch-overlay-dismiss').click()
   await expect(幕).toHaveCount(0)
   await 入力.click()
   await expect(入力).toBeFocused()
+
+  await page.locator(`[data-testid="session-view"][data-card-id="${カード}"]`).getByTestId('zoom-toggle').click()
+  await expect(page.getByTestId('zoom-toggle')).toHaveAttribute('data-zoom', 'out')
+  await expect(page.getByTestId('branch-overlay')).toHaveCount(0)
+  await expect(page.getByTestId('branch-progress')).toContainText('ブランチを作成しています')
 })
 
 test('操作列は、枝分かれを足しても2行のまま', async ({ page }) => {

@@ -18,6 +18,7 @@
  */
 
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -68,7 +69,10 @@ import { useNow } from '@/lib/sessions'
 import { useGoHome, useHomeFor } from '@/lib/useHome'
 import { useAuthStore } from '@/stores/auth'
 import {
+  liftBranchVeil,
+  lowerBranchVeil,
   useBranching,
+  useBranchVeilLifted,
   useCardError,
   useCardNotices,
   useReviving,
@@ -117,6 +121,7 @@ export function SessionView({
   // 枝分かれの進行中（ブランチ設計§7-4）。**早期 return より前で呼ぶ**——
   // カードが一瞬消える瞬間があるので、`session` を待つとフックの数が回ごとに変わる
   const branching = useBranching(cardId)
+  const 待つ間は幕を外す = useBranchVeilLifted(cardId)
   const cardError = useCardError(cardId)
   const notices = useCardNotices(cardId)
   const agents = useSettingsStore((state) => state.settings.agents)
@@ -140,7 +145,6 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
-  const [待つ間は幕を外す, set待つ間は幕を外す] = useState(false)
   const メモの入口 = useRef<HTMLButtonElement>(null)
   // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
@@ -219,6 +223,13 @@ export function SessionView({
     return () => observer.disconnect()
   }, [浮かせる])
 
+  const 作業中 = session?.status.kind === 'working' || session?.status.kind === 'stalled'
+  useEffect(() => {
+    if (待つ間は幕を外す && !作業中) {
+      lowerBranchVeil(cardId)
+    }
+  }, [待つ間は幕を外す, 作業中, cardId])
+
   if (!session) {
     // 消えた直後の一瞬。単独表示のときは呼び出し側が「見つかりません」を出す
     return null
@@ -234,9 +245,6 @@ export function SessionView({
   const 枝分かれの可否 = 枝分かれできる理由(session)
   const ターンを待っている =
     branching && (session.status.kind === 'working' || session.status.kind === 'stalled')
-  if (待つ間は幕を外す && !ターンを待っている) {
-    set待つ間は幕を外す(false)
-  }
   const 幕 = branching && !(待つ間は幕を外す && ターンを待っている)
   // **名前だけを出す**（設計§14-5）。同じ名前が複数あるときだけ番号が付く。
   // フルパスは `title` に残すので、確かめたいときは乗せれば読める
@@ -431,26 +439,31 @@ export function SessionView({
         {幕 && (
           <div
             data-testid="branch-overlay"
-            className="bg-background/65 absolute inset-0 z-10 flex items-center justify-center backdrop-blur-[2px] [@media(prefers-reduced-transparency:reduce)]:bg-background/95"
+            className="bg-background/65 absolute inset-0 z-10 backdrop-blur-[2px] [@media(prefers-reduced-transparency:reduce)]:bg-background/95"
           >
-            <div className="bg-popover/95 flex max-w-[min(22rem,90%)] items-start gap-3 rounded-lg px-4 py-3 shadow-lg">
-              <BranchGlyph className="mt-0.5 size-5 shrink-0 text-cyan-300" />
-              <div className="min-w-0" role="status" aria-live="polite">
-                <p className="text-sm font-medium">ブランチを作成しています</p>
-                <p data-testid="branch-progress" className="text-muted-foreground mt-0.5 text-xs">
-                  {枝分かれの途中経過(session.status.kind)}
-                </p>
-                {ターンを待っている && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    data-testid="branch-overlay-dismiss"
-                    onClick={() => set待つ間は幕を外す(true)}
-                    className="text-muted-foreground -ml-2 mt-2"
-                  >
-                    待っている間は操作する
-                  </Button>
-                )}
+            <div className="flex h-full w-[min(100%,100vw)] items-center justify-center px-3">
+              <div
+                data-testid="branch-overlay-card"
+                className="bg-popover/95 flex max-w-[min(22rem,100%)] items-start gap-3 rounded-lg px-4 py-3 shadow-lg"
+              >
+                <BranchGlyph className="mt-0.5 size-5 shrink-0 text-cyan-300" />
+                <div className="min-w-0" role="status" aria-live="polite">
+                  <p className="text-sm font-medium">ブランチを作成しています</p>
+                  <p data-testid="branch-progress" className="text-muted-foreground mt-0.5 text-xs">
+                    {枝分かれの途中経過(session.status.kind)}
+                  </p>
+                  {ターンを待っている && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      data-testid="branch-overlay-dismiss"
+                      onClick={() => liftBranchVeil(session.card_id)}
+                      className="text-muted-foreground -ml-2 mt-2"
+                    >
+                      待っている間は操作する
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
