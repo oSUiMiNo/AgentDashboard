@@ -211,7 +211,9 @@ function 置く(s: 状態): void {
     }
     つまみ.setAttribute('data-active', '')
     const 全長 = 軸 === 'y' ? el.scrollHeight : el.scrollWidth
-    const 見長 = 軸 === 'y' ? el.clientHeight : el.clientWidth
+    // **見えている長さで割る**（レビュー第3回）。下の空き（入力欄のぶん）を引かずに
+    // 割ると、実際より長いつまみになる
+    const 見長 = 軸 === 'y' ? Math.max(0, el.clientHeight - 空き) : el.clientWidth
     const 位置 = 軸 === 'y' ? el.scrollTop : el.scrollLeft
     const 線 = Math.max(0, (軸 === 'y' ? 高さ : 幅) - OVERLAY_INSET_PX * 2 - (軸 === 'y' ? (横に ? 角 : 0) : 縦に ? 角 : 0))
     const 長さ = Math.min(線, Math.max(OVERLAY_MIN_LENGTH_PX, (線 * 見長) / 全長))

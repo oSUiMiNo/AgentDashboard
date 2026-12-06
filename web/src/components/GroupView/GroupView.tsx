@@ -182,6 +182,14 @@ export function GroupView({ host, project }: Props) {
         <h2
           ref={題の的}
           data-testid="project-name"
+          onContextMenu={(event) => {
+            // **サイドバーが閉じていると、メニューの持ち主（ツリー）が居ない**
+            // （レビュー第3回）。先に開いてから、そちらへ右クリックを渡す
+            if (!filesOpen) {
+              event.preventDefault()
+              toggleFiles()
+            }
+          }}
           className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
           title={project}
         >
@@ -200,9 +208,9 @@ export function GroupView({ host, project }: Props) {
       </header>
 
       {/*
-        取り合いの器。**`relative` を足す**——サイドバーは広い画面で
-        `absolute` になり、この箱の左端と高さを基準にする（設計§2）。`fixed` のままだと
-        画面の上端から被さり、アプリのヘッダ（設定・アカウント）まで覆う
+        取り合いの器。**サイドバーは広い画面では窓に固定**（`md:fixed` でアプリの
+        帯のすぐ下から窓の下端まで）。ここへ `relative` を置くのは、レールや
+        中身の列の寄せ先が要るためで、サイドバーの基準ではない（2026-12-06 の要望51）
       */}
       <div className="relative flex min-h-0 flex-1">
         {/* **レールの外。** 一緒に流れると、横へ動かしたとき左のものが消える */}

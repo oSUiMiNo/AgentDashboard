@@ -1269,7 +1269,8 @@ function Tree({
               }
               void 移す({ path: 元.path, name: 元.name, kind: 元.kind, 親: 元.親 ?? root }, root)
             }}
-            className="min-h-2 flex-1"
+            // **移動先を選んでいる間は、指で押せる高さを残す**（レビュー第3回）
+            className={`${移動の相手 !== null ? 'min-h-8' : 'min-h-2'} flex-1`}
           />
         </ul>
       </div>
