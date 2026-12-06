@@ -453,7 +453,7 @@ describe("畳まれた行の要約を沈める（細かい修正 項目8）", ()
   const ROW = 読む("components/TranscriptTree/TranscriptRow.tsx");
 
   it("専用のトークンを持ち、地に対して床を越えている", () => {
-    // 0.68 は地（oklch(0.183 0.004 286)）に対して 6.48:1。
+    // 0.68 は地（oklch(0.196 0.004 286)）に対して 6.33:1。
     // **下限ぎりぎり（0.5736＝4.5 ちょうど）は採らない**——地が動いたときに一発で割る
     expect(素).toContain("--fold-muted: oklch(0.68 0.010 286)");
     expect(素).toContain("--color-fold-muted: var(--fold-muted)");
