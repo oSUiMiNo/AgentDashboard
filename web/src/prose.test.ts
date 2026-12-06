@@ -144,6 +144,8 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
 
   it("エラーの吹き出しは、他の吹き出しと同じ位置から出て同じだけ右を空ける（要望56）", () => {
     expect(規則(".body-shell-error")).toContain("margin-inline: 0.5rem")
+    // **左肩の丸みも吹き出しと同じ**（要望59）
+    expect(規則(".body-shell-error")).toContain("border-top-left-radius: var(--bubble-square, 0.25rem)")
   });
 
   it("10.8px（0.9倍そのもの）を採っていない", () => {
