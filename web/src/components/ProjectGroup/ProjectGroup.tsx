@@ -30,7 +30,6 @@ import { 重ねる } from '@/lib/handlers'
 import { usePress } from '@/lib/usePress'
 import { useSettingsStore } from '@/stores/settings'
 import { saveCardOrder } from '@/stores/sessions'
-import { useNavigate } from 'react-router'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
 import { projectDisplayName } from '@/lib/path'
 import { useProjects } from '@/stores/projects'
@@ -89,7 +88,6 @@ export function ProjectGroup({
   reordering = false,
   scroller,
 }: Props) {
-  const navigate = useNavigate()
   const text = sectionText(kind)
   /*
     **PJT 専用画面と同じ関数で名前を出す**（細かい修正 設計§4-3）。同じ規則で同じ番号が
@@ -121,7 +119,8 @@ export function ProjectGroup({
     id: projectId ?? '',
     // 長押しで選んだら、**そのまま掴めるようにする**
     onLongPress: 掴み.arm,
-    onOpen: () => navigate(projectPath(host, project)),
+    // **素の押しでも新しいタブで開く**（2026-12-09 の要望68）
+    onOpen: () => window.open(projectPath(host, project), '_blank', 'noopener'),
     // **コメントだけでは実装にならない。** 空文字の ID でも選べてしまっていた
     selectable: projectId !== undefined,
     /*

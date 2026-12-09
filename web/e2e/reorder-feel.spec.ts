@@ -367,7 +367,9 @@ test('キーボードだけで、選んで動かして開ける', async ({ page 
   expect(page.url()).not.toContain('/s/')
   // 帯の「前へ」へ Tab で辿り着く
   const 前へ = page.getByTestId('bulk-move-back')
-  for (let i = 0; i < 12; i += 1) {
+  // **数え上げない。** 帯へ至るまでの Tab の回数は、画面の部品が増えるたびに変わる
+  // （2026-12-09 に 12 回では届かなくなった）。**届くまで押し、届かなければ落ちる**
+  for (let i = 0; i < 40; i += 1) {
     if (await 前へ.evaluate((el) => el === document.activeElement)) break
     await page.keyboard.press('Tab')
   }

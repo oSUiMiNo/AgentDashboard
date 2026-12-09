@@ -251,12 +251,14 @@ describe('SessionTile', () => {
     expect(screen.queryByTestId('hook-warning')).not.toBeInTheDocument()
   })
 
-  it('小窓をダブルクリックすると専用画面へ移る', async () => {
-    // **落ちたから直したのではなく、仕様が変わったので書き換えた**（設計§10-1）。
-    // PC はシングルで「選ぶ」、ダブルで「開く」（§4-1）
+  it('小窓をダブルクリックすると、専用画面を新しいタブで開く（要望68）', async () => {
+    // PC はシングルで「選ぶ」、ダブルで「開く」（§4-1）。**開き先は新しいタブ**に
+    // 変わった（2026-12-09 の要望68）——いまのタブを遷移させない
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
     await userEvent.dblClick(screen.getByTestId('session-tile'))
-    expect(screen.getByText('専用画面')).toBeInTheDocument()
+    expect(open).toHaveBeenCalledWith(`/s/${CARD}`, '_blank', 'noopener')
+    expect(screen.queryByText('専用画面')).toBeNull()
   })
 
   it('小窓をシングルクリックすると、開かずに選ばれる', async () => {
@@ -270,9 +272,9 @@ describe('SessionTile', () => {
     // **ブラウザは `dblclick` の前に `click` を2回発火する**ので、シングルが
     // 「選ぶ」なら2回で打ち消し合って元へ戻る。**開いたうえに選ばれたまま**に
     // ならないことを、開いた先で見る（小窓そのものは外れている）
+    vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
     await userEvent.dblClick(screen.getByTestId('session-tile'))
-    expect(screen.getByText('専用画面')).toBeInTheDocument()
     expect(getSelection().ids).toEqual([])
   })
 })
@@ -970,13 +972,14 @@ describe('SessionTile の復旧', () => {
 
   it('小窓はいままでどおりキーボードで到達でき、Enter で開く', async () => {
     // 器を `div` に変えていないことの担保（設計§9-1）
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(stale())
 
     await userEvent.tab()
     expect(screen.getByTestId('session-tile')).toHaveFocus()
 
     await userEvent.keyboard('{Enter}')
-    expect(screen.getByText('専用画面')).toBeInTheDocument()
+    expect(open.mock.calls[0]?.[0]).toBe(`/s/${CARD}`)
   })
 
   it('小窓は Space で選ぶだけで、開かない', async () => {
@@ -1719,14 +1722,14 @@ describe('SessionTile の中クリック', () => {
     expect(screen.queryByText('専用画面')).toBeNull()
   })
 
-  it('素の Enter は今までどおり、いまのタブで開く', () => {
+  it('素の Enter も、新しいタブで開く（要望68）', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
 
     fireEvent.click(screen.getByTestId('session-tile'), { detail: 0 })
 
-    expect(open).not.toHaveBeenCalled()
-    expect(screen.getByText('専用画面')).toBeInTheDocument()
+    expect(open.mock.calls[0]?.[0]).toBe(`/s/${CARD}`)
+    expect(open.mock.calls[0]?.[1]).toBe('_blank')
   })
 
   it('**中クリックしても、いまのタブは遷移しない**', () => {

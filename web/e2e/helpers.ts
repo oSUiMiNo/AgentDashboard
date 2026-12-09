@@ -391,7 +391,28 @@ export async function expectTerminalToContain(page: Page, marker: string) {
 }
 
 /** 一覧画面を開き、接続が確立するまで待つ。 */
+/**
+ * **新しいタブを、テストの都合で「同じタブの遷移」にする**（2026-12-09 の要望68）。
+ *
+ * 一覧のカードと PJT の枠は、素のダブルクリック・タップで**新しいタブに開く**。
+ * 画面の行き先を確かめるだけのテストは、そのままだと元のタブが動かず落ちる。
+ * ここで `window.open` を `location.assign` に差し替え、**行き先を同じタブで確かめる**。
+ * 新しいタブそのものの振る舞いは `dashboard.spec.ts` の専用の1本が見張る
+ * （あちらはこの差し替えを通さない別の文脈で開く）。
+ */
+export async function 新しいタブを同じタブにする(page: Page) {
+  await page.addInitScript(() => {
+    window.open = ((url?: string | URL) => {
+      if (url !== undefined) {
+        location.assign(String(url))
+      }
+      return null
+    }) as typeof window.open
+  })
+}
+
 export async function openDashboard(page: Page) {
+  await 新しいタブを同じタブにする(page)
   await page.goto('/')
   await expect(page).toHaveTitle('AgentDashboard')
   await signInIfAsked(page)

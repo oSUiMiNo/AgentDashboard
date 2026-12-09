@@ -134,16 +134,18 @@ describe('ProjectGroup', () => {
     expect(screen.getAllByTestId('session-tile')).toHaveLength(2)
   })
 
-  it('余白をダブルクリックするとプロジェクトの画面へ移る', async () => {
-    // **落ちたから直したのではなく、仕様が変わったので書き換えた**（設計§10-1）。
-    // PC はシングルで「選ぶ」、ダブルで「開く」になった（§4-1）——掴む操作と
-    // 開く操作が同じ押し方だと、並べ替えようとして開いてしまうため
+  it('余白をダブルクリックすると、プロジェクトの画面を新しいタブで開く（要望68）', async () => {
+    // PC はシングルで「選ぶ」、ダブルで「開く」（§4-1）。**開き先は新しいタブ**に
+    // 変わった（2026-12-09 の要望68）——いまのタブを遷移させない
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')])
 
     await userEvent.dblClick(screen.getByTestId('project-group'))
     // 鍵に PC が入る（設計§16）。パスだけでは別の PC の同名 PJT を指し分けられない
-    expect(screen.getByTestId('current-path')).toHaveTextContent(
+    expect(open).toHaveBeenCalledWith(
       `/p/local/${encodeURIComponent(PROJECT)}`,
+      '_blank',
+      'noopener',
     )
   })
 
@@ -156,11 +158,12 @@ describe('ProjectGroup', () => {
     expect(screen.getByTestId('current-path')).not.toHaveTextContent('/p/')
   })
 
-  it('小窓をダブルクリックしたときは余白のクリックにならない', async () => {
+  it('小窓をダブルクリックしたときは余白のクリックにならない（新しいタブで開く・要望68）', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')])
 
     await userEvent.dblClick(screen.getByTestId('session-tile'))
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/s/a')
+    expect(open).toHaveBeenCalledWith('/s/a', '_blank', 'noopener')
   })
 
   it('カードから逆算した箱には「×」を出さない', () => {
@@ -321,11 +324,12 @@ describe('ProjectGroup', () => {
   it('何も選んでいなければ、枠のタップで開く', async () => {
     // **遷移が消えるのは選択中だけ。** ここが緩むと、直したつもりで枠を開けなくしてしまう
     指の画面にする()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')], 'p1')
 
     await userEvent.click(screen.getByTestId('project-group'))
 
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/p/')
+    expect(open.mock.calls[0]?.[0]).toContain('/p/')
   })
 
   it('カードを選んでいる間は、枠をタップしても遷移せず選択だけが解ける', async () => {
@@ -353,13 +357,14 @@ describe('ProjectGroup', () => {
   it('解いたあと、もう一度タップすれば開く', async () => {
     // 猶予は置かない（決めたこと3）。置くと今度は「押したのに開かない」が生まれる
     指の画面にする()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')], 'p1')
     act(() => toggleSelect('card', 'a'))
 
     await userEvent.click(screen.getByTestId('project-group'))
     await userEvent.click(screen.getByTestId('project-group'))
 
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/p/')
+    expect(open.mock.calls[0]?.[0]).toContain('/p/')
   })
 
   it('記録を持たない枠も、何も選んでいなければタップで開く', async () => {
@@ -370,11 +375,12 @@ describe('ProjectGroup', () => {
       なるが、純関数のテストも「選択中は解ける」テストもそれを捕まえない。
     */
     指の画面にする()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')])
 
     await userEvent.click(screen.getByTestId('project-group'))
 
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/p/')
+    expect(open.mock.calls[0]?.[0]).toContain('/p/')
   })
 
   it('記録を持たない枠も、選択中は解けるだけ', async () => {
@@ -415,6 +421,7 @@ describe('ProjectGroup', () => {
 
   it('枠はキーボードで到達でき、Space で選び、Enter で開く', async () => {
     // **直す前は `<section>` に Tab が止まらず、キーボードでは枠を選べなかった**（設計§15-6）
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([], 'p1')
 
     await userEvent.tab()
@@ -422,7 +429,7 @@ describe('ProjectGroup', () => {
     await userEvent.keyboard(' ')
     expect(getSelection()).toEqual({ kind: 'project', ids: ['p1'] })
     await userEvent.keyboard('{Enter}')
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/p/')
+    expect(open.mock.calls[0]?.[0]).toContain('/p/')
   })
 
   it('記録を持たない枠は、長押ししても選ばれない', () => {
@@ -593,14 +600,14 @@ describe('ProjectGroup の中クリック', () => {
     expect(screen.getByTestId('current-path')).toHaveTextContent('/')
   })
 
-  it('素の Enter は今までどおり、いまのタブで開く', () => {
+  it('素の Enter も、新しいタブで開く（要望68）', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderGroup([meta('a')], 'pid-1')
 
     fireEvent.keyDown(screen.getByTestId('project-group'), { key: 'Enter' })
 
-    expect(open).not.toHaveBeenCalled()
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/p/')
+    expect(open.mock.calls[0]?.[0]).toContain('/p/')
+    expect(open.mock.calls[0]?.[1]).toBe('_blank')
   })
 
   it('中ボタンの mousedown で、ブラウザの自動スクロールを止める', () => {
