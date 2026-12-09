@@ -71,7 +71,7 @@ import {
   originOf,
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
-import { toggleCommand, toggleRaw } from '@/stores/transcript'
+import { getNode, toggleCommand, toggleRaw } from '@/stores/transcript'
 import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
@@ -286,6 +286,20 @@ export const TranscriptRow = memo(function TranscriptRow({
   // `row.node` の無いまま流れ込む）
   if (row.kind === 'queued-more') {
     return <QueuedMore row={row} />
+  }
+  if (row.kind === 'images') {
+    // **束ねた並びから、画像のノードを引き直す。** 行はIDだけを持つ
+    const items = row.members.flatMap((id) => {
+      const node = getNode(cardId, id)
+      return node !== undefined && node.node.kind === 'image'
+        ? [{ id, node: node.node }]
+        : []
+    })
+    return (
+      <div data-testid="transcript-row" data-kind="images">
+        <ImageBody items={items} cardId={cardId} />
+      </div>
+    )
   }
   return (
     <NodeRowView
@@ -570,13 +584,14 @@ function ContextUsageHead({ node }: { node: Node }) {
   return <ContextUsageCard report={readContextReport(text)} />
 }
 
-function ImageBody({
-  node,
-  cardId,
-}: {
-  node: Extract<Node, { kind: 'image' }>
-  cardId: CardId
-}) {
+type ImageNode = Extract<Node, { kind: 'image' }>
+
+/**
+ * 画像1枚の正方形の札と、大きく見る窓（2026-12-07 の要望64・2026-12-09 の要望66）。
+ *
+ * **束ねた行では、この札を横に並べて折り返す。** 絵の読み込みは1枚ずつ行う。
+ */
+function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: CardId }) {
   const session = useSessionCard(cardId)
   const host = hostOf(session?.agent_id)
   const [url, setUrl] = useState<string | null>(null)
@@ -592,9 +607,6 @@ function ImageBody({
     // `host` の変化で読み直せても「読めませんでした」を出したままになる
     // （描画が `error !== null` で先に返るため）。`url` も同じで、後始末が古い
     // `blob:` を捨てたあとに残っていると、**捨てた URL を `<img src>` へ渡す**。
-    //
-    // `host` は `useSessionCard(cardId)` から引くので、**カードがストアへ入る前に
-    // 一度描画される**経路が現にある——絵に描いた餅ではない
     setError(null)
     setUrl(null)
     let alive = true
@@ -634,39 +646,28 @@ function ImageBody({
   // **絵は出せないが、画像があったことは出せる**
   if (path === null) {
     return (
-      <p className="text-muted-foreground mt-1 ml-6 text-xs">
-        画像（この画像は手元に残っていません）
-      </p>
+      <p className="text-muted-foreground text-xs">画像（この画像は手元に残っていません）</p>
     )
   }
   if (error !== null) {
-    return (
-      <p className="text-muted-foreground mt-1 ml-6 text-xs">{error}</p>
-    )
+    return <p className="text-muted-foreground text-xs">{error}</p>
   }
   if (url === null) {
-    return (
-      <p className="text-muted-foreground mt-1 ml-6 text-xs">読み込み中…</p>
-    )
+    return <p className="text-muted-foreground text-xs">読み込み中…</p>
   }
-  // **正方形の小さな札にして、省スペースに並べる**（2026-12-07 の要望64。手本は
-  // Discord）。実際の絵の縦横比によらず 96px の正方形に切り抜いて並べ、
-  // 押すと大きく見る窓が開く（入力欄の添付画像と同じ部品・同じ道）
+  const 名前 = node.file_name ?? '添付した画像'
   return (
-    <div className="mt-1 ml-6 flex flex-wrap gap-2">
+    <>
       <button
         type="button"
         data-testid="transcript-image"
-        aria-label={`${node.file_name ?? '添付した画像'} を大きく見る`}
-        title={node.file_name ?? '添付した画像'}
+        data-image-id={id}
+        aria-label={`${名前} を大きく見る`}
+        title={名前}
         onClick={() => set拡大(true)}
         className="border-border size-24 shrink-0 overflow-hidden rounded border"
       >
-        <img
-          src={url}
-          alt={node.file_name ?? '添付した画像'}
-          className="size-full object-cover"
-        />
+        <img src={url} alt={名前} className="size-full object-cover" />
       </button>
       {拡大 && (
         <ImagePreview
@@ -676,6 +677,26 @@ function ImageBody({
           onClose={() => set拡大(false)}
         />
       )}
+    </>
+  )
+}
+
+/**
+ * 画像の行。**正方形の札を横に並べ、幅に収まらなければ折り返す**（要望66）。
+ * 1枚のときも束ねた行も、同じ入れ物を使う（見た目を分けない）。
+ */
+function ImageBody({
+  items,
+  cardId,
+}: {
+  items: { id: string; node: ImageNode }[]
+  cardId: CardId
+}) {
+  return (
+    <div className="mt-1 ml-6 flex flex-wrap gap-2">
+      {items.map((item) => (
+        <ImageTile key={item.id} id={item.id} node={item.node} cardId={cardId} />
+      ))}
     </div>
   )
 }
@@ -781,7 +802,7 @@ function RowBody({
     case 'tool_call':
       return <ToolCallBody input={node.input} result={node.result} cardId={cardId} row={row} />
     case 'image':
-      return <ImageBody node={node} cardId={cardId} />
+      return <ImageBody items={[{ id: row.id, node }]} cardId={cardId} />
     case 'unknown':
       return <UnknownRecordBody cardId={cardId} row={row} raw={node.raw} />
     default:

@@ -118,6 +118,36 @@ describe('画像の行', () => {
     expect(screen.queryByTestId('transcript-image-preview')).toBeNull()
   })
 
+  it('続けて届いた画像は、1行にまとまって横に並ぶ（2026-12-09 の要望66）', async () => {
+    vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+    appendNodes(CARD, [
+      画像ノード({ file_name: '1.png' }),
+      { ...画像ノード({ file_name: '2.png' }), id: 'i2' },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    // **1行（`images`）に2枚**。折り返しは幅しだい（CSS の `flex-wrap`）
+    const 行 = await screen.findByTestId('transcript-row')
+    expect(行.getAttribute('data-kind')).toBe('images')
+    await waitFor(() => expect(screen.getAllByTestId('transcript-image')).toHaveLength(2))
+    const 入れ物 = screen.getAllByTestId('transcript-image')[0].parentElement!
+    expect(入れ物.className).toContain('flex-wrap')
+  })
+
+  it('1枚だけなら、今までどおり1枚の行になる（束ねない）', async () => {
+    vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+    置く(画像ノード())
+    await waitFor(() => expect(screen.getAllByTestId('transcript-image')).toHaveLength(1))
+    expect(screen.queryByTestId('transcript-row')).toHaveAttribute('data-kind', 'image')
+  })
+
   it('「画像」の名乗りは出さない（2026-12-07 の利用者の指定）', async () => {
     vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
       url: 'blob:picture',

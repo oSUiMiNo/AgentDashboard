@@ -123,8 +123,24 @@ export interface QueuedMoreRow {
   count: number
 }
 
+/**
+ * 続けて届いた画像を1行にまとめた行（2026-12-09 の要望66。
+ * 「画像の正方形のビューは下ではなく右に追加していって…折り返して2行目」）。
+ *
+ * **1枚のときは作らない。** 今までの見た目（1枚の行）をそのまま残すため、
+ * 束ねるのは2枚以上のときだけ。
+ */
+export interface ImagesRow {
+  kind: 'images'
+  /** 先頭のIDから作る（並びが変わらない限り不変） */
+  id: string
+  members: NodeId[]
+  depth: number
+  ts: number
+}
+
 /** ツリーを平らに並べた1行分。仮想化はこの配列に対して行う。 */
-export type FlatRow = NodeRow | RewoundRow | ActivityRow | QueuedMoreRow
+export type FlatRow = NodeRow | RewoundRow | ActivityRow | QueuedMoreRow | ImagesRow
 
 /**
  * 続けて出す待ちの上限（設計§7-3 の天井）。
@@ -526,8 +542,31 @@ function flatten(state: CardState): FlatRow[] {
     // 読まれたものは `droppable` で既に落ちているから、ここには来ない
     const ids = alive.filter((id) => !isQueued(id))
     const queued = alive.filter((id) => isQueued(id))
+    /** その位置が画像か。 */
+    const imageAt = (i: number): boolean =>
+      state.byId.get(ids[i])?.node.kind === 'image'
     let index = 0
     while (index < ids.length) {
+      // **続けて届いた画像は1行にまとめる**（要望66）。1枚のときは今までどおり
+      if (imageAt(index)) {
+        const start = index
+        while (index < ids.length && imageAt(index)) {
+          index += 1
+        }
+        const members = ids.slice(start, index)
+        if (members.length === 1) {
+          walkNode(members[0], depth)
+        } else {
+          rows.push({
+            kind: 'images',
+            id: `images:${members[0]}`,
+            members,
+            depth,
+            ts: state.byId.get(members[0])?.ts ?? 0,
+          })
+        }
+        continue
+      }
       if (!activityAt(ids, index)) {
         walkNode(ids[index], depth)
         index += 1
