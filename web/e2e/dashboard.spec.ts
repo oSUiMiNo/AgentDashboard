@@ -339,6 +339,22 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
+test('一覧のカードのダブルクリックは、いまのタブを遷移させずに新しいタブで開く（2026-12-09 の要望68）', async ({
+  page,
+}) => {
+  // **`openDashboard` を通さない**（あれは `window.open` を `location.assign` へ
+  // 差し替える。行き先を確かめる他のテストのためのもので、ここでは本物の新しいタブを見る）
+  await page.goto('/')
+  await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open')
+  const tile = await spawnSession(page)
+  const 前 = page.url()
+  const [新しいタブ] = await Promise.all([page.context().waitForEvent('page'), tile.dblclick()])
+  await 新しいタブ.waitForLoadState()
+  expect(新しいタブ.url()).toContain('/s/')
+  expect(page.url(), 'いまのタブは動かない').toBe(前)
+  await 新しいタブ.close()
+})
+
 test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた字で出来ている（2026-12-06 の要望45）', async ({ page }) => {
   /*
     **レイアウト修正_2026-1202 の要望6・7。** 帯の高さを決めていたのは押しボタンの段
@@ -372,8 +388,12 @@ test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた
   expect(押す箱!.height).toBeCloseTo(24, 0)
   expect(
     await 押す.evaluate((el) => getComputedStyle(el).boxShadow),
-    '帯の上のボタンは、帯よりさらに浮く（影を持つ）',
-  ).not.toBe('none')
+    '帯の上のボタンは枠も影も持たない（2026-12-09 の要望69で枠を外した）',
+  ).toBe('none')
+  expect(
+    await 押す.evaluate((el) => getComputedStyle(el).backgroundColor),
+    '面も塗らない',
+  ).toBe('rgba(0, 0, 0, 0)')
 })
 
 test('地の余白は左12・右6で、帯のボタンだけ 8px 戻す（2026-12-06 の要望52）', async ({ page }) => {
