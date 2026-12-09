@@ -58,11 +58,11 @@ export function TrashGlyph({ className }: { className?: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="m19 6-1 14H6L5 6" />
-      <path d="M10 11v6" />
-      <path d="M14 11v6" />
+      <path d="M4 6h16" />
+      <path d="M9 6V3.5h6V6" />
+      <path d="m18.5 6-1 15h-11l-1-15" />
+      <path d="M10 10.5v7" />
+      <path d="M14 10.5v7" />
     </svg>
   )
 }
