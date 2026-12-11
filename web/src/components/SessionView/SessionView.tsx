@@ -1031,7 +1031,7 @@ function ContextGauge({ cardId, usage }: { cardId: CardId; usage: ContextUsage |
           data-testid="ctx-gauge-limit"
           className="text-muted-foreground/80 text-[0.625rem] leading-none tracking-wide tabular-nums"
         >
-          {usage === null ? '\u00a0' : \u7a93 === null ? '\u2014' : tokenText(\u7a93)}
+          {usage === null ? '\u00a0' : 窓 === null ? '—' : tokenText(窓)}
         </span>
       </span>
       <span aria-hidden className="ctxgauge col-start-1 row-start-2">
