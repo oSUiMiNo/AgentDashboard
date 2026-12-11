@@ -156,13 +156,31 @@ describe('選択欄に並べる行', () => {
     expect(choices.filter((choice) => choice.value === 'opus')).toHaveLength(1)
   })
 
-  it('replaceBuiltInOptions が true なら、組み込みを出さず設定の行だけにする', () => {
-    // CLI の `modelPicker` の意味に合わせる（組み込みの並びを置き換える）
+  it('replaceBuiltInOptions が true でも、既定は残り、設定の行が続く', () => {
+    // CLI（v2.1.346）の実測に合わせる。置換ありでも `既定`（指定を消して
+    // アカウントの既定へ戻す）は消えない
     const choices = modelChoices([], [], {
       replaceBuiltInOptions: true,
       options: [{ model: 'sol', label: 'Sol' }],
     })
-    expect(choices.map((choice) => choice.value)).toEqual(['sol'])
+    expect(choices.map((choice) => choice.value)).toEqual(['default', 'sol'])
+  })
+
+  it('replaceBuiltInOptions が true でも、行が空なら組み込みの5行へ戻る', () => {
+    // 空の設定でモデルを選べなくなると、CLI と食い違う
+    for (const options of [[], undefined]) {
+      const choices = modelChoices([], [], {
+        replaceBuiltInOptions: true,
+        options,
+      })
+      expect(choices.map((choice) => choice.value)).toEqual([
+        'default',
+        'opus',
+        'fable',
+        'sonnet',
+        'haiku',
+      ])
+    }
   })
 
   it('設定が無い・壊れているときは組み込みだけで並べる', () => {

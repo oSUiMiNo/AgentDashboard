@@ -284,8 +284,19 @@ export function modelOptionLabel(
 /**
  * 選択欄に並べる行を組み立てる。**CLI の `/model` と同じ材料・同じ順にする。**
  *
- * 1. 組み込みの別名（[`MODELS`]。`replaceBuiltInOptions` が true なら出さない）
+ * 1. 組み込みの別名（[`MODELS`]）
  * 2. 利用者の設定 `modelPicker.options` の行（設定の順のまま）
+ *
+ * `replaceBuiltInOptions` の扱いは CLI の実測に合わせる（v2.1.346 で確認）。
+ *
+ * | 設定 | CLI の一覧 |
+ * |---|---|
+ * | 置換あり・行あり | `既定` ＋ 設定の行 |
+ * | 置換あり・行が空（または options 無し） | 組み込みの5行 |
+ * | 置換なし | 組み込みの5行 ＋ 設定の行 |
+ *
+ * **`既定`（指定を消してアカウントの既定へ戻す）は置換でも残る。** 空の設定で
+ * モデルを選べなくなることも無い（組み込みへ戻る）。
  *
  * 設定の行の名前と説明は**そのまま使う**。CLI のピッカーに出ているのと同じ文字に
  * なるので、画面と CLI で見え方が食い違わない。値が組み込みと同じ行は二重に並べない。
@@ -295,23 +306,13 @@ export function modelChoices(
   catalog: ModelCatalogEntry[] = [],
   picker?: ModelPickerSettings | null,
 ): ModelChoice[] {
-  const sources: ModelInfo[] = picker?.replaceBuiltInOptions === true ? [] : MODELS
-  const builtin: ModelChoice[] = sources.map((entry) => ({
-    value: entry.value,
-    label: modelOptionLabel(entry.value, seen, catalog),
-    description: entry.description,
-    fixed: entry.fixed,
-  }))
-
-  const rows = Array.isArray(picker?.options) ? picker.options : []
-  const used = new Set(builtin.map((choice) => choice.value))
   const custom: ModelChoice[] = []
+  const rows = Array.isArray(picker?.options) ? picker.options : []
   for (const row of rows) {
     const value = typeof row?.model === 'string' ? row.model.trim() : ''
-    if (value === '' || used.has(value)) {
+    if (value === '' || custom.some((choice) => choice.value === value)) {
       continue
     }
-    used.add(value)
     custom.push({
       value,
       label:
@@ -323,7 +324,20 @@ export function modelChoices(
     })
   }
 
-  return [...builtin, ...custom]
+  // 置換は「設定の行が1つ以上あるとき」だけ効く（空なら CLI は組み込みへ戻る）
+  const replace = picker?.replaceBuiltInOptions === true && custom.length > 0
+  const sources: ModelInfo[] = replace
+    ? MODELS.filter((entry) => entry.value === 'default')
+    : MODELS
+  const builtin: ModelChoice[] = sources.map((entry) => ({
+    value: entry.value,
+    label: modelOptionLabel(entry.value, seen, catalog),
+    description: entry.description,
+    fixed: entry.fixed,
+  }))
+
+  const used = new Set(builtin.map((choice) => choice.value))
+  return [...builtin, ...custom.filter((choice) => !used.has(choice.value))]
 }
 
 /**

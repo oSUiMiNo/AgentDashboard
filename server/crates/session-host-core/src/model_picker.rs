@@ -16,8 +16,17 @@
 //! # 読めなくても止まらない
 //!
 //! ファイルが無い・壊れている・権限が無いときは `null` を返す。画面は組み込みの
-//! 別名だけで並ぶ（§13-4 の「表が無くても動く」と同じ）。
+//! 別名だけで並ぶ（§13-4 の「表が無くても動く」と同じ）。ただし**「設定していない」
+//! と「読めなかった」は、記録に1行残すことで区別する**（無言で消えた原因を追えなく
+//! しないため）。
+//!
+//! # ホームの場所は OS で違う
+//!
+//! Windows には `HOME` が無い（`config.rs` の `STATE_HOME_ENV_WINDOWS` と同じ理由）。
+//! `$HOME` → `%USERPROFILE%` の順で見る。テスト用の差し替えは
+//! [`crate::claude_home::CLAUDE_HOME_ENV`] を使う（履歴の場所と同じ口）。
 
+use crate::claude_home::CLAUDE_HOME_ENV;
 use std::path::{Path, PathBuf};
 
 /// `settings.json` の中で拾うキー。
@@ -26,23 +35,62 @@ use std::path::{Path, PathBuf};
 /// が守っている（書き換えてよい唯一のキー）。
 const PICKER_KEY: &str = "modelPicker";
 
-/// `$HOME/.claude/settings.json` から読む。無ければ `null`。
+/// 中身のある環境変数だけを返す。**空文字は「無い」と同じ扱い**にする。
+fn non_empty(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
+/// `~/.claude/settings.json` の場所。ホームが分からなければ `None`。
+///
+/// **空のホームで相対パスを作らない。** `PathBuf::from("")` へ繋ぐと、カレント
+/// ディレクトリの `.claude/settings.json` を別の設定として拾ってしまう。
+pub fn settings_path() -> Option<PathBuf> {
+    let home = non_empty(CLAUDE_HOME_ENV)
+        .or_else(|| non_empty("HOME"))
+        .or_else(|| non_empty("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".claude").join("settings.json"))
+}
+
+/// `~/.claude/settings.json` から読む。無ければ `null`。
 pub fn discover() -> serde_json::Value {
-    let home = std::env::var("HOME").unwrap_or_default();
-    from_path(&PathBuf::from(home).join(".claude").join("settings.json"))
+    match settings_path() {
+        Some(path) => from_path(&path),
+        None => serde_json::Value::Null,
+    }
 }
 
 /// 指定のファイルから読む。無ければ `null`。
 pub fn from_path(path: &Path) -> serde_json::Value {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return serde_json::Value::Null;
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        // ファイルが無いのは「まだ設定していない」だけ。記録は要らない
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return serde_json::Value::Null;
+        }
+        Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                %err,
+                "モデルの設定を読めません。選択欄は組み込みのモデルだけで並べます"
+            );
+            return serde_json::Value::Null;
+        }
     };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return serde_json::Value::Null;
-    };
-    json.get(PICKER_KEY)
-        .cloned()
-        .unwrap_or(serde_json::Value::Null)
+
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(json) => json
+            .get(PICKER_KEY)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+        Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                %err,
+                "モデルの設定が壊れています。選択欄は組み込みのモデルだけで並べます"
+            );
+            serde_json::Value::Null
+        }
+    }
 }
 
 #[cfg(test)]
@@ -104,5 +152,12 @@ mod tests {
         let path = std::env::temp_dir().join("agentdashboard-model-picker-無い.json");
         let _ = std::fs::remove_file(&path);
         assert_eq!(from_path(&path), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn 空の環境変数は無い扱いにする() {
+        // `PathBuf::from("")` へ繋ぐと、カレントの `.claude/settings.json` を
+        // 別の利用者の設定として拾ってしまう。**空文字は「無い」と同じ**
+        assert_eq!(non_empty("AGENTDASHBOARD_無い環境変数"), None);
     }
 }

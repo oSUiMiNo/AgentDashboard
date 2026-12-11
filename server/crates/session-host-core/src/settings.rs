@@ -30,10 +30,6 @@ pub struct SettingsStore {
     always_bypass_permissions: bool,
     available_modes: Vec<PermissionMode>,
     model_catalog: Vec<CatalogEntry>,
-    /// 利用者の設定 `modelPicker`（CLI の `/model` の行の材料。設計§3）。
-    ///
-    /// **解釈しない JSON のまま持つ**——行の形は CLI のもので、増えてもここは素通し。
-    model_picker: serde_json::Value,
     /// 起動している CLI の版（モデルの表に添えて配る。設計§13-4）
     cli_version: String,
 }
@@ -58,24 +54,22 @@ impl SettingsStore {
             always_bypass_permissions: config.always_bypass_permissions,
             available_modes,
             model_catalog,
-            model_picker: serde_json::Value::Null,
             cli_version,
         }
     }
 
-    /// 利用者の設定 `modelPicker` を添える（設計§3）。**読めなかったときは呼ばない**。
-    pub fn with_picker(mut self, model_picker: serde_json::Value) -> Self {
-        self.model_picker = model_picker;
-        self
-    }
-
     /// この PC のモデルの表（`agents.model_table` へ入るのと同じ形）。
+    ///
+    /// 利用者の設定 `modelPicker` は、**求められるたびに読み直す**（設計§3）。
+    /// 起動時に1回だけ読むと、設定を変えたあとにアプリを開き直しても古い並びが
+    /// 残り、`gpt-model_sync` のような自動の更新へ追随できない。ファイルは数KB
+    /// なので、設定の応答のたびに読んでも軽い。
     pub fn model_table(&self, model_aliases: &[AliasSeen]) -> serde_json::Value {
         serde_json::json!({
             "cli_version": self.cli_version,
             "catalog": self.model_catalog,
             "aliases": model_aliases,
-            "picker": self.model_picker,
+            "picker": crate::model_picker::discover(),
         })
     }
 
