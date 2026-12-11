@@ -124,7 +124,12 @@ test('横並び画面でも片方だけが変わる', async ({ page }) => {
   await spawnSession(page)
 
   await page.getByTestId('session-tile').first().dblclick()
-  await page.goBack()
+  // **開く操作は新しいタブになった**（要望）。試験の土台は `window.open` を
+  // 同じタブへの移動へ差し替えているので、移動が終わってから戻る。
+  // 直後に `goBack` を撃つと、移動の途中で当たって
+  // 「Not attached to an active page」になる
+  await expect(page.getByTestId('session-view')).toBeVisible()
+  await page.goto('/')
   // 同じプロジェクトの2本を横並びで開く
   const group = page.getByTestId('project-group').first()
   const project = await group.getAttribute('data-project')
