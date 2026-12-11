@@ -64,6 +64,13 @@ interface Props {
   root?: string
   /** いま見ている場所が変わるたびに呼ばれる。確定ボタンの相手を呼び出し側が持つため */
   onPathChange?: (path: string) => void
+  /**
+   * 一覧が届くたびに、その中身を呼び出し側へ渡す（要望71）。
+   *
+   * 追加シートの検索は、**いま開いているフォルダの子**も材料にする。渡す口が無いと、
+   * シートは一覧を持てず、検索が最近使った場所と登録済みしか見なくなる。
+   */
+  onListing?: (listing: DirListing) => void
 }
 
 /**
@@ -77,6 +84,7 @@ export function FolderBrowser({
   start,
   root,
   onPathChange,
+  onListing,
 }: Props) {
   const [listing, setListing] = useState<DirListing | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -94,6 +102,15 @@ export function FolderBrowser({
    * `go` が作り直され、それを見ている効果まで走り直す。
    */
   const asked = useRef(0)
+  /*
+    **渡す口は ref で持つ。** `go` の依存へ入れると、呼び出し側が毎回新しい関数を
+    渡したときに `go` が作り直され、`start` を見ている効果が走り直して**辿り直しが
+    止まらなくなる**。中身だけを差し替えれば、効果は `host` と `start` だけで決まる。
+  */
+  const 一覧を渡す = useRef(onListing)
+  useEffect(() => {
+    一覧を渡す.current = onListing
+  }, [onListing])
 
   const { copied, copy, dismiss } = useCopyAnswer()
 
@@ -112,6 +129,7 @@ export function FolderBrowser({
         // ここで初めてホームのパスが分かる
         setPath(result.path)
         onPathChange?.(result.path)
+        一覧を渡す.current?.(result)
         return "ok"
       } catch (err) {
         // 古い問いの失敗も捨てる。拾うと、**新しい場所の正しい一覧が消える**
@@ -211,6 +229,7 @@ export function FolderBrowser({
       const 同じ = sameListing(listing, result)
       if (!同じ) {
         setListing(result)
+        一覧を渡す.current?.(result)
       }
     } catch {
       // **黙る。** これは利用者が押した操作ではないので、押したときと同じ強さで

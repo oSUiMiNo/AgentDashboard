@@ -102,6 +102,84 @@ describe('PJT を追加', () => {
     })
   })
 
+  it('名前の一部で探せて、曖昧でも当たる（要望71）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'p1',
+        host: 'local',
+        path: '/home/me/dev/Test_TTS-STT',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+    ])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'tts')
+
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    const hit = rows.find((row) => row.textContent?.includes('Test_TTS-STT'))
+    expect(hit).toBeDefined()
+    expect(hit).toHaveAttribute('data-added', 'true')
+
+    await userEvent.click(hit!)
+    // 押すと、その場所へ移って確定の相手になる
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute(
+        'data-path',
+        '/home/me/dev/Test_TTS-STT',
+      ),
+    )
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent(
+      '/home/me/dev/Test_TTS-STT',
+    )
+  })
+
+  it('検索の先頭を Enter で選べる（要望71）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'p1',
+        host: 'local',
+        path: '/home/me/dev/Work/Mitanikogyo/route-optimization',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+    ])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    const input = within(sheet).getByTestId('project-add-path')
+    await userEvent.type(input, 'route')
+    await within(sheet).findAllByTestId('project-add-result')
+    await userEvent.keyboard('{Enter}')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute(
+        'data-path',
+        '/home/me/dev/Work/Mitanikogyo/route-optimization',
+      ),
+    )
+  })
+
+  it('場所の形を打ち込めば、その場所を開く行が先頭に出る（従来の道・要望71）', async () => {
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/home/me/dev')
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    expect(rows[0]).toHaveAttribute('data-literal', 'true')
+
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute(
+        'data-path',
+        '/home/me/dev',
+      ),
+    )
+  })
+
   it('辿る道で足せる（着いた先が確定の相手になる）', async () => {
     const sheet = await openSheet()
     // 開いた時点でホームへ着いている（省略して問うている）

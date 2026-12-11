@@ -20,12 +20,22 @@
  * PC が寝ていても出せるのが要点で、開いた瞬間に候補が並ぶ（設計§13）。
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type KeyboardEvent } from 'react'
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
 import { HarnessCandidates } from '@/components/ProjectAdd/HarnessCandidates'
-import { listDir } from '@/lib/hostfs'
+import { childOf, listDir, type DirListing } from '@/lib/hostfs'
+import {
+  ancestorsOf,
+  baseName,
+  looksLikePath,
+  parentOf,
+  searchFolders,
+  type FolderCandidate,
+  type FolderMatch,
+} from '@/lib/folderSearch'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph, PlusGlyph } from '@/components/ui/glyphs'
+import { FileTypeIcon } from '@/components/ui/fileTypeIcon'
 import { Input } from '@/components/ui/input'
 import type { ProjectKind } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
@@ -90,6 +100,10 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
   // **同じ行を押し直しても辿り直せるようにする。** `start` だけだと値が変わらず、
   // 一度そこへ行って別の階層を掘ったあと、もう一度押しても何も起きない
   const [startSeq, setStartSeq] = useState(0)
+  // いま開いている一覧。**検索の材料**にする（`FolderBrowser` から受け取る）
+  const [listing, setListing] = useState<{ host: string; value: DirListing } | null>(null)
+  // 検索結果のうち、いま選ばれている番号（Enter と ↑↓ で動く）
+  const [active, setActive] = useState(0)
 
   /**
    * 候補は**登録されている PC 全部**（設計§17・§29）。
@@ -141,7 +155,113 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     return out.slice(0, 8)
   }, [projects, host])
 
-  const target_path = (typed.trim() !== '' ? typed.trim() : picked) ?? ''
+  /**
+   * 探す材料（要望71）。**登録済み・過去のカードの作業フォルダ・親の階層・
+   * いま開いている一覧の子**を積む。親の階層を入れるのは、`work` のような
+   * 途中のフォルダ名でも、その場所へ直接飛べるようにするため。
+   */
+  const pool = useMemo(() => {
+    const out: FolderCandidate[] = []
+    const seen = new Set<string>()
+    const push = (path: string) => {
+      if (path === '' || path === '/' || seen.has(path)) {
+        return
+      }
+      seen.add(path)
+      out.push({ path, added: hasProject(host, path, kind) })
+      for (const ancestor of ancestorsOf(path)) {
+        if (ancestor === '' || ancestor === '/' || seen.has(ancestor)) {
+          continue
+        }
+        seen.add(ancestor)
+        out.push({ path: ancestor, added: hasProject(host, ancestor, kind) })
+      }
+    }
+    for (const project of projects) {
+      if (project.host !== host) {
+        continue
+      }
+      // PJT のシートにはハーネスの枠を出さない（最近使った場所と同じ扱い）
+      if (!isHarness && hasProject(host, project.path, 'harness')) {
+        continue
+      }
+      push(project.path)
+    }
+    for (const meta of getSessions()) {
+      push(meta.project)
+    }
+    if (listing !== null && listing.host === host) {
+      for (const entry of listing.value.entries) {
+        if (entry.kind === 'dir' || entry.kind === 'symlink') {
+          push(childOf(listing.value.path, entry.name))
+        }
+      }
+    }
+    return out
+  }, [projects, host, kind, isHarness, listing])
+
+  /**
+   * 打ち込んだ字で探す。場所の形（`/…`・`C:\…`・`~/…`）なら、**その場所を開く**
+   * 行を先頭に置く——従来の「パスを打ち込む」道をそのまま残すため。
+   */
+  const query = typed.trim()
+  const results = useMemo((): FolderMatch[] => {
+    if (query === '') {
+      return []
+    }
+    const found = searchFolders(query, pool, 8)
+    if (!looksLikePath(query)) {
+      return found
+    }
+    const literal: FolderMatch = {
+      path: query,
+      added: hasProject(host, query, kind),
+      score: Number.POSITIVE_INFINITY,
+    }
+    return [literal, ...found.filter((match) => match.path !== query)].slice(0, 9)
+  }, [query, pool, host, kind])
+  const activeIndex = results.length === 0 ? -1 : Math.min(active, results.length - 1)
+  const highlighted = activeIndex < 0 ? undefined : results[activeIndex]
+
+  /**
+   * 選んだ場所へ移る（検索の確定・最近使った場所の押下）。**探す字は片付ける**——
+   * 残すと、移った先の一覧の上に前の結果が被さったままになる。
+   */
+  const choose = (path: string) => {
+    setStart(path)
+    setPicked(path)
+    setStartSeq((seq) => seq + 1)
+    setTyped('')
+    setActive(0)
+  }
+
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    // 日本語の変換中の Enter は確定にしない（名前入力と同じ作法）
+    if (event.nativeEvent.isComposing) {
+      return
+    }
+    if (event.key === 'ArrowDown' && results.length > 0) {
+      event.preventDefault()
+      setActive(Math.min(activeIndex + 1, results.length - 1))
+      return
+    }
+    if (event.key === 'ArrowUp' && results.length > 0) {
+      event.preventDefault()
+      setActive(Math.max(activeIndex - 1, 0))
+      return
+    }
+    if (event.key === 'Enter' && highlighted !== undefined) {
+      event.preventDefault()
+      choose(highlighted.path)
+    }
+  }
+
+  const target_path =
+    query === ''
+      ? picked ?? ''
+      : looksLikePath(query)
+        ? query
+        : highlighted?.path ?? picked ?? ''
   const blocked = busy || target_path === '' || (needsTarget && target === '')
 
   const submit = async (picked?: string) => {
@@ -257,21 +377,88 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       )}
 
       <label className="flex shrink-0 flex-col gap-1 text-xs">
-        <span className="text-muted-foreground">パスを打ち込む</span>
+        <span className="text-muted-foreground">
+          {isHarness ? '設定フォルダを探す' : 'フォルダを探す'}
+        </span>
         <Input
           data-testid="project-add-path"
-          aria-label="作業ディレクトリ"
-          placeholder="/home/example/dev/プロジェクト"
+          aria-label={isHarness ? '設定フォルダを探す' : 'フォルダを探す'}
+          placeholder="名前の一部やパスで探す（例：tts ／ Dev/Work）"
           title={
-            'Windows 側から貼ったパスも受け取ります（\\ 区切り／先頭の区切り抜け／' +
-            '\\\\wsl.localhost\\... ／ C:\\...）'
+            'フォルダ名の一部だけで探せます（順番が合っていれば、飛び飛びでも当たります）。' +
+            'パスを打ち込めば、その場所をそのまま開きます' +
+            '（\\ 区切り／先頭の区切り抜け／\\\\wsl.localhost\\... ／ C:\\...）'
           }
           value={typed}
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => {
+            setTyped(event.target.value)
+            setActive(0)
+          }}
+          onKeyDown={onSearchKey}
+          role="combobox"
+          aria-expanded={query !== ''}
+          aria-controls="project-add-results"
+          aria-autocomplete="list"
+          aria-activedescendant={
+            highlighted === undefined ? undefined : `project-add-result-${activeIndex}`
+          }
         />
       </label>
 
-      {!isHarness && recent.length > 0 && (
+      {query !== '' && (
+        <div className="flex shrink-0 flex-col gap-1">
+          <span className="text-muted-foreground text-xs">
+            {results.length > 0 ? `検索結果 ${results.length}件` : '検索結果'}
+          </span>
+          {results.length === 0 ? (
+            <p data-testid="project-add-search-empty" className="text-muted-foreground text-xs">
+              「{query}」に当たるフォルダは見つかりませんでした。下の一覧から辿るか、パスをそのまま打ち込んでください。
+            </p>
+          ) : (
+            <div
+              id="project-add-results"
+              role="listbox"
+              aria-label="検索結果"
+              data-testid="project-add-results"
+              className="flex max-h-40 flex-col overflow-y-auto"
+            >
+              {results.map((match, at) => {
+                const literal = looksLikePath(query) && at === 0 && match.path === query
+                return (
+                  <button
+                    key={match.path}
+                    type="button"
+                    role="option"
+                    id={`project-add-result-${at}`}
+                    aria-selected={at === activeIndex}
+                    data-testid="project-add-result"
+                    data-literal={literal ? 'true' : 'false'}
+                    data-added={match.added ? 'true' : 'false'}
+                    className={`flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
+                      at === activeIndex ? 'bg-accent' : 'hover:bg-accent/60'
+                    }`}
+                    onMouseEnter={() => setActive(at)}
+                    onClick={() => choose(match.path)}
+                  >
+                    <FileTypeIcon className="size-4 shrink-0" type="folder" />
+                    <span className="min-w-0 truncate font-medium">
+                      {baseName(match.path) || match.path}
+                    </span>
+                    <span className="text-muted-foreground min-w-0 truncate">
+                      {literal ? 'このパスを開く' : parentOf(match.path)}
+                    </span>
+                    {match.added && (
+                      <span className="text-muted-foreground ml-auto shrink-0">追加済み</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!isHarness && query === '' && recent.length > 0 && (
         <div className="flex shrink-0 flex-col gap-1">
           <span className="text-muted-foreground text-xs">最近使った場所</span>
           {/* 8件まで並ぶので、狭い画面では一覧の場所を食い潰さないよう頭を押さえる */}
@@ -291,9 +478,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     // **押した場所を確定の相手にもする。** 辿り着いてから
                     // `onPathChange` で入るのを待つと、押しただけでは
                     // 「この場所を追加」が効かない
-                    setStart(entry.path)
-                    setPicked(entry.path)
-                    setStartSeq((seq) => seq + 1)
+                    choose(entry.path)
                   }}
                 >
                   <span className="min-w-0 truncate">{entry.path}</span>
@@ -327,6 +512,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
             host={host}
             start={start}
             onPathChange={setPicked}
+            onListing={(value) => setListing({ host, value })}
           />
         )}
       </div>
@@ -348,7 +534,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
           className="text-muted-foreground min-w-0 flex-1 truncate text-xs"
           title={target_path}
         >
-          {target_path === '' ? '場所を選ぶか、パスを打ち込んでください' : target_path}
+          {target_path === '' ? '場所を選ぶか、名前で探してください' : target_path}
         </span>
         <Button
           type="button"
