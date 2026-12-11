@@ -53,8 +53,8 @@ fn notice_limits(server: &ServerConfig) -> NoticeLimits {
     }
 }
 use session_host_core::{
-    hooks, model_catalog, offsets::OffsetStore, parser, parser::ParserSupervisor, selfheal,
-    session, session::SessionManager, settings, settings::SettingsStore,
+    hooks, model_catalog, model_picker, offsets::OffsetStore, parser, parser::ParserSupervisor,
+    selfheal, session, session::SessionManager, settings, settings::SettingsStore,
 };
 use settings_api::SettingsState;
 use std::path::Path;
@@ -605,13 +605,15 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
     // async の上で直接やる仕事ではない**。対応表の走査は版が読めない環境だと
     // 275MB を頭から読むことがある。なお `--help` も対応表もモデルへ問い合わせないので
     // クォータは使わない
-    let (available_modes, catalog) = {
+    let (available_modes, catalog, picker) = {
         let program = manager.program().to_string();
         let state_dir = agent_config.resolved_state_dir();
         tokio::task::spawn_blocking(move || {
             let modes = session::permission::supported_modes(&program);
             let catalog = model_catalog::ModelCatalog::resolve(&program, Some(state_dir));
-            (modes, catalog)
+            // CLI の `/model` の行の材料。**読めなければ null** で、画面は組み込みだけになる
+            let picker = model_picker::discover();
+            (modes, catalog, picker)
         })
         .await?
     };
@@ -623,12 +625,15 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let settings = Arc::new(settings::SettingsStore::with_version(
-        &agent_config,
-        available_modes,
-        catalog.models().to_vec(),
-        catalog.cli_version().to_string(),
-    ));
+    let settings = Arc::new(
+        settings::SettingsStore::with_version(
+            &agent_config,
+            available_modes,
+            catalog.models().to_vec(),
+            catalog.cli_version().to_string(),
+        )
+        .with_picker(picker),
+    );
 
     // 「作業中」の表示のまま実はハングしている、という見落としを防ぐ見張り（設計§5）
     manager.start_sweeper();

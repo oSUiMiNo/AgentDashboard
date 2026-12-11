@@ -1125,11 +1125,14 @@ async fn モデルの表は_PC_ごとに保存される() {
         "2.1.220".to_string(),
         serde_json::json!([{ "id": "claude-opus-5", "label": "Opus 5" }]),
         serde_json::json!([{ "alias": "opus", "resolved": "claude-opus-5" }]),
+        serde_json::json!({ "options": [{ "model": "sol", "label": "Sol" }] }),
     );
 
     let table = wait_for_model_table(&a2s, |table| table["cli_version"] == "2.1.220").await;
     assert_eq!(table["catalog"][0]["id"], "claude-opus-5");
     assert_eq!(table["aliases"][0]["alias"], "opus");
+    // CLI の `/model` の行の材料も、**解釈せずそのまま**保存して配り直す
+    assert_eq!(table["picker"]["options"][0]["model"], "sol");
 
     // **別名の実測が変わったら送り直す**（§13-4）。実際の契機は「初めて選んだ別名が
     // 何に解決されたか分かったとき」で、そこから呼ばれるのがこの口

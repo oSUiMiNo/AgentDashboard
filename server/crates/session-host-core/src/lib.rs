@@ -36,6 +36,7 @@ pub mod logs;
 pub mod memory_watch;
 pub mod model_aliases;
 pub mod model_catalog;
+pub mod model_picker;
 pub mod model_post;
 pub mod offsets;
 pub mod open_in;

@@ -1,0 +1,108 @@
+//! 利用者のグローバル設定 `~/.claude/settings.json` の `modelPicker` を読む（設計§3・§13-4）。
+//!
+//! # なぜダッシュボードがこれを読むのか
+//!
+//! CLI の `/model` に並ぶ行は、組み込みの別名に、この設定の `modelPicker.options` を
+//! 足したものになる（`replaceBuiltInOptions` が true なら置き換え）。画面の選択欄も
+//! **同じ行を同じ順で**並べないと、CLI と画面で探し方が食い違う。CLI 自身に一覧を
+//! 名乗らせる入口が無い（`--help` の `--model` に choices は出ない）ので、同じ材料で
+//! ある設定を読む。
+//!
+//! # 中身は解釈しない
+//!
+//! 行の形（`model` / `label` / `description` / `behavesAs`）は CLI のものなので、
+//! ここでは JSON のまま運ぶ。キーが増えてもそのまま届き、サーバも解釈しない。
+//!
+//! # 読めなくても止まらない
+//!
+//! ファイルが無い・壊れている・権限が無いときは `null` を返す。画面は組み込みの
+//! 別名だけで並ぶ（§13-4 の「表が無くても動く」と同じ）。
+
+use std::path::{Path, PathBuf};
+
+/// `settings.json` の中で拾うキー。
+///
+/// **ここ以外のキーは読まない・書かない。** `model` キーは [`crate::claude_settings`]
+/// が守っている（書き換えてよい唯一のキー）。
+const PICKER_KEY: &str = "modelPicker";
+
+/// `$HOME/.claude/settings.json` から読む。無ければ `null`。
+pub fn discover() -> serde_json::Value {
+    let home = std::env::var("HOME").unwrap_or_default();
+    from_path(&PathBuf::from(home).join(".claude").join("settings.json"))
+}
+
+/// 指定のファイルから読む。無ければ `null`。
+pub fn from_path(path: &Path) -> serde_json::Value {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return serde_json::Value::Null;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return serde_json::Value::Null;
+    };
+    json.get(PICKER_KEY)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    fn temp_file(label: &str, body: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "agentdashboard-model-picker-{label}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("一時ディレクトリを作れること");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, body).expect("書けること");
+        (dir, path)
+    }
+
+    #[test]
+    fn 設定の行を取り出す() {
+        let (dir, path) = temp_file(
+            "read",
+            r#"{
+              "model": "opus",
+              "modelPicker": {
+                "options": [
+                  { "model": "sol", "label": "Sol", "description": "速い" }
+                ],
+                "replaceBuiltInOptions": false
+              }
+            }"#,
+        );
+
+        let picker = from_path(&path);
+        assert_eq!(picker["options"][0]["model"], "sol");
+        assert_eq!(picker["options"][0]["label"], "Sol");
+        assert_eq!(picker["replaceBuiltInOptions"], false);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn キーが無ければ空で返る() {
+        // 設定していない利用者。**組み込みの別名だけで画面は成り立つ**
+        let (dir, path) = temp_file("missing-key", r#"{ "model": "opus" }"#);
+        assert_eq!(from_path(&path), serde_json::Value::Null);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn 壊れていても落ちない() {
+        let (dir, path) = temp_file("broken", "{ これは JSON ではない");
+        assert_eq!(from_path(&path), serde_json::Value::Null);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ファイルが無くても落ちない() {
+        let path = std::env::temp_dir().join("agentdashboard-model-picker-無い.json");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(from_path(&path), serde_json::Value::Null);
+    }
+}

@@ -171,6 +171,8 @@ struct ModelTable {
     cli_version: String,
     catalog: serde_json::Value,
     aliases: serde_json::Value,
+    /// 利用者の設定 `modelPicker`（CLI の `/model` の行の材料）。**解釈しない**
+    picker: serde_json::Value,
 }
 
 impl ModelTable {
@@ -179,6 +181,7 @@ impl ModelTable {
             cli_version: self.cli_version.clone(),
             catalog: self.catalog.clone(),
             aliases: self.aliases.clone(),
+            picker: self.picker.clone(),
         }
     }
 }
@@ -256,11 +259,13 @@ impl SessionHostLink {
         cli_version: String,
         catalog: serde_json::Value,
         aliases: serde_json::Value,
+        picker: serde_json::Value,
     ) {
         let table = ModelTable {
             cli_version,
             catalog,
             aliases,
+            picker,
         };
         let message = table.message();
         *self.model_table.lock().expect("ロックが壊れていない") = Some(table);

@@ -27,7 +27,7 @@ use session_host_core::{
     link::{LinkConfig, SessionHostLink},
     logging,
     model_catalog::ModelCatalog,
-    model_post,
+    model_picker, model_post,
     offsets::OffsetStore,
     parser::ParserSupervisor,
     selfheal,
@@ -165,13 +165,15 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
     //
     // **名乗りより先に要る。** 受け付ける権限モードは Hello でサーバへ渡すので
     // （§21 読み替え1）、繋ぐ前に分かっていなければならない
-    let (available_modes, catalog) = {
+    let (available_modes, catalog, picker) = {
         let program = lifecycle::claude_program();
         let state_dir = config.resolved_state_dir();
         tokio::task::spawn_blocking(move || {
             let modes = permission::supported_modes(&program);
             let catalog = ModelCatalog::resolve(&program, Some(state_dir));
-            (modes, catalog)
+            // CLI の `/model` の行の材料。**読めなければ null** で、画面は組み込みだけになる
+            let picker = model_picker::discover();
+            (modes, catalog, picker)
         })
         .await?
     };
@@ -239,6 +241,7 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
         catalog.cli_version().to_string(),
         serde_json::to_value(catalog.models())?,
         serde_json::to_value(manager.aliases().all())?,
+        picker,
     );
 
     // 5. 繋ぎ始める。ここから先は切れても繋ぎ直し続ける（§6-3）

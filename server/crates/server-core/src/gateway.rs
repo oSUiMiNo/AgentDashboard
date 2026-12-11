@@ -3389,11 +3389,13 @@ async fn handle_report(
             cli_version,
             catalog,
             aliases,
+            picker,
         } => {
             let table = serde_json::json!({
                 "cli_version": cli_version,
                 "catalog": catalog,
                 "aliases": aliases,
+                "picker": picker,
             });
             if let Err(err) = pairing::save_model_table(&hub.db, conn.agent_id, table).await {
                 tracing::error!("モデルの表を保存できません: {err}");

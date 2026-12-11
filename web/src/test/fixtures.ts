@@ -11,7 +11,11 @@
  * 上書きする。
  */
 
-import type { ModelAliasSeen, ModelCatalogEntry } from '@/lib/models'
+import type {
+  ModelAliasSeen,
+  ModelCatalogEntry,
+  ModelPickerSettings,
+} from '@/lib/models'
 import type {
   AgentInfo,
   FileViewSettings,
@@ -109,8 +113,9 @@ export function imageUploadFixture(
 export function localModelTable(
   aliases: ModelAliasSeen[] = [],
   catalog: ModelCatalogEntry[] = [],
+  picker?: ModelPickerSettings,
 ): Partial<Settings> {
-  return { model_tables: { local: { aliases, catalog } } }
+  return { model_tables: { local: { aliases, catalog, picker } } }
 }
 
 /**

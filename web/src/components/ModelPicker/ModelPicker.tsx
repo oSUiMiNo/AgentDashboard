@@ -12,8 +12,8 @@
  * | 何 | 出どころ | 例 |
  * |---|---|---|
  * | いま動いているモデル | CLI が `statusLine` で名乗った表示名 | `Opus 5` |
- * | 切り替え先 | こちらが持つ別名の表 | `Opus` |
- * | 選択肢の括弧 | その別名で切り替えたときの実測 | `Opus（Opus 5）` |
+ * | 切り替え先 | こちらが持つ別名の表と、その PC の設定 `modelPicker` | `Opus` / `Sol` |
+ * | 選択肢の名前 | その別名で切り替えたときの実測、または CLI の対応表 | `Opus 5` |
  *
  * # 表は PC ごと
  *
@@ -38,11 +38,9 @@ import {
   SelectTrigger,
 } from '@/components/ui/select'
 import {
-  MODELS,
   aliasForCurrent,
-  modelInfo,
+  modelChoices,
   modelLabel,
-  modelOptionLabel,
 } from '@/lib/models'
 import { NEUTRAL_FACE, type CardId } from '@/lib/protocol'
 import { useSessionCard } from '@/stores/sessions'
@@ -76,12 +74,16 @@ export function ModelPicker({ cardId }: Props) {
   const table = modelTableFor(tables, session.agent_id)
   const seen = table.aliases ?? []
   const catalog = table.catalog ?? []
+  // **CLI の `/model` と同じ材料で並べる。** 組み込みの別名に、その PC の利用者の
+  // 設定 `modelPicker` の行が続く（`replaceBuiltInOptions` なら置き換え）。
+  // 選択肢をここで組み立てるので、行の増減はこの呼び出しだけで追随する
+  const choices = modelChoices(seen, catalog, table.picker)
 
   const { model, model_label: label, model_requested: requested } = session
   // 切替中は要求した別名を出す。**確定した値と同じ顔をさせない**（設計§5）。
   // CLI に拒否されると確定は届かないので、これを確定と混ぜると画面が嘘をつき続ける
   const switching = requested !== null
-  const alias = aliasForCurrent(model, seen)
+  const alias = aliasForCurrent(model, seen, choices)
 
   return (
     <Select
@@ -110,7 +112,7 @@ export function ModelPicker({ cardId }: Props) {
           : modelLabel(model, label)}
       </SelectTrigger>
       <SelectContent>
-        {MODELS.map((entry) => (
+        {choices.map((entry) => (
           <SelectItem
             key={entry.value}
             value={entry.value}
@@ -118,9 +120,9 @@ export function ModelPicker({ cardId }: Props) {
             data-value={entry.value}
             // **説明は開いたときに読ませる。** 標準の `<select>` では `title` に
             // 逃がすしかなく、**スマホではマウスを乗せられないので誰にも読めなかった**
-            note={modelInfo(entry.value).description}
+            note={entry.description}
           >
-            {modelOptionLabel(entry.value, seen, catalog)}
+            {entry.label}
           </SelectItem>
         ))}
       </SelectContent>

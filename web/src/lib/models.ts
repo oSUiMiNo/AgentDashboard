@@ -25,16 +25,19 @@
  * | いま動いているモデルの名前 | CLI が `statusLine` でくれる `display_name`（設計§4） |
  * | 選択肢の表示（`Opus 5`） | その別名で切り替えた結果を覚えたもの（設計§12） |
  *
+ * # 組み込みの後ろに並ぶ行は、CLI と同じ材料から取る
+ *
+ * CLI の `/model` に並ぶのは、組み込みの別名に、利用者の設定 `~/.claude/settings.json`
+ * の `modelPicker` の行を足したもの（`replaceBuiltInOptions` が true なら置き換え）。
+ * 画面も同じ材料で並べる（[`modelChoices`]）。**行の追加・並べ替え・名前・説明は
+ * 設定が正**で、このファイルは組み込みのぶんだけを持つ。設定の行は `gpt-model_sync`
+ * のような仕組みが追随するので、こちらが写し取ると必ず古びる。
+ *
  * # 状況で変わる別名には版番号を出さない
  *
- * `default` / `best` / `opusplan` は**特定のモデル1つを指していない**。
- * 実測した1回の結果で置き換えると嘘になる。
- *
- * - `best` を `Fable 5` と出すと、`fable` と見分けが付かなくなる
- * - `opusplan` はモードなので、たまたま実行フェーズで観測すれば `Sonnet 5` と出てしまい
- *   「Sonnet になるだけ」と誤解される（実際にそう観測された）
- *
- * この3つは説明的なラベルのまま残す。[`ModelInfo.fixed`] がその印。
+ * `default` は**特定のモデル1つを指していない**（「新しいセッションの既定に戻す」）。
+ * 実測した1回の結果で置き換えると嘘になるので、説明的なラベルのまま残す。
+ * [`ModelInfo.fixed`] がその印で、[`aliasForCurrent`] もこれを見る。
  */
 
 import type { ModelId } from './protocol'
@@ -86,69 +89,77 @@ export interface ModelAliasSeen {
 }
 
 /**
- * 切り替え先の別名。並びは公式ドキュメントの一覧に合わせてある。
+ * 利用者の設定 `~/.claude/settings.json` の `modelPicker` の1行。
  *
- * `default` はモデル名ではなく「指定を消してアカウントの既定へ戻す」特別な値。
+ * CLI が `/model` の選択肢に使うのと同じ形。`behavesAs` など、画面が使わないキーは
+ * そのまま持っていてよい（解釈しない）。
+ */
+export interface ModelPickerOption {
+  model?: string
+  label?: string
+  description?: string
+}
+
+/** 利用者の設定 `modelPicker` そのもの。 */
+export interface ModelPickerSettings {
+  options?: ModelPickerOption[]
+  /**
+   * 組み込みの行を、設定の行で**置き換える**か。
+   *
+   * false（既定）なら足すだけ、true なら組み込み（`既定` を含む）を出さない。
+   * CLI のピッカーの見え方に合わせる。
+   */
+  replaceBuiltInOptions?: boolean
+}
+
+/** 選択欄に並ぶ1行。組み込みと設定の行を同じ形にしたもの。 */
+export interface ModelChoice {
+  value: ModelId
+  label: string
+  description: string
+  /** 特定のモデル1つを指すか（`default` だけが false）。 */
+  fixed: boolean
+}
+
+/**
+ * 組み込みの別名。**並びは CLI の `/model` の並びに合わせる。**
+ *
+ * 設定 `modelPicker` の行は、この後ろに続く（[`modelChoices`]）。
+ * `default` はモデル名ではなく「指定を消して既定へ戻す」特別な値。
  */
 export const MODELS: ModelInfo[] = [
   {
     value: 'default',
     label: '既定',
-    description: '指定を消し、アカウントの既定に戻す。モデル名ではない',
+    description: '指定を消し、新しいセッションの既定（アカウントの既定）に戻す。モデル名ではない',
     fixed: false,
-  },
-  {
-    value: 'best',
-    label: '最良',
-    description: '使えるなかで最も高性能なもの。組織が Fable を使えれば Fable、でなければ最新の Opus',
-    fixed: false,
-  },
-  {
-    value: 'fable',
-    family: 'fable',
-    label: 'Fable',
-    description: '一番大きく、長く走らせる用途',
-    fixed: true,
   },
   {
     value: 'opus',
     family: 'opus',
     label: 'Opus',
-    description: '複雑な推論',
+    description: '複雑な仕事と日常の作業向け',
+    fixed: true,
+  },
+  {
+    value: 'fable',
+    family: 'fable',
+    label: 'Fable',
+    description: 'いちばん難しく、長く走らせる作業向けで、最も高性能',
     fixed: true,
   },
   {
     value: 'sonnet',
     family: 'sonnet',
     label: 'Sonnet',
-    description: '日常のコーディング',
+    description: '軽めの作業をいちばん効率よくこなす',
     fixed: true,
   },
   {
     value: 'haiku',
     family: 'haiku',
     label: 'Haiku',
-    description: '軽い作業',
-    fixed: true,
-  },
-  {
-    value: 'opusplan',
-    label: 'プラン=Opus / 実行=Sonnet',
-    description: 'プランモード中は Opus、実行に移ると Sonnet へ切り替わる。モードであって固定のモデルではない',
-    fixed: false,
-  },
-  {
-    value: 'opus[1m]',
-    family: 'opus',
-    label: 'Opus（1M）',
-    description: 'Opus を100万トークンのコンテキストで使う',
-    fixed: true,
-  },
-  {
-    value: 'sonnet[1m]',
-    family: 'sonnet',
-    label: 'Sonnet（1M）',
-    description: 'Sonnet を100万トークンのコンテキストで使う。sonnet が既に1Mへ解決される環境では効果が無い',
+    description: 'すばやい答えにいちばん速い',
     fixed: true,
   },
 ]
@@ -243,8 +254,8 @@ function newestOfFamily(
  * 2 が推測なのは「別名＝その系統の最新」と決めつけているため。たいてい合っているが、
  * 組織の設定で候補が絞られていれば外れる。だから**実測が来たら必ずそちらへ寄せる**。
  *
- * [`ModelInfo.fixed`] が `false` の別名（`既定` / `最良` / `opusplan`）は
- * どの段階も使わない。解決先が状況で変わるので、1つの名前に決めると嘘になる。
+ * [`ModelInfo.fixed`] が `false` の別名（`既定`）はどの段階も使わない。
+ * 解決先が状況で変わるので、1つの名前に決めると嘘になる。
  */
 export function modelOptionLabel(
   value: ModelId,
@@ -264,35 +275,82 @@ export function modelOptionLabel(
   if (info.family) {
     const newest = newestOfFamily(info.family, catalog)
     if (newest) {
-      // `opus[1m]` は対応表に無い。系統の最新に、こちらの表が持つ「（1M）」を足す
-      return value.endsWith('[1m]')
-        ? `${newest.display_name}（1M）`
-        : newest.display_name
+      return newest.display_name
     }
   }
   return info.label
 }
 
 /**
- * いま動いているモデルが、表のどの別名にあたるか。分からなければ `null`。
+ * 選択欄に並べる行を組み立てる。**CLI の `/model` と同じ材料・同じ順にする。**
+ *
+ * 1. 組み込みの別名（[`MODELS`]。`replaceBuiltInOptions` が true なら出さない）
+ * 2. 利用者の設定 `modelPicker.options` の行（設定の順のまま）
+ *
+ * 設定の行の名前と説明は**そのまま使う**。CLI のピッカーに出ているのと同じ文字に
+ * なるので、画面と CLI で見え方が食い違わない。値が組み込みと同じ行は二重に並べない。
+ */
+export function modelChoices(
+  seen: ModelAliasSeen[],
+  catalog: ModelCatalogEntry[] = [],
+  picker?: ModelPickerSettings | null,
+): ModelChoice[] {
+  const sources: ModelInfo[] = picker?.replaceBuiltInOptions === true ? [] : MODELS
+  const builtin: ModelChoice[] = sources.map((entry) => ({
+    value: entry.value,
+    label: modelOptionLabel(entry.value, seen, catalog),
+    description: entry.description,
+    fixed: entry.fixed,
+  }))
+
+  const rows = Array.isArray(picker?.options) ? picker.options : []
+  const used = new Set(builtin.map((choice) => choice.value))
+  const custom: ModelChoice[] = []
+  for (const row of rows) {
+    const value = typeof row?.model === 'string' ? row.model.trim() : ''
+    if (value === '' || used.has(value)) {
+      continue
+    }
+    used.add(value)
+    custom.push({
+      value,
+      label:
+        typeof row.label === 'string' && row.label.trim() !== ''
+          ? row.label
+          : value,
+      description: typeof row.description === 'string' ? row.description : '',
+      fixed: true,
+    })
+  }
+
+  return [...builtin, ...custom]
+}
+
+/**
+ * いま動いているモデルが、選択肢のどの別名にあたるか。分からなければ `null`。
  *
  * これが引けると、選択欄に「現在値」の行を別に足さずに済む——引けた別名の行が
  * そのまま選択状態になる。足してしまうと `Opus 5` の行が2つ並んで紛らわしい。
  *
- * **実測だけで判断する。** 対応表からの推測で当てにいくと、`opus` と `opus[1m]` の
- * どちらを指しているのか決められない場面で取り違える。
+ * **実測だけで判断する。** 対応表からの推測で当てにいくと、同じモデルへ落ちる
+ * 別名のどちらを指しているのか決められない場面で取り違える。
  */
 export function aliasForCurrent(
   model: ModelId | null,
   seen: ModelAliasSeen[],
+  choices: ModelChoice[] = MODELS.map((entry) => ({
+    value: entry.value,
+    label: entry.label,
+    description: entry.description,
+    fixed: entry.fixed,
+  })),
 ): ModelId | null {
   if (model === null) {
     return null
   }
-  const hit = seen.find(
-    (entry) =>
-      entry.id === model &&
-      MODELS.some((known) => known.value === entry.alias && known.fixed),
+  const fixed = new Set(
+    choices.filter((choice) => choice.fixed).map((choice) => choice.value),
   )
+  const hit = seen.find((entry) => entry.id === model && fixed.has(entry.alias))
   return hit?.alias ?? null
 }

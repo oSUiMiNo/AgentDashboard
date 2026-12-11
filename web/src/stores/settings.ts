@@ -19,7 +19,11 @@
  */
 
 import { create } from 'zustand'
-import type { ModelAliasSeen, ModelCatalogEntry } from '@/lib/models'
+import type {
+  ModelAliasSeen,
+  ModelCatalogEntry,
+  ModelPickerSettings,
+} from '@/lib/models'
 import { PERMISSION_MODES, type PermissionMode, type RateLimits } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
 
@@ -60,6 +64,13 @@ export interface ModelTable {
   cli_version?: string
   catalog?: ModelCatalogEntry[]
   aliases?: ModelAliasSeen[]
+  /**
+   * その PC の利用者の設定 `modelPicker`（CLI の `/model` の行の材料）。
+   *
+   * **サーバは中身を解釈しない**ので、形はセッションホストが送ったまま。
+   * 無い（古い PC・古いサーバ）なら組み込みの別名だけで並べる。
+   */
+  picker?: ModelPickerSettings | null
 }
 
 /** 画面から変えられる間隔（設計§13-3）。 */

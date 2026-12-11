@@ -176,9 +176,7 @@ describe('ModelPicker', () => {
     expect(screen.getByRole('option', { name: 'Haiku 4.5' })).toBeInTheDocument()
     // 解決先が状況で変わる別名には出さない
     expect(screen.getByRole('option', { name: '既定' })).toBeInTheDocument()
-    expect(
-      screen.getByRole('option', { name: 'プラン=Opus / 実行=Sonnet' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Opus' })).toBeInTheDocument()
   })
 
   it('選択肢を開くと、説明がその場に並ぶ', async () => {
@@ -191,11 +189,73 @@ describe('ModelPicker', () => {
     // **親（一覧の入れ物）ではなく選択肢そのものを見る。** 親は全部の選択肢を
     // 含むので、どこかに書いてあるだけで通ってしまう
     expect(screen.getByRole('option', { name: 'Haiku' })).toHaveTextContent(
-      '軽い作業',
+      'すばやい答え',
     )
-    expect(
-      screen.getByRole('option', { name: 'プラン=Opus / 実行=Sonnet' }),
-    ).toHaveTextContent('モードであって')
+    expect(screen.getByRole('option', { name: 'Fable' })).toHaveTextContent(
+      '長く走らせる',
+    )
+  })
+
+  it('その PC の設定 modelPicker の行が、CLI の /model と同じ並びで出る', async () => {
+    // 実物の `/model` は、組み込みの別名の後ろに利用者の設定の行を並べる。
+    // 画面だけ別の並び・別の名前になると、同じものを探せない
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable([], [], {
+          options: [
+            { model: 'sol', label: 'Sol', description: 'GPT-6.2-Sol · 速い' },
+            { model: 'luna', label: 'Luna', description: 'GPT-6-Luna · 軽い' },
+          ],
+        }),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([meta(CARD)])
+    render(<ModelPicker cardId={CARD} />)
+    await 開く()
+
+    const values = screen
+      .getAllByTestId('model-option')
+      .map((option) => option.dataset.value)
+    expect(values).toEqual([
+      'default',
+      'opus',
+      'fable',
+      'sonnet',
+      'haiku',
+      'sol',
+      'luna',
+    ])
+    expect(screen.getByRole('option', { name: 'Sol' })).toHaveTextContent(
+      'GPT-6.2-Sol',
+    )
+  })
+
+  it('設定の行を選ぶと、その値をサーバへ送る', async () => {
+    const setModel = vi.fn()
+    useWsStore.setState({ setModel })
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable([], [], {
+          options: [{ model: 'deepseek', label: 'DeepSeek' }],
+        }),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([meta(CARD)])
+    render(<ModelPicker cardId={CARD} />)
+    await 開く()
+
+    await userEvent.click(
+      screen
+        .getAllByTestId('model-option')
+        .find((option) => option.dataset.value === 'deepseek')!,
+    )
+    expect(setModel).toHaveBeenCalledWith(CARD, 'deepseek')
   })
 
   it('表に無いモデルが来ても、いま何で動いているかは出し続ける', async () => {

@@ -611,6 +611,12 @@ pub enum AgentMessage {
         cli_version: String,
         catalog: serde_json::Value,
         aliases: serde_json::Value,
+        /// 利用者の設定 `modelPicker`（CLI の `/model` の行の材料）。
+        ///
+        /// **古いセッションホストは送らない**ので既定は `null`。古いサーバは
+        /// 知らないキーを読み飛ばす（`deny_unknown_fields` を付けていない）。
+        #[serde(default)]
+        picker: serde_json::Value,
     },
     /// 問いへの答え（設計§4）。**この線で唯一、指示に返事を返すもの。**
     ///
@@ -1284,6 +1290,7 @@ mod tests {
                 cli_version: "2.1.220".to_string(),
                 catalog: serde_json::json!([{ "id": "claude-opus-5", "label": "Opus 5" }]),
                 aliases: serde_json::json!([{ "alias": "opus", "resolved": "claude-opus-5" }]),
+                picker: serde_json::json!({ "options": [{ "model": "sol" }] }),
             },
             AgentMessage::HostReply {
                 request_id: RequestId::new(),
@@ -1473,8 +1480,18 @@ mod tests {
             cli_version: "9.9.9".to_string(),
             catalog: serde_json::json!([{ "まだ無いキー": { "深い": [1, null] } }]),
             aliases: serde_json::json!({}),
+            picker: serde_json::json!({ "options": [] }),
         };
         assert_eq!(roundtrip(&message), message);
+
+        // 古いセッションホストは `picker` を送らない。既定（null）へ落ちて読めること
+        let old = r#"{"t":"model_table","cli_version":"1.0.0","catalog":[],"aliases":[]}"#;
+        match serde_json::from_str::<AgentMessage>(old) {
+            Ok(AgentMessage::ModelTable { picker, .. }) => {
+                assert_eq!(picker, serde_json::Value::Null);
+            }
+            other => panic!("古い形を読めません: {other:?}"),
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import {
   MODELS,
   aliasForCurrent,
+  modelChoices,
   modelInfo,
   modelLabel,
   modelOptionLabel,
@@ -27,8 +28,6 @@ describe('モデルの別名表', () => {
   it('表に版番号が書かれていない', () => {
     // 別名の解決先はプロバイダで変わるので、1つの表に正しい版番号は書けない
     // （設計§3）。版番号は必ず実測から来る
-    // 探すのは「系統名のすぐ後ろに付く数字」＝版番号。`Opus（1M）` の 1M や
-    // 「100万トークン」はコンテキスト長の話なので、版番号ではない
     const text = MODELS.map((entry) => `${entry.label} ${entry.description}`).join(' ')
     expect(text).not.toMatch(/(Opus|Sonnet|Haiku|Fable|Mythos)\s*\d/)
   })
@@ -58,11 +57,6 @@ describe('いま動いているモデルの表示', () => {
 describe('選択肢に出す名前', () => {
   const seen: ModelAliasSeen[] = [
     { alias: 'opus', id: 'claude-opus-5', display_name: 'Opus 5' },
-    {
-      alias: 'opus[1m]',
-      id: 'claude-opus-5[1m]',
-      display_name: 'Opus 5 (1M context)',
-    },
   ]
   const catalog: ModelCatalogEntry[] = [
     { id: 'claude-opus-4-6', family: 'opus', display_name: 'Opus 4.6' },
@@ -74,10 +68,7 @@ describe('選択肢に出す名前', () => {
   ]
 
   it('実測があればそれをそのまま出す', () => {
-    // 括弧で併記せず置き換える。`Opus 5` と `Opus 5 (1M context)` の違いが
-    // そのまま見分けになる
     expect(modelOptionLabel('opus', seen, catalog)).toBe('Opus 5')
-    expect(modelOptionLabel('opus[1m]', seen, catalog)).toBe('Opus 5 (1M context)')
   })
 
   it('実測が無くても対応表から版番号を出せる', () => {
@@ -94,10 +85,6 @@ describe('選択肢に出す名前', () => {
     expect(modelOptionLabel('haiku', [], catalog)).toBe('Haiku 4.5')
   })
 
-  it('1M 版は対応表に無いので、系統の最新へこちらの印を足す', () => {
-    expect(modelOptionLabel('sonnet[1m]', [], catalog)).toBe('Sonnet 5（1M）')
-  })
-
   it('実測は対応表より優先される', () => {
     // 対応表は「別名＝系統の最新」という推測。組織の設定で候補が絞られていれば外れる
     const measured: ModelAliasSeen[] = [
@@ -111,24 +98,87 @@ describe('選択肢に出す名前', () => {
   })
 
   it('解決先が状況で変わる別名には版番号を出さない', () => {
-    // `最良` を `Fable 5` と出すと `Fable` と見分けが付かなくなる。
-    // `opusplan` はモードなので、1つのモデル名にすると誤解される
+    // `既定` は特定のモデルを指さないので、実測が出ても置き換えない
     const meta: ModelAliasSeen[] = [
-      { alias: 'best', id: 'claude-fable-5', display_name: 'Fable 5' },
-      { alias: 'opusplan', id: 'claude-sonnet-5', display_name: 'Sonnet 5' },
+      { alias: 'default', id: 'claude-opus-5', display_name: 'Opus 5' },
     ]
-    expect(modelOptionLabel('best', meta, catalog)).toBe('最良')
-    expect(modelOptionLabel('opusplan', meta, catalog)).toBe(
-      'プラン=Opus / 実行=Sonnet',
-    )
     expect(modelOptionLabel('default', meta, catalog)).toBe('既定')
+  })
+})
+
+describe('選択欄に並べる行', () => {
+  it('組み込みの並びは CLI の /model と同じで、既定が先頭', () => {
+    // 実物のピッカーは「既定 → Opus → Fable → Sonnet → Haiku」の順。
+    // ここがずれると、画面と CLI で同じものが違う位置に出る
+    const choices = modelChoices([], [])
+    expect(choices.map((choice) => choice.value)).toEqual([
+      'default',
+      'opus',
+      'fable',
+      'sonnet',
+      'haiku',
+    ])
+  })
+
+  it('設定 modelPicker の行が、組み込みの後ろへ設定の順で続く', () => {
+    const choices = modelChoices([], [], {
+      options: [
+        { model: 'sol', label: 'Sol', description: 'GPT の速いモデル' },
+        { model: 'astra', label: 'Astra', description: 'GPT の上位' },
+        { model: 'luna' },
+      ],
+    })
+
+    expect(choices.map((choice) => choice.value)).toEqual([
+      'default',
+      'opus',
+      'fable',
+      'sonnet',
+      'haiku',
+      'sol',
+      'astra',
+      'luna',
+    ])
+    // 名前と説明は設定の行をそのまま使う（CLI のピッカーと同じ文字になる）
+    expect(choices[5]).toMatchObject({
+      value: 'sol',
+      label: 'Sol',
+      description: 'GPT の速いモデル',
+    })
+    // 名前が無ければ値で見せる
+    expect(choices[7].label).toBe('luna')
+  })
+
+  it('値が組み込みと同じ行は二重に並べない', () => {
+    const choices = modelChoices([], [], {
+      options: [{ model: 'opus', label: 'Opus（設定）' }],
+    })
+    expect(choices.filter((choice) => choice.value === 'opus')).toHaveLength(1)
+  })
+
+  it('replaceBuiltInOptions が true なら、組み込みを出さず設定の行だけにする', () => {
+    // CLI の `modelPicker` の意味に合わせる（組み込みの並びを置き換える）
+    const choices = modelChoices([], [], {
+      replaceBuiltInOptions: true,
+      options: [{ model: 'sol', label: 'Sol' }],
+    })
+    expect(choices.map((choice) => choice.value)).toEqual(['sol'])
+  })
+
+  it('設定が無い・壊れているときは組み込みだけで並べる', () => {
+    expect(modelChoices([], [], null).map((choice) => choice.value)).toContain(
+      'opus',
+    )
+    expect(modelChoices([], [], {}).map((choice) => choice.value)).toContain(
+      'opus',
+    )
   })
 })
 
 describe('いま動いているモデルに対応する別名', () => {
   const seen: ModelAliasSeen[] = [
     { alias: 'opus', id: 'claude-opus-5', display_name: 'Opus 5' },
-    { alias: 'best', id: 'claude-fable-5', display_name: 'Fable 5' },
+    { alias: 'default', id: 'claude-fable-5', display_name: 'Fable 5' },
   ]
 
   it('実測から引ける', () => {
@@ -140,8 +190,19 @@ describe('いま動いているモデルに対応する別名', () => {
     expect(aliasForCurrent(null, seen)).toBeNull()
   })
 
-  it('状況で変わる別名は候補にしない', () => {
-    // `best` と `fable` は同じモデルへ解決されうるので、どちらを指すのか決められない
+  it('モデル1つを指さない別名は候補にしない', () => {
+    // `既定` は同じモデルへ解決されうるので、どちらを指すのか決められない
     expect(aliasForCurrent('claude-fable-5', seen)).toBeNull()
+  })
+
+  it('設定の行の別名も引ける', () => {
+    // 組み込みに無い値でも、選択肢に並んでいるなら印を付けてよい
+    const choices = modelChoices([], [], {
+      options: [{ model: 'sol', label: 'Sol' }],
+    })
+    const measured: ModelAliasSeen[] = [
+      { alias: 'sol', id: 'gpt-6.2-sol', display_name: 'Sol' },
+    ]
+    expect(aliasForCurrent('gpt-6.2-sol', measured, choices)).toBe('sol')
   })
 })
