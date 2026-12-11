@@ -780,3 +780,38 @@ describe('中身の無い思考', () => {
     expect(activities[0].members).toEqual(['t1', 't2'])
   })
 })
+
+describe('画像の束ね（要望66）と、子を持つ画像（レビュー2回目）', () => {
+  function 画像(id: string, parent: string | null = null): TreeNode {
+    return node(id, parent, {
+      kind: 'image',
+      path: `/state/${id}.png`,
+      media_type: 'image/png',
+      file_name: `${id}.png`,
+    })
+  }
+
+  it('続けて届いた画像は1行にまとめる', () => {
+    appendNodes(CARD, [画像('i1'), 画像('i2')])
+    const rows = rowsOf(CARD)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].kind).toBe('images')
+  })
+
+  it('子を持つ画像は束ねず、その子を開けるようにする', () => {
+    // パーサは直前に出したノードを次の記録の親にするので、画像が親になりうる。
+    // 束ねると、その子を画面から開く道が消える
+    appendNodes(CARD, [
+      画像('i1'),
+      画像('i2'),
+      node('x1', 'i2', { kind: 'unknown', record_type: 'mystery', raw: {} }),
+    ])
+    const rows = rowsOf(CARD)
+    expect(rows.filter((row) => row.kind === 'images')).toHaveLength(0)
+    const ノード行 = rows.filter((row) => row.kind === 'node')
+    expect(ノード行.map((row) => row.id)).toEqual(['i1', 'i2'])
+    const 二枚目 = ノード行[1]
+    expect(二枚目.kind === 'node' && 二枚目.hasChildren).toBe(true)
+    expect(二枚目.kind === 'node' && 二枚目.expandable).toBe(true)
+  })
+})

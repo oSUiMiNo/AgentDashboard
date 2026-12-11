@@ -473,8 +473,9 @@ describe('PJT を追加', () => {
 
     await userEvent.type(within(sheet).getByTestId('project-add-path'), 'a1-only')
     const rows = within(sheet).queryAllByTestId('project-add-result')
-    // 別の PC でしか使っていないパスを、選んでいる PC の宛先で登録してしまうのを防ぐ
-    expect(rows.some((row) => row.textContent?.includes('/home/a1-only/project'))).toBe(false)
+    // 別の PC でしか使っていないパスを、選んでいる PC の宛先で登録してしまうのを防ぐ。
+    // **行の文字（名前＋親）で探さない**——順が逆で、漏れていても合格する（レビュー2回目）
+    expect(rows.some((row) => row.getAttribute('data-path') === '/home/a1-only/project')).toBe(false)
   })
 
   it('ハーネスに登録したフォルダは、PJT の検索結果に出さない（レビューで指摘）', async () => {
@@ -576,6 +577,195 @@ describe('PJT を追加', () => {
     // 一覧も登録先も、選んだ場所のまま
     expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/picked')
     expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/picked')
+  })
+
+  it('ハーネスに登録したフォルダの親も、検索結果に出さない（レビュー2回目で指摘）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'h1',
+        host: 'local',
+        path: '/home/me/.claude',
+        created_at: 1,
+        position: 0,
+        kind: 'harness',
+      },
+    ])
+    // ハーネスの**子**を材料にすると、親（.claude 自身）が祖先として候補に戻っていた
+    applySessionSnapshot([sessionMeta('c1', '/home/me/.claude/skills/x')])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'claude')
+    const rows = within(sheet).queryAllByTestId('project-add-result')
+    expect(rows.some((row) => row.getAttribute('data-path') === '/home/me/.claude')).toBe(false)
+  })
+
+  it('検索中に下の一覧を辿ったら、探す字を片付けて表示中のフォルダを登録する（レビュー2回目で指摘）', async () => {
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me'),
+    )
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'dev')
+    const results = await within(sheet).findAllByTestId('project-add-result')
+    expect(results.some((row) => row.getAttribute('data-path') === '/home/me/dev')).toBe(true)
+
+    // 検索の結果ではなく、**下の一覧の行**を押して辿る
+    await userEvent.click(screen.getAllByTestId('folder-entry')[0])
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/home/me/dev'),
+    )
+    // 探す字は片付き、確定先は表示中のフォルダになる
+    expect(within(sheet).getByTestId('project-add-path')).toHaveValue('')
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me/dev')
+  })
+
+  it('↓で選んだ候補を、追加ボタンも同じ相手にする（レビュー2回目で指摘）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'p1',
+        host: 'local',
+        path: '/home/me/alpha',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+    ])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/home/me/al')
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    // 先頭は打った字そのもの（場所として開く行）
+    expect(rows[0]).toHaveAttribute('data-path', '/home/me/al')
+    await userEvent.keyboard('{ArrowDown}')
+
+    // 選んだ行・画面下の宛先・送信内容がそろう
+    const selected = rows.find((row) => row.getAttribute('aria-selected') === 'true')
+    expect(selected).toHaveAttribute('data-path', '/home/me/alpha')
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me/alpha')
+
+    await userEvent.click(within(sheet).getByTestId('project-add-submit'))
+    await waitFor(() => expect(posted).not.toBeNull())
+    expect(posted).toEqual({ host: 'local', path: '/home/me/alpha' })
+  })
+
+  it('先頭の / が抜けたパスも、当たりが無ければそのまま開ける（レビュー2回目で指摘）', async () => {
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(
+      within(sheet).getByTestId('project-add-path'),
+      'home/example/new/project',
+    )
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveAttribute('data-literal', 'true')
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent(
+      'home/example/new/project',
+    )
+
+    await userEvent.click(within(sheet).getByTestId('project-add-submit'))
+    await waitFor(() => expect(posted).not.toBeNull())
+    expect(posted!.path).toBe('home/example/new/project')
+  })
+
+  it('ハーネスの設定フォルダは、正規化した先が同じなら PJT として足さない（レビュー2回目で指摘）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'h1',
+        host: 'local',
+        path: '/home/me/.claude',
+        created_at: 1,
+        position: 0,
+        kind: 'harness',
+      },
+    ])
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          const at = (asked ?? '/home/me').replace(/\/+$/, '') || '/'
+          return new Response(JSON.stringify(listing(at, at === '/home/me' ? ['dev'] : ['app'])), {
+            status: 200,
+          })
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    // 末尾の区切りを付けても、PC 側の正規化で同じフォルダになる
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/home/me/.claude/')
+    await userEvent.click(within(sheet).getByTestId('project-add-submit'))
+
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-error')).toHaveTextContent('ハーネス'),
+    )
+    expect(posted).toBeNull()
+  })
+
+  it('PC を切り替えたら、前の PC で選んだ場所を確定先に残さない（レビュー2回目で指摘）', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        agents: [
+          { id: 'a1', name: 'ノート', connected: true, last_seen_at: null, version: null },
+          { id: 'a2', name: 'デスクトップ', connected: true, last_seen_at: null, version: null },
+        ],
+      }),
+      loading: false,
+      lastError: null,
+    })
+    let releaseA2: (() => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/hosts/')) {
+          const u = new URL(url, 'http://x')
+          const hostId = u.pathname.split('/')[3]
+          const asked = u.searchParams.get('path')
+          if (hostId === 'a2' && asked === null) {
+            await new Promise<void>((resolve) => {
+              releaseA2 = resolve
+            })
+          }
+          const at = asked ?? '/home/me'
+          return new Response(
+            JSON.stringify(listing(at, at === '/home/me' ? ['dev'] : ['app'])),
+            { status: 200 },
+          )
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    const sheet = await openSheet()
+    const picker = within(sheet).getByTestId('project-add-host') as HTMLSelectElement
+    await userEvent.selectOptions(picker, 'a1')
+    await screen.findByTestId('folder-browser')
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me'),
+    )
+
+    // a1 で掘って、確定先をホームの下へ進める
+    await userEvent.click(screen.getAllByTestId('folder-entry')[0])
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/home/me/dev'),
+    )
+
+    // a2 へ切り替える。a2 のホームはまだ返さない
+    await userEvent.selectOptions(picker, 'a2')
+    await waitFor(() => expect(releaseA2).not.toBeNull())
+    // 前の PC のパスを、新しい PC の宛先に残さない
+    expect(within(sheet).getByTestId('project-add-submit')).toBeDisabled()
+    expect(within(sheet).getByTestId('project-add-target')).not.toHaveTextContent('/home/me/dev')
+
+    releaseA2!()
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me'),
+    )
   })
 })
 

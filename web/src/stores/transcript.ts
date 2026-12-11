@@ -31,6 +31,13 @@ export interface NodeRow {
   id: NodeId
   node: Node
   ts: number
+  /**
+   * その行が属する会話の枝。
+   *
+   * **巻き戻し前の枝を開いても、現在の枝の話として読めるようにする**ために持つ
+   * （ゲージの `/context` 報告を、過去の枝から拾わない。レビュー2回目で指摘）。
+   */
+  branch: number
   /** 入れ子の深さ（インデントに使う） */
   depth: number
   /** 開け閉めできるか */
@@ -545,13 +552,25 @@ function flatten(state: CardState): FlatRow[] {
     /** その位置が画像か。 */
     const imageAt = (i: number): boolean =>
       state.byId.get(ids[i])?.node.kind === 'image'
+    /** 子を持つか。**束ねると子の行が行き場を失う**ので、束ねる側が見る */
+    const 子がある = (id: string): boolean => (state.children.get(id) ?? []).length > 0
     let index = 0
     while (index < ids.length) {
       // **続けて届いた画像は1行にまとめる**（要望66）。1枚のときは今までどおり
       if (imageAt(index)) {
         const start = index
-        while (index < ids.length && imageAt(index)) {
+        while (index < ids.length && imageAt(index) && !子がある(ids[index])) {
           index += 1
+        }
+        /*
+          **子を持つ画像は束ねない**（レビュー2回目で指摘）。パーサは直前に出した
+          ノードを次の記録の親にするので、画像が親になりうる。束ねると、その子を
+          開く道が画面から消える
+        */
+        if (index === start) {
+          walkNode(ids[index], depth)
+          index += 1
+          continue
         }
         const members = ids.slice(start, index)
         if (members.length === 1) {
@@ -650,6 +669,7 @@ function flatten(state: CardState): FlatRow[] {
       id,
       node: node.node,
       ts: node.ts,
+      branch: branchOf(state, id),
       depth,
       expandable: isExpandable(node.node, ownChildren),
       expanded,

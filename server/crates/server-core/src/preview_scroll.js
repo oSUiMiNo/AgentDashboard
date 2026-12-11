@@ -19,8 +19,9 @@ if(!層||!層.isConnected){
 return 層}
 function 箱(el){
 if(el===根())return{l:0,t:0,r:el.clientWidth,b:el.clientHeight};
-var q=el.getBoundingClientRect(),l=q.left+el.clientLeft,t=q.top+el.clientTop;
-return{l:l,t:t,r:l+el.clientWidth,b:t+el.clientHeight}}
+/* zoom・変形の倍率（client は倍率の外）。アプリ側の箱の矩形と同じ作法 */
+var q=el.getBoundingClientRect(),sx=el.offsetWidth>0?q.width/el.offsetWidth:1,sy=el.offsetHeight>0?q.height/el.offsetHeight:1,l=q.left+el.clientLeft*sx,t=q.top+el.clientTop*sy;
+return{l:l,t:t,r:l+el.clientWidth*sx,b:t+el.clientHeight*sy}}
 function 基(a,出){return 'all:initial!important;display:block!important;position:absolute!important;left:0!important;top:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;background-image:var(--glass-thumb-'+a+')!important;box-shadow:var(--glass-thumb-shadow)!important;-webkit-backdrop-filter:var(--glass-thumb-blur)!important;backdrop-filter:var(--glass-thumb-blur)!important;touch-action:none!important;transition:opacity '+(出?90:320)+'ms ease,background-color 120ms ease!important;'}
 function 置(s){
 var el=s.el,b=箱(el),v={l:Math.max(b.l,0),t:Math.max(b.t,0),r:Math.min(b.r,innerWidth),b:Math.min(b.b,innerHeight)};

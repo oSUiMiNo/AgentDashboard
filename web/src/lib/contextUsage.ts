@@ -76,7 +76,7 @@ export function windowForGauge(
   },
   hint: number | null,
 ): number | null {
-  const { used_percentage: percent, total_input_tokens: used } = usage
+  const { used_percentage: percent, total_input_tokens: used, context_window_size: max } = usage
   const matches = (window: number): boolean =>
     window > 0 && Math.round((used * 100) / window) === percent
   if (hint !== null && matches(hint)) {
@@ -85,5 +85,12 @@ export function windowForGauge(
   if (used <= 0 || percent <= 0) {
     return null
   }
-  return Math.round((used * 100) / percent)
+  /*
+    **逆算がモデルの最大を超えないようにする**（レビュー2回目で指摘）。割合が
+    最大に対する値だった場合（v2.1.336 より前の CLI。自動圧縮を切っている場合）、
+    小さい割合では逆算が最大を超える（14,900 トークン・1% で 1.49M）。分母は
+    モデルの窓より大きくなりえないので、最大で頭打ちにする
+  */
+  const derived = Math.round((used * 100) / percent)
+  return max > 0 ? Math.min(derived, max) : derived
 }

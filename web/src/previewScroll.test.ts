@@ -6,7 +6,7 @@ const PREVIEW = readFileSync(
   'utf8',
 )
 
-function 箱を置く(): HTMLDivElement {
+function 箱を置く(倍率 = 1): HTMLDivElement {
   const el = document.createElement('div')
   el.style.overflowY = 'auto'
   el.style.overflowX = 'auto'
@@ -15,10 +15,13 @@ function 箱を置く(): HTMLDivElement {
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 800 })
   Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => 300 })
   Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => 300 })
+  // jsdom の offset は窓の大きさ（800×600）になるので、本物の関係にそろえる
+  Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => 300 })
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 200 })
   Object.defineProperty(el, 'getBoundingClientRect', {
     configurable: true,
     value: () =>
-      ({ left: 100, top: 50, right: 400, bottom: 250, width: 300, height: 200, x: 100, y: 50, toJSON: () => ({}) }) as DOMRect,
+      ({ left: 100, top: 50, right: 100 + 300 * 倍率, bottom: 50 + 200 * 倍率, width: 300 * 倍率, height: 200 * 倍率, x: 100, y: 50, toJSON: () => ({}) }) as DOMRect,
   })
   return el
 }
@@ -71,6 +74,23 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
     中.removeEventListener('wheel', 受けた)
     つまみ.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 30, clientX: 390, clientY: 80 }))
     expect(送った).toHaveBeenCalledWith(0, 30)
+  })
+
+  it('zoom で縮んだ箱でも、つまみは箱の中に収まる（要望73）', () => {
+    const 箱 = 箱を置く(0.9)
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+
+    const つまみ = [...document.querySelectorAll('ad-scroll-thumb[data-axis="y"]')].at(-1) as HTMLElement
+    const 枠 = つまみ.parentElement as HTMLElement
+    expect(つまみ.getAttribute('style')).not.toContain('display:none')
+    // 見えている箱は 300×0.9 = 270、200×0.9 = 180
+    expect(枠.getAttribute('style')).toContain('width:270px')
+    expect(枠.getAttribute('style')).toContain('height:180px')
+    // 右端は縮んだ箱の内側（270 − 余1 − 太10）
+    expect(つまみ.getAttribute('style')).toContain('translate(259px')
   })
 
   it('右ボタンで押してメニューが開いたまま離れなくても、後の自動のスクロールではつまみを作らない', () => {

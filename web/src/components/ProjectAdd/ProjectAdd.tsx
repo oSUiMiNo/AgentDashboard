@@ -20,7 +20,7 @@
  * PC が寝ていても出せるのが要点で、開いた瞬間に候補が並ぶ（設計§13）。
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
 import { HarnessCandidates } from '@/components/ProjectAdd/HarnessCandidates'
 import { childOf, listDir, type DirListing } from '@/lib/hostfs'
@@ -129,6 +129,24 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     host !== '' &&
     agents.find((agent) => agent.id === host)?.connected === false
 
+  /*
+    **PC を切り替えたら、前の PC で選んだものを捨てる**（レビュー2回目で指摘）。
+    残すと、前の PC のパスを**新しい PC の宛先で登録**してしまう。
+  */
+  const 前のPC = useRef(host)
+  useEffect(() => {
+    if (前のPC.current === host) {
+      return
+    }
+    前のPC.current = host
+    setPicked(null)
+    setStart(undefined)
+    setStartSeq((seq) => seq + 1)
+    setListing(null)
+    setTyped('')
+    setActive(0)
+  }, [host])
+
   /**
    * 最近使った場所（設計§13）。
    *
@@ -187,6 +205,14 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
         if (ancestor === '' || ancestor === '/' || seen.has(ancestor)) {
           continue
         }
+        /*
+          **親もハーネスの判定に通す**（レビュー2回目で指摘）。ハーネスの子
+          （例：`/home/me/.claude/skills/x`）を材料にすると、親の `/home/me/.claude`
+          が候補に戻り、選ぶと**ハーネスの枠を PJT として登録**してしまう
+        */
+        if (!isHarness && hasProject(host, ancestor, 'harness')) {
+          continue
+        }
         seen.add(ancestor)
         out.push({ path: ancestor, added: hasProject(host, ancestor, kind) })
       }
@@ -232,7 +258,21 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     }
     const found = searchFolders(query, pool, 8)
     if (!looksLikePath(query)) {
-      return found
+      /*
+        **区切りを含む入力は、当たりが無ければ「そのまま開く」道を残す**（レビュー2回目で
+        指摘）。`home/example/new/project` のような先頭の `/` を PC 側が補える形を、
+        検索に置き換えたことで落としていた。当たりがあるときは今までどおり検索
+      */
+      if (found.length > 0 || !query.includes('/')) {
+        return found
+      }
+      return [
+        {
+          path: stripPathQuotes(query),
+          added: hasProject(host, stripPathQuotes(query), kind),
+          score: Number.POSITIVE_INFINITY,
+        },
+      ]
     }
     // 引用符は外して開く（PC 側も外して解決する）。表示もその形にそろえる
     const literalPath = stripPathQuotes(query)
@@ -270,6 +310,32 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     }
   }, [activeIndex])
 
+  /*
+    **下の一覧を辿って届いた場所でも、探す字を片付ける**（レビュー2回目で指摘）。
+    残すと、表示中のフォルダではなく**検索候補のほう**を登録してしまう。
+    ただし**最初の一覧が届いたとき（前に選んだものが無い）は消さない**——開いた
+    直後に打った検索を、ホームの到着で消してしまわないため。
+
+    この関数は `FolderBrowser` の `go` の依存に入るので、**同じものを渡し続ける**
+    必要がある（作り直すと `start` の効果が走り直して辿り直しが止まらなくなる）。
+    そのため、いまの値は ref から読む。
+  */
+  const pickedRef = useRef<string | null>(null)
+  const typedRef = useRef('')
+  useEffect(() => {
+    pickedRef.current = picked
+  }, [picked])
+  useEffect(() => {
+    typedRef.current = typed
+  }, [typed])
+  const handlePathChange = useCallback((path: string) => {
+    const 前 = pickedRef.current
+    setPicked(path)
+    if (前 !== null && 前 !== path && typedRef.current !== '') {
+      setTyped('')
+    }
+  }, [])
+
   /**
    * 選んだ場所へ移る（検索の確定・最近使った場所の押下）。**探す字は片付ける**——
    * 残すと、移った先の一覧の上に前の結果が被さったままになる。
@@ -284,7 +350,8 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     // 日本語の変換中の Enter は確定にしない（名前入力と同じ作法）
-    if (event.nativeEvent.isComposing) {
+    // 変換確定が `isComposing=false, keyCode=229` で届く環境もある（名前入力と同じ作法）
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
       return
     }
     if (event.key === 'ArrowDown' && results.length > 0) {
@@ -303,14 +370,16 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     }
   }
 
+  /*
+    **確定先は、いま選んでいる候補そのもの**（レビュー2回目で指摘）。以前は場所の形の
+    入力だけ、選んだ行ではなく打った字を確定先にしていたので、↓で別の候補を選んでも
+    追加ボタンは未完成の入力を送っていた。Enter と追加ボタンが同じ行を使う。
+    0件のときに、いま開いている場所へ落ちない（レビュー1回目）のはそのまま。
+  */
   const target_path =
     query === ''
       ? picked ?? ''
-      : looksLikePath(query)
-        ? stripPathQuotes(query)
-        : // **0件のときに、いま開いている場所へ落ちない**（レビューで指摘）。
-          // 検索した場所ではなく直前のホームを登録してしまうので、決めない
-          highlighted?.path ?? ''
+      : highlighted?.path ?? (looksLikePath(query) ? stripPathQuotes(query) : '')
   const blocked = busy || target_path === '' || (needsTarget && target === '')
 
   const submit = async (picked?: string) => {
@@ -329,6 +398,15 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       // 読み替えを持っているのは PC 側なので、一覧の口へ一度通して着いた先を貰う。
       // 引けなければ打ち込んだ形のまま足す——**寝ている PC の枠も足せる**必要がある（§17）
       const path = picked ?? (await canonical(host, chosen))
+      /*
+        **正規化した先がハーネスの枠なら、PJT としては足さない**（レビュー2回目で指摘）。
+        末尾の区切りや別の綴りで同じフォルダを指すと、画面の候補から外しても
+        サーバーが既存の枠をハーネスから PJT へ移してしまう
+      */
+      if (!isHarness && hasProject(host, path, 'harness')) {
+        setError('このフォルダはハーネスの設定フォルダとして登録済みです。PJT としては追加できません')
+        return
+      }
       const response = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -473,7 +551,8 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
               className="flex max-h-40 flex-col overflow-y-auto"
             >
               {results.map((match, at) => {
-                const literal = looksLikePath(query) && at === 0 && match.path === stripPathQuotes(query)
+                // 先頭の行が「打った字そのもの」なら、場所として開く行として見せる
+                const literal = at === 0 && match.path === stripPathQuotes(query)
                 // ハーネスのシートでは、PJT にある同じフォルダは「移す」と書く（§52.4）
                 const moved =
                   isHarness && !match.added && hasProject(host, match.path, 'project')
@@ -485,6 +564,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     id={`project-add-result-${at}`}
                     aria-selected={at === activeIndex}
                     data-testid="project-add-result"
+                    data-path={match.path}
                     data-literal={literal ? 'true' : 'false'}
                     data-added={match.added ? 'true' : 'false'}
                     data-moved={moved ? 'true' : 'false'}
@@ -567,7 +647,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
             key={`${host}:${startSeq}`}
             host={host}
             start={start}
-            onPathChange={setPicked}
+            onPathChange={handlePathChange}
             onListing={(value) => setListing({ host, value })}
           />
         )}

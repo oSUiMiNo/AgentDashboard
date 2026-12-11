@@ -21,9 +21,23 @@ import { type FlatRow, useTranscript } from '@/stores/transcript'
  * 大きな貼り付けを1件読むたびに履歴の長さぶんの文字列処理になる。
  */
 function latestReportWindow(rows: FlatRow[]): number | null {
+  /*
+    **過去の枝（巻き戻し前）の報告は使わない**（レビュー2回目で指摘）。巻き戻しの
+    見出しを開くと古い枝の行も並ぶので、現在の枝に報告が無いと、古い枝の 1M を
+    拾ってゲージが変わってしまう。枝の番号がいちばん新しい行だけを見る
+  */
+  let latest = 0
+  for (const row of rows) {
+    if (row.kind === 'node' && row.branch > latest) {
+      latest = row.branch
+    }
+  }
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i]
     if (row.kind !== 'node' || row.node.kind !== 'user_message') {
+      continue
+    }
+    if (row.branch < latest) {
       continue
     }
     if (row.node.origin?.kind !== 'injected') {
