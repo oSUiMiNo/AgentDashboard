@@ -380,9 +380,11 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
         className="transcript-panel min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {rows.length === 0 ? (
-          <p className="text-muted-foreground p-3 text-sm">
-            まだ履歴がありません。セッションが動き出すとここに表示されます。
-          </p>
+          <div className="transcript-scaled">
+            <p className="text-muted-foreground p-3 text-sm">
+              まだ履歴がありません。セッションが動き出すとここに表示されます。
+            </p>
+          </div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
             {virtualizer.getVirtualItems().map((item) => {
@@ -403,12 +405,19 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                     transform: `translateY(${item.start}px)`,
                   }}
                 >
-                  <TranscriptRow
-                    cardId={cardId}
-                    row={row}
-                    onToggle={onToggle}
-                    onToggleBody={onToggleBody}
-                  />
+                  {/*
+                    **縮めるのは、測る器の内側だけ**（要望73。`index.css` の
+                    `.transcript-scaled` の注を見よ）。ここに掛けると、測った高さも
+                    0.9 倍になり、下の `translateY` が二重に縮んで行が重なる。
+                  */}
+                  <div className="transcript-scaled">
+                    <TranscriptRow
+                      cardId={cardId}
+                      row={row}
+                      onToggle={onToggle}
+                      onToggleBody={onToggleBody}
+                    />
+                  </div>
                 </div>
               )
             })}
@@ -421,7 +430,9 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                   top: virtualizer.getTotalSize() - footer,
                 }}
               >
-                <TranscriptWorking status={sessionStatus} />
+                <div className="transcript-scaled">
+                  <TranscriptWorking status={sessionStatus} />
+                </div>
               </div>
             )}
           </div>

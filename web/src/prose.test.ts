@@ -322,20 +322,20 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     expect(規則(".file-zoom .file-frame-box")).toContain("overflow: hidden");
   });
 
-  it("既定の 0.85 倍を書いているのは1箇所だけ", () => {
+  it("既定の 0.9 倍を書いているのは1箇所だけ", () => {
     /*
       **2箇所に書くと、片方だけ直ったときに整形と生テキストの差が黙って変わる。**
       整形（14px）と生テキスト（12px）は元の値が違うので、同じ係数を掛けて初めて
       「整形のほうが大きい」が保たれる。
     */
     const 器 = 規則(".file-zoom");
-    expect(器).toContain("--file-shrink: 0.85");
-    // **係数そのものを数える。** 素の `0.85` を数えると、無関係な余白
+    expect(器).toContain("--file-shrink: 0.9");
+    // **係数そのものを数える。** 素の `0.9` を数えると、無関係な余白
     // （`padding: 0.85em`）まで拾って、書き方の違いだけで落ちる
     expect(素.match(/--file-shrink:/g) ?? []).toHaveLength(1);
     // 2つの大きさは、どちらも係数を**変数として**掛けている（直書きしていない）
     expect(器).toContain("var(--file-shrink)");
-    expect(器.match(/0\.85/g) ?? []).toHaveLength(1);
+    expect(器.match(/0\.9/g) ?? []).toHaveLength(1);
   });
 
   /*
@@ -576,5 +576,17 @@ describe("畳んだ末尾の色をやめる（細かい修正 項目9）", () =>
     const TILE = readFileSync(resolve(process.cwd(), "src", "tile.css"), "utf8");
     expect(CSS).not.toContain("--fade-tint");
     expect(TILE).not.toContain("--fade-tint");
+  });
+});
+
+describe("要望73：構造化ビューとファイルビュアの既定の大きさ", () => {
+  it("構造化ビューの中身は zoom 0.9、ファイルビュアの既定は 0.9 倍", () => {
+    const 縮める = /(^|\n)\.transcript-scaled\s*\{([^}]*)\}/.exec(素);
+    expect(縮める, "縮める器の規則が見つからない").not.toBeNull();
+    expect(縮める![2]).toContain("zoom: 0.9");
+
+    const 器 = /(^|\n)\.file-zoom\s*\{([^}]*)\}/.exec(素);
+    expect(器, "ファイルビュアの器の規則が見つからない").not.toBeNull();
+    expect(器![2]).toContain("--file-shrink: 0.9");
   });
 });

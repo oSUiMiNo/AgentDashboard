@@ -110,6 +110,26 @@ describe('構造化ビュー', () => {
     expect(screen.getByText(/まだ履歴がありません/)).toBeInTheDocument()
   })
 
+  it('中身はまるごと 0.9 倍の器に入り、測る器はその外にある（要望73）', async () => {
+    appendNodes(CARD, conversation())
+    renderTree()
+    await waitForRows(3)
+
+    const rows = rowsOf()
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      // 行の中身は縮める器の中
+      expect(row.closest('.transcript-scaled')).not.toBeNull()
+      /*
+        **測る器（`data-index` を持つ仮想表示の入れ物）は、縮める器の外。**
+        中へ入れると、測った高さまで 0.9 倍になり、`translateY` が二重に縮む
+      */
+      const 測る器 = row.closest('[data-index]')
+      expect(測る器).not.toBeNull()
+      expect(測る器?.closest('.transcript-scaled')).toBeNull()
+    }
+  })
+
   it('会話の本文は既定で見えており、活動は1行にまとまる', async () => {
     appendNodes(CARD, conversation())
     renderTree()
