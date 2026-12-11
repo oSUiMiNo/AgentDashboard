@@ -53,7 +53,18 @@ pub fn settings_path() -> Option<PathBuf> {
 
 /// `~/.claude/settings.json` から読む。無ければ `null`。
 pub fn discover() -> serde_json::Value {
-    match settings_path() {
+    resolve(None)
+}
+
+/// 設定ファイルの場所が決まっているならそこから、無ければ既定の場所から読む。
+///
+/// **`config.toml` の `claude_settings_path` を優先する。** ダッシュボードは
+/// その場所の `model` キーを守っている（[`crate::claude_settings`]）ので、
+/// 同じファイルの `modelPicker` も同じ場所から読まないと、別の利用者の設定を
+/// 拾ったり、本物の設定を読めなかったりする。
+pub fn resolve(configured: Option<&Path>) -> serde_json::Value {
+    let path = configured.map(Path::to_path_buf).or_else(settings_path);
+    match path {
         Some(path) => from_path(&path),
         None => serde_json::Value::Null,
     }
@@ -129,6 +140,18 @@ mod tests {
         assert_eq!(picker["options"][0]["model"], "sol");
         assert_eq!(picker["options"][0]["label"], "Sol");
         assert_eq!(picker["replaceBuiltInOptions"], false);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn 設定ファイルの場所が決まっていればそこから読む() {
+        // `config.toml` の `claude_settings_path` は、ダッシュボードが `model` キーを
+        // 守っているファイル。`modelPicker` も同じ場所から読む
+        let (dir, path) = temp_file(
+            "configured",
+            r#"{ "modelPicker": { "options": [{ "model": "luna" }] } }"#,
+        );
+        assert_eq!(resolve(Some(&path))["options"][0]["model"], "luna");
         std::fs::remove_dir_all(&dir).ok();
     }
 

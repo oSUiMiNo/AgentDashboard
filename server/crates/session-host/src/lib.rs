@@ -168,11 +168,12 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
     let (available_modes, catalog, picker) = {
         let program = lifecycle::claude_program();
         let state_dir = config.resolved_state_dir();
+        let settings_path = config.claude_settings_path.clone();
         tokio::task::spawn_blocking(move || {
             let modes = permission::supported_modes(&program);
             let catalog = ModelCatalog::resolve(&program, Some(state_dir));
             // CLI の `/model` の行の材料。**読めなければ null** で、画面は組み込みだけになる
-            let picker = model_picker::discover();
+            let picker = model_picker::resolve(settings_path.as_deref());
             (modes, catalog, picker)
         })
         .await?

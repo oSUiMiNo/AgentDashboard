@@ -30,6 +30,11 @@ pub struct SettingsStore {
     always_bypass_permissions: bool,
     available_modes: Vec<PermissionMode>,
     model_catalog: Vec<CatalogEntry>,
+    /// 利用者のグローバル設定の場所（`config.toml` の `claude_settings_path`）。
+    ///
+    /// **`modelPicker` を読む先でもある**（[`crate::model_picker::resolve`]）。
+    /// `None` なら既定の `~/.claude/settings.json`。
+    claude_settings_path: Option<std::path::PathBuf>,
     /// 起動している CLI の版（モデルの表に添えて配る。設計§13-4）
     cli_version: String,
 }
@@ -54,6 +59,7 @@ impl SettingsStore {
             always_bypass_permissions: config.always_bypass_permissions,
             available_modes,
             model_catalog,
+            claude_settings_path: config.claude_settings_path.clone(),
             cli_version,
         }
     }
@@ -69,7 +75,7 @@ impl SettingsStore {
             "cli_version": self.cli_version,
             "catalog": self.model_catalog,
             "aliases": model_aliases,
-            "picker": crate::model_picker::discover(),
+            "picker": crate::model_picker::resolve(self.claude_settings_path.as_deref()),
         })
     }
 
