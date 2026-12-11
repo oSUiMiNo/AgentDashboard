@@ -456,13 +456,17 @@
 :root {
   --glass-thumb-y: none;
   --glass-thumb-x: none;
-  --glass-thumb-tint: rgb(255 255 255 / 4%);
-  --glass-thumb-tint-hot: rgb(255 255 255 / 10%);
+  /* **要望72：もっと透かす。** 白は2%だけ（触れたとき6%）に下げ、後ろの字が読めるように */
+  --glass-thumb-tint: rgb(255 255 255 / 2%);
+  --glass-thumb-tint-hot: rgb(255 255 255 / 6%);
   --glass-thumb-edge: transparent;
   /* **白い文書の上でも消えない**（レビュー第2回）。外側の枠は付けず、内側に
      かすかな暗い線を1本だけ置く——平らな板のまま、白地でも形が読める */
-  --glass-thumb-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
-  --glass-thumb-blur: blur(14px);
+  --glass-thumb-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
+  /* **要望72：ぼかしを減らし、わずかな色の盛りだけでガラスに見せる。**
+     14px では後ろの字が読めなかった。1.5px のゆがみと、わずかな彩度・明るさで
+     「厚みのない板の中を、少しだけ光が曲がって通る」見え方にする */
+  --glass-thumb-blur: blur(1.5px) saturate(1.15) brightness(1.05);
 }
 .overlay-scroll-layer {
   position: fixed;

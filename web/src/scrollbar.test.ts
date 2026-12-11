@@ -62,6 +62,15 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(規則(".overlay-scroll-thumb[data-axis='x']")!).toMatch(/background-image:\s*var\(--glass-thumb-x\)/)
   })
 
+  it('要望72：もっと透かし、ぼかしを減らして、後ろの情報がはっきり見える', () => {
+    expect(変数('--glass-thumb-tint')).toBe('rgb(255 255 255 / 2%)')
+    expect(変数('--glass-thumb-tint-hot')).toBe('rgb(255 255 255 / 6%)')
+    const ぼかし = /blur\(([\d.]+)px\)/.exec(変数('--glass-thumb-blur'))
+    expect(ぼかし, 'ぼかしの値が読めない').not.toBeNull()
+    // 14px では後ろの字が読めなかった。わずかなゆがみだけ残す
+    expect(Number(ぼかし![1])).toBeLessThanOrEqual(2)
+  })
+
   it('つまみの層は、場所も背景も持たない', () => {
     const 層 = 規則('.overlay-scroll-layer')
     expect(層).not.toBeNull()
