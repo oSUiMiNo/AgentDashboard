@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { readContextReport } from './contextReport'
+import { readContextReport, windowOfReport } from './contextReport'
 
 /**
  * `/context` の報告の読み取り（コンテキストの残量 設計§8）。
@@ -141,5 +141,25 @@ describe('/context の報告を読み取る', () => {
     // ここは**絵が出ないだけで原文は全部残る**
     expect(readContextReport('## Context Usage\n\n中身の形が変わりました')).toBeNull()
     expect(readContextReport('')).toBeNull()
+  })
+})
+
+describe('報告から分母の窓を取り出す', () => {
+  it('見出しの右側（`241.5k / 1m` の `1m`）を数にする', () => {
+    const 報告 = readContextReport(
+      ['## Context Usage', '', '**Model:** claude-opus-5', '**Tokens:** 241.5k / 1m (24%)'].join(
+        '\n',
+      ),
+    )
+    expect(報告 === null ? null : windowOfReport(報告)).toBe(1_000_000)
+  })
+
+  it('割り算の形でなければ null', () => {
+    // 版が変わって `**Tokens:** 241.5k (24%)` のように分母が消えても、絵は出す。
+    // ゲージの窓だけは分からないので、割合からの逆算へ倒す
+    const 報告 = readContextReport(
+      ['## Context Usage', '', '**Tokens:** 241.5k (24%)'].join('\n'),
+    )
+    expect(報告 === null ? null : windowOfReport(報告)).toBeNull()
   })
 })

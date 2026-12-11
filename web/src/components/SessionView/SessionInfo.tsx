@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import type { CardId, ContextUsage, SessionCost } from '@/lib/protocol'
 import { type Compactions, fetchCompactions, tokenText } from '@/lib/sessionInfo'
 import { formatDuration } from '@/lib/time'
+import { useContextWindow } from './useContextWindow'
 
 type 圧縮の数 = { state: 'loading' } | { state: 'unknown' } | { state: 'known'; value: Compactions }
 
@@ -41,6 +42,7 @@ export function SessionInfo({
 }) {
   const [open, setOpen] = useState(false)
   const [圧縮, set圧縮] = useState<圧縮の数>({ state: 'loading' })
+  const 窓 = useContextWindow(cardId, usage)
 
   useEffect(() => {
     if (!open) {
@@ -86,10 +88,12 @@ export function SessionInfo({
               <>
                 <span className="text-foreground font-medium">
                   {tokenText(usage.total_input_tokens)}
-                  <span className="text-muted-foreground font-normal">
-                    {' / '}
-                    {tokenText(usage.context_window_size)}
-                  </span>
+                  {窓 !== null && (
+                    <span className="text-muted-foreground font-normal">
+                      {' / '}
+                      {tokenText(窓)}
+                    </span>
+                  )}
                 </span>
                 <span className="text-muted-foreground">{usage.used_percentage}%</span>
               </>

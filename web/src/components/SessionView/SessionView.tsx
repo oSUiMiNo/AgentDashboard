@@ -39,6 +39,7 @@ import { PermissionModePicker } from '@/components/PermissionModePicker/Permissi
 import { TerminalPane } from '@/components/TerminalPane/TerminalPane'
 import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
 import { SessionInfo } from '@/components/SessionView/SessionInfo'
+import { useContextWindow } from '@/components/SessionView/useContextWindow'
 import { tokenText } from '@/lib/sessionInfo'
 import { dropDraft } from '@/lib/drafts'
 import { useSnapToFile } from '@/lib/snapToFile'
@@ -786,7 +787,7 @@ export function SessionView({
               //
               // **入口で寄せる。** 型を `| undefined` に広げると、`undefined` を扱う
               // 責任が読む側すべてに散る
-              <ContextGauge usage={session.context_usage ?? null} />
+              <ContextGauge cardId={session.card_id} usage={session.context_usage ?? null} />
             )}
             <SessionInfo
               cardId={session.card_id}
@@ -1006,7 +1007,8 @@ function ScreenInterval({ remote, shown }: { remote: boolean; shown: boolean }) 
  * 場合分けは要らない。**`total_input_tokens === 0` を見てはいけない**——
  * 起動直後と「本当に 0%」が区別できなくなる。
  */
-function ContextGauge({ usage }: { usage: ContextUsage | null }) {
+function ContextGauge({ cardId, usage }: { cardId: CardId; usage: ContextUsage | null }) {
+  const 窓 = useContextWindow(cardId, usage)
   return (
     <span
       data-testid="ctx-gauge"
@@ -1015,7 +1017,7 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
       title={
         usage === null
           ? 'コンテキストの使い具合。まだ届いていません（起こした直後と /compact の直後は空になります）'
-          : 'コンテキストの使い具合。/context の見出しと同じ数字です'
+          : 'コンテキストの使い具合。割合は /context と同じ数字です。右の窓はその割合の分母（自動圧縮の窓）で、CLI が割合を整数へ丸めているぶん /context の表示とわずかに違うことがあります'
       }
     >
       <span className="col-start-1 row-start-1 flex items-baseline justify-between gap-1.5">
@@ -1029,7 +1031,7 @@ function ContextGauge({ usage }: { usage: ContextUsage | null }) {
           data-testid="ctx-gauge-limit"
           className="text-muted-foreground/80 text-[0.625rem] leading-none tracking-wide tabular-nums"
         >
-          {usage === null ? '\u00a0' : tokenText(usage.context_window_size)}
+          {usage === null ? '\u00a0' : \u7a93 === null ? '\u2014' : tokenText(\u7a93)}
         </span>
       </span>
       <span aria-hidden className="ctxgauge col-start-1 row-start-2">

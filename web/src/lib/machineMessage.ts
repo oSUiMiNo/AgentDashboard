@@ -78,7 +78,7 @@ const HISTORY_HEADS = ['## 会話履歴', '## 直近の会話履歴']
  * claude が `isMeta` のユーザーメッセージとして入れてくる。**打った本人以外には
  * 読む値打ちが無いほど長い**ので、先頭だけを絵にして原文は畳む。
  */
-const CONTEXT_USAGE_HEAD = '## Context Usage'
+export const CONTEXT_USAGE_HEAD = '## Context Usage'
 
 /** `Stop hook feedback:` の毎回同じ2行（レポート§3-3・§5-3）。 */
 const STOP_HOOK_HEAD = 'Stop hook feedback:'

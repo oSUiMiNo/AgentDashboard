@@ -224,7 +224,7 @@ export interface ContextUsage {
   used_percentage: number
   /** いまコンテキストに入っている入力トークン数（`241.5k / 1m` の左側） */
   total_input_tokens: number
-  /** コンテキストウィンドウの上限（`241.5k / 1m` の右側） */
+  /** モデルの最大コンテキストウィンドウ（`241.5k / 1m` の右側）。**割合の分母ではない** */
   context_window_size: number
 }
 

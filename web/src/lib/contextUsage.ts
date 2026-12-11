@@ -29,3 +29,61 @@ function trimZero(value: number): string {
   const s = value.toFixed(1)
   return s.endsWith('.0') ? s.slice(0, -2) : s
 }
+
+/**
+ * `/context` の表示（`447.7k` ／ `1m`）をトークン数へ戻す。読めなければ `null`。
+ *
+ * **`formatTokens` の逆で、丸めは 0.1k まで。** 表示の桁をそのまま使うので、
+ * 元の値との差は最大でも 50 トークンである。
+ */
+export function parseTokens(text: string): number | null {
+  const m = /^\s*([\d.]+)\s*([km]?)\s*$/i.exec(text)
+  if (!m) {
+    return null
+  }
+  const value = Number(m[1])
+  if (!Number.isFinite(value)) {
+    return null
+  }
+  const unit = m[2].toLowerCase()
+  return Math.round(value * (unit === 'k' ? 1_000 : unit === 'm' ? 1_000_000 : 1))
+}
+
+/**
+ * ゲージの右に出す窓を決める。
+ *
+ * # 割合の分母は、モデルの最大ではない
+ *
+ * `context_window_size` は**モデルの最大**（1M など）で、`used_percentage` は
+ * **自動圧縮の窓**（既定 400k。読み込みの多いセッションでは会話ごとに引き上げられる）
+ * に対する割合である。最大をそのまま右へ出すと「74%」と「1M」が食い違う。
+ *
+ * - `hint`：`/context` の報告から読めた窓。**割合と釣り合うときだけ**使う
+ * - `max`：割合が最大に対する値なら、そのまま出す（自動圧縮が切ってある場合など）
+ * - それ以外：`total_input_tokens × 100 ÷ used_percentage` で逆算する
+ *
+ * **逆算は CLI が割合を整数へ丸めているぶんだけ誤差を持つ**（74% なら ±0.7%）。
+ * 0% では割れないので `null`（「まだ分からない」）。
+ */
+export function windowForGauge(
+  usage: {
+    used_percentage: number
+    total_input_tokens: number
+    context_window_size: number
+  },
+  hint: number | null,
+): number | null {
+  const { used_percentage: percent, total_input_tokens: used, context_window_size: max } = usage
+  const matches = (window: number): boolean =>
+    window > 0 && Math.round((used * 100) / window) === percent
+  if (hint !== null && matches(hint)) {
+    return hint
+  }
+  if (used <= 0 || percent <= 0) {
+    return null
+  }
+  if (matches(max)) {
+    return max
+  }
+  return Math.round((used * 100) / percent)
+}

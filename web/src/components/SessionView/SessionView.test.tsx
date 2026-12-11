@@ -22,6 +22,7 @@ import {
   setCardError,
 } from '@/stores/sessions'
 import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
+import { clearAllTranscripts } from '@/stores/transcript'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
@@ -100,6 +101,7 @@ function settings(screen_interval_ms: number) {
 
 beforeEach(() => {
   clearSessions()
+  clearAllTranscripts()
   /*
     **記憶はファイル全体で消す。** 以前はファイルの節の中だけで消していたので、
     あの節が書いた「サイドバーが開いている」が**後ろの8節へ漏れていた**——
@@ -118,6 +120,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   clearSessions()
+  clearAllTranscripts()
 })
 
 describe('SessionView の更新間隔表示', () => {
@@ -1391,6 +1394,26 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
     expect(screen.getByTestId('ctx-gauge')).toHaveTextContent('24%')
     expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('1M')
     expect(screen.getByTestId('ctx-gauge')).not.toHaveTextContent('241.5k')
+  })
+
+  it('右に出すのは割合の分母（自動圧縮の窓）で、モデルの最大ではない', () => {
+    /*
+      **statusLine の `context_window_size` はモデルの最大**（1M）で、割合の分母では
+      ない——v2.1.336 から、割合は自動圧縮の窓（既定 400k。読み込みの多い会話では
+      引き上げられる）に対する値になった。最大をそのまま右へ出すと、74% と 1M が
+      食い違って「サイズの表示が嘘」になる。
+    */
+    show(
+      meta({
+        context_usage: {
+          used_percentage: 74,
+          total_input_tokens: 330_100,
+          context_window_size: 1_000_000,
+        },
+      }),
+    )
+    expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('446.1k')
+    expect(screen.getByTestId('ctx-gauge-limit')).not.toHaveTextContent('1M')
   })
 
   it('割合は、上限と同じ段でゲージの上に並ぶ（修正ラッシュ_2026-1206-0342 要望38）', () => {

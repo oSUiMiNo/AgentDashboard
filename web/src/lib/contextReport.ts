@@ -20,6 +20,8 @@
  * 見出しの字が変われば、`## Context Usage` で始まっていても中は読めない。
  */
 
+import { parseTokens } from './contextUsage'
+
 /** 内訳の1行。 */
 export type ContextCategory = {
   /** 分類の名前（例：`System prompt`）。 */
@@ -94,6 +96,20 @@ export function readContextReport(text: string): ContextReport | null {
     percent,
     categories: readCategories(text),
   }
+}
+
+/**
+ * 報告の見出し（`241.5k / 1m`）から**分母の窓**を取り出す。読めなければ `null`。
+ *
+ * ゲージの右に出す窓は、この報告があればその値を優先する——`statusLine` が運ぶ
+ * `context_window_size` は**モデルの最大**で、割合の分母（自動圧縮の窓）ではないため。
+ */
+export function windowOfReport(report: ContextReport): number | null {
+  const slash = report.tokens.indexOf('/')
+  if (slash < 0) {
+    return null
+  }
+  return parseTokens(report.tokens.slice(slash + 1))
 }
 
 /**
