@@ -703,9 +703,102 @@ describe('PJT を追加', () => {
     await userEvent.click(within(sheet).getByTestId('project-add-submit'))
 
     await waitFor(() =>
-      expect(within(sheet).getByTestId('project-add-error')).toHaveTextContent('ハーネス'),
+      expect(within(sheet).getByTestId('project-add-error')).toHaveTextContent('設定フォルダ'),
     )
     expect(posted).toBeNull()
+  })
+
+  it('一覧を押したら、到着を待たずに古い検索と確定先を捨てる（レビュー3回目で指摘）', async () => {
+    let releaseDev: (() => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          if (asked === '/home/me/dev') {
+            await new Promise<void>((resolve) => {
+              releaseDev = resolve
+            })
+          }
+          const at = asked ?? '/home/me'
+          return new Response(JSON.stringify(listing(at, at === '/home/me' ? ['dev'] : ['app'])), {
+            status: 200,
+          })
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me'),
+    )
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'dev')
+    await within(sheet).findAllByTestId('project-add-result')
+    await userEvent.click(screen.getAllByTestId('folder-entry')[0])
+
+    // 到着前でも、古い検索は消え、古い確定先では押せない
+    await waitFor(() => expect(within(sheet).getByTestId('project-add-path')).toHaveValue(''))
+    expect(within(sheet).getByTestId('project-add-submit')).toBeDisabled()
+
+    releaseDev!()
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/home/me/dev'),
+    )
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me/dev')
+  })
+
+  it('後から候補が増えても、↓で選んだ候補を取り違えない（レビュー3回目で指摘）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'p-b',
+        host: 'local',
+        path: '/work/needle-b',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+    ])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/work/needle')
+    await within(sheet).findAllByTestId('project-add-result')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(
+      within(sheet)
+        .queryAllByTestId('project-add-result')
+        .find((row) => row.getAttribute('aria-selected') === 'true'),
+    ).toHaveAttribute('data-path', '/work/needle-b')
+
+    // 後から、より上位に来る候補が届いても、選んだものは変わらない
+    applyProjectSnapshot([
+      {
+        id: 'p-0',
+        host: 'local',
+        path: '/work/needle',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+      {
+        id: 'p-b',
+        host: 'local',
+        path: '/work/needle-b',
+        created_at: 1,
+        position: 1,
+        kind: 'project',
+      },
+    ])
+    await waitFor(() =>
+      expect(
+        within(sheet)
+          .queryAllByTestId('project-add-result')
+          .find((row) => row.getAttribute('aria-selected') === 'true'),
+      ).toHaveAttribute('data-path', '/work/needle-b'),
+    )
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/work/needle-b')
   })
 
   it('PC を切り替えたら、前の PC で選んだ場所を確定先に残さない（レビュー2回目で指摘）', async () => {
@@ -720,10 +813,12 @@ describe('PJT を追加', () => {
       lastError: null,
     })
     let releaseA2: (() => void) | null = null
+    const calls: string[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         if (url.startsWith('/api/hosts/')) {
+          calls.push(url)
           const u = new URL(url, 'http://x')
           const hostId = u.pathname.split('/')[3]
           const asked = u.searchParams.get('path')
@@ -758,6 +853,13 @@ describe('PJT を追加', () => {
     // a2 へ切り替える。a2 のホームはまだ返さない
     await userEvent.selectOptions(picker, 'a2')
     await waitFor(() => expect(releaseA2).not.toBeNull())
+    // **前の PC の開始パスを、新しい PC に問い合わせない**（レビュー3回目で指摘）
+    expect(
+      calls.some(
+        (url) =>
+          url.includes('/api/hosts/a2/') && url.includes(encodeURIComponent('/home/me/dev')),
+      ),
+    ).toBe(false)
     // 前の PC のパスを、新しい PC の宛先に残さない
     expect(within(sheet).getByTestId('project-add-submit')).toBeDisabled()
     expect(within(sheet).getByTestId('project-add-target')).not.toHaveTextContent('/home/me/dev')

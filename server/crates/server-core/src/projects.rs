@@ -44,8 +44,13 @@ pub struct AddRequest {
     /// `agent_id` か、ローカルを表す `"local"`
     pub host: String,
     pub path: String,
+    /// 枠の種類。**省略は「通常の PJT」**（従来どおり）。
+    ///
+    /// `Option` にしてあるのは、**省略と「明示的に project」を区別するため**——
+    /// 明示の `"kind":"project"` は設定フォルダから PJT へ移す操作として通し、
+    /// 省略（画面の PJT 追加）だけ、設定フォルダを動かさないように断る（レビュー3回目）。
     #[serde(default)]
-    pub kind: ProjectKind,
+    pub kind: Option<ProjectKind>,
 }
 
 /// `POST /api/projects` の応答。
@@ -91,6 +96,7 @@ pub async fn api_add(
 ) -> Result<Json<AddResponse>, (StatusCode, String)> {
     let target = parse_host(&request.host)?;
     let db = state.registry.db();
+    let kind = request.kind.unwrap_or(ProjectKind::Project);
 
     // **他人の PC と知らない PC を言い分けない**（設計§18）。言い分けると、IDを
     // 総当たりして他人の PC の存在を調べられる
@@ -102,12 +108,30 @@ pub async fn api_add(
         return Err(refuse(HostAskError::UnknownHost));
     }
 
+    /*
+      **設定フォルダは、通常の PJT 追加では動かさない**（2026-12-11・レビュー3回目）。
+      画面の一覧が未着のあいだは、画面側の判定（`hasProject`）が効かない。記録の側で
+      断らないと、既にある設定フォルダの枠が通常の PJT へ**移ってしまう**。
+      逆向き（設定フォルダとして足して PJT から移す）は今までどおり通す。
+    */
+    if request.kind.is_none()
+        && db::projects::kind_of(db, identity.account_id, target, &request.path)
+            .await
+            .map_err(unavailable)?
+            == Some(ProjectKind::Harness)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "このフォルダは設定フォルダとして登録済みです".to_string(),
+        ));
+    }
+
     let row = db::projects::add_with_kind(
         db,
         identity.account_id,
         target,
         &request.path,
-        request.kind,
+        kind,
         db::now_ms(),
     )
     .await
@@ -124,7 +148,7 @@ pub async fn api_add(
 
     // **枠が先、セッションは後。** 起こせなくても枠は残す（§26-1）——消してしまうと、
     // PC が寝ているだけなのに「追加そのものが失敗した」ように見える
-    let autostart = request.kind == ProjectKind::Project
+    let autostart = kind == ProjectKind::Project
         && db::settings::project_autostart_session(db, identity.account_id).await;
     let (spawned, spawn_error) = if autostart {
         match state

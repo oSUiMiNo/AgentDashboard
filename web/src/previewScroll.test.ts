@@ -93,6 +93,32 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
     expect(つまみ.getAttribute('style')).toContain('translate(259px')
   })
 
+  it('プレビュー文書全体が zoom でも、つまみが箱の右端に合う（要望73）', () => {
+    const 箱 = 箱を置く()
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+    送る(箱, 100)
+
+    // 層（body の中の fixed）が 0.9 倍になっている状況を作る
+    const 層 = document.querySelector('ad-scroll-layer') as HTMLElement
+    Object.defineProperty(層, 'offsetWidth', { configurable: true, get: () => 100 })
+    Object.defineProperty(層, 'offsetHeight', { configurable: true, get: () => 100 })
+    Object.defineProperty(層, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        ({ left: 0, top: 0, right: 90, bottom: 90, width: 90, height: 90, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect,
+    })
+
+    // もう一度送って、層の倍率を通した座標で置き直させる
+    送る(箱, 120)
+    const つまみ = [...document.querySelectorAll('ad-scroll-thumb[data-axis="y"]')].at(-1) as HTMLElement
+    const 枠 = つまみ.parentElement as HTMLElement
+    // 画面の 100px は、層の座標では 100 / 0.9 = 111.1px
+    expect(parseFloat(枠.style.left)).toBeCloseTo(100 / 0.9, 2)
+    expect(parseFloat(枠.style.width)).toBeCloseTo(300 / 0.9, 2)
+  })
+
   it('右ボタンで押してメニューが開いたまま離れなくても、後の自動のスクロールではつまみを作らない', () => {
     const 箱 = 箱を置く()
     const 中 = document.createElement('p')

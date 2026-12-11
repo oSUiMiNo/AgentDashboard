@@ -97,6 +97,22 @@ pub async fn add(
     add_with_kind(db, account_id, agent, path, ProjectKind::Project, now).await
 }
 
+/// 同じ（アカウント・PC・パス）の枠が既にあれば、その種類を返す。
+///
+/// **足す前の判定に使う**（`api_add`）。記録を書き換えてからでは、断る理由も
+/// 元の種類も失われる。
+pub async fn kind_of(
+    db: &DatabaseConnection,
+    account_id: Uuid,
+    agent: Option<AgentId>,
+    path: &str,
+) -> Result<Option<ProjectKind>, DbErr> {
+    let agent_column = to_column(agent);
+    Ok(find_same(db, account_id, agent_column, path)
+        .await?
+        .map(|row| ProjectKind::from_column(&row.kind)))
+}
+
 pub async fn add_with_kind(
     db: &DatabaseConnection,
     account_id: Uuid,

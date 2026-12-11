@@ -65,6 +65,13 @@ interface Props {
   /** いま見ている場所が変わるたびに呼ばれる。確定ボタンの相手を呼び出し側が持つため */
   onPathChange?: (path: string) => void
   /**
+   * **人が**行・上へ・パンくずで移ろうとしたときに、到着より先に呼ばれる。
+   *
+   * 追加シートは、押した時点で古い検索と確定先を捨てるために使う（レビュー3回目）。
+   * 到着を待って片付けると、読み込み中の数秒間に古い候補を登録できてしまう。
+   */
+  onNavigate?: () => void
+  /**
    * 一覧が届くたびに、その中身を呼び出し側へ渡す（要望71）。
    *
    * 追加シートの検索は、**いま開いているフォルダの子**も材料にする。渡す口が無いと、
@@ -85,6 +92,7 @@ export function FolderBrowser({
   root,
   onPathChange,
   onListing,
+  onNavigate,
 }: Props) {
   const [listing, setListing] = useState<DirListing | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -124,6 +132,10 @@ export function FolderBrowser({
   useEffect(() => {
     一覧を渡す.current = onListing
   }, [onListing])
+  const 移り始めを伝える = useRef(onNavigate)
+  useEffect(() => {
+    移り始めを伝える.current = onNavigate
+  }, [onNavigate])
 
   const { copied, copy, dismiss } = useCopyAnswer()
 
@@ -160,6 +172,12 @@ export function FolderBrowser({
     },
     [host, onPathChange],
   )
+
+  /** 人が移る道。**到着を待たずに**呼び出し側へ知らせる（レビュー3回目） */
+  const 人から移る = (next: string) => {
+    移り始めを伝える.current?.()
+    void go(next)
+  }
 
   /**
    * **いま見ている1階層を、黙って引き直す**（`サイドバーの一覧を、リロードせずに
@@ -329,7 +347,7 @@ export function FolderBrowser({
         className="shrink-0"
         onClick={() => {
           if (ひとつ上 !== undefined) {
-            void go(ひとつ上.path)
+            人から移る(ひとつ上.path)
           }
         }}
       >
@@ -353,7 +371,7 @@ export function FolderBrowser({
                 type="button"
                 data-testid="folder-crumb"
                 className="hover:text-primary rounded px-1 py-0.5 underline"
-                onClick={() => void go(crumb.path)}
+                onClick={() => 人から移る(crumb.path)}
               >
                 {crumb.label}
               </button>
@@ -429,7 +447,7 @@ export function FolderBrowser({
                 full={full}
                 host={host}
                 root={root}
-                onOpen={() => void go(full)}
+                onOpen={() => 人から移る(full)}
                 // **答えを持っているのは1行だけ。** 他の行は常に手つかずへ戻る
                 copyState={copied?.場所 === "行" && copied.path === full ? copied.state : "idle"}
                 onCopy={(value) => copy(full, value)}

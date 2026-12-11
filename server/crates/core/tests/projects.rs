@@ -483,6 +483,44 @@ async fn ハーネスとして足した枠は種類を返す() {
 }
 
 #[tokio::test]
+async fn 設定フォルダは種類を省いた追加では動かない() {
+    let server = common::TestServer::start_with(config_for("kind-guard")).await;
+
+    // 設定フォルダとして足す
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/.claude","kind":"harness"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    // 画面の PJT 追加（種類を省く）では動かない。**画面の一覧が未着でも記録で断る**
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/.claude"}"#),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("設定フォルダ"), "{body}");
+
+    // 明示の種類（CLI の付け替え）は今までどおり通る
+    let (status, body) = server
+        .request(
+            "POST",
+            "/api/projects",
+            Some(r#"{"host":"local","path":"/home/example/.claude","kind":"project"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let switched: serde_json::Value = serde_json::from_str(&body).expect("応答を読めること");
+    assert_eq!(switched["project"]["kind"], "project", "{body}");
+}
+
+#[tokio::test]
 async fn ハーネスの枠は設定がonでもセッションを起こさない() {
     let server = common::TestServer::start_with(config_for("kind-no-autostart")).await;
 

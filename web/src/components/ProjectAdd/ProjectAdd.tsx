@@ -97,14 +97,15 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [start, setStart] = useState<string | undefined>(undefined)
+  const [start, setStart] = useState<{ host: string; path: string } | null>(null)
   // **同じ行を押し直しても辿り直せるようにする。** `start` だけだと値が変わらず、
   // 一度そこへ行って別の階層を掘ったあと、もう一度押しても何も起きない
   const [startSeq, setStartSeq] = useState(0)
   // いま開いている一覧。**検索の材料**にする（`FolderBrowser` から受け取る）
   const [listing, setListing] = useState<{ host: string; value: DirListing } | null>(null)
-  // 検索結果のうち、いま選ばれている番号（Enter と ↑↓ で動く）
-  const [active, setActive] = useState(0)
+  // 検索結果のうち、いま選ばれている**パス**（Enter と ↑↓ で動く）。
+  // 番号で持つと、候補の順位が後から変わったときに別のフォルダを選んでしまう
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
 
   /**
    * 候補は**登録されている PC 全部**（設計§17・§29）。
@@ -140,11 +141,11 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     }
     前のPC.current = host
     setPicked(null)
-    setStart(undefined)
+    setStart(null)
     setStartSeq((seq) => seq + 1)
     setListing(null)
     setTyped('')
-    setActive(0)
+    setSelectedPath(null)
   }, [host])
 
   /**
@@ -286,7 +287,14 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       ...found.filter((match) => match.path !== literalPath && match.path !== query),
     ].slice(0, 9)
   }, [query, pool, host, kind])
-  const activeIndex = results.length === 0 ? -1 : Math.min(active, results.length - 1)
+  const selectedIndex =
+    selectedPath === null ? -1 : results.findIndex((match) => match.path === selectedPath)
+  /*
+    **選んだものが候補から消えたら、別の候補を勝手に選ばない**（レビュー3回目で指摘）。
+    既定は先頭（打った字そのもの）。↑↓ で選んだあとは、そのパスが居る場所を選ぶ
+  */
+  const activeIndex =
+    selectedPath === null ? (results.length === 0 ? -1 : 0) : selectedIndex
   const highlighted = activeIndex < 0 ? undefined : results[activeIndex]
 
   // **↑↓ で選んだ行が一覧の中に見えるようにする**（レビューで指摘）。
@@ -311,29 +319,20 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
   }, [activeIndex])
 
   /*
-    **下の一覧を辿って届いた場所でも、探す字を片付ける**（レビュー2回目で指摘）。
-    残すと、表示中のフォルダではなく**検索候補のほう**を登録してしまう。
-    ただし**最初の一覧が届いたとき（前に選んだものが無い）は消さない**——開いた
-    直後に打った検索を、ホームの到着で消してしまわないため。
+    **一覧を押した時点で、古い検索と古い確定先を捨てる**（レビュー3回目で指摘）。
+    到着を待って片付けると、読み込み中の数秒間に「検索候補のほう」を登録できてしまう。
+    到着してからは確定先だけを新しい場所へ進める（**その間に打った新しい検索は消さない**）。
 
-    この関数は `FolderBrowser` の `go` の依存に入るので、**同じものを渡し続ける**
+    この2つは `FolderBrowser` の `go` の依存に入るので、**同じものを渡し続ける**
     必要がある（作り直すと `start` の効果が走り直して辿り直しが止まらなくなる）。
-    そのため、いまの値は ref から読む。
   */
-  const pickedRef = useRef<string | null>(null)
-  const typedRef = useRef('')
-  useEffect(() => {
-    pickedRef.current = picked
-  }, [picked])
-  useEffect(() => {
-    typedRef.current = typed
-  }, [typed])
   const handlePathChange = useCallback((path: string) => {
-    const 前 = pickedRef.current
     setPicked(path)
-    if (前 !== null && 前 !== path && typedRef.current !== '') {
-      setTyped('')
-    }
+  }, [])
+  const handleNavigate = useCallback(() => {
+    setTyped('')
+    setPicked(null)
+    setSelectedPath(null)
   }, [])
 
   /**
@@ -341,11 +340,11 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
    * 残すと、移った先の一覧の上に前の結果が被さったままになる。
    */
   const choose = (path: string) => {
-    setStart(path)
+    setStart({ host, path })
     setPicked(path)
     setStartSeq((seq) => seq + 1)
     setTyped('')
-    setActive(0)
+    setSelectedPath(null)
   }
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -356,12 +355,15 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     }
     if (event.key === 'ArrowDown' && results.length > 0) {
       event.preventDefault()
-      setActive(Math.min(activeIndex + 1, results.length - 1))
+      // 既定は先頭が選ばれている。↓は「1つ下」へ（消えたときは先頭へ戻す）
+      const current = activeIndex < 0 ? -1 : activeIndex
+      setSelectedPath(results[Math.min(current + 1, results.length - 1)].path)
       return
     }
     if (event.key === 'ArrowUp' && results.length > 0) {
       event.preventDefault()
-      setActive(Math.max(activeIndex - 1, 0))
+      const current = activeIndex < 0 ? 0 : activeIndex
+      setSelectedPath(results[Math.max(current - 1, 0)].path)
       return
     }
     if (event.key === 'Enter' && highlighted !== undefined) {
@@ -404,7 +406,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
         サーバーが既存の枠をハーネスから PJT へ移してしまう
       */
       if (!isHarness && hasProject(host, path, 'harness')) {
-        setError('このフォルダはハーネスの設定フォルダとして登録済みです。PJT としては追加できません')
+        setError('このフォルダは設定フォルダとして登録済みです。PJT としては追加できません')
         return
       }
       const response = await fetch('/api/projects', {
@@ -519,7 +521,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
           value={typed}
           onChange={(event) => {
             setTyped(event.target.value)
-            setActive(0)
+            setSelectedPath(null)
           }}
           onKeyDown={onSearchKey}
           role="combobox"
@@ -571,7 +573,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     className={`flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
                       at === activeIndex ? 'bg-accent' : 'hover:bg-accent/60'
                     }`}
-                    onMouseEnter={() => setActive(at)}
+                    onMouseEnter={() => setSelectedPath(match.path)}
                     onClick={() => choose(match.path)}
                   >
                     <FileTypeIcon className="size-4 shrink-0" type="folder" />
@@ -646,7 +648,9 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
             // 同じ場所を押し直しても辿り直す（`start` だけでは値が変わらない）
             key={`${host}:${startSeq}`}
             host={host}
-            start={start}
+            // **前の PC で選んだ開始パスを、新しい PC へ渡さない**（レビュー3回目で指摘）
+            start={start !== null && start.host === host ? start.path : undefined}
+            onNavigate={handleNavigate}
             onPathChange={handlePathChange}
             onListing={(value) => setListing({ host, value })}
           />

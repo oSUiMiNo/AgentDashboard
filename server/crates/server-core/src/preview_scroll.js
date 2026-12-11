@@ -14,9 +14,10 @@ return r}
 function 層用(){
 if(!層||!層.isConnected){
 層=document.createElement('ad-scroll-layer');
-層.setAttribute('style',硝子+'all:initial!important;display:block!important;position:fixed!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483647!important;pointer-events:none!important');
+層.setAttribute('style',硝子+'all:initial!important;display:block!important;position:fixed!important;left:0!important;top:0!important;width:100px!important;height:100px!important;overflow:visible!important;z-index:2147483647!important;pointer-events:none!important');
 (document.body||document.documentElement).appendChild(層)}
 return 層}
+function 倍率(){if(!層)return 1;var r=層.getBoundingClientRect(),w=層.offsetWidth;return w>0&&r.width>0?r.width/w:1}
 function 箱(el){
 if(el===根())return{l:0,t:0,r:el.clientWidth,b:el.clientHeight};
 /* zoom・変形の倍率（client は倍率の外）。アプリ側の箱の矩形と同じ作法 */
@@ -24,9 +25,9 @@ var q=el.getBoundingClientRect(),sx=el.offsetWidth>0?q.width/el.offsetWidth:1,sy
 return{l:l,t:t,r:l+el.clientWidth*sx,b:t+el.clientHeight*sy}}
 function 基(a,出){return 'all:initial!important;display:block!important;position:absolute!important;left:0!important;top:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;background-image:var(--glass-thumb-'+a+')!important;box-shadow:var(--glass-thumb-shadow)!important;-webkit-backdrop-filter:var(--glass-thumb-blur)!important;backdrop-filter:var(--glass-thumb-blur)!important;touch-action:none!important;transition:opacity '+(出?90:320)+'ms ease,background-color 120ms ease!important;'}
 function 置(s){
-var el=s.el,b=箱(el),v={l:Math.max(b.l,0),t:Math.max(b.t,0),r:Math.min(b.r,innerWidth),b:Math.min(b.b,innerHeight)};
+var el=s.el,b=箱(el),m=倍率(),v={l:Math.max(b.l,0),t:Math.max(b.t,0),r:Math.min(b.r,innerWidth),b:Math.min(b.b,innerHeight)};
 if(v.r-v.l<1||v.b-v.t<1){s.f.setAttribute('style','all:initial!important;display:none!important');return}
-s.f.setAttribute('style','all:initial!important;display:block!important;position:fixed!important;overflow:hidden!important;pointer-events:none!important;left:'+v.l+'px!important;top:'+v.t+'px!important;width:'+(v.r-v.l)+'px!important;height:'+(v.b-v.t)+'px!important');
+s.f.setAttribute('style','all:initial!important;display:block!important;position:fixed!important;overflow:hidden!important;pointer-events:none!important;left:'+(v.l/m)+'px!important;top:'+(v.t/m)+'px!important;width:'+((v.r-v.l)/m)+'px!important;height:'+((v.b-v.t)/m)+'px!important');
 var 縦=s.ok.y&&el.scrollHeight-el.clientHeight>1,横=s.ok.x&&el.scrollWidth-el.clientWidth>1,出=s.見||!!s.掴;
 ['y','x'].forEach(function(a){
 var t=s[a],要=a==='y'?縦:横;
@@ -37,7 +38,7 @@ var 長=Math.min(線,Math.max(短,線*見長/全)),道=Math.max(0,線-長),進=�
 s.道[a]=道;
 var x=a==='y'?b.r-余-太:b.l+余+道*進,y=a==='y'?b.t+余+道*進:b.b-余-太;
 if(!s.掴&&覆(el,Math.max(x,v.l),Math.max(y,v.t),Math.min(x+(a==='y'?太:長),v.r),Math.min(y+(a==='y'?長:太),v.b))){t.setAttribute('style','all:initial!important;display:none!important');return}
-t.setAttribute('style',基(a,出)+'width:'+(a==='y'?太:長)+'px!important;height:'+(a==='y'?長:太)+'px!important;transform:translate('+(x-v.l)+'px,'+(y-v.t)+'px)!important;opacity:'+(出?1:0)+'!important;pointer-events:'+(出?'auto':'none')+'!important;background-color:var(--glass-thumb-tint'+(s.載||s.掴?'-hot':'')+')!important')})}
+t.setAttribute('style',基(a,出)+'width:'+((a==='y'?太:長)/m)+'px!important;height:'+((a==='y'?長:太)/m)+'px!important;transform:translate('+((x-v.l)/m)+'px,'+((y-v.t)/m)+'px)!important;opacity:'+(出?1:0)+'!important;pointer-events:'+(出?'auto':'none')+'!important;background-color:var(--glass-thumb-tint'+(s.載||s.掴?'-hot':'')+')!important')})}
 function 覆(el,l,t,r,b){if(el===根()||r-l<1||b-t<1||!document.elementsFromPoint)return false;var a=document.elementsFromPoint((l+r)/2,(t+b)/2);for(var i=0;i<a.length;i++){if(層&&層.contains(a[i]))continue;return !el.contains(a[i])}return false}
 function 止(el,dx,dy){if(el===根())return false;var ok=許(el);if(!ok.x&&!ok.y)return false;var c=getComputedStyle(el),f=function(w){return w==='contain'||w==='none'};return !!((dy&&f(c.overscrollBehaviorY))||(dx&&f(c.overscrollBehaviorX)))}
 function 箱へ(t){if(!層||!t||!t.nodeType||!層.contains(t))return t;for(var i=0;i<状態.length;i++)if(状態[i].f.contains(t))return 状態[i].el;return null}
