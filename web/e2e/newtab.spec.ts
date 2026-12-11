@@ -28,7 +28,7 @@ test('カードを中クリックすると、セッション専用画面が新�
   page,
   context,
 }) => {
-  await openDashboard(page)
+  await openDashboard(page, { 新しいタブを残す: true })
   const tile = await spawnSession(page)
   const cardId = await tile.getAttribute('data-card-id')
   expect(cardId).toBeTruthy()
@@ -51,7 +51,7 @@ test('カードを Ctrl＋左クリックしても、同じ行き先が新しい
   page,
   context,
 }) => {
-  await openDashboard(page)
+  await openDashboard(page, { 新しいタブを残す: true })
   const tile = await spawnSession(page)
   const cardId = await tile.getAttribute('data-card-id')
 
@@ -69,7 +69,7 @@ test('枠の余白を中クリックすると、PJT 専用画面が新しいタ�
   page,
   context,
 }) => {
-  await openDashboard(page)
+  await openDashboard(page, { 新しいタブを残す: true })
   await spawnSession(page)
   const 枠 = page.getByTestId('project-group').first()
   const 見出し = 枠.getByRole('heading', { level: 2 })
@@ -91,7 +91,7 @@ test('カードを中クリックしても、開くタブは1枚だけ——枠�
   page,
   context,
 }) => {
-  await openDashboard(page)
+  await openDashboard(page, { 新しいタブを残す: true })
   const tile = await spawnSession(page)
   const cardId = await tile.getAttribute('data-card-id')
 
@@ -110,7 +110,7 @@ test('カードを中クリックしても、開くタブは1枚だけ——枠�
 })
 
 test('中クリックしても、選択が変わらない', async ({ page, context }) => {
-  await openDashboard(page)
+  await openDashboard(page, { 新しいタブを残す: true })
   const tile = await spawnSession(page)
 
   const 新しいタブ = context.waitForEvent('page')

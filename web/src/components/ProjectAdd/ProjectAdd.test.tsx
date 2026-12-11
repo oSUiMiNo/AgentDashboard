@@ -436,6 +436,147 @@ describe('PJT を追加', () => {
     expect(labels).toContain('ノート')
     expect(labels).toContain('デスクトップ（寝ています）')
   })
+
+  it('検索が0件なら、いま開いている場所を登録しない（レビューで指摘）', async () => {
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+    // 開いた時点ではホームが確定先になっている
+    await waitFor(() =>
+      expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/home/me'),
+    )
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'zzz')
+    expect(await within(sheet).findByTestId('project-add-search-empty')).toBeInTheDocument()
+    // **検索した場所ではなくホームを登録してしまう**ので、押せなくする
+    expect(within(sheet).getByTestId('project-add-submit')).toBeDisabled()
+  })
+
+  it('選んでいる PC の履歴だけを候補にする（レビューで指摘）', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        agents: [
+          { id: 'a1', name: 'ノート', connected: true, last_seen_at: null, version: null },
+          { id: 'a2', name: 'デスクトップ', connected: true, last_seen_at: null, version: null },
+        ],
+      }),
+      loading: false,
+      lastError: null,
+    })
+    applySessionSnapshot([
+      sessionMeta('c1', '/home/a1-only/project', 'a1'),
+      sessionMeta('c2', '/home/a2/project', 'a2'),
+    ])
+    const sheet = await openSheet()
+    const picker = within(sheet).getByTestId('project-add-host') as HTMLSelectElement
+    await userEvent.selectOptions(picker, 'a2')
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'a1-only')
+    const rows = within(sheet).queryAllByTestId('project-add-result')
+    // 別の PC でしか使っていないパスを、選んでいる PC の宛先で登録してしまうのを防ぐ
+    expect(rows.some((row) => row.textContent?.includes('/home/a1-only/project'))).toBe(false)
+  })
+
+  it('ハーネスに登録したフォルダは、PJT の検索結果に出さない（レビューで指摘）', async () => {
+    applyProjectSnapshot([
+      {
+        id: 'h1',
+        host: 'local',
+        path: '/home/me/.claude',
+        created_at: 1,
+        position: 0,
+        kind: 'harness',
+      },
+    ])
+    applySessionSnapshot([sessionMeta('c1', '/home/me/.claude')])
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'claude')
+    // 出すと、既にあるハーネスの枠が PJT へ移ってしまう
+    await waitFor(() => expect(within(sheet).getByTestId('project-add-search-empty')).toBeInTheDocument())
+    expect(within(sheet).queryAllByTestId('project-add-result')).toHaveLength(0)
+  })
+
+  it('ファイルへのリンクは、検索結果に出さない（レビューで指摘）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          const at = asked ?? '/home/me'
+          return new Response(
+            JSON.stringify({
+              path: at,
+              entries:
+                asked === null
+                  ? [
+                      { name: 'link-to-file', kind: 'symlink', is_project: false },
+                      { name: 'dev', kind: 'dir', is_project: false },
+                    ]
+                  : [],
+              truncated: false,
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'link')
+    // 一覧でも押せないリンクを、検索からだけ選べる形にしない
+    expect(within(sheet).queryAllByTestId('project-add-result')).toHaveLength(0)
+  })
+
+  it('遅れて届いたホームの一覧が、選んだ場所を上書きしない（レビューで指摘）', async () => {
+    let releaseHome: (() => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          if (asked === null) {
+            // ホームの答えを、選んだあとまで遅らせる
+            await new Promise<void>((resolve) => {
+              releaseHome = resolve
+            })
+          }
+          const at = asked ?? '/home/me'
+          return new Response(JSON.stringify(listing(at, asked === null ? ['dev'] : ['app'])), {
+            status: 200,
+          })
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    applyProjectSnapshot([
+      {
+        id: 'p1',
+        host: 'local',
+        path: '/picked',
+        created_at: 1,
+        position: 0,
+        kind: 'project',
+      },
+    ])
+    const sheet = await openSheet()
+    await userEvent.click(within(sheet).getByTestId('project-add-recent-item'))
+    await waitFor(() =>
+      expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/picked'),
+    )
+
+    // 選んだあとに、遅れていたホームの答えを返す
+    expect(releaseHome).not.toBeNull()
+    releaseHome!()
+    await new Promise((done) => setTimeout(done, 50))
+
+    // 一覧も登録先も、選んだ場所のまま
+    expect(screen.getByTestId('folder-browser')).toHaveAttribute('data-path', '/picked')
+    expect(within(sheet).getByTestId('project-add-target')).toHaveTextContent('/picked')
+  })
 })
 
 describe('ハーネスに設定フォルダを追加', () => {
@@ -616,7 +757,7 @@ describe('ハーネスに設定フォルダを追加', () => {
   })
 })
 
-function sessionMeta(cardId: string, project: string): SessionMeta {
+function sessionMeta(cardId: string, project: string, agentId: string | null = null): SessionMeta {
   return {
     card_id: cardId,
     project,
@@ -632,7 +773,7 @@ function sessionMeta(cardId: string, project: string): SessionMeta {
     last_assistant_message: null,
     created_at: 1,
     hooks_seen: true,
-    agent_id: null,
+    agent_id: agentId,
     agent_connected: true,
     account: null,
     toml_account: null,

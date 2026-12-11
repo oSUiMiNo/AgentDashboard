@@ -20,7 +20,7 @@
  * PC が寝ていても出せるのが要点で、開いた瞬間に候補が並ぶ（設計§13）。
  */
 
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
 import { HarnessCandidates } from '@/components/ProjectAdd/HarnessCandidates'
 import { childOf, listDir, type DirListing } from '@/lib/hostfs'
@@ -30,6 +30,7 @@ import {
   looksLikePath,
   parentOf,
   searchFolders,
+  stripPathQuotes,
   type FolderCandidate,
   type FolderMatch,
 } from '@/lib/folderSearch'
@@ -150,6 +151,11 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       }
     }
     for (const meta of getSessions()) {
+      // **別の PC の履歴を出さない**（レビューで指摘）。選んでいる PC でしか
+      // 使っていないフォルダを、その PC の宛先で登録してしまうのを防ぐ
+      if ((meta.agent_id ?? LOCAL_HOST) !== host) {
+        continue
+      }
       push(meta.project)
     }
     return out.slice(0, 8)
@@ -165,6 +171,14 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     const seen = new Set<string>()
     const push = (path: string) => {
       if (path === '' || path === '/' || seen.has(path)) {
+        return
+      }
+      /*
+        **PJT のシートには、ハーネスの枠を出さない。** 出して選ぶと、既にある枠が
+        ハーネスから PJT へ**移ってしまう**（新しい枠が増えるだけではない）。
+        最近使った場所と同じ判定を、履歴・一覧の子にも当てる（レビューで指摘）
+      */
+      if (!isHarness && hasProject(host, path, 'harness')) {
         return
       }
       seen.add(path)
@@ -188,11 +202,18 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       push(project.path)
     }
     for (const meta of getSessions()) {
+      if ((meta.agent_id ?? LOCAL_HOST) !== host) {
+        continue
+      }
       push(meta.project)
     }
     if (listing !== null && listing.host === host) {
       for (const entry of listing.value.entries) {
-        if (entry.kind === 'dir' || entry.kind === 'symlink') {
+        /*
+          **フォルダの行だけ。** `symlink` は一覧でも押せないので、検索からだけ
+          選べると、フォルダでないパスを枠にできてしまう（レビューで指摘）
+        */
+        if (entry.kind === 'dir') {
           push(childOf(listing.value.path, entry.name))
         }
       }
@@ -213,15 +234,41 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     if (!looksLikePath(query)) {
       return found
     }
+    // 引用符は外して開く（PC 側も外して解決する）。表示もその形にそろえる
+    const literalPath = stripPathQuotes(query)
     const literal: FolderMatch = {
-      path: query,
-      added: hasProject(host, query, kind),
+      path: literalPath,
+      added: hasProject(host, literalPath, kind),
       score: Number.POSITIVE_INFINITY,
     }
-    return [literal, ...found.filter((match) => match.path !== query)].slice(0, 9)
+    return [
+      literal,
+      ...found.filter((match) => match.path !== literalPath && match.path !== query),
+    ].slice(0, 9)
   }, [query, pool, host, kind])
   const activeIndex = results.length === 0 ? -1 : Math.min(active, results.length - 1)
   const highlighted = activeIndex < 0 ? undefined : results[activeIndex]
+
+  // **↑↓ で選んだ行が一覧の中に見えるようにする**（レビューで指摘）。
+  // 入力欄に焦点を置いたままなので、何もしないと選択だけが見えない所へ進む
+  const resultsRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const list = resultsRef.current
+    if (list === null || activeIndex < 0) {
+      return
+    }
+    const row = list.children[activeIndex] as HTMLElement | undefined
+    if (row === undefined) {
+      return
+    }
+    const box = list.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    if (rect.top < box.top) {
+      list.scrollTop -= box.top - rect.top
+    } else if (rect.bottom > box.bottom) {
+      list.scrollTop += rect.bottom - box.bottom
+    }
+  }, [activeIndex])
 
   /**
    * 選んだ場所へ移る（検索の確定・最近使った場所の押下）。**探す字は片付ける**——
@@ -260,8 +307,10 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     query === ''
       ? picked ?? ''
       : looksLikePath(query)
-        ? query
-        : highlighted?.path ?? picked ?? ''
+        ? stripPathQuotes(query)
+        : // **0件のときに、いま開いている場所へ落ちない**（レビューで指摘）。
+          // 検索した場所ではなく直前のホームを登録してしまうので、決めない
+          highlighted?.path ?? ''
   const blocked = busy || target_path === '' || (needsTarget && target === '')
 
   const submit = async (picked?: string) => {
@@ -416,6 +465,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
             </p>
           ) : (
             <div
+              ref={resultsRef}
               id="project-add-results"
               role="listbox"
               aria-label="検索結果"
@@ -423,7 +473,10 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
               className="flex max-h-40 flex-col overflow-y-auto"
             >
               {results.map((match, at) => {
-                const literal = looksLikePath(query) && at === 0 && match.path === query
+                const literal = looksLikePath(query) && at === 0 && match.path === stripPathQuotes(query)
+                // ハーネスのシートでは、PJT にある同じフォルダは「移す」と書く（§52.4）
+                const moved =
+                  isHarness && !match.added && hasProject(host, match.path, 'project')
                 return (
                   <button
                     key={match.path}
@@ -434,6 +487,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     data-testid="project-add-result"
                     data-literal={literal ? 'true' : 'false'}
                     data-added={match.added ? 'true' : 'false'}
+                    data-moved={moved ? 'true' : 'false'}
                     className={`flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
                       at === activeIndex ? 'bg-accent' : 'hover:bg-accent/60'
                     }`}
@@ -447,9 +501,11 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     <span className="text-muted-foreground min-w-0 truncate">
                       {literal ? 'このパスを開く' : parentOf(match.path)}
                     </span>
-                    {match.added && (
+                    {match.added ? (
                       <span className="text-muted-foreground ml-auto shrink-0">追加済み</span>
-                    )}
+                    ) : moved ? (
+                      <span className="text-muted-foreground ml-auto shrink-0">PJT から移す</span>
+                    ) : null}
                   </button>
                 )
               })}

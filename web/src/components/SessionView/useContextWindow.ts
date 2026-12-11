@@ -12,6 +12,11 @@ import { type FlatRow, useTranscript } from '@/stores/transcript'
  * **報告は人が `/context` を打ったときだけ履歴に載る。** 無ければ `null` で、
  * 呼ぶ側は割合とトークン数から逆算した値へ倒す。
  *
+ * **人が貼り付けた同じ文面は報告として使わない**（レビューで指摘）。`/context` の
+ * 報告は claude が `isMeta` で入れるので `origin` が `injected` になる。人が打った・
+ * 貼った発言は `human` / `unmarked` なので、ここで弾く。`origin` を持たない古い PC は
+ * 報告を使わず、逆算へ倒す（嘘を出さない側）。
+ *
  * 走査は末尾からで、**先頭40字だけを見て切り上げる**——本文全体を走査すると、
  * 大きな貼り付けを1件読むたびに履歴の長さぶんの文字列処理になる。
  */
@@ -19,6 +24,9 @@ function latestReportWindow(rows: FlatRow[]): number | null {
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i]
     if (row.kind !== 'node' || row.node.kind !== 'user_message') {
+      continue
+    }
+    if (row.node.origin?.kind !== 'injected') {
       continue
     }
     if (!row.node.text.slice(0, 40).trimStart().startsWith(CONTEXT_USAGE_HEAD)) {

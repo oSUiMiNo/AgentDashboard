@@ -411,8 +411,18 @@ export async function 新しいタブを同じタブにする(page: Page) {
   })
 }
 
-export async function openDashboard(page: Page) {
-  await 新しいタブを同じタブにする(page)
+export async function openDashboard(
+  page: Page,
+  options: { 新しいタブを残す?: boolean } = {},
+) {
+  /*
+    **本物の新しいタブを見る試験では、差し替えを外す**（2026-12-11・レビューで指摘）。
+    差し替えたまま `context.waitForEvent('page')` を待つと、**試験が自分で待っている
+    イベントを自分で消す**ことになり、`newtab.spec.ts` の5本が時間切れまで止まる。
+  */
+  if (options.新しいタブを残す !== true) {
+    await 新しいタブを同じタブにする(page)
+  }
   await page.goto('/')
   await expect(page).toHaveTitle('AgentDashboard')
   await signInIfAsked(page)

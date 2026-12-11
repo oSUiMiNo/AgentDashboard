@@ -103,6 +103,19 @@ export function FolderBrowser({
    */
   const asked = useRef(0)
   /*
+    **外れた（別の場所へ移った・別の PC に切り替えた）あとの答えは捨てる。**
+    呼び出し側は `start` を変えるとこの部品を作り直すので、古い問いの答えが
+    **新しい画面の確定先を上書きする**ことがある（レビューで指摘。選んだ場所の
+    応答が先に届き、ホームの応答が後から届くと、一覧は選んだ場所のまま登録先だけ戻る）。
+  */
+  const 生きている = useRef(true)
+  useEffect(() => {
+    生きている.current = true
+    return () => {
+      生きている.current = false
+    }
+  }, [])
+  /*
     **渡す口は ref で持つ。** `go` の依存へ入れると、呼び出し側が毎回新しい関数を
     渡したときに `go` が作り直され、`start` を見ている効果が走り直して**辿り直しが
     止まらなくなる**。中身だけを差し替えれば、効果は `host` と `start` だけで決まる。
@@ -121,7 +134,7 @@ export function FolderBrowser({
       setError(null)
       try {
         const result = await listDir(host, next)
-        if (mine !== asked.current) {
+        if (!生きている.current || mine !== asked.current) {
           return "stale"
         }
         setListing(result)
@@ -133,14 +146,14 @@ export function FolderBrowser({
         return "ok"
       } catch (err) {
         // 古い問いの失敗も捨てる。拾うと、**新しい場所の正しい一覧が消える**
-        if (mine !== asked.current) {
+        if (!生きている.current || mine !== asked.current) {
           return "stale"
         }
         setError(err instanceof Error ? err.message : "読めませんでした")
         setListing(null)
         return "failed"
       } finally {
-        if (mine === asked.current) {
+        if (生きている.current && mine === asked.current) {
           setLoading(false)
         }
       }
@@ -217,7 +230,7 @@ export function FolderBrowser({
     const mine = asked.current
     try {
       const result = await listDir(host, path)
-      if (mine !== asked.current) {
+      if (!生きている.current || mine !== asked.current) {
         return
       }
       /*

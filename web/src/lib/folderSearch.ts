@@ -181,17 +181,36 @@ export function searchFolders(
  *
  * 指しているときは、当てる材料としてではなく**その場所を開く**として扱う
  * （Windows 側から貼ったパスをそのまま通す、従来の道を残すため）。
+ *
+ * **PC 側が前から受け付けてきた形を落とさない**（レビューで指摘）。
+ * - 引用符で囲んだパス（`"C:\Demo Folder"`）
+ * - 先頭の区切りが抜けた `\home\me\work`（`\` を持つものは場所の形とみなす）
  */
 export function looksLikePath(text: string): boolean {
-  const t = text.trim()
+  const t = stripPathQuotes(text)
   if (t === '') {
     return false
   }
   if (t === '~' || t.startsWith('~/')) {
     return true
   }
-  if (t.startsWith('/') || t.startsWith('./') || t.startsWith('../') || t.startsWith('\\\\')) {
+  if (t.startsWith('/') || t.startsWith('./') || t.startsWith('../')) {
     return true
   }
-  return /^[A-Za-z]:[\\/]/.test(t)
+  if (t.includes('\\')) {
+    return true
+  }
+  return /^[A-Za-z]:($|[\\/])/.test(t)
+}
+
+/** 囲みの引用符を外す。**判定と、場所として開く値の両方**で使う（PC 側も外して解決する）。 */
+export function stripPathQuotes(text: string): string {
+  const t = text.trim()
+  if (t.length >= 2) {
+    const first = t[0]
+    if ((first === '"' || first === "'") && t[t.length - 1] === first) {
+      return t.slice(1, -1).trim()
+    }
+  }
+  return t
 }

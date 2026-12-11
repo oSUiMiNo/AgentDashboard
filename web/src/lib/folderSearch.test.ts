@@ -13,6 +13,7 @@ import {
   looksLikePath,
   parentOf,
   searchFolders,
+  stripPathQuotes,
   type FolderCandidate,
 } from '@/lib/folderSearch'
 
@@ -113,10 +114,21 @@ describe('looksLikePath', () => {
     expect(looksLikePath('/home/me')).toBe(true)
     expect(looksLikePath('~/dev')).toBe(true)
     expect(looksLikePath('C:\\dev')).toBe(true)
+    expect(looksLikePath('C:')).toBe(true)
     expect(looksLikePath('\\\\wsl.localhost\\home')).toBe(true)
     expect(looksLikePath('./dev')).toBe(true)
+    // PC 側が前から受け付けていた形（レビューで指摘）
+    expect(looksLikePath('\\home\\me\\work')).toBe(true)
+    expect(looksLikePath('"C:\\Demo Folder"')).toBe(true)
     // 名前だけの問いは探す対象
     expect(looksLikePath('tts')).toBe(false)
     expect(looksLikePath('Dev/Work')).toBe(false)
+  })
+
+  it('引用符は外して、場所として開く', () => {
+    expect(stripPathQuotes('"C:\\Demo Folder"')).toBe('C:\\Demo Folder')
+    expect(stripPathQuotes("'/home/me'")).toBe('/home/me')
+    // 片側だけの引用符は外さない
+    expect(stripPathQuotes('"C:\\Demo')).toBe('"C:\\Demo')
   })
 })

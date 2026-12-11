@@ -9,7 +9,17 @@ import {
   resetOverlayScrollForTest,
 } from '@/lib/overlayScroll'
 
-function 箱を置く(寸法: { 高さ: number; 中身: number; 幅?: number; 中身の幅?: number }, overflow = 'auto'): HTMLDivElement {
+function 箱を置く(
+  /*
+    `倍率` は `zoom`・変形の倍率（要望73 の 90% を模す）。**矩形だけが縮み、
+    client/offset は元の大きさ**という、実測と同じ関係を作る。jsdom の
+    `offsetWidth`/`offsetHeight` は既定で窓の大きさ（800×600）を返してしまうので、
+    ここで本物の関係（offset = client + 枠）にそろえておく。
+  */
+  寸法: { 高さ: number; 中身: number; 幅?: number; 中身の幅?: number },
+  overflow = 'auto',
+  倍率 = 1,
+): HTMLDivElement {
   const el = document.createElement('div')
   el.style.overflowY = overflow
   el.style.overflowX = overflow
@@ -19,10 +29,22 @@ function 箱を置く(寸法: { 高さ: number; 中身: number; 幅?: number; �
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 寸法.中身 })
   Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => 幅 })
   Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => 寸法.中身の幅 ?? 幅 })
+  Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => 幅 })
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 寸法.高さ })
   Object.defineProperty(el, 'getBoundingClientRect', {
     configurable: true,
     value: () =>
-      ({ left: 100, top: 50, right: 100 + 幅, bottom: 50 + 寸法.高さ, width: 幅, height: 寸法.高さ, x: 100, y: 50, toJSON: () => ({}) }) as DOMRect,
+      ({
+        left: 100,
+        top: 50,
+        right: 100 + 幅 * 倍率,
+        bottom: 50 + 寸法.高さ * 倍率,
+        width: 幅 * 倍率,
+        height: 寸法.高さ * 倍率,
+        x: 100,
+        y: 50,
+        toJSON: () => ({}),
+      }) as DOMRect,
   })
   return el
 }
@@ -80,6 +102,28 @@ describe('スクロールしている間だけ、場所を取らないつまみ�
 
     vi.advanceTimersByTime(OVERLAY_SHOW_MS + 10)
     expect(枠()).not.toHaveAttribute('data-shown')
+  })
+
+  it('zoom で縮んだ箱でも、つまみは縮んだ箱の中に収まる（要望73）', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 }, 'auto', 0.9)
+    const 中 = document.createElement('p')
+    箱.appendChild(中)
+    中.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }))
+    送る(箱, 100)
+
+    const y = つまみ('y')!
+    expect(y).toHaveAttribute('data-active')
+    // `clientHeight` は 200 のまま（倍率の外）。つまみは**画面上の 180px**で計算する
+    const 線 = 180 - OVERLAY_INSET_PX * 2
+    expect(y.style.height).toBe(`${(線 * 200) / 800}px`)
+    // 箱の右端は 100 + 300 × 0.9 = 370。その内側に置く
+    const 道 = 線 - (線 * 200) / 800
+    expect(y.style.transform).toBe(
+      `translate(${270 - OVERLAY_INSET_PX - OVERLAY_THICKNESS_PX}px, ${OVERLAY_INSET_PX + (道 * 100) / 600}px)`,
+    )
+    // 枠も縮んだ箱に一致する
+    expect(枠()!.style.width).toBe('270px')
+    expect(枠()!.style.height).toBe('180px')
   })
 
   it('人が送っていないスクロール（自動で末尾へ追う等）では出さない', () => {

@@ -59,11 +59,14 @@ export function parseTokens(text: string): number | null {
  * に対する割合である。最大をそのまま右へ出すと「74%」と「1M」が食い違う。
  *
  * - `hint`：`/context` の報告から読めた窓。**割合と釣り合うときだけ**使う
- * - `max`：割合が最大に対する値なら、そのまま出す（自動圧縮が切ってある場合など）
  * - それ以外：`total_input_tokens × 100 ÷ used_percentage` で逆算する
  *
+ * **最大値へ戻さない。** 使用量が少ないと、最大でも割合が偶然一致する（5,500 トークン・
+ * 1% は 1M でも 550k でも 1% に丸まる）。そこで最大を採ると、**要望70で直した
+ * 「1M と出る嘘」が小さい使用量で戻る**（レビューで指摘）。割合が分かる限りは逆算し、
+ * 分からない（0%）ときだけ `null`（「まだ分からない」）にする。
+ *
  * **逆算は CLI が割合を整数へ丸めているぶんだけ誤差を持つ**（74% なら ±0.7%）。
- * 0% では割れないので `null`（「まだ分からない」）。
  */
 export function windowForGauge(
   usage: {
@@ -73,7 +76,7 @@ export function windowForGauge(
   },
   hint: number | null,
 ): number | null {
-  const { used_percentage: percent, total_input_tokens: used, context_window_size: max } = usage
+  const { used_percentage: percent, total_input_tokens: used } = usage
   const matches = (window: number): boolean =>
     window > 0 && Math.round((used * 100) / window) === percent
   if (hint !== null && matches(hint)) {
@@ -81,9 +84,6 @@ export function windowForGauge(
   }
   if (used <= 0 || percent <= 0) {
     return null
-  }
-  if (matches(max)) {
-    return max
   }
   return Math.round((used * 100) / percent)
 }

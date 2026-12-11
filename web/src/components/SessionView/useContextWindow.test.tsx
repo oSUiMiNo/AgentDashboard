@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ContextUsage } from '@/lib/protocol'
+import type { ContextUsage, MessageOrigin } from '@/lib/protocol'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useContextWindow } from './useContextWindow'
 
@@ -12,7 +12,7 @@ function Probe({ usage }: { usage: ContextUsage | null }) {
   return <span data-testid="window">{窓 === null ? 'null' : 窓}</span>
 }
 
-function report(tokens: string) {
+function report(tokens: string, origin: MessageOrigin = { kind: 'injected' }) {
   appendNodes(CARD, [
     {
       id: 'ctx-report',
@@ -21,6 +21,7 @@ function report(tokens: string) {
       branch: 0,
       node: {
         kind: 'user_message',
+        origin,
         text: ['## Context Usage', '', `**Tokens:** ${tokens}`].join('\n'),
       },
     },
@@ -68,6 +69,13 @@ describe('ゲージに出す窓', () => {
   it('報告が割合と釣り合わなければ、逆算へ倒す', () => {
     // 前の会話の報告（400k）を持ち込むと、74% ではなく 83% になってしまう
     report('330.1k / 400k (83%)')
+    render(<Probe usage={使っている} />)
+    expect(screen.getByTestId('window')).toHaveTextContent('446081')
+  })
+
+  it('人が貼った同じ文面は、報告として使わない', () => {
+    // `/context` の報告は claude が isMeta（injected）で入れる。人が貼ると human になる
+    report('330.1k / 447.7k (74%)', { kind: 'human' })
     render(<Probe usage={使っている} />)
     expect(screen.getByTestId('window')).toHaveTextContent('446081')
   })

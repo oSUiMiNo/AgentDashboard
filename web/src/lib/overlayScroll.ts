@@ -141,9 +141,17 @@ function 箱の矩形(el: Element): 矩形 {
     return { 左: 0, 上: 0, 右: el.clientWidth, 下: el.clientHeight }
   }
   const r = el.getBoundingClientRect()
-  const 左 = r.left + el.clientLeft
-  const 上 = r.top + el.clientTop
-  return { 左, 上, 右: 左 + el.clientWidth, 下: 上 + el.clientHeight }
+  /*
+    **`zoom`・変形の倍率を掛ける。** `clientWidth`/`clientHeight` は倍率の外の値である
+    （`zoom: 0.9` を掛けた箱では、矩形は 0.9 倍になるが client は元のまま）。そのまま
+    足すと、つまみが箱の外へ出て、枠に切られて見えなくなる（要望73 の 90% で実測）。
+    `offsetWidth` も倍率の外なので、矩形との比がそのまま倍率になる。
+  */
+  const sx = el instanceof HTMLElement && el.offsetWidth > 0 ? r.width / el.offsetWidth : 1
+  const sy = el instanceof HTMLElement && el.offsetHeight > 0 ? r.height / el.offsetHeight : 1
+  const 左 = r.left + el.clientLeft * sx
+  const 上 = r.top + el.clientTop * sy
+  return { 左, 上, 右: 左 + el.clientWidth * sx, 下: 上 + el.clientHeight * sy }
 }
 
 function 重ね(a: 矩形, b: 矩形): 矩形 {
