@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Node, TreeNode } from '@/lib/protocol'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 
@@ -173,4 +173,76 @@ describe('開いたら末尾から見せる', () => {
     expect(実装).toContain("from '@/lib/tailAnchor'")
   })
 
+})
+
+/**
+ * 「最新へ」のボタン（2026-12-13・利用者の指定）。
+ *
+ * **jsdom はレイアウトを持たない**ので、箱の寸法は `FileWindowView.test.tsx` と同じく
+ * 偽る。`scrollTop` も jsdom では書いても残らないため、読み書きできる値に差し替える。
+ */
+describe('「最新へ」のボタン', () => {
+  type 寸法 = { scrollHeight: number; clientHeight: number; scrollTop: number }
+
+  function 寸法を偽る(box: HTMLElement, 値: 寸法) {
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 値.scrollHeight })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 値.clientHeight })
+    Object.defineProperty(box, 'scrollTop', {
+      configurable: true,
+      get: () => 値.scrollTop,
+      set: (代わり: number) => {
+        値.scrollTop = 代わり
+      },
+    })
+  }
+
+  async function 行を出す() {
+    appendNodes(CARD, 会話('a1', 'a2', 'a3'))
+    await new Promise((解決) => requestAnimationFrame(() => 解決(null)))
+    render(<TranscriptTree cardId={CARD} />)
+    await 行が出るまで(3)
+  }
+
+  it('上を読んでいる間だけ出て、末尾へ戻すと消える', async () => {
+    await 行を出す()
+    const 箱 = screen.getByTestId('transcript-tree')
+    // 総高1000・見える高さ400・位置0 → 下に600px 残っている
+    const 値: 寸法 = { scrollHeight: 1000, clientHeight: 400, scrollTop: 0 }
+    寸法を偽る(箱, 値)
+
+    expect(screen.queryByTestId('transcript-to-latest')).toBeNull()
+    fireEvent.scroll(箱)
+    expect(screen.getByTestId('transcript-to-latest')).toBeInTheDocument()
+
+    値.scrollTop = 600
+    fireEvent.scroll(箱)
+    expect(screen.queryByTestId('transcript-to-latest')).toBeNull()
+  })
+
+  it('押すと滑らかに末尾へ送り、末尾へ着いたら消える', async () => {
+    await 行を出す()
+    const 箱 = screen.getByTestId('transcript-tree')
+    const 値: 寸法 = { scrollHeight: 1000, clientHeight: 400, scrollTop: 0 }
+    寸法を偽る(箱, 値)
+    fireEvent.scroll(箱)
+
+    記録.寄せた.length = 0
+    fireEvent.click(screen.getByTestId('transcript-to-latest'))
+    expect(記録.寄せた).toContainEqual([{ behavior: 'smooth' }])
+    // **押した瞬間には隠さない**（滑らかな送りの途中で出たり消えたりする）
+    expect(screen.getByTestId('transcript-to-latest')).toBeInTheDocument()
+
+    // 末尾へ着いた合図（スクロール）で消える
+    値.scrollTop = 600
+    fireEvent.scroll(箱)
+    expect(screen.queryByTestId('transcript-to-latest')).toBeNull()
+  })
+
+  it('履歴が0件なら出さない', () => {
+    render(<TranscriptTree cardId={CARD} />)
+    const 箱 = screen.getByTestId('transcript-tree')
+    寸法を偽る(箱, { scrollHeight: 1000, clientHeight: 400, scrollTop: 0 })
+    fireEvent.scroll(箱)
+    expect(screen.queryByTestId('transcript-to-latest')).toBeNull()
+  })
 })

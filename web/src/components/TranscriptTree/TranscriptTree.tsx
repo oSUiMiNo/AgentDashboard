@@ -28,6 +28,7 @@ import type { FlatRow, NodeRow } from '@/stores/transcript'
 import { toggleActivity, toggleBody, toggleNode, toggleRewound, useTranscript } from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
+import { ChevronGlyph } from '@/components/ui/glyphs'
 import { TranscriptRow } from './TranscriptRow'
 import { showsWorking, TranscriptWorking, WORKING_FOOTER_PX } from './TranscriptWorking'
 
@@ -157,6 +158,33 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     paddingEnd: footer,
     scrollPaddingEnd: footer,
   })
+
+  /*
+    **上を読んでいる間だけ「最新へ」を浮かせる**（2026-12-13・利用者の指定）。
+
+    **末尾を見ているかは、スクロールのたびに DOM の実測で決める。** 仮想化の
+    `isAtEnd()` を描画の中で呼ぶと内部再計算と描き直しが輪になるので、既にある
+    末尾判定（`data-at-end` の覗き口）と同じ値の取り方にそろえてある。
+
+    **状態を変えるのは跨いだときだけ**（`set続きがある` は同じ値を渡しても描き直さない）——
+    スクロールのたびに描き直すと、数万行の仮想化には重い。
+  */
+  const [続きがある, set続きがある] = useState(false)
+  const 末尾かを見る = useCallback(() => {
+    const box = scrollRef.current
+    if (!box) {
+      return
+    }
+    set続きがある(box.scrollHeight - box.clientHeight - box.scrollTop > END_THRESHOLD)
+  }, [])
+  const 最新へ = useCallback(() => {
+    /*
+      **ここで隠さない。** 滑らかに送っている途中は「まだ末尾ではない」ので、
+      隠すとスクロールの合図でまた出る——押した瞬間にちらつく。**消えるのは
+      末尾へ着いたとき**（スクロールの合図が決める）に任せる。
+    */
+    virtualizer.scrollToEnd({ behavior: 'smooth' })
+  }, [virtualizer])
 
   const 前の足 = useRef(footer)
   useLayoutEffect(() => {
@@ -340,7 +368,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
   })
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={statusRef}
         data-testid="transcript-status"
@@ -365,6 +393,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
       <div
         ref={scrollRef}
         data-testid="transcript-tree"
+        onScroll={末尾かを見る}
         // `transcript-panel` は、区画の中で読む面であることを示す名前だけ
         // （縁は持たない。2026-12-02 に利用者の指定で外した）
         /*
@@ -438,6 +467,26 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
           </div>
         )}
       </div>
+
+      {/*
+        **「最新へ」——上を読んでいる間だけ、末尾のすぐ上に浮く。**
+
+        行の器（スクロールする箱）の外に置く。中へ置くと、押すたびに本文と一緒に
+        流れてしまう。下端は入力欄の高さ（`--dock-h`）ぶん上げる——入力欄は履歴の上に
+        浮いているので、そのまま下端へ付けると入力欄の裏に潜る。
+      */}
+      {rows.length > 0 && 続きがある && (
+        <button
+          type="button"
+          data-testid="transcript-to-latest"
+          onClick={最新へ}
+          style={{ bottom: 'calc(var(--dock-h, 0px) + 0.75rem)' }}
+          className="bg-raised text-foreground hover:bg-accent absolute right-4 z-10 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium shadow-[var(--lift-1)]"
+        >
+          <ChevronGlyph direction="down" className="size-3.5" />
+          最新へ
+        </button>
+      )}
     </div>
   )
 }

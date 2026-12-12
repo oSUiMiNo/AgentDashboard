@@ -1317,6 +1317,31 @@ test('高さの違う行が混ざっていても、末尾に居るかどうか�
   await expect(page.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'false')
 })
 
+test('上へ遡ると「最新へ」が浮き、押すと末尾へ戻る', async ({ page }) => {
+  // 2026-12-13・利用者の指定「構造化ビューで、『最新へ』ボタン（一番下へ遷移するボタン）を付けて」
+  await loadMarkdownBodies(page)
+  const tree = page.getByTestId('transcript-tree')
+  const status = page.getByTestId('transcript-status')
+  const ボタン = page.getByTestId('transcript-to-latest')
+
+  // 末尾から離れられる材料があることを先に確かめる（収まっていると素通りする）
+  const あふれ = await tree.evaluate((el) => el.scrollHeight - el.clientHeight)
+  expect(あふれ).toBeGreaterThan(80)
+
+  // 末尾を見ている間は出さない
+  await expect(ボタン).toHaveCount(0)
+
+  await tree.evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await expect(status).toHaveAttribute('data-at-end', 'false')
+  await expect(ボタン).toBeVisible()
+
+  await ボタン.click()
+  await expect(status).toHaveAttribute('data-at-end', 'true', { timeout: 15_000 })
+  await expect(ボタン).toHaveCount(0)
+})
+
 test('遡っている最中に履歴が増えても、引き戻されない', async ({ page }) => {
   // 読んでいる途中で勝手に飛ぶのが、この画面でいちばん困る挙動（初期実装設計§10）
   await loadMarkdownBodies(page)
