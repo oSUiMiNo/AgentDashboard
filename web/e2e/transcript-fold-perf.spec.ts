@@ -23,6 +23,7 @@ async function monitor(page: Page) {
     const windows: number[] = [], intervals: [number, number][] = [], inputs: number[] = []
     const tasks: { start: number; end: number; duration: number }[] = []
     const origins = new Map<Element, { id: string; top: number }>()
+    const identity = (el: HTMLElement) => el.dataset.rowId ?? el.dataset.index
     let rich = 0, calm = 0, shifts = 0
     let enters = 0, measurements = 0, copies = 0, panes = 0, minPanes = Infinity, gathers = 0, maxTail = 0, maxDrift = 0
     let since = Infinity, last = 0, moving = 0, active = false, latestInput = -Infinity
@@ -83,11 +84,11 @@ async function monitor(page: Page) {
         if (remaining > 80 && tree.scrollTop > 0) {
           const previous = origins.get(tree)
           const children = [...tree.querySelectorAll<HTMLElement>('[data-index]')]
-          const node = previous && children.find(el => el.dataset.rowId === previous.id)
+          const node = previous && children.find(el => identity(el) === previous.id)
           if (previous && node) maxDrift = Math.max(maxDrift, Math.abs(node.getBoundingClientRect().top - previous.top))
           else {
             const row = children.find(el => el.getBoundingClientRect().bottom > rect.top && el.querySelector('[data-kind="assistant_text"]'))
-            if (row) origins.set(tree, { id: row.dataset.rowId!, top: row.getBoundingClientRect().top })
+            if (row) origins.set(tree, { id: identity(row)!, top: row.getBoundingClientRect().top })
           }
         } else origins.delete(tree)
       }
@@ -176,16 +177,21 @@ for (const count of [1, 12]) {
       }
     })
     let archive: string | undefined
+    let script = ''
     if (baseline || original) {
       const builds = new Map<string, string[]>()
       for (const root of [baseline, original]) if (root) builds.set(root, await readdir(path.join(root, 'assets')))
       await page.route('**/assets/*', async route => {
-        if (!archive) return route.continue()
+        const name = path.basename(new URL(route.request().url()).pathname)
+        if (!archive) {
+          if (/^index-[^.]+\.js$/.test(name)) script = name
+          return route.continue()
+        }
         const assets = path.join(archive, 'assets')
         const archived = builds.get(archive)!
-        const name = path.basename(new URL(route.request().url()).pathname)
         const file = /^index-[^.]+\.(js|css)$/.test(name)
           ? archived.find(f => f.startsWith('index-') && f.endsWith(path.extname(name))) : name
+        if (file && /^index-[^.]+\.js$/.test(file)) script = file
         if (file && archived.includes(file)) await route.fulfill({ path: path.join(assets, file) })
         else await route.continue()
       })
@@ -209,6 +215,7 @@ for (const count of [1, 12]) {
           archive = before ? baseline : mode.startsWith('original-') ? original : undefined
           await page.request.put('/api/settings', { data: { motion_quiet: mode.endsWith('still') ? 'still' : 'lively' } })
           await page.setViewportSize({ width, height: 780 })
+          script = ''
           await page.goto(url)
           await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open', { timeout: 12000 })
           await expect(panes).toHaveCount(count)
@@ -221,6 +228,8 @@ for (const count of [1, 12]) {
           wanted.clear()
           seen.clear()
           for (const id of ids) seen.set(id!, new Set())
+          if (baseline || original) expect(script).toMatch(/^index-[^.]+\.js$/)
+          while (loadavg()[0] > 15) await wait(5000)
           const load = loadavg()[0]
           const origin = performance.now()
           for (let tick = -5; tick < seconds; tick++) {
@@ -278,7 +287,7 @@ for (const count of [1, 12]) {
             console.log('fold-trace', JSON.stringify(summary.sort((a,b) => b.total - a.total).slice(0, 24)))
           }
           const received = [...seen.values()].map(ids => ids.size)
-          const data = { count, round, index, width, mode, load, loadEnd: loadavg()[0], received, ...metrics }
+          const data = { count, round, index, width, mode, script, load, loadEnd: loadavg()[0], received, ...metrics }
           console.log('fold-perf', JSON.stringify(data))
           await appendFile(output!, `${JSON.stringify(data)}\n`)
           expect(metrics.panes).toBe(width === 8560 ? 12 : Math.min(2, count))
