@@ -198,6 +198,7 @@ for (const count of [1, 12]) {
     }
     const seen = new Map<string, Set<string>>()
     const wanted = new Set<string>()
+    const sent = new Map<string, number[]>()
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (typeof payload !== 'string' || !payload.includes('transcript_append')) return
       const data = JSON.parse(payload)
@@ -227,6 +228,7 @@ for (const count of [1, 12]) {
           await page.mouse.move(303, 343)
           wanted.clear()
           seen.clear()
+          sent.clear()
           for (const id of ids) seen.set(id!, new Set())
           if (baseline || original) expect(script).toMatch(/^index-[^.]+\.js$/)
           while (loadavg()[0] > 15) await wait(5000)
@@ -245,7 +247,10 @@ for (const count of [1, 12]) {
               const length = set.lines.length
               const key = tick % 4 === 0 ? set.push([use(marker)]) : set.push([thought(`差分を調べています ${marker}`)])
               if (tick % 4 === 0) set.push([result(marker)], edit(Array.from({ length: 18 }, (_, n) => `${n % 2 ? '+' : '-'}const x${n} = ${n};`)))
-              if (tick >= 0) wanted.add(`${key}.0`)
+              if (tick >= 0) {
+                wanted.add(`${key}.0`)
+                sent.set(`${key}.0`, [i, tick])
+              }
               await appendFile(file, set.lines.slice(length).join('\n') + '\n')
             }))
             if (cdp) {
@@ -287,6 +292,10 @@ for (const count of [1, 12]) {
             console.log('fold-trace', JSON.stringify(summary.sort((a,b) => b.total - a.total).slice(0, 24)))
           }
           const received = [...seen.values()].map(ids => ids.size)
+          if (Math.min(...received) < seconds) {
+            const missing = [...sent].filter(([key, [i]]) => !seen.get(ids[i]!)?.has(key)).map(([, point]) => point)
+            console.log('fold-missing-pane-tick', JSON.stringify(missing))
+          }
           const data = { count, round, index, width, mode, script, load, loadEnd: loadavg()[0], received, ...metrics }
           console.log('fold-perf', JSON.stringify(data))
           await appendFile(output!, `${JSON.stringify(data)}\n`)
