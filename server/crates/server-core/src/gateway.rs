@@ -3286,7 +3286,14 @@ async fn handle_report(
         } => {
             if hub
                 .registry
-                .apply(origin, ServerMessage::TranscriptAppend { card_id, nodes })
+                .apply(
+                    origin,
+                    ServerMessage::TranscriptAppend {
+                        card_id,
+                        nodes,
+                        snapshot: None,
+                    },
+                )
                 .await
                 && !conn.send(&ServerToAgent::BatchAck { batch_id })
             {
@@ -3297,7 +3304,13 @@ async fn handle_report(
         AgentMessage::TranscriptReset { batch_id, card_id } => {
             if hub
                 .registry
-                .apply(origin, ServerMessage::TranscriptReset { card_id })
+                .apply(
+                    origin,
+                    ServerMessage::TranscriptReset {
+                        card_id,
+                        history_through_ms: None,
+                    },
+                )
                 .await
                 && !conn.send(&ServerToAgent::BatchAck { batch_id })
             {

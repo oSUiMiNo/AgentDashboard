@@ -598,12 +598,18 @@ pub enum ServerMessage {
     TranscriptAppend {
         card_id: CardId,
         nodes: Vec<TreeNode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<bool>,
     },
     /// トランスクリプトの巻き戻り検知。
     ///
     /// 受け取ったら、そのカードの履歴を捨てて作り直す。`/rewind` でファイルが
     /// 巻き戻ったときのほか、購読を始めるときにも先頭で1回送る（再購読を冪等にするため）。
-    TranscriptReset { card_id: CardId },
+    TranscriptReset {
+        card_id: CardId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        history_through_ms: Option<i64>,
+    },
     /// 構造化ビューの縮退通知。実装はフェーズ3
     ParserStatus {
         state: ParserState,
@@ -1230,8 +1236,12 @@ mod tests {
                     ts: 1_700_000_000_000,
                     branch: 0,
                 }],
+                snapshot: Some(true),
             },
-            ServerMessage::TranscriptReset { card_id },
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms: Some(1_700_000_000_000),
+            },
             ServerMessage::BusStatus {
                 state: BusState::Degraded,
                 detail: Some("連絡係に繋がりません".to_string()),
@@ -1826,5 +1836,83 @@ mod tests {
         // 対応していないメッセージを黙って無視すると、動かない原因が追えなくなる
         let err = serde_json::from_str::<ClientMessage>(r#"{"t":"未来の種別"}"#);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn 履歴の由来を表す欄は無いとき線に乗らずあれば往復する() {
+        let card_id = CardId::new();
+        let with_snapshot = ServerMessage::TranscriptAppend {
+            card_id,
+            nodes: Vec::new(),
+            snapshot: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_string(&with_snapshot).unwrap(),
+            format!(
+                r#"{{"t":"transcript_append","card_id":"{}","nodes":[],"snapshot":true}}"#,
+                card_id.0
+            )
+        );
+        assert_eq!(roundtrip(&with_snapshot), with_snapshot);
+
+        let plain = ServerMessage::TranscriptAppend {
+            card_id,
+            nodes: Vec::new(),
+            snapshot: None,
+        };
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("snapshot"), "{text}");
+        assert_eq!(roundtrip(&plain), plain);
+
+        let reset = ServerMessage::TranscriptReset {
+            card_id,
+            history_through_ms: Some(1_700_000_000_123),
+        };
+        assert_eq!(
+            serde_json::to_string(&reset).unwrap(),
+            format!(
+                r#"{{"t":"transcript_reset","card_id":"{}","history_through_ms":1700000000123}}"#,
+                card_id.0
+            )
+        );
+        assert_eq!(roundtrip(&reset), reset);
+
+        let plain_reset = ServerMessage::TranscriptReset {
+            card_id,
+            history_through_ms: None,
+        };
+        let text = serde_json::to_string(&plain_reset).unwrap();
+        assert!(!text.contains("history_through_ms"), "{text}");
+        assert_eq!(roundtrip(&plain_reset), plain_reset);
+    }
+
+    #[test]
+    fn 欄を持たない古い履歴の便も読める() {
+        let card_id = CardId::new();
+        let append: ServerMessage = serde_json::from_str(&format!(
+            r#"{{"t":"transcript_append","card_id":"{}","nodes":[]}}"#,
+            card_id.0
+        ))
+        .unwrap();
+        assert_eq!(
+            append,
+            ServerMessage::TranscriptAppend {
+                card_id,
+                nodes: Vec::new(),
+                snapshot: None,
+            }
+        );
+        let reset: ServerMessage = serde_json::from_str(&format!(
+            r#"{{"t":"transcript_reset","card_id":"{}"}}"#,
+            card_id.0
+        ))
+        .unwrap();
+        assert_eq!(
+            reset,
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms: None,
+            }
+        );
     }
 }

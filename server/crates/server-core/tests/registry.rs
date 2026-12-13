@@ -272,6 +272,7 @@ async fn 再起動しても履歴は残り接続していない印が付く() {
                     ServerMessage::TranscriptAppend {
                         card_id,
                         nodes: vec![text_node("n1"), text_node("n2")],
+                        snapshot: None,
                     },
                 )
                 .await;
@@ -329,11 +330,18 @@ async fn 巻き戻りのあとも番号は最初から振り直される() {
                 ServerMessage::TranscriptAppend {
                     card_id,
                     nodes: vec![text_node("a"), text_node("b")],
+                    snapshot: None,
                 },
             )
             .await;
         registry
-            .apply(&local(), ServerMessage::TranscriptReset { card_id })
+            .apply(
+                &local(),
+                ServerMessage::TranscriptReset {
+                    card_id,
+                    history_through_ms: None,
+                },
+            )
             .await;
         registry
             .apply(
@@ -341,6 +349,7 @@ async fn 巻き戻りのあとも番号は最初から振り直される() {
                 ServerMessage::TranscriptAppend {
                     card_id,
                     nodes: vec![text_node("c")],
+                    snapshot: None,
                 },
             )
             .await;
@@ -372,6 +381,7 @@ async fn 知らないカードの履歴は捨てる() {
                 ServerMessage::TranscriptAppend {
                     card_id,
                     nodes: vec![text_node("x")],
+                    snapshot: None,
                 },
             )
             .await;

@@ -45,7 +45,7 @@ use server_core::{
     client_logs::ClientLogSink,
     db::pairing,
     gateway::SessionHostHub,
-    registry::{NoticeLimits, SessionRegistry},
+    registry::{NoticeLimits, ReportOrigin, SessionRegistry},
 };
 use std::{
     net::SocketAddr,
@@ -804,14 +804,113 @@ async fn 正当な相手には同じ操作が通る() {
             })
             .await;
         // 購読は「作り直しの指示」から始まる（設計§4）
-        browser
+        let reset = browser
             .wait_for("履歴の購読が始まる", |message| {
                 matches!(
                     message,
-                    ServerMessage::TranscriptReset { card_id } if *card_id == mine.card_id
+                    ServerMessage::TranscriptReset { card_id, .. } if *card_id == mine.card_id
                 )
             })
             .await;
+        let ServerMessage::TranscriptReset {
+            history_through_ms, ..
+        } = reset
+        else {
+            unreachable!()
+        };
+        assert!(
+            history_through_ms.is_some(),
+            "購読の作り直しに履歴の境界が乗っていない"
+        );
+        // 履歴が空なので、写しの追記は0通でなければならない
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, browser.socket.next()).await {
+                Err(_) => break,
+                Ok(Some(Ok(tungstenite::Message::Text(text)))) => {
+                    if let Ok(ServerMessage::TranscriptAppend { card_id, .. }) =
+                        serde_json::from_str::<ServerMessage>(&text)
+                        && card_id == mine.card_id
+                    {
+                        panic!("履歴が空なのに写しの追記が届いた");
+                    }
+                }
+                Ok(Some(Ok(_))) => continue,
+                Ok(other) => panic!("追記を待っている間に切れました: {other:?}"),
+            }
+        }
+
+        // 履歴を1件置いて購読し直すと、その1件が写しの印つきで1通だけ届く
+        browser
+            .send(&ClientMessage::UnsubTranscript {
+                card_id: mine.card_id,
+            })
+            .await;
+        arena
+            .registry
+            .apply(
+                &ReportOrigin {
+                    account_id: mine.account_id,
+                    agent_id: None,
+                    account: None,
+                },
+                ServerMessage::TranscriptAppend {
+                    card_id: mine.card_id,
+                    nodes: vec![protocol::TreeNode {
+                        id: protocol::NodeId("n1".to_string()),
+                        parent: None,
+                        node: protocol::Node::AssistantText {
+                            text: "はい".to_string(),
+                            error: false,
+                        },
+                        ts: 7,
+                        branch: 0,
+                    }],
+                    snapshot: None,
+                },
+            )
+            .await;
+        browser
+            .send(&ClientMessage::SubTranscript {
+                card_id: mine.card_id,
+            })
+            .await;
+        let reset = browser
+            .wait_for("履歴の購読が始まる", |message| {
+                matches!(
+                    message,
+                    ServerMessage::TranscriptReset { card_id, .. } if *card_id == mine.card_id
+                )
+            })
+            .await;
+        let ServerMessage::TranscriptReset {
+            history_through_ms, ..
+        } = reset
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            history_through_ms,
+            Some(1),
+            "別の PC のセッションは、その PC が記録した最終活動の時刻を使う"
+        );
+        let append = browser
+            .wait_for("購読時の写し", |message| {
+                matches!(
+                    message,
+                    ServerMessage::TranscriptAppend { card_id, snapshot: Some(true), .. }
+                        if *card_id == mine.card_id
+                )
+            })
+            .await;
+        let ServerMessage::TranscriptAppend { nodes, .. } = append else {
+            unreachable!()
+        };
+        assert_eq!(nodes.len(), 1, "写しの通数が違う");
 
         backend.finish().await;
     }

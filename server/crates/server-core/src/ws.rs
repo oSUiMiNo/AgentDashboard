@@ -1140,16 +1140,30 @@ async fn handle_request(
                 .await;
                 return;
             };
+            let meta = record.meta();
+            let history_through_ms = if meta.agent_id.is_some() {
+                Some(meta.last_activity_at)
+            } else {
+                Some(crate::db::now_ms())
+            };
             let (snapshot, receiver) = record.subscribe_transcript();
             // まず作り直しを指示してから中身を送る。こうすると再購読が冪等になり、
             // 開き直しても順序や展開状態が混ざらない
-            send_json(outbound, ServerMessage::TranscriptReset { card_id }).await;
+            send_json(
+                outbound,
+                ServerMessage::TranscriptReset {
+                    card_id,
+                    history_through_ms,
+                },
+            )
+            .await;
             if !snapshot.is_empty() {
                 send_json(
                     outbound,
                     ServerMessage::TranscriptAppend {
                         card_id,
                         nodes: snapshot,
+                        snapshot: Some(true),
                     },
                 )
                 .await;
@@ -1439,6 +1453,7 @@ async fn pump_transcript(
                     ServerMessage::TranscriptAppend {
                         card_id: record.card_id,
                         nodes: snapshot,
+                        snapshot: Some(true),
                     },
                 )
                 .await
@@ -1688,6 +1703,93 @@ mod tests {
             vec![0, 0],
             "届けた答えを取りこぼした後にまた送っている／この接続が待っていない頼みの答えを送っている"
         );
+        task.abort();
+    }
+
+    fn 試験用の記録(card_id: CardId) -> Arc<SessionRecord> {
+        let meta = SessionMeta {
+            card_id,
+            project: protocol::ProjectId("/tmp/project".to_string()),
+            claude_session_id: None,
+            resumed_from: None,
+            permission_mode: None,
+            model: None,
+            model_label: None,
+            model_requested: None,
+            status: SessionStatus::Working,
+            subagent_active: 0,
+            last_activity_at: 1,
+            last_assistant_message: None,
+            created_at: 1,
+            hooks_seen: false,
+            agent_id: None,
+            agent_connected: true,
+            account: None,
+            toml_account: None,
+            session_title: None,
+            position: 0,
+            nickname: None,
+            branched_from: None,
+            context_usage: None,
+            rate_limits: None,
+            cost: None,
+        };
+        Arc::new(SessionRecord::new(meta, uuid::Uuid::new_v4(), 64, 0, true))
+    }
+
+    fn 試験用のノード(id: &str) -> protocol::TreeNode {
+        protocol::TreeNode {
+            id: protocol::NodeId(id.to_string()),
+            parent: None,
+            node: protocol::Node::AssistantText {
+                text: id.to_string(),
+                error: false,
+            },
+            ts: 1,
+            branch: 0,
+        }
+    }
+
+    fn 記録へ積む(record: &SessionRecord, nodes: Vec<protocol::TreeNode>) {
+        record.append_window(&nodes);
+        record.fanout(&ServerMessage::TranscriptAppend {
+            card_id: record.card_id,
+            nodes,
+            snapshot: None,
+        });
+    }
+
+    #[tokio::test]
+    async fn 取りこぼした後の写し直しには写しの印が付く() {
+        let card_id = CardId::new();
+        let record = 試験用の記録(card_id);
+        記録へ積む(&record, vec![試験用のノード("n0")]);
+        let (_snapshot, receiver) = record.subscribe_transcript();
+        let (outbound, mut sent) = mpsc::channel(64);
+        let task = tokio::spawn(pump_transcript(Arc::clone(&record), receiver, outbound));
+
+        let 深さ = crate::registry::TRANSCRIPT_QUEUE_MESSAGES;
+        for i in 0..(深さ + 8) {
+            記録へ積む(&record, vec![試験用のノード(&format!("n{i}"))]);
+        }
+
+        let message = tokio::time::timeout(Duration::from_secs(10), sent.recv())
+            .await
+            .expect("取りこぼしの写し直しが届かない")
+            .expect("送り口が閉じていない");
+        let Message::Text(text) = message else {
+            panic!("文字の便ではない");
+        };
+        let message: ServerMessage = serde_json::from_str(text.as_str()).expect("読めること");
+        match message {
+            ServerMessage::TranscriptAppend {
+                snapshot, nodes, ..
+            } => {
+                assert_eq!(snapshot, Some(true), "取りこぼしの写しに印が付いていない");
+                assert!(!nodes.is_empty(), "写しが空");
+            }
+            other => panic!("写し直しではない便が先に届いた: {other:?}"),
+        }
         task.abort();
     }
 }

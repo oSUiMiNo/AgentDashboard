@@ -1711,7 +1711,7 @@ impl Follow {
         loop {
             let message = self.ws.next_event().await?;
             match &message {
-                ServerMessage::TranscriptAppend { card_id, nodes } if *card_id == self.card => {
+                ServerMessage::TranscriptAppend { card_id, nodes, .. } if *card_id == self.card => {
                     let raw = serde_json::to_string(&message)
                         .expect("受け取れた知らせは必ず JSON へ戻せる");
                     return Ok(FollowEvent::Append {
@@ -1719,7 +1719,7 @@ impl Follow {
                         raw,
                     });
                 }
-                ServerMessage::TranscriptReset { card_id } if *card_id == self.card => {
+                ServerMessage::TranscriptReset { card_id, .. } if *card_id == self.card => {
                     return Ok(FollowEvent::Reset);
                 }
                 ServerMessage::Error {

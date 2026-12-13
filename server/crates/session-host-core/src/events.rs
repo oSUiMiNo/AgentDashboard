@@ -173,11 +173,15 @@ impl EventSink for LocalEventBus {
         let _ = self.events.send(ServerMessage::TranscriptAppend {
             card_id: report.card_id,
             nodes: report.nodes,
+            snapshot: None,
         });
     }
 
     fn reset_transcript(&self, card_id: CardId) {
-        let _ = self.events.send(ServerMessage::TranscriptReset { card_id });
+        let _ = self.events.send(ServerMessage::TranscriptReset {
+            card_id,
+            history_through_ms: None,
+        });
     }
 
     /// **運ぶ相手が居ない。** 答えを待つ CLI は記録の持ち主（サーバ）を通してしか繋がらない。
@@ -240,6 +244,7 @@ mod tests {
                 .push(ServerMessage::TranscriptAppend {
                     card_id: report.card_id,
                     nodes: report.nodes,
+                    snapshot: None,
                 });
         }
 
@@ -247,7 +252,10 @@ mod tests {
             self.seen
                 .lock()
                 .expect("ロックが壊れていない")
-                .push(ServerMessage::TranscriptReset { card_id });
+                .push(ServerMessage::TranscriptReset {
+                    card_id,
+                    history_through_ms: None,
+                });
         }
 
         fn kill_answered(&self, _answer: KillAnswered) {}

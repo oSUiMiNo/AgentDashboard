@@ -266,7 +266,7 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
-    fn new(
+    pub(crate) fn new(
         meta: SessionMeta,
         account_id: Uuid,
         window_nodes: usize,
@@ -317,6 +317,13 @@ impl SessionRecord {
         self.window.lock().expect("ロックが壊れていない").snapshot()
     }
 
+    pub(crate) fn append_window(&self, nodes: &[TreeNode]) {
+        self.window
+            .lock()
+            .expect("ロックが壊れていない")
+            .append(nodes);
+    }
+
     /// 分かれる元の会話を持っているか（ブランチ設計§3-4）。
     ///
     /// **数えるだけで写しは作らない。** 判定に `transcript_snapshot` を使うと、
@@ -330,7 +337,7 @@ impl SessionRecord {
     /// 巨大な Edit の結果を JSON にする処理がコストの本体なので、誰も見ていないカードで
     /// それをやらない。窓の更新は購読の有無に関わらず続ける（開いた瞬間に履歴が出るのは
     /// このため）。
-    fn fanout(&self, message: &ServerMessage) {
+    pub(crate) fn fanout(&self, message: &ServerMessage) {
         if self.transcript_tx.receiver_count() == 0 {
             return;
         }
@@ -2220,7 +2227,11 @@ impl SessionRegistry {
                 );
             }
 
-            ServerMessage::TranscriptAppend { card_id, nodes } => {
+            ServerMessage::TranscriptAppend {
+                card_id,
+                nodes,
+                snapshot,
+            } => {
                 let Some(record) = self.owned(account_id, card_id) else {
                     return;
                 };
@@ -2229,15 +2240,25 @@ impl SessionRegistry {
                     .lock()
                     .expect("ロックが壊れていない")
                     .append(&nodes);
-                record.fanout(&ServerMessage::TranscriptAppend { card_id, nodes });
+                record.fanout(&ServerMessage::TranscriptAppend {
+                    card_id,
+                    nodes,
+                    snapshot,
+                });
             }
 
-            ServerMessage::TranscriptReset { card_id } => {
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms,
+            } => {
                 let Some(record) = self.owned(account_id, card_id) else {
                     return;
                 };
                 record.window.lock().expect("ロックが壊れていない").clear();
-                record.fanout(&ServerMessage::TranscriptReset { card_id });
+                record.fanout(&ServerMessage::TranscriptReset {
+                    card_id,
+                    history_through_ms,
+                });
             }
 
             // **こちらにも明示の腕が要る。** バスから来た残量を素通しにすると、
@@ -2580,10 +2601,10 @@ impl SessionRegistry {
                 self.status(origin, card_id, status, subagent_active, last_activity_at)
                     .await
             }
-            ServerMessage::TranscriptAppend { card_id, nodes } => {
+            ServerMessage::TranscriptAppend { card_id, nodes, .. } => {
                 self.append(origin, card_id, nodes).await
             }
-            ServerMessage::TranscriptReset { card_id } => self.reset(origin, card_id).await,
+            ServerMessage::TranscriptReset { card_id, .. } => self.reset(origin, card_id).await,
             // **素通しの腕へ落とさない。** 落とすと配信だけが起きて手元の記録が
             // 更新されず、**後から繋いだブラウザの初期スナップショットに値が乗らない**
             // （しかも持ち主の検査も抜ける）。包括の腕があるのでコンパイラは拾わない
@@ -3369,15 +3390,15 @@ impl SessionRegistry {
             let mut next = record.next_seq.lock().await;
             db_transcript::append(&self.db, card_id, &nodes, &mut next).await?;
         }
-        record
-            .window
-            .lock()
-            .expect("ロックが壊れていない")
-            .append(&nodes);
+        record.append_window(&nodes);
         // 履歴は一覧の口（`events`）ではなく、そのカードを見ている人だけへ流す。
         // **跨ぎのぶんは連絡係へ別に流す**——向こうのインスタンスで見ている人が
         // 居るかどうかは、こちらからは分からない
-        let message = ServerMessage::TranscriptAppend { card_id, nodes };
+        let message = ServerMessage::TranscriptAppend {
+            card_id,
+            nodes,
+            snapshot: None,
+        };
         self.publish_bus(record.account_id, &message);
         record.fanout(&message);
         Ok(())
@@ -3386,6 +3407,11 @@ impl SessionRegistry {
     async fn reset(&self, origin: &ReportOrigin, card_id: CardId) -> Result<(), DbErr> {
         let Some(record) = self.owned(origin.account_id, card_id) else {
             return Ok(());
+        };
+        let history_through_ms = if origin.agent_id.is_some() {
+            Some(record.meta().last_activity_at)
+        } else {
+            Some(db::now_ms())
         };
         {
             let mut next = record.next_seq.lock().await;
@@ -3396,7 +3422,10 @@ impl SessionRegistry {
         record.window.lock().expect("ロックが壊れていない").clear();
         // 作り直しと追記は**同じ列**を通る（連絡係が順序を守る）。逆になると、
         // 消したはずの履歴が残ったまま続きが積まれる（設計§6-2）
-        let message = ServerMessage::TranscriptReset { card_id };
+        let message = ServerMessage::TranscriptReset {
+            card_id,
+            history_through_ms,
+        };
         self.publish_bus(record.account_id, &message);
         record.fanout(&message);
         Ok(())

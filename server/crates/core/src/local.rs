@@ -849,7 +849,14 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
                         nodes,
                     } = report;
                     if registry
-                        .apply(&origin, ServerMessage::TranscriptAppend { card_id, nodes })
+                        .apply(
+                            &origin,
+                            ServerMessage::TranscriptAppend {
+                                card_id,
+                                nodes,
+                                snapshot: None,
+                            },
+                        )
                         .await
                     {
                         offsets.commit(card_id, &transcript_path, &source, next_offset);
@@ -857,7 +864,13 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
                 }
                 Report::Reset(card_id) => {
                     if registry
-                        .apply(&origin, ServerMessage::TranscriptReset { card_id })
+                        .apply(
+                            &origin,
+                            ServerMessage::TranscriptReset {
+                                card_id,
+                                history_through_ms: None,
+                            },
+                        )
                         .await
                     {
                         offsets.forget(card_id);

@@ -413,16 +413,24 @@ async fn 履歴は跨いでも作り直しが追い越されない() {
             ServerMessage::TranscriptAppend {
                 card_id,
                 nodes: vec![text_node("1")],
+                snapshot: None,
             },
         )
         .await;
-        a.apply(&local(), ServerMessage::TranscriptReset { card_id })
-            .await;
+        a.apply(
+            &local(),
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms: None,
+            },
+        )
+        .await;
         a.apply(
             &local(),
             ServerMessage::TranscriptAppend {
                 card_id,
                 nodes: vec![text_node("2")],
+                snapshot: None,
             },
         )
         .await;
@@ -1642,17 +1650,37 @@ async fn 知らせは_7_種類とも跨ぐ() {
             ServerMessage::TranscriptAppend {
                 card_id,
                 nodes: vec![text_node("1")],
+                snapshot: None,
             },
         )
         .await;
-        a.apply(&local(), ServerMessage::TranscriptReset { card_id })
-            .await;
+        a.apply(
+            &local(),
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms: None,
+            },
+        )
+        .await;
+        let mut got = Vec::new();
         for what in ["TranscriptAppend", "TranscriptReset"] {
-            tokio::time::timeout(TIMEOUT, transcript.recv())
+            let text = tokio::time::timeout(TIMEOUT, transcript.recv())
                 .await
                 .unwrap_or_else(|_| panic!("{what} が届きませんでした"))
                 .expect("配信が閉じていないこと");
+            got.push(serde_json::from_str::<ServerMessage>(text.as_str()).expect("読めること"));
         }
+        assert!(matches!(got[0], ServerMessage::TranscriptAppend { .. }));
+        let ServerMessage::TranscriptReset {
+            history_through_ms, ..
+        } = &got[1]
+        else {
+            panic!("2通目が TranscriptReset ではない");
+        };
+        assert!(
+            history_through_ms.is_some(),
+            "跨いだ作り直しで履歴の境界が落ちている"
+        );
 
         // 5・6・7. 揮発の知らせ（DB へ書かずに素通しするもの）
         a.apply(

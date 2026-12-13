@@ -238,14 +238,14 @@ reason = "購読者が居ないのは正常（ローカルモードで誰も繋�
 [[entry]]
 path = "server/crates/session-host-core/src/events.rs"
 fn = "report_transcript"
-expr = '''self.events.send(ServerMessage::TranscriptAppend { card_id: report.card_id, nodes: report.nodes, })'''
+expr = '''self.events.send(ServerMessage::TranscriptAppend { card_id: report.card_id, nodes: report.nodes, snapshot: None, })'''
 class = "send"
 reason = "同上。履歴の追記は次の報告でも届く"
 
 [[entry]]
 path = "server/crates/session-host-core/src/events.rs"
 fn = "reset_transcript"
-expr = '''self.events.send(ServerMessage::TranscriptReset { card_id })'''
+expr = '''self.events.send(ServerMessage::TranscriptReset { card_id, history_through_ms: None, })'''
 class = "send"
 reason = "同上。読み直しの合図は次の追記でまた出る"
 
