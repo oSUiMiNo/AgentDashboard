@@ -14,6 +14,10 @@
  */
 
 import type { ChangeData, HunkData } from 'react-diff-view'
+import type { Node } from '@/lib/protocol'
+
+/** 差分を出せるツールのノード（`tool_call` だけ）。 */
+type ToolCallNode = Extract<Node, { kind: 'tool_call' }>
 
 /** `toolUseResult` に入っている差分のかたまり。 */
 interface StructuredHunk {
@@ -77,6 +81,10 @@ function toHunk(source: StructuredHunk): HunkData | null {
   let newLineNumber = source.newStart
 
   for (const line of source.lines) {
+    // 壊れた記録（文字列でない要素）で例外を出さない（設計§7）
+    if (typeof line !== 'string') {
+      continue
+    }
     // 「\ No newline at end of file」は差分の注記であって行ではない
     if (line.startsWith('\\')) {
       continue
@@ -126,6 +134,256 @@ function toHunk(source: StructuredHunk): HunkData | null {
     newLines: source.newLines,
     changes,
   }
+}
+
+/**
+ * ツール1件から作れる差分の見せ方（設計§7）。
+ *
+ * **`null` は「差分という見せ方が無い」**（編集系でないツール・失敗・未完了）。
+ * `unavailable` は編集系だが中身を作れない場合で、見出しに理由を出す。
+ */
+export type ToolDiff =
+  | { kind: 'changes'; source: DiffSource; filePath: string; added: number; removed: number }
+  | { kind: 'empty-create'; filePath: string }
+  | {
+      kind: 'unavailable'
+      filePath: string
+      reason: 'no-changes' | 'truncated' | 'unknown-form'
+    }
+
+/** 編集系のツール名か（記録の中身からは区別できないときの手掛かり）。 */
+function isEditToolName(name: string): boolean {
+  return name === 'Edit' || name === 'Write' || name === 'NotebookEdit'
+}
+
+function filePathOf(node: ToolCallNode, result: unknown): string {
+  if (typeof result === 'object' && result !== null) {
+    const record = result as Record<string, unknown>
+    if (typeof record.filePath === 'string' && record.filePath.length > 0) {
+      return record.filePath
+    }
+  }
+  const input = node.input
+  if (typeof input === 'object' && input !== null) {
+    const record = input as Record<string, unknown>
+    for (const key of ['file_path', 'notebook_path', 'path']) {
+      const value = record[key]
+      if (typeof value === 'string' && value.length > 0) {
+        return value
+      }
+    }
+  }
+  return 'ファイル'
+}
+
+function isTruncatedValue(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  return (value as Record<string, unknown>).__truncated === true
+}
+
+/**
+ * 新規作成と確認できたか（設計§7）。
+ *
+ * **`originalFile` のキーが無いだけ、`input.content` があるだけで全緑にしない。**
+ * 記録が自分で「作った」と名乗った場合と、旧内容が明示的に空の場合だけを新規とする。
+ */
+function isNewFile(result: unknown): boolean {
+  if (typeof result !== 'object' || result === null) {
+    return false
+  }
+  const record = result as Record<string, unknown>
+  if (record.type === 'create') {
+    return true
+  }
+  return 'originalFile' in record && record.originalFile === null
+}
+
+function createdContent(node: ToolCallNode, result: unknown): string | null {
+  if (typeof result === 'object' && result !== null) {
+    const record = result as Record<string, unknown>
+    if (typeof record.content === 'string') {
+      return record.content
+    }
+  }
+  const input = node.input
+  if (typeof input === 'object' && input !== null) {
+    const record = input as Record<string, unknown>
+    if (typeof record.content === 'string') {
+      return record.content
+    }
+  }
+  return null
+}
+
+/** 全行を足した行（緑）としての差分。新番号は1から。 */
+function sourceOfCreation(filePath: string, content: string): DiffSource {
+  const normalized = content.replace(/\r\n?/g, '\n')
+  const all = normalized.split('\n')
+  // 終端の改行が作る空の1要素だけを落とす。内部の空行は残す（設計§7）
+  if (all.length > 0 && all[all.length - 1] === '') {
+    all.pop()
+  }
+  const changes: ChangeData[] = all.map((line, index) => ({
+    type: 'insert',
+    content: line,
+    isInsert: true,
+    lineNumber: index + 1,
+  }))
+  return {
+    filePath,
+    diffType: 'add',
+    hunks: [
+      {
+        content: `@@ -0,0 +1,${all.length} @@`,
+        oldStart: 0,
+        oldLines: 0,
+        newStart: 1,
+        newLines: all.length,
+        changes,
+      },
+    ],
+  }
+}
+
+/**
+ * ツール1件ぶんの差分（設計§7）。
+ *
+ * **有効な `structuredPatch` があればそれだけを使う。** パッチから作り直さない・
+ * 空パッチの新規作成を二重に足さない。編集系でも中身が作れないときは、理由つきで
+ * `unavailable` を返し、偽の増減を出さない。
+ */
+export function diffForTool(node: ToolCallNode): ToolDiff | null {
+  // 失敗・拒否・未完了では偽の差分や増減を作らない（設計§7）
+  if (node.status !== 'ok') {
+    return null
+  }
+  const filePath = filePathOf(node, node.result)
+  const source = toDiffSource(node.result)
+  if (source) {
+    const { added, removed } = countChanges(source.hunks)
+    return { kind: 'changes', source, filePath, added, removed }
+  }
+  if (!isEditToolName(node.name)) {
+    return null
+  }
+  if (isTruncatedValue(node.input) || isTruncatedValue(node.result)) {
+    return { kind: 'unavailable', filePath, reason: 'truncated' }
+  }
+  if (node.name === 'Write' && isNewFile(node.result)) {
+    const content = createdContent(node, node.result)
+    if (content !== null) {
+      if (content.replace(/\r\n?/g, '\n').replace(/\n$/, '') === '') {
+        return { kind: 'empty-create', filePath }
+      }
+      const created = sourceOfCreation(filePath, content)
+      return {
+        kind: 'changes',
+        source: created,
+        filePath,
+        added: countChanges(created.hunks).added,
+        removed: 0,
+      }
+    }
+  }
+  if (typeof node.result === 'object' && node.result !== null) {
+    const record = node.result as Record<string, unknown>
+    if ('originalFile' in record) {
+      return { kind: 'unavailable', filePath, reason: 'no-changes' }
+    }
+  }
+  return { kind: 'unavailable', filePath, reason: 'unknown-form' }
+}
+
+/**
+ * 差分の1行（設計§7）。行番号は削除が旧番号、追加が新番号、前後は両方を持つ。
+ */
+export interface PreviewLine {
+  kind: 'normal' | 'insert' | 'delete' | 'gap'
+  oldLine: number | null
+  newLine: number | null
+  content: string
+}
+
+export interface DiffPreviewLines {
+  lines: PreviewLine[]
+  /** 切り詰める前の表示行数（`…` を含む）。 */
+  total: number
+  truncated: boolean
+}
+
+/**
+ * 差分の先頭を、指定の行数までに縮める（設計§7）。
+ *
+ * **一つのツールの全 hunk 合計**で数える。変更を含まない先頭の文脈は最大2行に抑え、
+ * 離れた箇所の間は `…` を1行分として入れる。前後の番号は詰め直さない。
+ * 長い置換で削除だけで枠が尽きないよう、末尾の削除を1行残して追加を1行入れる。
+ */
+export function previewLines(source: DiffSource, maxLines = 16): DiffPreviewLines {
+  const all: PreviewLine[] = []
+  source.hunks.forEach((hunk, index) => {
+    if (index > 0) {
+      all.push({ kind: 'gap', oldLine: null, newLine: null, content: '…' })
+    }
+    for (const change of hunk.changes) {
+      if (change.type === 'insert') {
+        all.push({
+          kind: 'insert',
+          oldLine: null,
+          newLine: change.lineNumber ?? null,
+          content: change.content,
+        })
+      } else if (change.type === 'delete') {
+        all.push({
+          kind: 'delete',
+          oldLine: change.lineNumber ?? null,
+          newLine: null,
+          content: change.content,
+        })
+      } else {
+        all.push({
+          kind: 'normal',
+          oldLine: change.oldLineNumber ?? null,
+          newLine: change.newLineNumber ?? null,
+          content: change.content,
+        })
+      }
+    }
+  })
+
+  // 最初の変更より前の文脈は2行まで
+  const firstChange = all.findIndex((line) => line.kind === 'insert' || line.kind === 'delete')
+  if (firstChange > 2) {
+    all.splice(0, firstChange - 2)
+  }
+
+  const total = all.length
+  if (total <= maxLines) {
+    return { lines: all, total, truncated: false }
+  }
+
+  const lines = all.slice(0, maxLines)
+  // 削除だけで枠が尽きたら、**削除を1行残して**、追加を1行入れる（設計§7）。
+  // 追加が窓のすぐ次なら入れ替え、離れていれば `…` を挟む。
+  const rest = all.slice(maxLines)
+  const insertAt = rest.findIndex((line) => line.kind === 'insert')
+  if (insertAt >= 0 && lines[lines.length - 1]?.kind === 'delete') {
+    const need = insertAt === 0 ? 1 : 2
+    let trailingDeletes = 0
+    for (let i = lines.length - 1; i >= 0 && lines[i].kind === 'delete'; i -= 1) {
+      trailingDeletes += 1
+    }
+    const canPop = Math.min(need, Math.max(0, trailingDeletes - 1), lines.length - 1)
+    if (canPop >= 1) {
+      lines.length -= canPop
+      if (need === 2 && canPop === 2) {
+        lines.push({ kind: 'gap', oldLine: null, newLine: null, content: '…' })
+      }
+      lines.push(rest[insertAt]!)
+    }
+  }
+  return { lines, total, truncated: true }
 }
 
 /** 差分の増減行数（折り畳んだままでも規模が分かるように出す）。 */
