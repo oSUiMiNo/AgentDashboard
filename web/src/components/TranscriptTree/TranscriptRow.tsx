@@ -285,7 +285,7 @@ export const TranscriptRow = memo(function TranscriptRow({
     return <ActivityHeader row={row} onToggle={() => onToggle(row)} />
   }
   if (row.kind === 'diff-preview') {
-    return <DiffPreview cardId={cardId} row={row as DiffPreviewRow} />
+    return <DiffPreview cardId={cardId} row={row as DiffPreviewRow} onToggle={() => onToggle(row)} />
   }
   // **`FlatRow` を増やしたら、必ずここへ腕を足す。** この並びは `if` で書かれていて
   // 最後が `NodeRowView` へ落ちるので、**型検査では捕まらない**（新しい行が

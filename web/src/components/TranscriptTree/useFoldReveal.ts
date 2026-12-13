@@ -1,0 +1,369 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react'
+import type { Virtualizer } from '@tanstack/react-virtual'
+import { cancelFiling, dueAt, limitReady, setBlocker, startFiling } from '@/lib/foldReveal'
+import { SETTLE_FRAME_LIMIT, settled } from '@/lib/tailAnchor'
+import { registerFoldViewport, scheduleNearestDeadline, type FoldChange } from '@/stores/foldScheduler'
+import { commitFoldBatch, foldEpoch, type FlatRow } from '@/stores/transcript'
+import { useSettingsStore, type MotionQuiet } from '@/stores/settings'
+import { foldMotion, renderedRows, type RenderedRow } from './foldMotion'
+
+interface Options {
+  cardId: string
+  scrollRef: RefObject<HTMLDivElement | null>
+  rows: FlatRow[]
+  virtualizer: Virtualizer<HTMLDivElement, Element>
+  suppressed: boolean
+  updateTail: () => void
+  resetManual: () => void
+}
+
+interface Anchor {
+  change: FoldChange
+  tail: boolean
+  old: Map<string, number>
+  visible: string[]
+}
+
+function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, 'cardId' | 'virtualizer' | 'updateTail' | 'resetManual'>) {
+  let quiet: MotionQuiet = 'lively'
+  const { cardId, virtualizer, updateTail, resetManual } = options
+  const motion = foldMotion(cardId, layer)
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+  const forced = matchMedia('(forced-colors: active)')
+  const mode = () => reduce.matches || forced.matches ? 'still' : quiet
+  const doc = box.ownerDocument
+  let rendered: RenderedRow[] = []
+  let rows: FlatRow[] = []
+  let suppressed = false
+  let navigating = false
+  let idleAt = Infinity
+  let pageHidden = false
+  let disposed = false
+  let anchor: Anchor | undefined
+  let frame = 0
+  let expectedScroll = -1
+  let previousWidth = 0
+  let inset = -1
+  let local: IntersectionObserver | undefined
+  let screen: IntersectionObserver | undefined
+  const observed = new Set<HTMLElement>()
+  const localVisible = new Set<Element>()
+  const screenVisible = new Set<Element>()
+  const touches = new Map<number, Element>()
+  let pointer: Element | null = null
+  const current = () => foldEpoch(cardId)
+  const busy = () => navigating || suppressed
+  const disabled = () => pageHidden || doc.hidden || !!box.closest('[hidden],[inert],.hidden')
+
+  function abortFiling() {
+    const now = performance.now()
+    for (const e of current()?.entries.values() ?? []) cancelFiling(e, now)
+    motion.cancelMotion()
+  }
+
+  function reset() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    expectedScroll = -1
+    anchor = undefined
+    navigating = false
+    idleAt = Infinity
+    touches.clear()
+    pointer = null
+    resetManual()
+    abortFiling()
+    for (const entry of current()?.entries.values() ?? []) setBlocker(entry, 'outside', true, performance.now())
+    local?.disconnect()
+    screen?.disconnect()
+    local = screen = undefined
+    observed.clear()
+    localVisible.clear()
+    screenVisible.clear()
+    rendered = []
+  }
+
+  function deadline() {
+    let due = Math.min(idleAt, motion.deadline())
+    for (const entry of current()?.entries.values() ?? []) due = Math.min(due, dueAt(entry))
+    return due
+  }
+
+  function before(change: FoldChange) {
+    if (change.reason === 'manual') {
+      abortFiling()
+      anchor = undefined
+      cancelAnimationFrame(frame)
+      return
+    }
+    if (!box.clientHeight || disabled()) {
+      if (change.reason === 'timeout') motion.cancelMotion()
+      return
+    }
+    const rect = layer.getBoundingClientRect()
+    const old = new Map<string, number>()
+    const visible: string[] = []
+    for (const { row, box: element } of rendered) {
+      const b = element.getBoundingClientRect()
+      if (b.bottom <= rect.top || b.top >= rect.bottom) continue
+      old.set(row.id, b.top - rect.top)
+      visible.push(row.id)
+    }
+    const footer = box.querySelector<HTMLElement>('[data-fold-footer]')
+    if (footer) old.set('#footer', footer.getBoundingClientRect().top - rect.top)
+    const tail = !suppressed && box.scrollHeight - box.scrollTop - box.clientHeight <= 80
+    anchor = { change, tail, old, visible }
+  }
+
+  function restore(saved: Anchor) {
+    const { change, tail, old, visible } = saved
+    const items = new Set(rendered.map(r => r.row.id))
+    const fixed = tail ? undefined : visible.find(id => items.has(id) || rows.some(row => row.id === id))
+    let previousHeight = -1, rounds = 0
+    cancelAnimationFrame(frame)
+    function align() {
+      if (disposed || current()?.epoch !== change.epoch || busy() || disabled()) return
+      const rect = layer.getBoundingClientRect()
+      if (tail) {
+        if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) virtualizer.scrollToEnd({ behavior: 'auto' })
+      } else if (fixed) {
+        const found = rendered.find(({ row }) => row.id === fixed)
+        if (found?.box.isConnected) {
+          const delta = found.box.getBoundingClientRect().top - rect.top - old.get(fixed)!
+          if (Math.abs(delta) > .5) box.scrollTop += delta
+        } else if (!rounds) {
+          const index = rows.findIndex(row => row.id === fixed)
+          const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, 'start') : undefined
+          if (offset) box.scrollTop = offset[0] - old.get(fixed)!
+        }
+      }
+      expectedScroll = box.scrollTop
+      updateTail()
+      const height = box.scrollHeight
+      if (settled(previousHeight, height, rounds, SETTLE_FRAME_LIMIT)) {
+        frame = 0
+        return
+      }
+      previousHeight = height
+      rounds++
+      frame = requestAnimationFrame(align)
+    }
+    align()
+    if (change.reason === 'timeout') {
+      const top = layer.getBoundingClientRect().top
+      for (const [id, y] of old) old.set(id, y + top)
+      motion.playReceipt(rendered, old, fixed)
+      for (const [id, y] of old) old.set(id, y - top)
+    }
+  }
+
+  function observe() {
+    const entries = current()?.entries
+    const relevant = rendered.filter(row => row.owners.some(id => {
+      const e = entries?.get(id)
+      return e && e.phase !== 'held' && (!e.diff || row.row.kind === 'diff-preview')
+    }))
+    const next = new Set(relevant.map(row => row.box))
+    for (const el of observed) if (!next.has(el)) {
+      observed.delete(el)
+      localVisible.delete(el)
+      screenVisible.delete(el)
+      local?.unobserve(el)
+      screen?.unobserve(el)
+    }
+    if (!next.size) return
+    const margin = Math.round(parseFloat(getComputedStyle(box).paddingBottom) || 0)
+    if (!local || margin !== inset) {
+      local?.disconnect()
+      screen?.disconnect()
+      observed.clear()
+      localVisible.clear()
+      screenVisible.clear()
+      inset = margin
+      const changed = (visible: Set<Element>) => (list: IntersectionObserverEntry[], observer: IntersectionObserver) => {
+        if (disposed || (observer !== local && observer !== screen)) return
+        for (const hit of list) {
+          if (!(hit.target instanceof HTMLElement) || !observed.has(hit.target)) continue
+          if (hit.isIntersecting && hit.intersectionRect.height > 0 && hit.intersectionRect.width > 0) visible.add(hit.target)
+          else visible.delete(hit.target)
+        }
+        check()
+      }
+      local = new IntersectionObserver(changed(localVisible), { root: box, rootMargin: `0px 0px -${inset}px 0px`, threshold: [0, .001] })
+      screen = new IntersectionObserver(changed(screenVisible), { threshold: [0, .001] })
+    }
+    for (const el of next) if (!observed.has(el)) {
+      observed.add(el)
+      local.observe(el)
+      screen!.observe(el)
+    }
+  }
+
+  function check(now = performance.now()) {
+    if (disposed) return
+    const r = current()
+    if (!r || !r.entries.size) {
+      scheduleNearestDeadline()
+      return
+    }
+    const hidden = disabled()
+    const rect = layer.getBoundingClientRect()
+    const selection = doc.getSelection()
+    const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i)) : []
+    let cancel = false
+    const entering = new Set<HTMLElement>()
+    for (const [id, entry] of r.entries) {
+      if (entry.phase === 'held') continue
+      const own = rendered.filter(row => row.owners.includes(id))
+      const main = own.find(({ row }) => !entry.diff || row.kind === 'diff-preview')
+      let visible = false
+      if (!hidden && main && main.box.isConnected && localVisible.has(main.box) && screenVisible.has(main.box)) {
+        const b = main.box.getBoundingClientRect()
+        visible = Math.min(b.bottom, rect.bottom, innerHeight) > Math.max(b.top, rect.top, 0) &&
+          Math.min(b.right, rect.right, innerWidth) > Math.max(b.left, rect.left, 0)
+      }
+      const filing = entry.phase === 'filing'
+      setBlocker(entry, 'outside', !visible, now)
+      setBlocker(entry, 'hidden', hidden, now)
+      setBlocker(entry, 'scroll', busy(), now)
+      setBlocker(entry, 'focus', own.some(row => row.box.contains(doc.activeElement)), now)
+      setBlocker(entry, 'selection', own.some(row => ranges.some(range => range.intersectsNode(row.box))), now)
+      setBlocker(entry, 'pointer', own.some(row => row.box.contains(pointer) || [...touches.values()].some(el => row.box.contains(el))), now)
+      if (own.length) setBlocker(entry, 'detail', own.some(({ row }) =>
+        row.kind === 'activity' ? row.expanded : row.kind === 'diff-preview' ? row.expanded :
+          row.kind === 'node' && (row.expanded || row.bodyOpen || row.rawOpen || row.commandOpen)), now)
+      if (filing && entry.phase !== 'filing') cancel = true
+      if (visible && main && !entry.entered) {
+        entry.entered = true
+        if (mode() === 'lively') entering.add(main.surface)
+      }
+    }
+    if (cancel || hidden && motion.deadline() !== Infinity) abortFiling()
+    for (const el of entering) motion.enter(el)
+    if (!busy()) commitFoldBatch(cardId, r.epoch, limitReady(r.entries), 'overflow')
+    scheduleNearestDeadline()
+  }
+
+  function tick(now: number) {
+    if (now >= idleAt) {
+      idleAt = Infinity
+      navigating = false
+    }
+    if (now >= motion.deadline()) motion.cancelMotion()
+    check(now)
+    const r = current()
+    if (!r || busy()) return
+    const due = [...r.entries].filter(([, e]) => dueAt(e) <= now)
+    const done = due.filter(([, e]) => e.phase === 'filing').map(([id]) => id)
+    if (done.length) {
+      commitFoldBatch(cardId, r.epoch, done, 'timeout')
+      return
+    }
+    const ids = due.map(([id]) => id)
+    if (!ids.length) return
+    const duration = motion.playGather(rendered, ids, mode(), now)
+    for (const [, entry] of due) startFiling(entry, now, duration)
+  }
+
+  function sync(next: Options, nextQuiet: MotionQuiet) {
+    if (quiet !== nextQuiet) {
+      quiet = nextQuiet
+      abortFiling()
+    }
+    suppressed = next.suppressed
+    rows = next.rows
+    if (anchor || current()?.entries.size || rendered.length) {
+      rendered = renderedRows(box, rows)
+      if (anchor) {
+        const saved = anchor
+        anchor = undefined
+        if (current()?.epoch === saved.change.epoch) restore(saved)
+      }
+      observe()
+      check()
+      if (!current()?.entries.size) rendered = []
+    }
+  }
+
+  function scroll() {
+    if (Math.abs(expectedScroll - box.scrollTop) < .5) return
+    interrupt()
+  }
+  function interrupt() {
+    if (!current()?.entries.size && !frame && !anchor && motion.deadline() === Infinity) return
+    expectedScroll = -1
+    cancelAnimationFrame(frame)
+    frame = 0
+    anchor = undefined
+    navigating = true
+    idleAt = performance.now() + 150
+    abortFiling()
+    check()
+  }
+  function changeMode() { abortFiling(); check() }
+  function hide() { pageHidden = true; abortFiling(); check() }
+  function show() { pageHidden = false; observe(); check() }
+  function visibility() { if (doc.hidden) hide(); else show() }
+  function update() { check() }
+  function pointerChange(event: PointerEvent) {
+    if (event.pointerType === 'touch') {
+      if (event.type === 'pointerdown' && event.target instanceof Element) touches.set(event.pointerId, event.target)
+      else if (event.type === 'pointerup' || event.type === 'pointercancel') touches.delete(event.pointerId)
+      else return
+    } else {
+      const at = event.type === 'pointerout' ? event.relatedTarget : event.target
+      pointer = at instanceof Element && box.contains(at) ? at : null
+    }
+    check()
+  }
+  const resize = new ResizeObserver(() => {
+    if (disposed) return
+    if (previousWidth && previousWidth !== box.clientWidth) abortFiling()
+    previousWidth = box.clientWidth
+    if (current()?.entries.size) { observe(); check() }
+  })
+  resize.observe(layer)
+  const visibilityWatch = new MutationObserver(() => { if (current()?.entries.size) { observe(); check() } })
+  for (let parent = box.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+    visibilityWatch.observe(parent, { attributes: true, attributeFilter: ['inert', 'hidden', 'class'] })
+  }
+  const events = new AbortController()
+  const opts = { signal: events.signal, passive: true }
+  doc.addEventListener('visibilitychange', visibility, opts)
+  doc.addEventListener('selectionchange', update, opts)
+  window.addEventListener('pagehide', hide, opts)
+  window.addEventListener('pageshow', show, opts)
+  reduce.addEventListener('change', changeMode, opts)
+  forced.addEventListener('change', changeMode, opts)
+  box.addEventListener('scroll', scroll, opts)
+  box.addEventListener('wheel', interrupt, opts)
+  box.addEventListener('touchmove', interrupt, opts)
+  box.addEventListener('focusin', update, opts)
+  box.addEventListener('focusout', () => queueMicrotask(update), opts)
+  for (const name of ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel'] as const) box.addEventListener(name, pointerChange, opts)
+  const unregister = registerFoldViewport(cardId, { before, reset, tick, deadline, busy })
+  return {
+    sync,
+    dispose() {
+      disposed = true
+      events.abort()
+      resize.disconnect()
+      visibilityWatch.disconnect()
+      unregister()
+    },
+  }
+}
+
+export function useFoldReveal(options: Options) {
+  const { cardId, scrollRef, virtualizer, updateTail, resetManual } = options
+  const quiet = useSettingsStore(s => s.settings.motion_quiet)
+  const layer = useRef<HTMLDivElement>(null)
+  const view = useRef<ReturnType<typeof viewport> | null>(null)
+  useLayoutEffect(() => {
+    if (!scrollRef.current || !layer.current) return
+    const instance = viewport(scrollRef.current, layer.current, { cardId, virtualizer, updateTail, resetManual })
+    view.current = instance
+    return () => { instance.dispose(); view.current = null }
+  }, [cardId, scrollRef, virtualizer, updateTail, resetManual])
+  useLayoutEffect(() => { view.current?.sync(options, quiet) })
+  return { layer, quiet }
+}

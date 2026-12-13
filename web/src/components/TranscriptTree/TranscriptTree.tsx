@@ -29,6 +29,7 @@ import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleR
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
+import { useFoldReveal } from './useFoldReveal'
 import { TranscriptRow } from './TranscriptRow'
 import { showsWorking, TranscriptWorking, WORKING_FOOTER_PX } from './TranscriptWorking'
 
@@ -91,6 +92,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
           畳みの開け閉めも、本文と同じ位置の制御を共用する（設計§6・§10）。
           **開くときは押した見出しを動かさず、閉じたときだけ元の位置へ戻す。**
         */
+        case 'diff-preview':
         case 'fold': {
           const 手 = planBodyToggle(
             target.expanded,
@@ -104,11 +106,10 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
           }
           戻す先.current = 手.戻す
           setAnchorSuppressed(true)
-          return toggleFold(cardId, target.id)
+          return target.kind === 'fold' ? toggleFold(cardId, target.id) : toggleDiff(cardId, target.ownerId)
         }
         // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
-        case 'diff-preview':
-          return toggleDiff(cardId, target.ownerId)
+
         default:
           return toggleNode(cardId, target.id)
       }
@@ -199,6 +200,11 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     }
     set続きがある(box.scrollHeight - box.clientHeight - box.scrollTop > END_THRESHOLD)
   }, [])
+  const resetManual = useCallback(() => { 控え.current.clear(); 戻す先.current = null }, [])
+  const { layer, quiet } = useFoldReveal({
+    cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
+    resetManual,
+  })
   const 最新へ = useCallback(() => {
     /*
       **ここで隠さない。** 滑らかに送っている途中は「まだ末尾ではない」ので、
@@ -414,6 +420,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
       */}
       <div
         ref={scrollRef}
+        data-fold-quiet={quiet}
         data-testid="transcript-tree"
         onScroll={末尾かを見る}
         // `transcript-panel` は、区画の中で読む面であることを示す名前だけ
@@ -486,8 +493,10 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                   top: virtualizer.getTotalSize() - footer,
                 }}
               >
-                <div className="transcript-scaled">
-                  <TranscriptWorking status={sessionStatus} />
+                <div data-fold-footer="">
+                  <div className="transcript-scaled">
+                    <TranscriptWorking status={sessionStatus} />
+                  </div>
                 </div>
               </div>
             )}
@@ -502,6 +511,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
         流れてしまう。下端は入力欄の高さ（`--dock-h`）ぶん上げる——入力欄は履歴の上に
         浮いているので、そのまま下端へ付けると入力欄の裏に潜る。
       */}
+      <div ref={layer} data-fold-layer="" inert aria-hidden="true" />
       {rows.length > 0 && 続きがある && (
         <button
           type="button"

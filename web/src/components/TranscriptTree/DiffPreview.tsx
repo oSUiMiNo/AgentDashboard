@@ -10,11 +10,12 @@
  * 通常のプレビューと全文を同時には置かない。
  */
 
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { CardId } from '@/lib/protocol'
 import type { DiffPreviewRow } from '@/lib/transcriptFold'
 import { diffForTool, previewLines } from '@/lib/diff'
 import { requestOpenFile } from '@/lib/openFile'
-import { getNode, toggleDiff } from '@/stores/transcript'
+import { getNode } from '@/stores/transcript'
 import { DiffView } from './DiffView'
 
 /** パスの末尾だけ。区切りは `/` と `\` の両方を見る。 */
@@ -29,8 +30,20 @@ const REASON_TEXT: Record<'no-changes' | 'truncated' | 'unknown-form', string> =
   'unknown-form': '差分を取得できませんでした',
 }
 
-export function DiffPreview({ cardId, row }: { cardId: CardId; row: DiffPreviewRow }) {
+export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: DiffPreviewRow; onToggle: () => void }) {
   const node = getNode(cardId, row.ownerId)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    const el = previewRef.current
+    if (!el) return
+    const measure = () => setClipped([...el.querySelectorAll<HTMLElement>('.diff-preview-code')]
+      .some(line => line.scrollWidth > line.clientWidth))
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    measure()
+    return () => observer.disconnect()
+  }, [node, row.expanded])
   if (!node || node.node.kind !== 'tool_call') {
     return null
   }
@@ -59,7 +72,7 @@ export function DiffPreview({ cardId, row }: { cardId: CardId; row: DiffPreviewR
         <button
           type="button"
           data-testid="diff-preview-collapse"
-          onClick={() => toggleDiff(cardId, row.ownerId)}
+          onClick={onToggle}
           className="text-foreground hover:bg-muted/40 mt-1 rounded px-1 text-xs font-medium"
         >
           畳む
@@ -70,7 +83,7 @@ export function DiffPreview({ cardId, row }: { cardId: CardId; row: DiffPreviewR
     const preview = previewLines(diff.source, 16)
     body = (
       <>
-        <div className="diff diff-preview-lines">
+        <div ref={previewRef} className="diff diff-preview-lines">
           {preview.lines.map((line, index) =>
             line.kind === 'gap' ? (
               <div key={index} className="diff-preview-gap" aria-hidden>
@@ -99,11 +112,11 @@ export function DiffPreview({ cardId, row }: { cardId: CardId; row: DiffPreviewR
             ),
           )}
         </div>
-        {preview.truncated && (
+        {(preview.truncated || clipped) && (
           <button
             type="button"
             data-testid="diff-preview-more"
-            onClick={() => toggleDiff(cardId, row.ownerId)}
+            onClick={onToggle}
             className="text-foreground hover:bg-muted/40 mt-1 rounded px-1 text-xs font-medium"
           >
             続きを読む

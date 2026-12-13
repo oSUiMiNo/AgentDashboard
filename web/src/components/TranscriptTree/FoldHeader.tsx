@@ -41,7 +41,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
       data-fold-id={row.id}
       data-filed-count={row.filedCount}
       style={{ paddingLeft: `${row.depth * 1.25}rem` }}
-      className="fold-header py-1 text-sm"
+      className="fold-header py-0.5 text-sm"
     >
       {placeholder ? (
         <div data-fold-target={row.id} className="text-fold-muted px-1">
@@ -55,22 +55,24 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
           onClick={onToggle}
           className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
         >
-          <span data-fold-target={row.id} className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span data-fold-target={row.id} className="relative flex min-w-0 shrink items-baseline gap-1.5">
             <span className="fold-summary-full text-fold-muted min-w-0 shrink truncate">
               {parts.length === 0 ? (
                 '作業の記録'
               ) : (
                 parts.map((part, index) => (
                   <span key={part.kind}>
-                    <span data-fold-count={part.kind}>{part.text}</span>
+                    <span data-fold-count={part.kind}>
+                      {part.text.slice(0, part.text.lastIndexOf(' '))} <span data-fold-number="">{part.count}</span>
+                    </span>
                     {index < parts.length - 1 ? '・' : ''}
                   </span>
                 ))
               )}
             </span>
             {/* 狭い区画では「作業 7件」へ。意味は `aria-label` が全文で持つ */}
-            <span className="fold-summary-compact text-fold-muted shrink-0">
-              作業 {row.filedCount}件
+            <span data-fold-count="total" className="fold-summary-compact text-fold-muted shrink-0">
+              作業 <span data-fold-number="">{row.filedCount}</span>件
             </span>
             {row.diff && (
               <span data-testid="fold-diff" className="shrink-0 text-xs">
