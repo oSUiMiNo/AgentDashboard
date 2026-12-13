@@ -23,7 +23,22 @@ import { useSyncExternalStore } from 'react'
 import type { CardId, Node, NodeId, TreeNode } from '@/lib/protocol'
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
-import { countChanges, toDiffSource } from '@/lib/diff'
+import { diffForTool } from '@/lib/diff'
+import type {
+  ChangeCount,
+  DiffPreviewRow,
+  FoldBinding,
+  FoldPhase,
+  FoldRow,
+  FoldScope,
+  FoldUnit,
+} from '@/lib/transcriptFold'
+import {
+  foldIdOf,
+  isFoldHeld,
+  projectFoldRun,
+  toolKindOf,
+} from '@/lib/transcriptFold'
 
 /** ツリーの1ノードに対応する行。 */
 export interface NodeRow {
@@ -71,6 +86,13 @@ export interface NodeRow {
    * 開き直すことになる。[`bodyOpen`] と同じ理由で、ここに持つ。
    */
   rawOpen: boolean
+  /**
+   * どの畳みに属し、その行の操作がどの元IDを保護するか（設計§10）。
+   *
+   * **畳みの中に出す行だけが持つ。** 畳まない行（発言・画像・待ちなど）は持たない。
+   * 値は表示を作った時点の写しで、中身の追加以外では変わらない。
+   */
+  fold?: FoldBinding
 }
 
 /**
@@ -109,6 +131,8 @@ export interface ActivityRow {
   counts: ActivitySummaryInput
   /** 子の差分の合計（設計§3-2）。編集を1つも含まなければ `null` */
   diff: { added: number; removed: number } | null
+  /** どの畳みに属するか（設計§10）。畳みの中に出す行だけが持つ */
+  fold?: FoldBinding
 }
 
 /** ツリーを平らに並べた1行分。仮想化はこの配列に対して行う。 */
@@ -147,7 +171,14 @@ export interface ImagesRow {
 }
 
 /** ツリーを平らに並べた1行分。仮想化はこの配列に対して行う。 */
-export type FlatRow = NodeRow | RewoundRow | ActivityRow | QueuedMoreRow | ImagesRow
+export type FlatRow =
+  | NodeRow
+  | RewoundRow
+  | ActivityRow
+  | QueuedMoreRow
+  | ImagesRow
+  | FoldRow
+  | DiffPreviewRow
 
 /**
  * 続けて出す待ちの上限（設計§7-3 の天井）。
@@ -218,12 +249,33 @@ interface CardState {
    * こちらは合成ID——意味が違うものを同じ集合へ入れると、どちらの由来か分からなくなる。
    */
   expandedActivity: Set<string>
+  /**
+   * 開いている畳みの行（鍵は [`foldIdOf`] が作る合成ID）。
+   *
+   * [`expandedActivity`] とは別の集合。こちらは「作業の記録の一行」で、開くと
+   * しまった中身を、しまう前と同じ部品で並べる（設計§3）。
+   */
+  expandedFolds: Set<string>
+  /**
+   * 差分の全文を開いているツール（鍵は実ノードのID。設計§7）。
+   *
+   * **プレビューは行を開かずに見せる**ので、その「全部読む」は別の旗になる。
+   * 個別のツール詳細（[`expanded`]）とは独立。
+   */
+  expandedDiffs: Set<string>
   /** 「生の JSON」を開いている行（鍵は実ノードのID） */
   rawOpen: Set<string>
   /** 巻き戻し前の枝を開いているか */
   showRewound: boolean
   /** 平らにした結果。変化したら捨てて作り直す */
   flat: FlatRow[] | null
+  /**
+   * 畳みのID → その区間が抱える元ノードID（設計§10 `buildFoldRuns`）。
+   *
+   * **表示から外した分も含む。** 演出が「読んでいる行を含む作業を取り上げない」ために、
+   * しまった中身のIDも引ける必要がある。`flat` を作り直すたびに一緒に作り直す。
+   */
+  foldOwners: Map<string, NodeId[]>
 }
 
 const cards = new Map<string, CardState>()
@@ -243,9 +295,12 @@ function stateOf(cardId: CardId): CardState {
       bodyOpen: new Set(),
       commandOpen: new Set(),
       expandedActivity: new Set(),
+      expandedFolds: new Set(),
+      expandedDiffs: new Set(),
       rawOpen: new Set(),
       showRewound: false,
       flat: null,
+      foldOwners: new Map(),
     }
     cards.set(cardId, state)
   }
@@ -386,31 +441,34 @@ function isActivity(node: Node): boolean {
 /**
  * ツールの名前から、まとめ行の件数へ振り分ける（設計§3-1）。
  *
- * **名前を持つものは配列、持たないものは件数**で受ける。コマンドに短い名前が無いのが
- * 分かれ目で、この区別は `ActivitySummaryInput` の側が決めている。
+ * **分類は `transcriptFold` の [`toolKindOf`] を共有する。** 畳みの要約とまとめ行の
+ * 見出しで、同じ種類が違う数になるのを防ぐ。**名前を持つものは配列、持たないものは
+ * 件数**で受ける（コマンドに短い名前が無いのが分かれ目）。
  */
 function tally(counts: ActivitySummaryInput, node: Node) {
-  if (node.kind === 'unknown') {
+  const kind = toolKindOf(node)
+  if (kind === 'unknown') {
     counts.unknown += 1
     return
   }
   if (node.kind !== 'tool_call') {
     return
   }
-  switch (node.name) {
-    case 'Edit':
-    case 'Write':
-    case 'NotebookEdit':
+  switch (kind) {
+    case 'edited':
       counts.edited.push(pathOf(node.input, node.name))
       return
-    case 'Bash':
-      counts.ran += 1
-      return
-    case 'Read':
+    case 'read':
       counts.read.push(pathOf(node.input, node.name))
       return
-    default:
+    case 'ran':
+      counts.ran += 1
+      return
+    case 'used':
       counts.used += 1
+      return
+    default:
+      return
   }
 }
 
@@ -444,18 +502,27 @@ function pathOf(input: unknown, fallback: string): string {
  * [`upsert`] は更新のたび**新しい `TreeNode` へ差し替える**ので、鍵をオブジェクトの参照に
  * しておくと、**結果が届いたときだけ**取り直される。`WeakMap` なので、ノードが参照を
  * 失えば一緒に消える。
+ *
+ * **差分の読み出しは `diffForTool` 1か所**（設計§7）。プレビュー・まとめ行・ツールの
+ * 詳細が同じ結果を見る。
  */
-const diffCache = new WeakMap<TreeNode, { added: number; removed: number } | null>()
+const changeCache = new WeakMap<TreeNode, ChangeCount | null>()
 
 /** 子1件の増減。差分が届いていなければ `null`（設計§3-2）。 */
-function diffOf(child: TreeNode): { added: number; removed: number } | null {
-  const known = diffCache.get(child)
+function changesOf(child: TreeNode): ChangeCount | null {
+  const known = changeCache.get(child)
   if (known !== undefined) {
     return known
   }
-  const source = child.node.kind === 'tool_call' ? toDiffSource(child.node.result) : null
-  const counted = source ? countChanges(source.hunks) : null
-  diffCache.set(child, counted)
+  let counted: ChangeCount | null = null
+  if (child.node.kind === 'tool_call') {
+    const diff = diffForTool(child.node)
+    if (diff?.kind === 'changes') {
+      counted = { added: diff.added, removed: diff.removed }
+    }
+    // 空ファイルの新規作成や「差分なし」では、**+0 −0 を捏造しない**（設計§3）
+  }
+  changeCache.set(child, counted)
   return counted
 }
 
@@ -485,157 +552,209 @@ function branchOf(state: CardState, id: string): number {
   return state.byId.get(id)?.branch ?? 0
 }
 
-function flatten(state: CardState): FlatRow[] {
+/**
+ * 試験からだけ、行の段階を差し込む口（設計§10）。
+ *
+ * **演出は別の層が持つ**ので、土台の既定は「保護なら `held`、それ以外は `filed`」で
+ * ある。見せている途中（`showing`）・しまう途中（`filing`）の投影が正しいことを、
+ * 演出を載せる前に単体で確かめられるようにしておく。`null` で既定へ戻す。
+ */
+const phaseOverrides = new Map<CardId, (id: NodeId) => FoldPhase>()
+
+export function setFoldPhaseForTests(
+  cardId: CardId,
+  phaseOf: ((id: NodeId) => FoldPhase) | null,
+): void {
+  if (phaseOf === null) {
+    phaseOverrides.delete(cardId)
+  } else {
+    phaseOverrides.set(cardId, phaseOf)
+  }
+  const state = cards.get(cardId)
+  if (state) {
+    state.flat = null
+    notify(cardId)
+  }
+}
+
+/** 単位のID。畳みのIDの種には使わない（設計§2）ので、種別と元IDだけでよい。 */
+function unitIdOf(kind: 'thinking' | 'subagent', id: string): string {
+  return `#unit:${kind}:${id}`
+}
+
+/**
+ * 履歴を平らに並べる（設計§2）。
+ *
+ * # 区間の作り方
+ *
+ * 表示順に `通常行 | 作業単位` を流し、**通常行が来るか枝が変わるまで**単位を溜める。
+ * 溜めた区間は [`projectFoldRun`] で表示用へ変換する。思考・独立したサブエージェント・
+ * ツールコールの束が単位で、親や深さが違っても**隣なら同じ区間**になる（本文の下の
+ * 活動と、直後の根の思考がひと続きになる）。
+ *
+ * # 入れ子の中の区間
+ *
+ * 開いた行の中の子は、その位置で新しい区間として溜める。外側の区間の投影中に溜まった
+ * 内側の区間は、次の行を出す前に片付ける——**行の順番を入れ替えない**ためである。
+ */
+function flatten(state: CardState, cardId: CardId): FlatRow[] {
   const rows: FlatRow[] = []
-  const walkFrom = (parent: string, depth: number) => {
-    walkSiblings(state.children.get(parent) ?? [], depth)
+  state.foldOwners.clear()
+
+  const phaseOf = (id: NodeId): FoldPhase => {
+    const override = phaseOverrides.get(cardId)
+    if (override) {
+      return override(id)
+    }
+    const node = state.byId.get(id)
+    if (!node) {
+      return 'filed'
+    }
+    // 土台の既定。保護（結果待ち・走っている子）だけを外に残す（設計§10）
+    return isFoldHeld({ node, byId: state.byId, children: state.children }) ? 'held' : 'filed'
   }
 
-  /** その位置が活動か。並びの端を越えたら偽。 */
-  const activityAt = (ids: string[], index: number): boolean => {
-    if (index >= ids.length) {
-      return false
-    }
-    const node = state.byId.get(ids[index])
-    return node !== undefined && isActivity(node.node)
+  /** 区間として溜めている単位。 */
+  let runUnits: FoldUnit[] = []
+  let runBranch = 0
+  let runDepth = 0
+  let runScope: FoldScope = 'main'
+  /** 区間の直前の畳まない行の安定ID（区間のIDの種。設計§3）。 */
+  let runLeft: string | null = null
+  /** 直近に並べた行のID（畳みの行も含む）。 */
+  let leftBoundary: string | null = null
+
+  function remember(row: FlatRow): void {
+    leftBoundary = row.id
   }
 
-  /** まだ読まれていない待ちか。 */
-  const isQueued = (id: string): boolean =>
-    state.byId.get(id)?.node.kind === 'queued_message'
-
-  /**
-   * 待ちの塊を、いちばん最後に積む（設計§7-5・2026-09-05）。
-   *
-   * **頭から3つだけ出して、残りは数で言う**（設計§7-3 の天井）。束ねの行も塊の一部
-   * なので、**待ちと離さずここで一緒に積む**——上の行だけ末尾へ動かすと、
-   * 「ほか N 件」が届いた順の位置に取り残される。
-   */
-  const pushQueued = (run: string[], depth: number) => {
-    for (const id of run.slice(0, MAX_QUEUED_ROWS)) {
-      walkNode(id, depth)
+  function flushRun(): void {
+    if (runUnits.length === 0) {
+      return
     }
-    const 残り = run.length - MAX_QUEUED_ROWS
-    if (残り > 0) {
-      rows.push({
-        kind: 'queued-more',
-        id: `${QUEUED_MORE_PREFIX}${run[0]}`,
-        count: 残り,
-      })
+    const units = runUnits
+    const branch = runBranch
+    const depth = runDepth
+    const scope = runScope
+    const left = runLeft
+    runUnits = []
+    const id = foldIdOf(branch, scope, left)
+    state.foldOwners.set(
+      id,
+      units.flatMap((unit) => [...unit.members]),
+    )
+    const expanded = state.expandedFolds.has(id)
+    const projection = projectFoldRun(
+      { id, branch, depth, units },
+      expanded,
+      phaseOf,
+      (nodeId) => state.byId.get(nodeId),
+      changesOf,
+    )
+    if (projection.header) {
+      rows.push(projection.header)
+      remember(projection.header)
     }
+    for (const entry of projection.visible) {
+      // 直前に出した単位の子として溜まった内側の区間を、先に片付ける
+      flushRun()
+      emitUnit(entry.unit, id, entry.members, scope)
+    }
+    // 最後の単位の子として溜まった分
+    flushRun()
   }
 
-  /**
-   * 同じ親の下の並びを、**連続する活動を束ねながら**積む（設計§2-3）。
-   *
-   * **子を回す道は3つある**——親の下・根・巻き戻し前の枝。3つともここを通す必要がある。
-   * パーサは直前にアシスタント本文が無ければツールコールを**根の直下**へ置くので
-   * （`transcript-parser` の `turn_anchor` が発言のたびに外れる）、根の並びにも活動が現れる。
-   * ここを素通しすると「根の直下の活動だけ束ねられない」という非対称ができる。
-   *
-   * **中身の無い思考は、ここで並びから落とす**（設計§8-3）。**束ねるより前でなければ
-   * ならない**——描くときに隠すだけだと、思考は境目として残ったままなので、**その前後の
-   * 活動が別々のまとめ行に割れる**。並びから抜いて初めて、ひと続きの1行になる。
-   */
-  const walkSiblings = (all: string[], depth: number) => {
-    const alive = all.filter((id) => !droppable(state, id))
-    // **待ちは、届いた順の位置から抜いて末尾へ回す**（設計§7-5・要件1-5）。
-    //
-    // 待っているあいだに来たエージェントの発言は**待ちの上へ割り込む**のが要件で、
-    // 届いた順のまま積むと下に付いてしまう。**抜くのは並べる前**でなければならない
-    // ——描くときに動かすと、活動の束ねが待ちを境目として割ってしまう。
-    //
-    // **`filter` は順序を保つ**ので、待ちどうしの並びは送った順のまま残る。
-    // 読まれたものは `droppable` で既に落ちているから、ここには来ない
-    const ids = alive.filter((id) => !isQueued(id))
-    const queued = alive.filter((id) => isQueued(id))
-    /** その位置が画像か。 */
-    const imageAt = (i: number): boolean =>
-      state.byId.get(ids[i])?.node.kind === 'image'
-    /** 子を持つか。**束ねると子の行が行き場を失う**ので、束ねる側が見る */
-    const 子がある = (id: string): boolean => (state.children.get(id) ?? []).length > 0
-    let index = 0
-    while (index < ids.length) {
-      // **続けて届いた画像は1行にまとめる**（要望66）。1枚のときは今までどおり
-      if (imageAt(index)) {
-        const start = index
-        while (index < ids.length && imageAt(index) && !子がある(ids[index])) {
-          index += 1
-        }
-        /*
-          **子を持つ画像は束ねない**（レビュー2回目で指摘）。パーサは直前に出した
-          ノードを次の記録の親にするので、画像が親になりうる。束ねると、その子を
-          開く道が画面から消える
-        */
-        if (index === start) {
-          walkNode(ids[index], depth)
-          index += 1
+  function pushUnit(unit: FoldUnit, scope: FoldScope): void {
+    if (runUnits.length > 0 && (runScope !== scope || runBranch !== unit.branch)) {
+      flushRun()
+    }
+    if (runUnits.length === 0) {
+      runScope = scope
+      runBranch = unit.branch
+      runDepth = unit.depth
+      runLeft = leftBoundary
+    }
+    runUnits.push(unit)
+  }
+
+  function emitUnit(
+    unit: FoldUnit,
+    foldId: string,
+    members: readonly NodeId[],
+    scope: FoldScope,
+  ): void {
+    if (unit.kind === 'activity') {
+      const first = unit.members[0]
+      const id = `${ACTIVITY_ROW_PREFIX}${first}`
+      const expanded = state.expandedActivity.has(id)
+      const counts: ActivitySummaryInput = { edited: [], ran: 0, read: [], used: 0, unknown: 0 }
+      let added = 0
+      let removed = 0
+      let edits = false
+      for (const memberId of members) {
+        const child = state.byId.get(memberId)
+        if (!child) {
           continue
         }
-        const members = ids.slice(start, index)
-        if (members.length === 1) {
-          walkNode(members[0], depth)
-        } else {
-          rows.push({
-            kind: 'images',
-            id: `images:${members[0]}`,
-            members,
-            depth,
-            ts: state.byId.get(members[0])?.ts ?? 0,
-          })
+        tally(counts, child.node)
+        const diff = changesOf(child)
+        if (diff) {
+          added += diff.added
+          removed += diff.removed
+          edits = true
         }
-        continue
       }
-      if (!activityAt(ids, index)) {
-        walkNode(ids[index], depth)
-        index += 1
-        continue
+      const row: ActivityRow = {
+        kind: 'activity',
+        id,
+        members: [...members],
+        depth: unit.depth,
+        expanded,
+        counts,
+        diff: edits ? { added, removed } : null,
+        fold: { foldId, ownerIds: [...members] },
       }
-      // 最長の並びを取る。**種類は混ぜる**ので、ツールコールと未知が隣り合っても切らない
-      const start = index
-      while (activityAt(ids, index)) {
-        index += 1
-      }
-      pushActivity(ids.slice(start, index), depth)
-    }
-    // **積み終えたあとに、待ちを足す。** ここが「常にいちばん下」の実体である
-    if (queued.length > 0) {
-      pushQueued(queued, depth)
-    }
-  }
-
-  const pushActivity = (members: string[], depth: number) => {
-    const id = `${ACTIVITY_ROW_PREFIX}${members[0]}`
-    const expanded = state.expandedActivity.has(id)
-    const counts: ActivitySummaryInput = { edited: [], ran: 0, read: [], used: 0, unknown: 0 }
-    let added = 0
-    let removed = 0
-    // 差分が1件も取れなければ出さない（設計§3-2）。0 と「無い」を区別するために数で見ない
-    let edits = false
-    for (const memberId of members) {
-      const child = state.byId.get(memberId)
-      if (!child) {
-        continue
-      }
-      tally(counts, child.node)
-      const diff = diffOf(child)
-      if (diff) {
-        added += diff.added
-        removed += diff.removed
-        edits = true
-      }
-    }
-    rows.push({ kind: 'activity', id, members, depth, expanded, counts, diff: edits ? { added, removed } : null })
-    if (expanded) {
+      rows.push(row)
+      remember(row)
+      // **変更のあったツールごとに、開かずに見せる差分を直下へ**（設計§7）。
+      // 個別のツール詳細を開いている間は、そちらが差分を出すので外す。
       for (const memberId of members) {
-        // **[`walkSiblings`] を通してはいけない。** members は定義上すべて活動なので、
-        // その場でもう一度束ね直され、同じ id のまとめ行が入れ子で出る
-        walkNode(memberId, depth)
+        const child = state.byId.get(memberId)
+        if (!child || child.node.kind !== 'tool_call') {
+          continue
+        }
+        if (diffForTool(child.node) === null || state.expanded.has(memberId)) {
+          continue
+        }
+        const preview: DiffPreviewRow = {
+          kind: 'diff-preview',
+          id: `#diff:${memberId}`,
+          ownerId: memberId,
+          activityId: id,
+          foldId,
+          depth: unit.depth,
+          expanded: state.expandedDiffs.has(memberId),
+        }
+        rows.push(preview)
+        remember(preview)
       }
+      if (expanded) {
+        for (const memberId of members) {
+          // 直前に出した子の下で溜まった区間を、次の行より先に片付ける
+          flushRun()
+          emitNode(memberId, unit.depth, scope, { foldId, ownerIds: [memberId] })
+        }
+        flushRun()
+      }
+      return
+    }
+    const only = unit.members[0]
+    if (only !== undefined) {
+      emitNode(only, unit.depth, scope, { foldId, ownerIds: [only] })
     }
   }
 
-  const walkNode = (id: string, depth: number) => {
+  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding): void {
     const node = state.byId.get(id)
     if (!node) {
       return
@@ -645,15 +764,9 @@ function flatten(state: CardState): FlatRow[] {
     // 同じ壊れ方を、1つ内側に作ることになる
     const childIds = (state.children.get(id) ?? []).filter((childId) => !droppable(state, childId))
     const hasChildren = childIds.length > 0
-    // **活動はまとめ行へ移るので、本文の行では「開けば出るもの」として数えない**（設計§2-5）。
-    // これでアシスタント本文の expandable が偽になり、本文にトグルが出なくなる（要望1）。
-    //
-    // **本文を持つ種別に限る。** 全種別へ当てると、子がツールコールだけのサブエージェントが
-    // 開けなくなり、その下のまとめ行へ**辿り着く道が無くなる**（掘れることは要件そのもの）。
-    // 本文の行だけが「本文が既に出ているので、子を出す操作が要らない」という立場にある。
-    //
-    // 再帰そのものは hasChildren（生の構造）で判断する——ここを偽にすると、子を回さなく
-    // なって**まとめ行そのものが出なくなる**
+    // **活動は畳みへ移るので、本文の行では「開けば出るもの」として数えない**（設計§2-5）。
+    // 本文を持つ種別に限る——全種別へ当てると、子がツールコールだけのサブエージェントが
+    // 開けなくなり、その下の作業へ辿り着く道が無くなる
     const ownChildren = hasFoldableBody(node.node)
       ? childIds.some((childId) => {
           const child = state.byId.get(childId)
@@ -661,10 +774,8 @@ function flatten(state: CardState): FlatRow[] {
         })
       : hasChildren
     const expanded = state.expanded.has(id)
-    // 畳む相手かを見るだけにする。ここで実際に切ると、数万件の履歴で全ノードぶんの
-    // 文字列を作ることになる（切る仕事は、描くときで間に合う）
     const foldable = foldsByLength(node.node) && shouldFoldBodyOf(node.node)
-    rows.push({
+    const row: NodeRow = {
       kind: 'node',
       id,
       node: node.node,
@@ -678,9 +789,142 @@ function flatten(state: CardState): FlatRow[] {
       bodyOpen: state.bodyOpen.has(id),
       commandOpen: state.commandOpen.has(id),
       rawOpen: state.rawOpen.has(id),
-    })
+      ...(fold ? { fold } : {}),
+    }
+    rows.push(row)
+    remember(row)
     if (expanded && hasChildren) {
-      walkFrom(id, depth + 1)
+      walkSiblings(childIds, depth + 1, () => scope)
+    }
+  }
+
+  /** 畳まない行を1つ出す。**区間の境目になる**（設計§2）。 */
+  function emitNormal(id: string, depth: number, scope: FoldScope): void {
+    flushRun()
+    emitNode(id, depth, scope)
+  }
+
+  const isQueued = (id: string): boolean => state.byId.get(id)?.node.kind === 'queued_message'
+
+  function walkSiblings(
+    all: readonly string[],
+    depth: number,
+    scopeFor: (id: string) => FoldScope,
+  ): void {
+    const alive = all.filter((id) => !droppable(state, id))
+    // **待ちは、届いた順の位置から抜いて末尾へ回す**（設計§7-5）。抜くのは並べる前
+    const ids = alive.filter((id) => !isQueued(id))
+    const queued = alive.filter((id) => isQueued(id))
+    const imageAt = (i: number): boolean => state.byId.get(ids[i])?.node.kind === 'image'
+    /** 子を持つか。**束ねると子の行が行き場を失う**ので、束ねる側が見る */
+    const 子がある = (id: string): boolean => (state.children.get(id) ?? []).length > 0
+    const activityAt = (i: number): boolean => {
+      if (i >= ids.length) {
+        return false
+      }
+      const node = state.byId.get(ids[i])
+      return node !== undefined && isActivity(node.node)
+    }
+
+    let index = 0
+    while (index < ids.length) {
+      const id = ids[index]
+      if (id === undefined) {
+        index += 1
+        continue
+      }
+      // **続けて届いた画像は1行にまとめる**（要望66）。1枚のときは今までどおり
+      if (imageAt(index)) {
+        const start = index
+        while (index < ids.length && imageAt(index) && !子がある(ids[index]!)) {
+          index += 1
+        }
+        /*
+          **子を持つ画像は束ねない**（レビュー2回目で指摘）。パーサは直前に出した
+          ノードを次の記録の親にするので、画像が親になりうる。束ねると、その子を
+          開く道が画面から消える
+        */
+        if (index === start) {
+          emitNormal(id, depth, scopeFor(id))
+          index += 1
+          continue
+        }
+        const members = ids.slice(start, index)
+        if (members.length === 1) {
+          emitNormal(members[0]!, depth, scopeFor(members[0]!))
+        } else {
+          flushRun()
+          const row: ImagesRow = {
+            kind: 'images',
+            id: `images:${members[0]}`,
+            members,
+            depth,
+            ts: state.byId.get(members[0]!)?.ts ?? 0,
+          }
+          rows.push(row)
+          remember(row)
+        }
+        continue
+      }
+      const node = state.byId.get(id)
+      if (!node) {
+        index += 1
+        continue
+      }
+      // **思考・独立したサブエージェントは、それぞれ1単位**（設計§2-1）
+      if (node.node.kind === 'thinking' || node.node.kind === 'subagent') {
+        pushUnit(
+          {
+            kind: node.node.kind,
+            id: unitIdOf(node.node.kind, id),
+            branch: branchOf(state, id),
+            depth,
+            members: [id],
+          },
+          scopeFor(id),
+        )
+        index += 1
+        continue
+      }
+      if (!isActivity(node.node)) {
+        emitNormal(id, depth, scopeFor(id))
+        index += 1
+        continue
+      }
+      // 最長の並びを取る。**種類は混ぜる**ので、ツールコールと未知が隣り合っても切らない
+      const start = index
+      while (activityAt(index)) {
+        index += 1
+      }
+      const members = ids.slice(start, index)
+      const first = members[0]!
+      pushUnit(
+        {
+          kind: 'activity',
+          id: `${ACTIVITY_ROW_PREFIX}${first}`,
+          branch: branchOf(state, first),
+          depth,
+          members,
+        },
+        scopeFor(first),
+      )
+    }
+    // **積み終えたあとに、待ちを足す。** ここが「常にいちばん下」の実体である
+    if (queued.length > 0) {
+      for (const queuedId of queued.slice(0, MAX_QUEUED_ROWS)) {
+        emitNormal(queuedId, depth, scopeFor(queuedId))
+      }
+      const 残り = queued.length - MAX_QUEUED_ROWS
+      if (残り > 0) {
+        flushRun()
+        const row: QueuedMoreRow = {
+          kind: 'queued-more',
+          id: `${QUEUED_MORE_PREFIX}${queued[0]}`,
+          count: 残り,
+        }
+        rows.push(row)
+        remember(row)
+      }
     }
   }
 
@@ -691,20 +935,25 @@ function flatten(state: CardState): FlatRow[] {
   const rewound = roots.filter((id) => branchOf(state, id) < latest)
 
   if (rewound.length > 0) {
-    rows.push({
+    flushRun()
+    const header: RewoundRow = {
       kind: 'rewound',
       id: REWOUND_ROW_ID,
       count: rewound.length,
       expanded: state.showRewound,
-    })
+    }
+    rows.push(header)
+    remember(header)
     if (state.showRewound) {
-      walkSiblings(rewound, 0)
+      walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope)
     }
   }
   walkSiblings(
     roots.filter((id) => branchOf(state, id) >= latest),
     0,
+    () => 'main',
   )
+  flushRun()
   return rows
 }
 
@@ -765,6 +1014,7 @@ export function appendNodes(cardId: CardId, nodes: TreeNode[]) {
 export function resetTranscript(cardId: CardId) {
   pending.delete(cardId)
   cards.delete(cardId)
+  phaseOverrides.delete(cardId)
   notify(cardId)
 }
 
@@ -860,10 +1110,47 @@ export function toggleRewound(cardId: CardId) {
   notify(cardId)
 }
 
+/**
+ * 畳みの一行の開け閉めを切り替える（設計§3）。
+ *
+ * **開くと、しまった中身をしまう前と同じ部品で並べる。** 閉じると完了分は直ちに
+ * 要約へ戻り、終了待ちだけが外に残る。展開の記憶はカードごとで、仮想化で行が
+ * 消えても保つ（[`CardState.expandedFolds`]）。
+ */
+export function toggleFold(cardId: CardId, foldId: string) {
+  const state = stateOf(cardId)
+  if (state.expandedFolds.has(foldId)) {
+    state.expandedFolds.delete(foldId)
+  } else {
+    state.expandedFolds.add(foldId)
+  }
+  state.flat = null
+  notify(cardId)
+}
+
+/**
+ * 差分の全文を開け閉めする（設計§7）。
+ *
+ * **ツールの詳細（[`toggleNode`]）とは別の操作。** こちらは「行を開かずに見せている
+ * 差分を、全部読む」こと。同じ旗にすると、差分を全部読んだだけでツールの入力と結果まで
+ * 開くことになる。
+ */
+export function toggleDiff(cardId: CardId, nodeId: NodeId) {
+  const state = stateOf(cardId)
+  if (state.expandedDiffs.has(nodeId)) {
+    state.expandedDiffs.delete(nodeId)
+  } else {
+    state.expandedDiffs.add(nodeId)
+  }
+  state.flat = null
+  notify(cardId)
+}
+
 /** テストの後始末用。ストアがモジュール単位で生き残るので、明示的に畳む。 */
 export function clearAllTranscripts() {
   cards.clear()
   pending.clear()
+  phaseOverrides.clear()
   scheduled = false
 }
 
@@ -876,9 +1163,21 @@ function snapshot(cardId: CardId): FlatRow[] {
     return EMPTY
   }
   if (!state.flat) {
-    state.flat = flatten(state)
+    state.flat = flatten(state, cardId)
   }
   return state.flat
+}
+
+/**
+ * 畳みのID → 元ノードIDの対応（設計§10 の `buildFoldRuns`）。
+ *
+ * 組み立てのたびに作り直した写しを返す。**演出が、しまった中身も含めて保護対象を
+ * 引くため**に使う。呼ぶと、まだ作っていなければ行の並びを作る（読み取りだけ）。
+ */
+export function buildFoldRuns(cardId: CardId): Map<string, NodeId[]> {
+  snapshot(cardId)
+  const state = cards.get(cardId)
+  return new Map(state ? state.foldOwners : [])
 }
 
 function subscribe(cardId: CardId, listener: () => void): () => void {

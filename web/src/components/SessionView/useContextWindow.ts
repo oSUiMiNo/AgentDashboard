@@ -28,8 +28,12 @@ function latestReportWindow(rows: FlatRow[]): number | null {
   */
   let latest = 0
   for (const row of rows) {
-    if (row.kind === 'node' && row.branch > latest) {
-      latest = row.branch
+    // **畳みの行も枝を持つ**（設計§2）。最新の枝が畳みだけになった場合に、
+    // 古い枝の `/context` を拾わないよう、要約の枝も数える
+    if (row.kind === 'node' || row.kind === 'fold') {
+      if (row.branch > latest) {
+        latest = row.branch
+      }
     }
   }
   for (let i = rows.length - 1; i >= 0; i -= 1) {

@@ -9,15 +9,21 @@ import type { ActivityRow } from './transcript'
 import {
   ACTIVITY_ROW_PREFIX,
   appendNodes,
+  buildFoldRuns,
   clearAllTranscripts,
   getNode,
   getRows,
   resetTranscript,
+  setFoldPhaseForTests,
   toggleActivity,
   toggleBody,
+  toggleDiff,
+  toggleFold,
   toggleNode,
+  toggleRaw,
   toggleRewound,
 } from './transcript'
+import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 
 /**
  * 構造化ビューのストア（テスト計画フェーズ5「ストア」「TranscriptTree」）。
@@ -33,6 +39,27 @@ const CARD = '11111111-2222-3333-4444-555555555555'
 
 /** いまの行の並び。 */
 const rowsOf = getRows
+
+/**
+ * 畳みを全部開く。
+ *
+ * **検査の中身は変えない。** 作業の行が畳みの一行へ入るようになったので、
+ * 「しまう前と同じ部品」を出すために開いてから、元の検査をそのまま続ける。
+ * 開いた中にまた畳みが現れたら（開いていた子の下など）、無くなるまで開く。
+ */
+function openFolds() {
+  for (let guard = 0; guard < 10; guard += 1) {
+    const closed = rowsOf(CARD).filter(
+      (row): row is FoldRow => row.kind === 'fold' && !row.expanded && row.filedCount > 0,
+    )
+    if (closed.length === 0) {
+      return
+    }
+    for (const row of closed) {
+      toggleFold(CARD, row.id)
+    }
+  }
+}
 
 /** ストアは rAF でまとめてから反映するので、テストでは即座に流す。 */
 beforeEach(() => {
@@ -164,6 +191,7 @@ describe('本文の折りたたみ', () => {
   const 吹き出しだけ = linesOf(BODY_FOLD_LINES_BUBBLE + BODY_FOLD_GRACE_LINES + 1)
 
   function rowOf(id: string) {
+    openFolds()
     const row = rowsOf(CARD).find((candidate) => candidate.kind === 'node' && candidate.id === id)
     if (!row || row.kind !== 'node') {
       throw new Error(`行が無い：${id}`)
@@ -333,6 +361,7 @@ describe('開閉の判定は動かしていない', () => {
 
       // 活動そのもの（ツールコール・未知）は1件でもまとめ行へ束ねられるので、
       // 開かないと実ノードの行が並ばない（設計§2-3）
+      openFolds()
       const bundled = rowsOf(CARD).find(
         (candidate) => candidate.kind === 'activity' && candidate.members.includes('n1'),
       )
@@ -390,6 +419,7 @@ describe('活動をまとめた行', () => {
   }
 
   function activities(): ActivityRow[] {
+    openFolds()
     return rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
   }
 
@@ -402,6 +432,7 @@ describe('活動をまとめた行', () => {
   }
 
   function nodeRowOf(id: string) {
+    openFolds()
     const row = rowsOf(CARD).find((candidate) => candidate.kind === 'node' && candidate.id === id)
     if (!row || row.kind !== 'node') {
       throw new Error(`行が無い：${id}`)
@@ -707,9 +738,13 @@ describe('中身の無い思考', () => {
       空の思考('k3'),
     ])
 
+    // 作業の行は畳みの一行へ入る（設計§2）。**開けば本文のある思考の行が出る**
     const rows = rowsOf(CARD)
     expect(rows).toHaveLength(1)
-    expect(rows[0].id).toBe('k2')
+    expect(rows[0]?.kind).toBe('fold')
+    openFolds()
+    const thinking = rowsOf(CARD).filter((row) => row.kind === 'node')
+    expect(thinking.map((row) => row.id)).toEqual(['k2'])
   })
 
   /**
@@ -723,10 +758,12 @@ describe('中身の無い思考', () => {
     appendNodes(CARD, [空の思考('k1'), node('t1', 'k1', tool('ok'))])
     toggleNode(CARD, 'k1')
 
-    const rows = rowsOf(CARD)
-    expect(rows[0].id).toBe('k1')
+    // 思考は畳みの中に入る（設計§2）。開くと空の思考の行が残っている
+    openFolds()
+    expect(rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'k1')).toBe(true)
     // 子は落ちた思考の下に残り、まとめ行として出る
-    expect(rows[1].kind).toBe('activity')
+    openFolds()
+    expect(rowsOf(CARD).some((row) => row.kind === 'activity')).toBe(true)
   })
 
   /**
@@ -747,6 +784,7 @@ describe('中身の無い思考', () => {
       node('t5', 'a1', tool('ok')),
     ])
 
+    openFolds()
     const activities = rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
     expect(activities).toHaveLength(1)
     expect(activities[0].members).toEqual(['t1', 't2', 't3', 't4', 't5'])
@@ -775,6 +813,7 @@ describe('中身の無い思考', () => {
     ])
     toggleNode(CARD, 's1')
 
+    openFolds()
     const activities = rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
     expect(activities).toHaveLength(1)
     expect(activities[0].members).toEqual(['t1', 't2'])
@@ -813,5 +852,352 @@ describe('画像の束ね（要望66）と、子を持つ画像（レビュー2�
     const 二枚目 = ノード行[1]
     expect(二枚目.kind === 'node' && 二枚目.hasChildren).toBe(true)
     expect(二枚目.kind === 'node' && 二枚目.expandable).toBe(true)
+  })
+})
+
+/**
+ * 作業の記録を、回答と回答のあいだの一行へ畳む（設計§2・§3・§10・§11「土台・並び」）。
+ *
+ * **土台の既定は「保護なら held、それ以外は filed」**なので、届いた作業はすぐ畳まれる。
+ * 見せてからしまう動きは演出の担当で、ここでは「畳んだ完成形」と「開き直せること」を
+ * 構造で守る。
+ */
+describe('作業の記録の畳み', () => {
+  const said = (id: string, text = 'やります', parent: string | null = null) =>
+    node(id, parent, { kind: 'assistant_text', text })
+
+  function editNode(id: string, path: string, added: number, removed: number, parent: string | null = null): TreeNode {
+    return node(id, parent, {
+      kind: 'tool_call',
+      name: 'Edit',
+      input: { file_path: path },
+      result: {
+        filePath: path,
+        originalFile: 'もと',
+        structuredPatch: [
+          {
+            oldStart: 1,
+            oldLines: removed,
+            newStart: 1,
+            newLines: added,
+            lines: [
+              ...Array.from({ length: removed }, (_, index) => `-消した ${index}`),
+              ...Array.from({ length: added }, (_, index) => `+足した ${index}`),
+            ],
+          },
+        ],
+      },
+      status: 'ok',
+      subagent: null,
+    })
+  }
+
+  function folds(): FoldRow[] {
+    return rowsOf(CARD).filter((row): row is FoldRow => row.kind === 'fold')
+  }
+
+  function foldOf(index = 0): FoldRow {
+    const row = folds()[index]
+    if (!row) {
+      throw new Error(`畳みが無い：${index}`)
+    }
+    return row
+  }
+
+  function idsOfRows(): string[] {
+    const ids: string[] = []
+    for (const row of rowsOf(CARD)) {
+      if (row.kind === 'node') {
+        ids.push(row.id)
+      } else if (row.kind === 'activity') {
+        ids.push(...row.members)
+      } else if (row.kind === 'diff-preview') {
+        ids.push(row.ownerId)
+      }
+    }
+    return ids
+  }
+
+  describe('並びと区切り', () => {
+    it('回答 → 子のRead → 根の思考 → 編集 → 回答 で、畳み1行になる', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+        node('k1', null, { kind: 'thinking', text: '考え中' }),
+        editNode('e1', 'a.ts', 2, 1),
+        said('a2', '終わりました'),
+      ])
+
+      const rows = rowsOf(CARD)
+      expect(rows.map((row) => (row.kind === 'node' ? row.id : row.kind))).toEqual([
+        'a1',
+        'fold',
+        'a2',
+      ])
+      expect(foldOf().counts).toMatchObject({ ran: 1, thinking: 1, edited: 1 })
+      expect(foldOf().filedCount).toBe(3)
+      expect(foldOf().diff).toEqual({ added: 2, removed: 1 })
+    })
+
+    it('中身の無い思考と、読まれた待ちは区切りにしない', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+        node('k1', 'a1', { kind: 'thinking', text: '  ' }),
+        node('t2', 'a1', tool('ok')),
+        node('q1', 'a1', { kind: 'queued_message', text: '読まれた', taken: true }),
+        node('t3', 'a1', tool('ok')),
+      ])
+
+      expect(folds()).toHaveLength(1)
+      expect(foldOf().counts.ran).toBe(3)
+      expect(foldOf().filedCount).toBe(3)
+    })
+
+    it('発言・画像は区切る', () => {
+      appendNodes(CARD, [
+        node('t1', null, tool('ok')),
+        node('u1', null, { kind: 'user_message', text: '割り込み' }),
+        node('t2', null, tool('ok')),
+        node('i1', null, { kind: 'image', path: null, media_type: null, file_name: 'a.png' }),
+        node('t3', null, tool('ok')),
+      ])
+      // 発言の前後・画像の前後で、それぞれ別の畳みになる
+      expect(folds().length).toBe(3)
+      expect(folds().map((row) => row.counts.ran)).toEqual([1, 1, 1])
+    })
+
+    it('作業が1つも無ければ、畳みの行は出ない', () => {
+      appendNodes(CARD, [said('a1'), said('a2')])
+      expect(folds()).toHaveLength(0)
+    })
+
+    it('作業だけの履歴では、先頭に畳みが1行だけ出る', () => {
+      appendNodes(CARD, [node('t1', null, tool('ok'))])
+      const rows = rowsOf(CARD)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.kind).toBe('fold')
+    })
+
+    it('最後が作業でも、畳みが最後に残る', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      const rows = rowsOf(CARD)
+      expect(rows.map((row) => (row.kind === 'node' ? row.id : row.kind))).toEqual([
+        'a1',
+        'fold',
+      ])
+    })
+
+    it('巻き戻し前の枝と今の枝は、別の範囲の畳みになる', () => {
+      appendNodes(CARD, [
+        said('a0', '前の枝', null),
+        node('t0', 'a0', tool('ok')),
+        node('a1', null, { kind: 'assistant_text', text: '今の枝' }, 1),
+        node('t1', 'a1', tool('ok'), 1),
+      ])
+      toggleRewound(CARD)
+      const texts = folds().map((row) => row.id)
+      expect(texts).toHaveLength(2)
+      expect(new Set(texts).size).toBe(2)
+    })
+  })
+
+  describe('IDの安定', () => {
+    it('後ろへの追加・丸ごとの再送で、同じ区間のIDが変わらない', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      const before = foldOf().id
+      // 同じIDの再送（結果が届いて上書きされる形）
+      appendNodes(CARD, [node('t1', 'a1', tool('ok'))])
+      expect(foldOf().id).toBe(before)
+      appendNodes(CARD, [node('t2', 'a1', tool('ok')), node('t3', 'a1', tool('ok'))])
+      expect(foldOf().id).toBe(before)
+      expect(foldOf().filedCount).toBe(3)
+    })
+
+    it('先頭の単位がしまわれても（回収されても）、IDが変わらない', () => {
+      appendNodes(CARD, [said('a1'), node('k1', null, { kind: 'thinking', text: '考え' })])
+      const before = foldOf().id
+      // 先頭だった思考と同じ区間に、別の作業が加わる。左隣（a1）は動かない
+      appendNodes(CARD, [node('t1', null, tool('ok'))])
+      expect(foldOf().id).toBe(before)
+      expect(foldOf().counts).toMatchObject({ thinking: 1, ran: 1 })
+    })
+  })
+
+  describe('集計と開閉', () => {
+    it('閉じている間は完了分だけを数え、結果待ちは外に残す', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+        editNode('e1', 'a.ts', 1, 1, 'a1'),
+        node('t2', 'a1', tool('pending')),
+      ])
+      expect(foldOf().filedCount).toBe(2)
+      expect(foldOf().counts).toMatchObject({ ran: 1, edited: 1 })
+      const visible = rowsOf(CARD).filter(
+        (row): row is ActivityRow => row.kind === 'activity',
+      )
+      expect(visible).toHaveLength(1)
+      expect(visible[0].members).toEqual(['t2'])
+      // 完了した2件は、外の行には現れない（要約の中だけ）
+      expect(idsOfRows()).toEqual(['a1', 't2'])
+    })
+
+    it('開くと全員が元の順で1か所ずつ出て、閉じると戻る', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+        editNode('e1', 'a.ts', 1, 1, 'a1'),
+        node('t2', 'a1', tool('pending')),
+      ])
+      toggleFold(CARD, foldOf().id)
+      const activity = rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')
+      expect(activity?.members).toEqual(['t1', 'e1', 't2'])
+      toggleFold(CARD, foldOf().id)
+      expect(rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')?.members).toEqual([
+        't2',
+      ])
+    })
+
+    it('畳み・まとめ行・本文・生のJSON・差分の開閉は、それぞれ独立している', () => {
+      appendNodes(CARD, [
+        node('a1', null, { kind: 'assistant_text', text: '本文' }),
+        node('t1', 'a1', tool('ok')),
+        editNode('e1', 'a.ts', 1, 0, 'a1'),
+      ])
+      const foldId = foldOf().id
+      toggleFold(CARD, foldId)
+      const activityId = `${ACTIVITY_ROW_PREFIX}t1`
+      toggleActivity(CARD, activityId)
+      toggleNode(CARD, 'e1')
+      toggleRaw(CARD, 'e1')
+      toggleDiff(CARD, 'e1')
+
+      // 畳みを閉じても、それぞれの旗は残る（別の集合）
+      toggleFold(CARD, foldId)
+      toggleFold(CARD, foldId)
+      const activity = rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')
+      expect(activity?.expanded).toBe(true)
+      const e1 = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'e1')
+      expect(e1?.kind === 'node' && e1.expanded).toBe(true)
+      expect(e1?.kind === 'node' && e1.rawOpen).toBe(true)
+      // 本文は開け閉めしていない
+      const a1 = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'a1')
+      expect(a1?.kind === 'node' && a1.bodyOpen).toBe(false)
+    })
+
+    it('畳みのIDから、しまった中身も含めた元IDを引ける（buildFoldRuns）', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+        node('t2', 'a1', tool('pending')),
+      ])
+      expect(buildFoldRuns(CARD).get(foldOf().id)).toEqual(['t1', 't2'])
+    })
+
+    it('カードが違えば、同じIDでも畳みの開閉は混ざらない', () => {
+      const other = '99999999-9999-9999-9999-999999999999'
+      const nodes = [said('a1'), node('t1', 'a1', tool('ok'))]
+      appendNodes(CARD, nodes)
+      appendNodes(other, nodes)
+      const id = foldOf().id
+      toggleFold(CARD, id)
+      expect(folds()[0]?.expanded).toBe(true)
+      expect(
+        rowsOf(other).find((row): row is FoldRow => row.kind === 'fold')?.expanded,
+      ).toBe(false)
+      resetTranscript(other)
+    })
+
+    it('読み込み直し（reset）で、畳みの開閉も初期化される', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      const id = foldOf().id
+      toggleFold(CARD, id)
+      expect(foldOf().expanded).toBe(true)
+      resetTranscript(CARD)
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      expect(foldOf().expanded).toBe(false)
+    })
+
+    it('試験から showing／filing を注入でき、reset で既定へ戻る', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      expect(foldOf().filedCount).toBe(1)
+      setFoldPhaseForTests(CARD, () => 'showing')
+      // 見せている途中は外に出て、要約には入らない。
+      // **着地点の見出しは先に置く**（数字は0のまま。設計§3）
+      expect(folds()).toHaveLength(1)
+      expect(foldOf().filedCount).toBe(0)
+      expect(foldOf().counts.ran).toBe(0)
+      expect(
+        rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')?.members,
+      ).toEqual(['t1'])
+      resetTranscript(CARD)
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      expect(foldOf().filedCount).toBe(1)
+    })
+  })
+
+  describe('開かずに見せる差分', () => {
+    it('見せている編集中は、まとめ行の直下に差分の行が1つ出る', () => {
+      setFoldPhaseForTests(CARD, (id) => (id === 'e1' ? 'showing' : 'filed'))
+      appendNodes(CARD, [
+        said('a1'),
+        node('r1', 'a1', tool('ok')),
+        editNode('e1', 'src/a.ts', 2, 1, 'a1'),
+      ])
+      const preview = rowsOf(CARD).find(
+        (row): row is DiffPreviewRow => row.kind === 'diff-preview',
+      )
+      expect(preview).toMatchObject({
+        ownerId: 'e1',
+        activityId: `${ACTIVITY_ROW_PREFIX}r1`,
+        expanded: false,
+      })
+      expect(preview?.id).toBe('#diff:e1')
+      expect(preview?.foldId).toBe(foldOf().id)
+    })
+
+    it('差分は、ツールの詳細を開くと二重に出さない', () => {
+      setFoldPhaseForTests(CARD, () => 'showing')
+      appendNodes(CARD, [said('a1'), editNode('e1', 'src/a.ts', 2, 1, 'a1')])
+      expect(rowsOf(CARD).some((row) => row.kind === 'diff-preview')).toBe(true)
+      toggleNode(CARD, 'e1')
+      expect(rowsOf(CARD).some((row) => row.kind === 'diff-preview')).toBe(false)
+    })
+
+    it('複数の編集は、それぞれ別の行になる（順番は元の並び）', () => {
+      setFoldPhaseForTests(CARD, (id) => (id === 'e1' || id === 'e2' ? 'showing' : 'filed'))
+      appendNodes(CARD, [
+        said('a1'),
+        editNode('e1', 'src/a.ts', 1, 0, 'a1'),
+        editNode('e2', 'src/b.ts', 2, 0, 'a1'),
+      ])
+      const previews = rowsOf(CARD).filter(
+        (row): row is DiffPreviewRow => row.kind === 'diff-preview',
+      )
+      expect(previews.map((row) => row.ownerId)).toEqual(['e1', 'e2'])
+    })
+
+    it('開いた畳みの中でも、同じ差分の行が出る', () => {
+      appendNodes(CARD, [said('a1'), editNode('e1', 'src/a.ts', 2, 1, 'a1')])
+      toggleFold(CARD, foldOf().id)
+      const owners = rowsOf(CARD)
+        .filter((row): row is DiffPreviewRow => row.kind === 'diff-preview')
+        .map((row) => row.ownerId)
+      expect(owners).toEqual(['e1'])
+    })
+
+    it('差分の全文は toggleDiff で開き、まとめ行の開閉とは別', () => {
+      setFoldPhaseForTests(CARD, () => 'showing')
+      appendNodes(CARD, [said('a1'), editNode('e1', 'src/a.ts', 2, 1, 'a1')])
+      toggleDiff(CARD, 'e1')
+      const preview = rowsOf(CARD).find(
+        (row): row is DiffPreviewRow => row.kind === 'diff-preview',
+      )
+      expect(preview?.expanded).toBe(true)
+      // まとめ行は閉じたまま
+      const activity = rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')
+      expect(activity?.expanded).toBe(false)
+    })
   })
 })
