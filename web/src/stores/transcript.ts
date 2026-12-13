@@ -1045,7 +1045,7 @@ export function commitFoldBatch(cardId: CardId, generation: number, ids: readonl
   scheduleNearestDeadline()
 }
 
-function publishChanges(cardId: CardId, state: CardState) {
+function publishChanges(cardId: CardId, state: CardState, arrival = false) {
   state.flat = null
   const r = state.reveal
   if (r.entries.size && (state.expandedFolds.size || state.expandedActivity.size || state.expandedDiffs.size || state.bodyOpen.size)) {
@@ -1053,7 +1053,12 @@ function publishChanges(cardId: CardId, state: CardState) {
     recordManualState(state, snapshot(cardId))
     if (size !== r.entries.size) state.flat = null
   }
-  commitFoldBatch(cardId, r.epoch, limitReady(r.entries), 'overflow', false)
+  const overflow = limitReady(r.entries)
+  if (overflow.length) commitFoldBatch(cardId, r.epoch, overflow, 'overflow', false)
+  else if (arrival && r.entries.size) {
+    const view = foldViewport(cardId)
+    if (view && !view.busy()) view.before({ reason: 'append', epoch: r.epoch, revision: ++state.revision, ownerIds: [] })
+  }
   notify(cardId)
   scheduleNearestDeadline()
 }
@@ -1094,7 +1099,7 @@ function flush() {
         parent = ancestor.parent
       }
     }
-    publishChanges(cardId, state)
+    publishChanges(cardId, state, batches.some(batch => batch.source === 'stream'))
   }
 }
 

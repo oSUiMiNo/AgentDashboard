@@ -109,10 +109,15 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       if (change.reason === 'timeout') motion.cancelMotion()
       return
     }
+    const tail = !suppressed && box.scrollHeight - box.scrollTop - box.clientHeight <= 80
+    if (tail && change.reason !== 'timeout') {
+      anchor = { change, tail, old: new Map(), visible: [] }
+      return
+    }
     const rect = layer.getBoundingClientRect()
     const old = new Map<string, number>()
     const visible: string[] = []
-    for (const { row, box: element } of rendered) {
+    for (const { row, box: element } of rendered.length ? rendered : renderedRows(box, rows)) {
       const b = element.getBoundingClientRect()
       if (b.bottom <= rect.top || b.top >= rect.bottom) continue
       old.set(row.id, b.top - rect.top)
@@ -120,7 +125,6 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     }
     const footer = box.querySelector<HTMLElement>('[data-fold-footer]')
     if (footer) old.set('#footer', footer.getBoundingClientRect().top - rect.top)
-    const tail = !suppressed && box.scrollHeight - box.scrollTop - box.clientHeight <= 80
     anchor = { change, tail, old, visible }
   }
 
@@ -128,14 +132,17 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     const { change, tail, old, visible } = saved
     const items = new Set(rendered.map(r => r.row.id))
     const fixed = tail ? undefined : visible.find(id => items.has(id) || rows.some(row => row.id === id))
-    let previousHeight = -1, rounds = 0
+    let previousHeight = -1, rounds = 0, stable = 0
     cancelAnimationFrame(frame)
     function align() {
       if (disposed || revision !== change.revision || current()?.epoch !== change.epoch || busy() || disabled()) return
-      const rect = layer.getBoundingClientRect()
       if (tail) {
-        if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) virtualizer.scrollToEnd({ behavior: 'auto' })
+        if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
+          virtualizer.scrollToEnd({ behavior: 'auto' })
+          if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) box.scrollTop = box.scrollHeight
+        }
       } else if (fixed) {
+        const rect = layer.getBoundingClientRect()
         const found = rendered.find(({ row }) => row.id === fixed)
         if (found?.box.isConnected) {
           const delta = found.box.getBoundingClientRect().top - rect.top - old.get(fixed)!
@@ -149,7 +156,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       expectedScroll = box.scrollTop
       updateTail()
       const height = box.scrollHeight
-      if (settled(previousHeight, height, rounds, SETTLE_FRAME_LIMIT)) {
+      stable = settled(previousHeight, height, rounds, SETTLE_FRAME_LIMIT) ? stable + 1 : 0
+      if (stable >= 2 || rounds >= SETTLE_FRAME_LIMIT) {
         if (!current()?.entries.size) rendered = []
         frame = 0
         return
@@ -305,7 +313,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   }
 
   function scroll() {
-    if (Math.abs(expectedScroll - box.scrollTop) < .5) return
+    if (Math.abs(expectedScroll - box.scrollTop) < .5 || frame) return
     if (!navigating && box.scrollHeight - box.clientHeight - box.scrollTop <= 1) return
     interrupt()
   }
@@ -371,6 +379,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   forced.addEventListener('change', changeMode, opts)
   box.addEventListener('scroll', scroll, opts)
   box.addEventListener('wheel', interrupt, opts)
+  box.addEventListener('keydown', interrupt, opts)
+  box.addEventListener('pointerdown', () => { if (frame) interrupt() }, opts)
   box.addEventListener('touchmove', interrupt, opts)
   box.addEventListener('focusin', update, opts)
   box.addEventListener('focusout', () => queueMicrotask(update), opts)
