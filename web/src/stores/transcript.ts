@@ -24,6 +24,7 @@ import type { CardId, Node, NodeId, SessionStatus, TreeNode } from '@/lib/protoc
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
+import { hasContextUsageHead } from '@/lib/machineMessage'
 import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
 import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
 import type {
@@ -226,6 +227,7 @@ export const ACTIVITY_ROW_PREFIX = '#activity:'
 interface CardState {
   reveal: FoldEpoch
   revision: number
+  hasContextReport: boolean
   byId: Map<string, TreeNode>
   /** 親ID（根は [`ROOT`]）→ 子IDの並び（届いた順） */
   children: Map<string, string[]>
@@ -303,6 +305,7 @@ function stateOf(cardId: CardId): CardState {
     state = {
       reveal: newFoldEpoch(++epoch),
       revision: 0,
+      hasContextReport: false,
       byId: new Map(),
       children: new Map(),
       expanded: new Set(),
@@ -546,6 +549,9 @@ function upsert(state: CardState, node: TreeNode) {
   const key = node.id
   const known = state.byId.get(key)
   state.byId.set(key, node)
+  if (node.node.kind === 'user_message' && node.node.origin?.kind === 'injected' && hasContextUsageHead(node.node.text)) {
+    state.hasContextReport = true
+  }
 
   if (known) {
     // 既にある＝結果が付いて送り直された。並びは変えない
@@ -1063,6 +1069,14 @@ function publishChanges(cardId: CardId, state: CardState, arrival = false) {
   scheduleNearestDeadline()
 }
 
+export function resumeTranscriptView(cardId: CardId) {
+  const state = cards.get(cardId)
+  const view = foldViewport(cardId)
+  if (!state || !view) return
+  if (!view.busy()) view.before({ reason: 'append', epoch: state.reveal.epoch, revision: ++state.revision, ownerIds: [] })
+  notify(cardId)
+}
+
 function flush() {
   scheduled = false
   const batch = new Map(pending)
@@ -1379,7 +1393,15 @@ export function getRows(cardId: CardId): FlatRow[] {
 export function useTranscript(cardId: CardId): FlatRow[] {
   return useSyncExternalStore(
     (listener) => subscribe(cardId, listener),
-    () => snapshot(cardId),
+    () => foldViewport(cardId)?.deferredRows?.() ?? snapshot(cardId),
+    () => EMPTY,
+  )
+}
+
+export function useContextTranscript(cardId: CardId, enabled: boolean): FlatRow[] {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => enabled && cards.get(cardId)?.hasContextReport ? snapshot(cardId) : EMPTY,
     () => EMPTY,
   )
 }

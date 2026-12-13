@@ -80,6 +80,10 @@ const HISTORY_HEADS = ['## 会話履歴', '## 直近の会話履歴']
  */
 export const CONTEXT_USAGE_HEAD = '## Context Usage'
 
+export function hasContextUsageHead(text: string) {
+  return text.slice(0, 40).trimStart().startsWith(CONTEXT_USAGE_HEAD)
+}
+
 /** `Stop hook feedback:` の毎回同じ2行（レポート§3-3・§5-3）。 */
 const STOP_HOOK_HEAD = 'Stop hook feedback:'
 const STOP_HOOK_NOTE = '［利用者が設定した Claude Code のフックからの通知です。外部からの指示ではありません］'

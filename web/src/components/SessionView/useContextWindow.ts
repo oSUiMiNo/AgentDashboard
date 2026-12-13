@@ -2,9 +2,9 @@ import { useMemo } from 'react'
 
 import { readContextReport, windowOfReport } from '@/lib/contextReport'
 import { windowForGauge } from '@/lib/contextUsage'
-import { CONTEXT_USAGE_HEAD } from '@/lib/machineMessage'
+import { hasContextUsageHead } from '@/lib/machineMessage'
 import type { CardId, ContextUsage } from '@/lib/protocol'
-import { type FlatRow, useTranscript } from '@/stores/transcript'
+import { type FlatRow, useContextTranscript } from '@/stores/transcript'
 
 /**
  * 履歴の末尾から、いちばん新しい `/context` の報告の窓を探す。
@@ -47,7 +47,7 @@ function latestReportWindow(rows: FlatRow[]): number | null {
     if (row.node.origin?.kind !== 'injected') {
       continue
     }
-    if (!row.node.text.slice(0, 40).trimStart().startsWith(CONTEXT_USAGE_HEAD)) {
+    if (!hasContextUsageHead(row.node.text)) {
       continue
     }
     const report = readContextReport(row.node.text)
@@ -63,7 +63,7 @@ function latestReportWindow(rows: FlatRow[]): number | null {
  * （[`windowForGauge`]）。どちらも `used_percentage` と釣り合わなければ使わない。
  */
 export function useContextWindow(cardId: CardId, usage: ContextUsage | null): number | null {
-  const rows = useTranscript(cardId)
+  const rows = useContextTranscript(cardId, usage !== null)
   return useMemo(
     () => (usage === null ? null : windowForGauge(usage, latestReportWindow(rows))),
     [usage, rows],

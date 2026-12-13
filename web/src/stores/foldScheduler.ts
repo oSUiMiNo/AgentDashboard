@@ -1,4 +1,5 @@
 import type { CardId, NodeId } from '@/lib/protocol'
+import type { FlatRow } from './transcript'
 
 export interface FoldChange {
   epoch: number
@@ -13,6 +14,7 @@ export interface FoldViewport {
   before(change: FoldChange): void
   reset(): void
   busy(): boolean
+  deferredRows?(): FlatRow[] | undefined
 }
 
 const views = new Map<CardId, FoldViewport>()

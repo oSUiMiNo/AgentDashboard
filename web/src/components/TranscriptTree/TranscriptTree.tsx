@@ -14,7 +14,7 @@
  * 引き戻すと「読んでいる途中で勝手に飛ぶ」という、いちばん困る挙動になる。
  */
 
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
 import {
@@ -59,6 +59,12 @@ const ESTIMATED_ROW = 48
 
 /** 「末尾を見ている」とみなす余白（px）。 */
 const END_THRESHOLD = 80
+
+function transcriptRange(range: Range) {
+  if (range.endIndex + range.overscan < range.count - 1) return defaultRangeExtractor(range)
+  const startIndex = Math.min(range.startIndex, Math.max(0, range.count - 12))
+  return defaultRangeExtractor({ ...range, startIndex })
+}
 
 export function TranscriptTree({ cardId }: { cardId: CardId }) {
   const rows = useTranscript(cardId)
@@ -179,6 +185,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     // 開け閉めの間だけ負にして、末尾へ引き直す枝を黙らせる（`lib/tailAnchor.ts`）
     scrollEndThreshold: resolveEndThreshold(anchorSuppressed, END_THRESHOLD),
     overscan: 8,
+    rangeExtractor: transcriptRange,
     paddingEnd: footer,
     scrollPaddingEnd: footer,
   })

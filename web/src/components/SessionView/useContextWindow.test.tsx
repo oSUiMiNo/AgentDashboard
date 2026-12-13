@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ContextUsage, MessageOrigin } from '@/lib/protocol'
@@ -107,6 +107,17 @@ describe('ゲージに出す窓', () => {
     report('330.1k / 447.7k (74%)', { kind: 'human' })
     render(<Probe usage={使っている} />)
     expect(screen.getByTestId('window')).toHaveTextContent('446081')
+  })
+
+  it('報告のない状態で開き、表示中に届いた報告も拾う', () => {
+    const { rerender } = render(<Probe usage={使っている} />)
+    expect(screen.getByTestId('window')).toHaveTextContent('446081')
+    act(() => report('330.1k / 447.7k (74%)'))
+    expect(screen.getByTestId('window')).toHaveTextContent('447700')
+    rerender(<Probe usage={null} />)
+    expect(screen.getByTestId('window')).toHaveTextContent('null')
+    rerender(<Probe usage={使っている} />)
+    expect(screen.getByTestId('window')).toHaveTextContent('447700')
   })
 
   it('まだ分からないときは `null`', () => {

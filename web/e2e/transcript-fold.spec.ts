@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { writeFile } from 'node:fs/promises'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { archiveAll, fireHook, openDashboard, showTerminal, showTranscript, spawnSession, WORK_DIR } from './helpers'
-import { answer, arrived, edit, live, result, thought, use } from './fold-input'
+import { answer, arrived, edit, live, records, result, thought, use } from './fold-input'
 
 const changes = [' export function total(items: Item[]) {', '-  return items.reduce((sum, item) => sum + item.price, 0)', '+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0)', ' }']
 const fold = '[data-kind="fold"]'
@@ -530,4 +532,57 @@ test('末尾で読んでいるとき、後着の長い差分とその収納で�
   await checkFooter()
   await expect(page.getByTestId('transcript-to-latest')).toHaveCount(0)
   expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-travel').length)).toBeGreaterThan(0)
+})
+
+
+test('横に隠れた区画では新着を受け取り続け、戻ると最新4件だけを見せる', async ({ page }, info) => {
+  await instrument(page)
+  await page.setViewportSize({ width: 620, height: 780 })
+  await openDashboard(page)
+  await spawnSession(page)
+  await spawnSession(page)
+  const received = new Set<string>()
+  const wanted = new Set<string>()
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string' || !payload.includes('transcript_append')) return
+    for (const item of JSON.parse(payload).nodes ?? []) if (wanted.has(item.id)) received.add(item.id)
+  }))
+  await page.goto(`/p/local/${encodeURIComponent(WORK_DIR)}`)
+  const target = page.getByTestId('session-view').first()
+  const input = target.getByTestId('composer-input')
+  const tree = target.getByTestId('transcript-tree')
+  const rail = page.getByTestId('group-rail')
+  const batch = records()
+  for (let i = 0; i < 32; i++) batch.push([answer(`既読 ${i}`)], undefined, Date.now() - 60000)
+  const file = info.outputPath('initial.jsonl')
+  const body = batch.lines.join('\n') + '\n'
+  await writeFile(file, body)
+  for (const command of ['hook SessionStart', 'hook UserPromptSubmit', `jsonl ${file}`]) {
+    await input.fill(command)
+    await input.press('Control+Enter')
+  }
+  await expect(target.getByText('既読 31', { exact: true })).toBeInViewport(arrived)
+  const id = await target.getAttribute('data-card-id')
+  const meta = await (await page.request.get('/api/sessions')).json() as { card_id: string; claude_session_id: string }[]
+  const sid = meta.find(card => card.card_id === id)!.claude_session_id
+  expect(sid).toMatch(/^[a-f0-9-]{36}$/)
+  const dest = path.join(tmpdir(), 'fake-claude', `${sid}.jsonl`)
+  expect(await readFile(dest, 'utf8')).toBe(body)
+  await rail.evaluate(el => { el.scrollLeft = el.scrollWidth })
+  await expect(tree).not.toBeInViewport()
+  await page.mouse.move(1, 1)
+  const start = batch.lines.length
+  for (let i = 0; i < 9; i++) wanted.add(`${batch.push([thought(`未読 ${i}`)])}.0`)
+  await appendFile(dest, batch.lines.slice(start).join('\n') + '\n')
+  await expect.poll(() => received.size, arrived).toBe(9)
+  await page.waitForTimeout(4300)
+  await expect(target.locator(thinking)).toHaveCount(0)
+  expect(await page.evaluate(() => window.foldAnimations)).toHaveLength(0)
+  await rail.evaluate(el => { el.scrollLeft = 0 })
+  await expect(target.locator(thinking)).toHaveCount(4)
+  await expect(target.locator(fold)).toHaveAttribute('data-filed-count', '5')
+  await expect(target.locator(thinking).first()).toContainText('未読 5')
+  await expect(target.locator(thinking).last()).toContainText('未読 8')
+  await expect.poll(() => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2)
+  await expect(target.locator(fold)).toHaveAttribute('data-filed-count', '9', { timeout: 6500 })
 })

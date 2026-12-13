@@ -3,7 +3,7 @@ import type { Virtualizer } from '@tanstack/react-virtual'
 import { cancelFiling, dueAt, limitReady, setBlocker, startFiling } from '@/lib/foldReveal'
 import { SETTLE_FRAME_LIMIT, settled } from '@/lib/tailAnchor'
 import { registerFoldViewport, scheduleNearestDeadline, type FoldChange } from '@/stores/foldScheduler'
-import { commitFoldBatch, foldEpoch, type FlatRow } from '@/stores/transcript'
+import { commitFoldBatch, foldEpoch, resumeTranscriptView, type FlatRow } from '@/stores/transcript'
 import { useSettingsStore, type MotionQuiet } from '@/stores/settings'
 import { foldMotion, renderedRows, type RenderedRow } from './foldMotion'
 
@@ -39,6 +39,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   let idleAt = Infinity
   let pageHidden = false
   let disposed = false
+  let outside = false
+  let deferred = false
   let anchor: Anchor | undefined
   let frame = 0
   let revision = 0
@@ -65,6 +67,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   function reset() {
     watch(false)
     revision = 0
+    deferred = false
+    rows = []
     cancelAnimationFrame(frame)
     frame = 0
     expectedScroll = -1
@@ -99,6 +103,13 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
 
   function before(change: FoldChange) {
     revision = change.revision
+    if (outside && rows.length && (change.reason === 'append' || change.reason === 'overflow')) {
+      deferred = true
+      anchor = undefined
+      cancelAnimationFrame(frame)
+      frame = 0
+      return
+    }
     if (change.reason === 'manual') {
       abortFiling()
       anchor = undefined
@@ -135,6 +146,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     let previousHeight = -1, rounds = 0, stable = 0
     cancelAnimationFrame(frame)
     function align() {
+      frame = 0
       if (disposed || revision !== change.revision || current()?.epoch !== change.epoch || busy() || disabled()) return
       if (tail) {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
@@ -229,7 +241,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       scheduleNearestDeadline()
       return
     }
-    const hidden = disabled()
+    const hidden = outside || disabled()
     const rect = layer.getBoundingClientRect()
     const selection = doc.getSelection()
     const ranges = selection && !selection.isCollapsed ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i)) : []
@@ -385,11 +397,29 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   box.addEventListener('focusin', update, opts)
   box.addEventListener('focusout', () => queueMicrotask(update), opts)
   for (const name of ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel'] as const) box.addEventListener(name, pointerChange, opts)
-  const unregister = registerFoldViewport(cardId, { before, reset, tick, deadline, busy })
+  const pane = box.closest('[data-rail-pane]') && new IntersectionObserver(hits => {
+    const hit = hits.at(-1)
+    if (disposed || !hit) return
+    const away = hit.boundingClientRect.width > 0 && hit.intersectionRect.width <= 0
+    if (outside === away) return
+    outside = away
+    if (outside) {
+      abortFiling()
+      check()
+    } else if (deferred) {
+      deferred = false
+      resumeTranscriptView(cardId)
+    } else check()
+  }, { threshold: [0, .001] })
+  pane?.observe(box)
+  const unregister = registerFoldViewport(cardId, {
+    before, reset, tick, deadline, busy, deferredRows: () => deferred ? rows : undefined,
+  })
   return {
     sync,
     dispose() {
       disposed = true
+      pane?.disconnect()
       events.abort()
       watch(false)
       unregister()
