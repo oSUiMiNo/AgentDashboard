@@ -1,7 +1,7 @@
 import type { MotionQuiet } from '@/stores/settings'
 import type { FlatRow } from '@/stores/transcript'
-import { getNode } from '@/stores/transcript'
-import { diffForTool } from '@/lib/diff'
+import { changesOf, getNode } from '@/stores/transcript'
+import { foldBudget } from './foldBudget'
 import { emptyFoldCounts, foldSummaryParts, toolKindOf } from '@/lib/transcriptFold'
 
 const motion = {
@@ -44,12 +44,13 @@ function summary(card: string, ids: string[]) {
   const tally = emptyFoldCounts()
   let added = 0, removed = 0
   for (const id of ids) {
-    const node = getNode(card, id)?.node
-    if (!node) continue
+    const item = getNode(card, id)
+    if (!item) continue
+    const { node } = item
     const kind = toolKindOf(node) ?? (node.kind === 'thinking' ? 'thinking' : 'subagent')
     tally[kind]++
-    const patch = node.kind === 'tool_call' && diffForTool(node)
-    if (patch && patch.kind === 'changes') {
+    const patch = changesOf(item)
+    if (patch) {
       added += patch.added
       removed += patch.removed
     }
@@ -61,6 +62,7 @@ function summary(card: string, ids: string[]) {
 function center(rect: DOMRect) { return rect.top + rect.height / 2 }
 
 export function foldMotion(card: string, layer: HTMLElement) {
+  const budget = foldBudget(layer.ownerDocument)
   const animations = new Set<Animation>()
   let flight: { fold: string; top: number; left: number; oldTop?: number; ghost: HTMLElement; old: Map<string, string> } | undefined
   const previous: HTMLElement[] = []
@@ -82,6 +84,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
   }
 
   function cancelMotion() {
+    budget.cancel(layer)
     for (const animation of animations) {
       try { animation.cancel() } catch { continue }
     }
@@ -94,6 +97,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
   }
 
   function enter(element: HTMLElement) {
+    if (budget.request(layer, 'lively', performance.now(), motion.enter) !== 'lively') return
     play(element, 'enter', [
       { transform: 'translateY(5px) scale(.994)', opacity: .55 },
       { transform: 'none', opacity: 1 },
@@ -105,7 +109,8 @@ export function foldMotion(card: string, layer: HTMLElement) {
     const rows = rendered.filter(r => r.owners.some(id => picked.has(id)))
     const source = rows.find(r => r.owners.every(id => picked.has(id))) ?? rows[0]
     if (flight) cancelMotion()
-    const rich = quiet === 'lively' && !flight && flying.size < 3 && source?.foldId && !!layer.animate
+    const rich = source?.foldId && !!layer.animate && flying.size < 3 &&
+      budget.request(layer, quiet, now, motion.gather + motion.receive + motion.rise + motion.settle) === 'lively'
     const duration = rich ? motion.gather : quiet === 'still' ? 80 : 100
     if (rich) {
       const region = layer.getBoundingClientRect()
@@ -180,6 +185,11 @@ export function foldMotion(card: string, layer: HTMLElement) {
       const delta = footerY - footer.getBoundingClientRect().top
       if (Math.abs(delta) > .5) flip.push({ surface: footer, delta })
     }
+    const numbers = end && visible(center(end)) ? changes.map(([key, el]) => {
+      const prior = old.get(key)
+      const number = prior ? el.querySelector<HTMLElement>('[data-fold-number]') ?? el : el
+      return { el, prior, number, x: prior ? number.offsetLeft : 0, y: prior ? number.offsetTop : 0 }
+    }) : []
     const inward = dy > -12
     play(ghost, 'travel', far ? [
       { transform: 'none', opacity: .96 },
@@ -206,9 +216,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
           { transform: 'none', opacity: 1 }, { transform: 'translateY(-4px)', opacity: 0 },
         ], motion.rise, motion.receive - 35, motion.out, true)
       }
-      for (const [key, el] of changes) {
-        const prior = old.get(key)
-        const number = prior ? el.querySelector<HTMLElement>('[data-fold-number]') ?? el : el
+      for (const { el, prior, number, x, y } of numbers) {
         if (prior) {
           const before = document.createElement('span')
           before.textContent = number === el ? prior : prior.replace(/.*?([0-9]+)\D*$/, '$1')
@@ -217,8 +225,8 @@ export function foldMotion(card: string, layer: HTMLElement) {
           before.setAttribute('aria-hidden', 'true')
           before.inert = true
           const holder = number.parentElement!
-          before.style.left = `${number.offsetLeft}px`
-          before.style.top = `${number.offsetTop}px`
+          before.style.left = `${x}px`
+          before.style.top = `${y}px`
           previous.push(before)
           holder.append(before)
           play(before, 'previous', [
@@ -235,5 +243,5 @@ export function foldMotion(card: string, layer: HTMLElement) {
     cleanup = performance.now() + motion.receive + motion.rise + motion.settle + 20
   }
 
-  return { enter, playGather, playReceipt, cancelMotion, deadline: () => cleanup }
+  return { enter, playGather, playReceipt, cancelMotion, hasFlight: () => !!flight, deadline: () => cleanup }
 }

@@ -121,7 +121,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       return
     }
     const tail = !suppressed && box.scrollHeight - box.scrollTop - box.clientHeight <= 80
-    if (tail && change.reason !== 'timeout') {
+    if (tail && (change.reason !== 'timeout' || !motion.hasFlight())) {
       anchor = { change, tail, old: new Map(), visible: [] }
       return
     }
@@ -141,8 +141,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
 
   function restore(saved: Anchor) {
     const { change, tail, old, visible } = saved
-    const items = new Set(rendered.map(r => r.row.id))
-    const fixed = tail ? undefined : visible.find(id => items.has(id) || rows.some(row => row.id === id))
+    const fixed = tail ? undefined : visible.find(id => rendered.some(r => r.row.id === id) || rows.some(row => row.id === id))
     let previousHeight = -1, rounds = 0, stable = 0
     cancelAnimationFrame(frame)
     function align() {
@@ -180,6 +179,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     }
     align()
     if (change.reason === 'timeout') {
+      if (!motion.hasFlight()) return motion.cancelMotion()
       const top = layer.getBoundingClientRect().top
       motion.playReceipt(rendered, new Map([...old].map(([id, y]) => [id, y + top])), fixed)
     }

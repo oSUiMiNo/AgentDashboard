@@ -528,7 +528,7 @@ function pathOf(input: unknown, fallback: string): string {
 const changeCache = new WeakMap<TreeNode, ChangeCount | null>()
 
 /** 子1件の増減。差分が届いていなければ `null`（設計§3-2）。 */
-function changesOf(child: TreeNode): ChangeCount | null {
+export function changesOf(child: TreeNode): ChangeCount | null {
   const known = changeCache.get(child)
   if (known !== undefined) {
     return known
