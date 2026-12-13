@@ -1156,11 +1156,13 @@ test('畳む仕掛けの高さが、猶予の行数を下回っている', async
     probe.style.height = 'var(--fade-band)'
     body.append(probe)
     const band = probe.getBoundingClientRect().height
+    probe.style.height = '1lh'
+    const line = probe.getBoundingClientRect().height
     probe.remove()
-    const line = Number.parseFloat(getComputedStyle(body).lineHeight)
+    const scale = line / Number.parseFloat(getComputedStyle(body).lineHeight)
     const toggleStyle = getComputedStyle(toggle)
     const button =
-      toggle.getBoundingClientRect().height + Number.parseFloat(toggleStyle.marginTop)
+      toggle.getBoundingClientRect().height + Number.parseFloat(toggleStyle.marginTop) * scale
     return { band, line, button }
   })
 
