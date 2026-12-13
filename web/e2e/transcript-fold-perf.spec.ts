@@ -1,0 +1,264 @@
+import { expect, test, type Page } from '@playwright/test'
+import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises'
+import { loadavg, tmpdir } from 'node:os'
+import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { archiveAll, openDashboard, spawnSession, WORK_DIR } from './helpers'
+import { answer, edit, records, result, thought, use } from './fold-input'
+
+const output = process.env.FOLD_PERF
+const baseline = process.env.FOLD_BEFORE
+const rounds = Number(process.env.FOLD_ROUNDS ?? 3)
+const seconds = Number(process.env.FOLD_SECONDS ?? 30)
+const profile = process.env.FOLD_PROFILE
+
+test.skip(!output, '実測を頼んだときにだけ流す')
+
+async function monitor(page: Page) {
+  await page.addInitScript(() => {
+    const windows: number[] = [], intervals: [number, number][] = [], inputs: number[] = []
+    const tasks: { start: number; end: number; duration: number }[] = []
+    const origins = new Map<Element, { id: string; top: number }>()
+    let enters = 0, measurements = 0, copies = 0, panes = 0, minPanes = Infinity, gathers = 0, maxTail = 0, maxDrift = 0
+    let since = Infinity, last = 0, moving = 0, active = false, latestInput = -Infinity
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      const a = animate.call(this, frames, options)
+      if (active && a.id === 'fold-enter') enters++
+      if (active && a.id === 'fold-gather') {
+        const t = performance.now()
+        gathers++
+        windows.push(t)
+        moving = t + 425
+        copies = Math.max(copies, document.querySelectorAll('[data-fold-ghost]').length)
+      }
+      return a
+    }
+    const resize = window.ResizeObserver
+    window.ResizeObserver = class extends resize {
+      constructor(callback: ResizeObserverCallback) {
+        super((changes, observer) => {
+          if (active) for (const item of changes) if (item.target.hasAttribute('data-index')) measurements++
+          callback(changes, observer)
+        })
+      }
+    }
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) if (entry.startTime >= since) tasks.push({ start: entry.startTime, end: entry.startTime + entry.duration, duration: entry.duration })
+    }).observe({ type: 'longtask' })
+    document.addEventListener('wheel', e => {
+      if (!active) return
+      latestInput = performance.now()
+      origins.clear()
+      requestAnimationFrame(() => { if (active) inputs.push(performance.now() - e.timeStamp) })
+    }, { passive: true, capture: true })
+    const track = () => {
+      const trees = [...document.querySelectorAll<HTMLElement>('[data-testid="transcript-tree"]')]
+      let visible = 0
+      for (const tree of trees) {
+        const rect = tree.getBoundingClientRect()
+        if (rect.left >= innerWidth || rect.right <= 0 || !rect.height) continue
+        visible++
+        if (performance.now() - latestInput < 500 || tree.scrollHeight <= tree.clientHeight) continue
+        const remaining = tree.scrollHeight - tree.scrollTop - tree.clientHeight
+        if (remaining <= 80 && performance.now() > moving) maxTail = Math.max(maxTail, remaining)
+        if (remaining > 80 && tree.scrollTop > 0) {
+          const previous = origins.get(tree)
+          const children = [...tree.querySelectorAll<HTMLElement>('[data-index]')]
+          const node = previous && children.find(el => el.dataset.rowId === previous.id)
+          if (previous && node) maxDrift = Math.max(maxDrift, Math.abs(node.getBoundingClientRect().top - previous.top))
+          else {
+            const row = children.find(el => el.getBoundingClientRect().bottom > rect.top && el.querySelector('[data-kind="assistant_text"]'))
+            if (row) origins.set(tree, { id: row.dataset.rowId!, top: row.getBoundingClientRect().top })
+          }
+        } else origins.delete(tree)
+      }
+      panes = Math.max(panes, visible)
+      minPanes = Math.min(minPanes, visible)
+    }
+    let lastCheck = 0
+    function sample(t: number) {
+      if (!active) return
+      if (last) intervals.push([t, t - last])
+      last = t
+      if (t > lastCheck + 400) { track(); lastCheck = t }
+      requestAnimationFrame(sample)
+    }
+    function percentile(data: number[], p: number) {
+      return data.length ? +[...data].sort((a,b) => a-b)[Math.ceil(data.length * p) - 1].toFixed(2) : null
+    }
+    Object.assign(window, {
+      beginFoldMeasurement() { active = true; since = performance.now(); requestAnimationFrame(sample) },
+      finishFoldMeasurement() {
+        active = false
+        const all = intervals.map(([, dt]) => dt)
+        const during = intervals.filter(([t, dt]) => windows.some(w => t >= w && t - dt <= w + 425)).map(([,dt]) => dt)
+        return { frames: all.length, p50: percentile(all,.5), p95: percentile(all,.95), p99: percentile(all,.99),
+          gatherFrames: during.length, gather95: percentile(during,.95), gather99: percentile(during,.99),
+          over50: tasks.length, over100During: tasks.filter(task => task.duration > 100 && windows.some(w => task.end >= w && task.start <= w + 425)).length,
+          inputs: inputs.length, input95: percentile(inputs,.95), enters, measurements, copies, minPanes, panes, gathers, maxTail, maxDrift,
+          active: document.querySelectorAll('[data-testid="session-view"][data-status="working"]').length }
+      },
+    })
+  })
+}
+
+declare global {
+  interface Window { beginFoldMeasurement(): void; finishFoldMeasurement(): Record<string, number> }
+}
+
+for (const count of [1, 12]) {
+  test(`構造化ビューの実測・${count}区画`, async ({ page }, info) => {
+    test.setTimeout(2_400_000)
+    page.on('pageerror', err => console.log('page-error', err.message.slice(0, 180)))
+    page.on('websocket', sock => sock.on('socketerror', e => console.log('socket-error', e)))
+    await monitor(page)
+    await openDashboard(page)
+    const ids: (string | null)[] = []
+    for (let i = 0; i < count; i++) ids.push(await (await spawnSession(page)).getAttribute('data-card-id'))
+    const url = `/p/local/${encodeURIComponent(WORK_DIR)}`
+    await page.goto(url)
+    const panes = page.getByTestId('session-view')
+    await expect(panes).toHaveCount(count)
+    const command = async (i: number, text: string) => {
+      const input = panes.nth(i).getByTestId('composer-input')
+      await input.fill(text)
+      await input.press('Control+Enter')
+    }
+    const initial = records()
+    for (let i = 0; i < 2000; i++) initial.push([i % 4 === 1 ? thought('変更の範囲を確認します。') : answer(`処理 ${i} の確認が終わりました。`)], undefined, Date.now() - 60000)
+    const source = info.outputPath('history.jsonl')
+    const body = initial.lines.join('\n') + '\n'
+    await writeFile(source, body)
+    for (let i = 0; i < count; i++) {
+      await command(i, 'hook SessionStart')
+      await command(i, 'hook UserPromptSubmit')
+      await command(i, `jsonl ${source}`)
+    }
+    await expect.poll(() => page.locator('[data-testid="transcript-status"][data-row-count="2000"]').count(), { timeout: 90000 }).toBe(count)
+    const meta = await (await page.request.get('/api/sessions')).json() as { card_id: string; claude_session_id: string }[]
+    const files = await Promise.all(ids.map(async id => {
+      const sid = meta.find(card => card.card_id === id)!.claude_session_id
+      expect(sid).toMatch(/^[a-f0-9-]{36}$/)
+      const file = path.join(tmpdir(), 'fake-claude', `${sid}.jsonl`)
+      expect((await readFile(file, 'utf8')) === body).toBe(true)
+      return file
+    }))
+    const batches = files.map(() => records())
+    const cdp = profile ? await page.context().newCDPSession(page) : undefined
+    const costs: Record<string, number[]> = {}
+    cdp?.on('Tracing.dataCollected', event => {
+      for (const entry of event.value) {
+        if (entry.ph !== 'X' || !entry.dur) continue
+        const ms = Number(entry.dur) / 1000
+        if (!(String(entry.name) in costs)) costs[String(entry.name)] = []
+        costs[String(entry.name)].push(ms)
+      }
+    })
+    let before = false
+    if (baseline) {
+      const assets = path.join(baseline, 'assets')
+      const archived = await readdir(assets)
+      await page.route('**/assets/*', async route => {
+        const name = path.basename(new URL(route.request().url()).pathname)
+        const file = /^index-[^.]+\.(js|css)$/.test(name)
+          ? archived.find(f => f.startsWith('index-') && f.endsWith(path.extname(name))) : name
+        if (before && file && archived.includes(file)) await route.fulfill({ path: path.join(assets, file) })
+        else await route.continue()
+      })
+    }
+    const seen = new Map<string, Set<string>>()
+    const wanted = new Set<string>()
+    page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.includes('transcript_append')) return
+      const data = JSON.parse(payload)
+      for (const item of data.nodes ?? []) if (wanted.has(item.id)) seen.get(data.card_id)?.add(item.id)
+    }))
+    for (let round = 0; round < rounds; round++) {
+      for (const width of count === 1 ? [1280] : [1280, 8560]) {
+        if (profile && width !== 8560) continue
+        for (const mode of profile ? ['lively'] : baseline ? ['before', 'lively', 'still'] : ['lively', 'still']) {
+          before = mode === 'before'
+          await page.request.put('/api/settings', { data: { motion_quiet: mode === 'still' ? 'still' : 'lively' } })
+          await page.setViewportSize({ width, height: 780 })
+          await page.goto(url)
+          await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open', { timeout: 12000 })
+          await expect(panes).toHaveCount(count)
+          await expect(page.locator('[data-testid="transcript-status"]:not([data-row-count="0"])')).toHaveCount(count, { timeout: 60000 })
+          await expect(page.locator('[data-fold-layer]')).toHaveCount(before ? 0 : count)
+          for (let i = 0; i < count; i++) await command(i, 'hook UserPromptSubmit')
+          await expect(page.locator('[data-testid="session-view"][data-status="working"]')).toHaveCount(count, { timeout: 30000 })
+          await page.getByTestId('group-rail').evaluate(el => { el.scrollLeft = 0 })
+          await page.mouse.move(303, 343)
+          wanted.clear()
+          seen.clear()
+          for (const id of ids) seen.set(id!, new Set())
+          const load = loadavg()[0]
+          const origin = performance.now()
+          for (let tick = -5; tick < seconds; tick++) {
+            await wait(Math.max(0, origin + (tick + 5) * 1000 - performance.now()))
+            if (tick === 0) {
+              await cdp?.send('Tracing.start', { categories: 'devtools.timeline,blink.user_timing,disabled-by-default-devtools.timeline.frame' })
+              await page.evaluate(() => window.beginFoldMeasurement())
+            }
+            await Promise.all(files.map(async (file, i) => {
+              if (tick % 2 !== 0) await wait(i * 18 + (tick % 3 === 0 ? 190 : 0))
+              const set = batches[i]
+              const marker = `patch-${i}-${set.lines.length}`
+              const length = set.lines.length
+              const key = tick % 4 === 0 ? set.push([use(marker)]) : set.push([thought(`差分を調べています ${marker}`)])
+              if (tick % 4 === 0) set.push([result(marker)], edit(Array.from({ length: 18 }, (_, n) => `${n % 2 ? '+' : '-'}const x${n} = ${n};`)))
+              if (tick >= 0) wanted.add(`${key}.0`)
+              await appendFile(file, set.lines.slice(length).join('\n') + '\n')
+            }))
+            if (cdp) {
+              const stats = await page.getByTestId('transcript-tree').evaluateAll(nodes => nodes.map(el => ({
+                remaining: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
+                visible: el.querySelectorAll('[data-kind="thinking"], [data-kind="activity"]').length,
+                active: el.querySelectorAll('[data-fold-ghost]').length,
+                items: el.querySelectorAll('[data-index]').length,
+              })))
+              console.log('fold-sample', tick, JSON.stringify(stats[0]), JSON.stringify(stats[5]))
+            }
+            if (tick < 0) continue
+            if (tick % 10 === 3 || tick % 10 === 7) {
+              await page.getByTestId('group-rail').evaluate((el, right) => { el.scrollLeft = right ? el.scrollWidth : 0 }, tick % 10 === 3)
+            }
+            const dy = [0, 0, -310, -245, 0, 0, 210, 1800, 0, 0][tick % 10]
+            if (dy) await page.mouse.wheel(0, dy)
+          }
+          await wait(Math.max(0, origin + (seconds + 5) * 1000 - performance.now()))
+          const metrics = await page.evaluate(() => window.finishFoldMeasurement())
+          if (cdp) {
+            await wait(6800)
+            const check = await page.getByTestId('transcript-tree').evaluateAll(nodes => nodes.map(el => ({
+              remaining: el.scrollHeight - el.scrollTop - el.clientHeight,
+              pending: el.querySelectorAll('[data-kind="thinking"], [data-kind="activity"]').length,
+            })))
+            console.log('fold-settled', JSON.stringify(check))
+            const finished = new Promise<void>(resolve => cdp.once('Tracing.tracingComplete', () => resolve()))
+            await cdp.send('Tracing.end')
+            await finished
+            const summary = Object.entries(costs).map(([name, values]) => ({ name, count: values.length,
+              total: Math.round(values.reduce((x,y) => x+y, 0)), worst: Math.round(Math.max(...values)) }))
+            console.log('fold-trace', JSON.stringify(summary.sort((a,b) => b.total - a.total).slice(0, 24)))
+          }
+          const received = [...seen.values()].map(ids => ids.size)
+          const data = { count, round, width, mode, load, loadEnd: loadavg()[0], received, ...metrics }
+          console.log('fold-perf', JSON.stringify(data))
+          await appendFile(output!, `${JSON.stringify(data)}\n`)
+          expect(metrics.panes).toBe(width === 8560 ? 12 : Math.min(2, count))
+          expect(metrics.copies).toBeLessThanOrEqual(3)
+          expect(Math.min(...received)).toBeGreaterThanOrEqual(seconds - 1)
+          if (!before) expect.soft(metrics.gathers).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+}
+
+test.afterEach(async ({ page }) => {
+  await page.request.put('/api/settings', { data: { motion_quiet: 'lively' } })
+  await page.unrouteAll()
+  await archiveAll(page)
+})
