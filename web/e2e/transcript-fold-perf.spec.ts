@@ -9,6 +9,7 @@ import { answer, edit, records, result, thought, use } from './fold-input'
 const output = process.env.FOLD_PERF
 const baseline = process.env.FOLD_BEFORE
 const original = process.env.FOLD_ORIGINAL
+const firstRound = Number(process.env.FOLD_FIRST_ROUND ?? 0)
 const rounds = Number(process.env.FOLD_ROUNDS ?? 3)
 const seconds = Number(process.env.FOLD_SECONDS ?? 30)
 const profile = process.env.FOLD_PROFILE
@@ -204,7 +205,7 @@ for (const count of [1, 12]) {
       const data = JSON.parse(payload)
       for (const item of data.nodes ?? []) if (wanted.has(item.id)) seen.get(data.card_id)?.add(item.id)
     }))
-    for (let round = 0; round < rounds; round++) {
+    for (let round = firstRound; round < firstRound + rounds; round++) {
       for (const width of count === 1 ? [1280] : [1280, 8560]) {
         if (process.env.FOLD_WIDTH && width !== Number(process.env.FOLD_WIDTH)) continue
         const modes = [...(baseline ? ['before'] : []), 'lively', ...(original ? ['original-still'] : []), 'still', ...(original ? ['original-lively'] : [])]
