@@ -704,8 +704,13 @@ export type ServerMessage =
    * 正本は `SessionMeta.cost`。
    */
   | { t: 'session_cost'; card_id: CardId; cost: SessionCost }
-  | { t: 'transcript_append'; card_id: CardId; nodes: TreeNode[] }
-  | { t: 'transcript_reset'; card_id: CardId }
+  | {
+      t: 'transcript_append'
+      card_id: CardId
+      nodes: TreeNode[]
+      snapshot?: boolean
+    }
+  | { t: 'transcript_reset'; card_id: CardId; history_through_ms?: number }
   | { t: 'parser_status'; state: 'ok' | 'degraded'; detail: string | null }
   | { t: 'bus_status'; state: 'ok' | 'degraded'; detail: string | null }
   | { t: 'selfheal'; phase: SelfhealPhase; detail: string | null }

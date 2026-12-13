@@ -862,6 +862,40 @@ describe('構造化ビューのノード', () => {
     expect(message.t).toBe('transcript_append')
     if (message.t === 'transcript_append') {
       expect(message.nodes[0].node.kind).toBe('thinking')
+      expect(message.snapshot).toBeUndefined()
+    }
+  })
+
+  it('transcript_append の snapshot と transcript_reset の history_through_ms を読める', () => {
+    const snapshotRaw =
+      '{"t":"transcript_append","card_id":"' +
+      CARD_ID +
+      '","nodes":[],"snapshot":true}'
+    const snapshot = JSON.parse(snapshotRaw) as ServerMessage
+    if (snapshot.t === 'transcript_append') {
+      expect(snapshot.snapshot).toBe(true)
+    } else {
+      throw new Error('transcript_append として読めていない')
+    }
+
+    const resetRaw =
+      '{"t":"transcript_reset","card_id":"' +
+      CARD_ID +
+      '","history_through_ms":1700000000123}'
+    const reset = JSON.parse(resetRaw) as ServerMessage
+    if (reset.t === 'transcript_reset') {
+      expect(reset.history_through_ms).toBe(1700000000123)
+    } else {
+      throw new Error('transcript_reset として読めていない')
+    }
+
+    const oldReset = JSON.parse(
+      '{"t":"transcript_reset","card_id":"' + CARD_ID + '"}',
+    ) as ServerMessage
+    if (oldReset.t === 'transcript_reset') {
+      expect(oldReset.history_through_ms).toBeUndefined()
+    } else {
+      throw new Error('transcript_reset として読めていない')
     }
   })
 })
