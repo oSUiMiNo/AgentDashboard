@@ -25,7 +25,7 @@ import {
 } from '@/lib/tailAnchor'
 import type { CardId } from '@/lib/protocol'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
-import { toggleActivity, toggleBody, toggleNode, toggleRewound, useTranscript } from '@/stores/transcript'
+import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound, useTranscript } from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
@@ -87,6 +87,28 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
         // まとめ行の鍵は合成IDなので、ノードとは別の口へ渡す（設計§2-5）
         case 'activity':
           return toggleActivity(cardId, target.id)
+        /*
+          畳みの開け閉めも、本文と同じ位置の制御を共用する（設計§6・§10）。
+          **開くときは押した見出しを動かさず、閉じたときだけ元の位置へ戻す。**
+        */
+        case 'fold': {
+          const 手 = planBodyToggle(
+            target.expanded,
+            scrollRef.current?.scrollTop ?? 0,
+            控え.current.get(target.id),
+          )
+          if (手.覚える === null) {
+            控え.current.delete(target.id)
+          } else {
+            控え.current.set(target.id, 手.覚える)
+          }
+          戻す先.current = 手.戻す
+          setAnchorSuppressed(true)
+          return toggleFold(cardId, target.id)
+        }
+        // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
+        case 'diff-preview':
+          return toggleDiff(cardId, target.ownerId)
         default:
           return toggleNode(cardId, target.id)
       }
@@ -425,6 +447,9 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                 <div
                   key={item.key}
                   data-index={item.index}
+                  /* **動かす相手と測る相手を分ける**（設計§6・§10）。外側は仮想化専用、
+                     その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
+                  data-row-id={row.id}
                   ref={virtualizer.measureElement}
                   style={{
                     position: 'absolute',
@@ -434,18 +459,20 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
                     transform: `translateY(${item.start}px)`,
                   }}
                 >
-                  {/*
-                    **縮めるのは、測る器の内側だけ**（要望73。`index.css` の
-                    `.transcript-scaled` の注を見よ）。ここに掛けると、測った高さも
-                    0.9 倍になり、下の `translateY` が二重に縮んで行が重なる。
-                  */}
-                  <div className="transcript-scaled">
-                    <TranscriptRow
-                      cardId={cardId}
-                      row={row}
-                      onToggle={onToggle}
-                      onToggleBody={onToggleBody}
-                    />
+                  <div data-fold-motion="">
+                    {/*
+                      **縮めるのは、測る器の内側だけ**（要望73。`index.css` の
+                      `.transcript-scaled` の注を見よ）。ここに掛けると、測った高さも
+                      0.9 倍になり、下の `translateY` が二重に縮んで行が重なる。
+                    */}
+                    <div className="transcript-scaled">
+                      <TranscriptRow
+                        cardId={cardId}
+                        row={row}
+                        onToggle={onToggle}
+                        onToggleBody={onToggleBody}
+                      />
+                    </div>
                   </div>
                 </div>
               )

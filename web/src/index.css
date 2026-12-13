@@ -2072,3 +2072,75 @@ section[data-reorder-kind='section'][data-dragging='true']::before {
 section[data-reorder-kind='section'][data-dragging='true']::after {
   opacity: 0;
 }
+
+/*
+  畳みの一行（設計§3）。**狭い区画では「作業 N件」へ畳む。**
+  幅で切り替えるので、行そのものを container にする。数字と開閉記号は常に残す。
+  見た目の骨格は既存のまとめ行と同じ（線・枠・常時光る面は足さない）。
+*/
+.fold-header {
+  container-type: inline-size;
+}
+.fold-summary-compact {
+  display: none;
+}
+@container (max-width: 20rem) {
+  .fold-summary-full {
+    display: none;
+  }
+  .fold-summary-compact {
+    display: inline;
+  }
+}
+
+/*
+  開かずに見せる差分（設計§7）。色は上の `.diff` と同じ変数を読む。
+  **差分の中に別の縦スクロールを作らない**——高さは行数（16行）で切る。
+  長い1行は末尾を省略し、全文は `title` で読める。
+*/
+.diff-preview-lines {
+  border-collapse: initial;
+  table-layout: auto;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  font-family: var(--diff-font-family, ui-monospace, monospace);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+.diff-preview-line {
+  display: grid;
+  grid-template-columns: 3.25rem 1.25rem minmax(0, 1fr);
+  align-items: start;
+}
+.diff-preview-gutter {
+  padding-right: 0.5rem;
+  color: var(--fold-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.diff-preview-sign {
+  text-align: center;
+  user-select: none;
+}
+.diff-preview-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.diff-preview-insert {
+  background-color: var(--diff-code-insert-background-color);
+}
+.diff-preview-delete {
+  background-color: var(--diff-code-delete-background-color);
+}
+.diff-preview-insert .diff-preview-sign {
+  color: var(--color-emerald-400);
+}
+.diff-preview-delete .diff-preview-sign {
+  color: var(--color-red-400);
+}
+.diff-preview-gap {
+  padding-left: 4.5rem;
+  color: var(--fold-muted);
+  user-select: none;
+}

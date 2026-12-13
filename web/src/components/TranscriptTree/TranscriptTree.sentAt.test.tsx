@@ -33,6 +33,23 @@ async function 置く(...nodes: TreeNode[]) {
   )
 }
 
+/** 畳みを全部開く（作業の行は畳みの一行へ入るため。設計§2）。 */
+async function 開く() {
+  for (let guard = 0; guard < 10; guard += 1) {
+    const fold = document.querySelector(
+      '[data-testid="transcript-row"][data-kind="fold"][data-expanded="false"]:not([data-filed-count="0"])',
+    )
+    if (!fold) {
+      return
+    }
+    const button = fold.querySelector('button')
+    if (!button) {
+      return
+    }
+    ;(button as HTMLElement).click()
+  }
+}
+
 const 時刻 = (kind: string) =>
   document.querySelector(`[data-testid="transcript-row"][data-kind="${kind}"] [data-testid="sent-at"]`)
 
@@ -45,6 +62,9 @@ describe('送られた時刻', () => {
     )
     expect(時刻('user_message')).toHaveTextContent('09:05')
     expect(時刻('assistant_text')).toHaveTextContent('09:05')
+    await act(async () => {
+      await 開く()
+    })
     expect(時刻('thinking')).toBeNull()
   })
 

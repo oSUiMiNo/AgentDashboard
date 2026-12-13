@@ -104,6 +104,26 @@ function rowsOf(kind?: string) {
   return kind ? all.filter((row) => row.dataset.kind === kind) : all
 }
 
+/**
+ * 畳みを全部開く。
+ *
+ * **検査の中身は変えない。** 作業の行は畳みの一行へ入るようになったので、
+ * 「しまう前と同じ部品」を出すために開いてから、元の検査をそのまま続ける。
+ * 開いた中にまた畳みが現れたら（開いていた子の下など）、無くなるまで開く。
+ */
+async function openFolds() {
+  for (let guard = 0; guard < 20; guard += 1) {
+    const row = rowsOf('fold').find(
+      (candidate) =>
+        candidate.dataset.expanded !== 'true' && candidate.dataset.filedCount !== '0',
+    )
+    if (!row) {
+      return
+    }
+    await userEvent.click(within(row).getByRole('button'))
+  }
+}
+
 describe('構造化ビュー', () => {
   it('履歴が無いときは案内を出す', () => {
     renderTree()
@@ -113,7 +133,7 @@ describe('構造化ビュー', () => {
   it('中身はまるごと 0.9 倍の器に入り、測る器はその外にある（要望73）', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
 
     const rows = rowsOf()
     expect(rows.length).toBeGreaterThan(0)
@@ -133,21 +153,29 @@ describe('構造化ビュー', () => {
   it('会話の本文は既定で見えており、活動は1行にまとまる', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    // 発言2つ＋まとめ行1つ。ツールコール2件は**束ねられて**1行になる（設計§2-3）
-    await waitForRows(3)
+    // 発言2つ＋畳み1つ＋結果待ちの活動1つ。完了した編集は畳みへ入り、
+    // 結果待ちの Agent は外に残る（設計§2・§5）
+    await waitForRows(4)
 
     expect(rowsOf('user_message')).toHaveLength(1)
     expect(rowsOf('assistant_text')).toHaveLength(1)
     expect(rowsOf('tool_call')).toHaveLength(0)
+    // しまえる物ができた時点で、畳みの見出しが場所を取る
+    expect(rowByKind('fold').textContent).toContain('編集 1')
     expect(rowsOf('activity')).toHaveLength(1)
+    expect(rowsOf('activity')[0].dataset.memberCount).toBe('1')
+
+    // 開くと、束ねられていたツールコールが1行のまま2件になる（設計§2-3）
+    await openFolds()
     expect(rowsOf('activity')[0].dataset.memberCount).toBe('2')
   })
 
   it('まとめ行を開くと、束ねられていたツールコールが並ぶ', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
 
+    await openFolds()
     const bundled = rowsOf('activity')[0]
     expect(bundled.dataset.expanded).toBe('false')
     await userEvent.click(within(bundled).getByRole('button'))
@@ -157,7 +185,8 @@ describe('構造化ビュー', () => {
   it('ツールコールは既定で閉じており、開くと中身が出る', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
+    await openFolds()
     await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
 
     const edit = rowsOf('tool_call')[0]
@@ -173,7 +202,8 @@ describe('構造化ビュー', () => {
   it('サブエージェントを開くとその中の作業まで掘れる', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
+    await openFolds()
     await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
 
     // Agent のツールコールを開く → サブエージェントが現れる
@@ -181,8 +211,9 @@ describe('構造化ビュー', () => {
     await userEvent.click(within(rowsOf('tool_call')[1]).getByRole('button'))
     expect(rowsOf('subagent')).toHaveLength(1)
 
-    // サブエージェントを開く → その中の活動も、同じ規則でまとめ行になる
+    // サブエージェントを開く → その中の活動も、同じ規則で畳みの一行になる
     await userEvent.click(within(rowsOf('subagent')[0]).getByRole('button'))
+    await openFolds()
     const inner = rowsOf('activity').find((row) => (row.textContent ?? '').includes('README.md'))
     if (!inner) {
       throw new Error('サブエージェントの中のまとめ行が無い')
@@ -197,9 +228,11 @@ describe('構造化ビュー', () => {
   it('入れ子の深さが行に出る', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
     expect(rowsOf('assistant_text')[0].dataset.depth).toBe('0')
-    // まとめ行は束ねた子と同じ深さに置く（設計§2-4）
+    // 畳みとまとめ行は、束ねた子と同じ深さに置く（設計§2-4）
+    expect(rowByKind('fold').dataset.depth).toBe('1')
+    await openFolds()
     expect(rowsOf('activity')[0].dataset.depth).toBe('1')
 
     // 開いても深さは増えない
@@ -212,7 +245,7 @@ describe('構造化ビュー', () => {
     appendNodes(CARD, conversation())
     renderTree()
     // 仮想化していると DOM に全行が無いので、件数は属性で見せる
-    await waitForRows(3)
+    await waitForRows(4)
   })
 
   it('パーサが縮退していても、セッションごとには知らせない（アプリ上部の1つに任せる）', () => {
@@ -341,6 +374,7 @@ describe('本文を整形して出す', () => {
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: MARKDOWN })])
     renderTree()
     await waitForRows(1)
+    await openFolds()
 
     const row = rowByKind('thinking')
     expect(within(row).getByRole('heading', { level: 2 })).toBeInTheDocument()
@@ -373,6 +407,7 @@ describe('本文を整形して出す', () => {
     renderTree()
     // 根の直下のツールコールも束ねられるので、まず開く（設計§2-3）
     await waitForRows(1)
+    await openFolds()
     await userEvent.click(within(rowByKind('activity')).getByRole('button'))
 
     await userEvent.click(within(rowByKind('tool_call')).getByRole('button'))
@@ -403,7 +438,8 @@ describe('本文を整形して出す', () => {
     appendNodes(CARD, [node('x1', null, { kind: 'unknown', record_type: 'mystery', raw })])
     renderTree()
     await waitForRows(1)
-    // 未知のレコードもまとめ行へ束ねられる。開くと中の行が出る
+    // 未知のレコードもまとめ行へ束ねられる。畳みを開き、まとめ行を開くと中の行が出る
+    await openFolds()
     await userEvent.click(within(rowByKind('activity')).getByRole('button'))
     // 行そのものも開く（中身は開いたときだけ出る）
     await userEvent.click(within(rowByKind('unknown')).getByRole('button'))
@@ -452,6 +488,7 @@ describe('二重が消えて、全文が読める', () => {
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
     renderTree()
     await waitForRows(1)
+    await openFolds()
 
     // 見出しの `<button>` の中に本文が入っていないこと（本文は button の外の兄弟にある）
     const headingButton = within(rowByKind('thinking')).getAllByRole('button')[0]
@@ -463,6 +500,7 @@ describe('二重が消えて、全文が読める', () => {
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
     renderTree()
     await waitForRows(1)
+    await openFolds()
 
     const 札 = within(rowByKind('thinking')).getAllByRole('button')[0]!
     const 本文 = within(rowByKind('thinking')).getByTestId('row-body')
@@ -491,12 +529,18 @@ describe('二重が消えて、全文が読める', () => {
     // 否定側だけを見ていると、要約を丸ごと消す実装でも通ってしまう
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
 
-    // 束ねた行はツール名を出さず、過去形で「やったこと」を書く（設計§3-1）
+    // 畳みの一行はツール名を出さず、種類と件数で「やったこと」を書く（設計§3）
+    const fold = rowByKind('fold')
+    expect(fold.textContent).toContain('編集 1')
+    // 差分の合計も出る（+1 −1）
+    expect(within(fold).getByTestId('fold-diff').textContent).toContain('+1')
+
+    // 開いた中は、しまう前と同じ「編集済み calc.py」
+    await openFolds()
     const bundled = rowsOf('activity')[0]
     expect(bundled.textContent).toContain('編集済み calc.py')
-    // 差分の合計も出る（+1 -1）
     expect(within(bundled).getByTestId('activity-diff').textContent).toContain('+1')
 
     await userEvent.click(within(bundled).getByRole('button'))
@@ -567,6 +611,7 @@ describe('子の開け閉めと「続きを読む」は別の操作', () => {
     ])
     renderTree()
     await waitForRows(2)
+    await openFolds()
 
     await userEvent.click(within(rowByKind('activity')).getByRole('button'))
     expect(rowsOf('tool_call')).toHaveLength(1)
@@ -603,6 +648,7 @@ describe('子の開け閉めと「続きを読む」は別の操作', () => {
     ])
     renderTree()
     await waitForRows(2)
+    await openFolds()
 
     // 未知のレコードもまとめ行へ束ねられる。開け閉めしても発言は残る
     await userEvent.click(within(rowByKind('activity')).getByRole('button'))
@@ -658,7 +704,8 @@ describe('見出しと記号', () => {
   it('絵文字も `▸▾` も、どこにも出ていない', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
+    await openFolds()
 
     // まとめ行を開いて、ツールコールとサブエージェントの見出しまで出しておく
     for (const row of rowsOf('activity')) {
@@ -677,7 +724,7 @@ describe('見出しと記号', () => {
     // 横並びでは列が狭くてテキストと遠く離れる
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
 
     const まとめ = rowsOf('activity')[0]!
     const ボタン = within(まとめ).getByRole('button')
@@ -692,7 +739,8 @@ describe('見出しと記号', () => {
   it('見出しは、発言以外にだけ残る', async () => {
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
+    await openFolds()
 
     // 発言には見出しの行が無い（本文だけ）
     expect(見出しのボタン(rowByKind('user_message'))).toHaveLength(0)
@@ -714,7 +762,7 @@ describe('見出しと記号', () => {
     // **箱にも罫線にも頼らない**（設計§5-3）。同じ見た目になったらこの行が落ちる
     appendNodes(CARD, conversation())
     renderTree()
-    await waitForRows(3)
+    await waitForRows(4)
 
     const 発言 = within(rowByKind('assistant_text')).getByTestId('row-body').className
     const 活動 = within(rowByKind('activity')).getByRole('button').textContent
@@ -882,6 +930,7 @@ describe('畳んだ本文のフェード', () => {
     appendNodes(CARD, [node('t1', null, { kind: 'thinking', text: 長い思考 })])
     renderTree()
     await waitForRows(1)
+    await openFolds()
 
     const row = rowByKind('thinking')
     const body = within(row).getByTestId('row-body')
@@ -905,6 +954,7 @@ describe('畳んだ本文のフェード', () => {
     appendNodes(CARD, [node('t1', null, { kind: 'thinking', text: ぎりぎり })])
     renderTree()
     await waitForRows(1)
+    await openFolds()
 
     const row = rowByKind('thinking')
     expect(within(row).queryByTestId('body-toggle')).toBeNull()

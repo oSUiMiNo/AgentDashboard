@@ -39,20 +39,16 @@
  */
 
 import { ImagePreview } from '@/components/ImagePreview'
-import { requestOpenFile } from '@/lib/openFile'
 import { createContext, memo, useContext, useEffect, useState } from 'react'
 import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
-import type { HunkTokens } from 'react-diff-view'
-import { Diff, Hunk } from 'react-diff-view'
 import type { CardId, Node } from '@/lib/protocol'
 import { HostFsError, readBlob } from '@/lib/hostfs'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
-import { countChanges, toDiffSource } from '@/lib/diff'
-import { tokenizeHunks } from '@/lib/highlight'
+import { diffForTool } from '@/lib/diff'
 import {
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
@@ -72,9 +68,13 @@ import {
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
 import { getNode, toggleCommand, toggleRaw } from '@/stores/transcript'
+import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
+import { DiffPreview } from './DiffPreview'
+import { DiffView } from './DiffView'
+import { FoldHeader } from './FoldHeader'
 import { SlashCommandLine } from './SlashCommandLine'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { useToday } from '@/lib/sessions'
@@ -278,8 +278,14 @@ export const TranscriptRow = memo(function TranscriptRow({
   if (row.kind === 'rewound') {
     return <RewoundHeader row={row} onToggle={() => onToggle(row)} />
   }
+  if (row.kind === 'fold') {
+    return <FoldHeader row={row as FoldRow} onToggle={() => onToggle(row)} />
+  }
   if (row.kind === 'activity') {
     return <ActivityHeader row={row} onToggle={() => onToggle(row)} />
+  }
+  if (row.kind === 'diff-preview') {
+    return <DiffPreview cardId={cardId} row={row as DiffPreviewRow} />
   }
   // **`FlatRow` を増やしたら、必ずここへ腕を足す。** この並びは `if` で書かれていて
   // 最後が `NodeRowView` へ落ちるので、**型検査では捕まらない**（新しい行が
@@ -800,7 +806,7 @@ function RowBody({
         />
       )
     case 'tool_call':
-      return <ToolCallBody input={node.input} result={node.result} cardId={cardId} row={row} />
+      return <ToolCallBody node={node} cardId={cardId} row={row} />
     case 'image':
       return <ImageBody items={[{ id: row.id, node }]} cardId={cardId} />
     case 'unknown':
@@ -1284,17 +1290,17 @@ function PlainValue({ value }: { value: unknown }) {
  * 暴れず、文字数そのものの上限は要らない（パーサ側が既に 256KB で切り詰めている）。
  */
 function ToolCallBody({
-  input,
-  result,
+  node,
   cardId,
   row,
 }: {
-  input: unknown
-  result: unknown
+  node: Extract<Node, { kind: 'tool_call' }>
   cardId: CardId
   row: NodeRow
 }) {
-  const diff = toDiffSource(result)
+  const { input, result } = node
+  // **差分の読み出しは `diffForTool` 1か所**（設計§7）。プレビューと同じ結果を使う
+  const diff = diffForTool(node)
 
   return (
     <div className="row-shell mt-1 ml-6 space-y-2">
@@ -1309,8 +1315,18 @@ function ToolCallBody({
         )}
       </div>
 
-      {diff ? (
-        <DiffView diff={diff} />
+      {diff?.kind === 'changes' ? (
+        <DiffView diff={diff.source} />
+      ) : diff?.kind === 'empty-create' ? (
+        <p className="text-muted-foreground text-xs">空のファイルを作成</p>
+      ) : diff?.kind === 'unavailable' ? (
+        <p className="text-muted-foreground text-xs">
+          {diff.reason === 'truncated'
+            ? '記録が省略されました'
+            : diff.reason === 'no-changes'
+              ? '差分なし'
+              : '差分を取得できませんでした'}
+        </p>
       ) : (
         result != null && (
           <div className="record-scope">
@@ -1329,54 +1345,6 @@ function ToolCallBody({
       {/* **字面をそのまま確かめたいときの道**（以前は入力・結果を JSON のまま出していた）。
           組は値をそのまま並べるので、引用符や `\n` の表記は元の JSON と一致しない */}
       <RawJsonToggle cardId={cardId} row={row} value={{ input, result }} />
-    </div>
-  )
-}
-
-/**
- * コードの差分。
- *
- * ハイライトは**この行が開かれてから**読み込む。閉じたままのツールコールのために
- * ハイライタを起動しない（設計§10 の「可視行のみ」）。
- */
-function DiffView({ diff }: { diff: NonNullable<ReturnType<typeof toDiffSource>> }) {
-  const [tokens, setTokens] = useState<HunkTokens | null>(null)
-  const { added, removed } = countChanges(diff.hunks)
-
-  useEffect(() => {
-    let alive = true
-    void tokenizeHunks(diff.hunks, diff.filePath).then((result) => {
-      if (alive) {
-        setTokens(result)
-      }
-    })
-    return () => {
-      alive = false
-    }
-  }, [diff])
-
-  return (
-    <div data-testid="diff-view" data-highlighted={tokens !== null}>
-      <div className="text-muted-foreground mb-1 text-xs">
-        <button
-          type="button"
-          data-testid="diff-open-file"
-          title="ファイルの列で開く"
-          onClick={() => requestOpenFile(diff.filePath)}
-          className="hover:text-foreground cursor-pointer font-mono underline decoration-dotted underline-offset-2"
-        >
-          {diff.filePath}
-        </button>{' '}
-        <span className="text-emerald-400">+{added}</span>{' '}
-        <span className="text-red-400">-{removed}</span>
-      </div>
-      <div className="rounded border border-border/60 text-xs">
-        <div data-edge-fade="" className="overflow-x-auto">
-        <Diff viewType="unified" diffType={diff.diffType} hunks={diff.hunks} tokens={tokens}>
-          {(hunks) => hunks.map((hunk) => <Hunk key={hunk.content} hunk={hunk} />)}
-        </Diff>
-        </div>
-      </div>
     </div>
   )
 }

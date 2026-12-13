@@ -44,6 +44,23 @@ async function 置く(...nodes: TreeNode[]) {
   )
 }
 
+/** 畳みを全部開く（作業の行は畳みの一行へ入るため。設計§2）。 */
+async function 開く() {
+  for (let guard = 0; guard < 10; guard += 1) {
+    const fold = document.querySelector(
+      '[data-testid="transcript-row"][data-kind="fold"][data-expanded="false"]:not([data-filed-count="0"])',
+    )
+    if (!fold) {
+      return
+    }
+    const button = fold.querySelector('button')
+    if (!button) {
+      return
+    }
+    fireEvent.click(button)
+  }
+}
+
 const ボタン = (kind: string) =>
   document.querySelector(
     `[data-testid="transcript-row"][data-kind="${kind}"] [data-testid="copy-message"]`,
@@ -60,6 +77,7 @@ describe('どの行に出るか', () => {
     expect(ボタン('user_message')).not.toBeNull()
     expect(ボタン('assistant_text')).not.toBeNull()
     expect(ボタン('queued_message')).toBeNull()
+    await 開く()
     expect(ボタン('thinking')).toBeNull()
   })
 
@@ -207,6 +225,7 @@ describe('コードブロックのコピー', () => {
       行({ kind: 'user_message', text: '```\nls -la\n```' }, 'u1', 1),
       行({ kind: 'thinking', text: '```\ngit status\n```' }, 't1', 2),
     )
+    await 開く()
     const 行の要素 = (kind: string) =>
       document.querySelector(`[data-testid="transcript-row"][data-kind="${kind}"]`)!
     expect(コード(行の要素('user_message'))).toHaveLength(1)

@@ -1,0 +1,166 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { Node, TreeNode } from '@/lib/protocol'
+import { appendNodes, clearAllTranscripts, setFoldPhaseForTests } from '@/stores/transcript'
+import { TranscriptTree } from './TranscriptTree'
+
+/**
+ * 畳みの一行と、開かずに見せる差分の見た目（設計§3・§7・§10）。
+ *
+ * jsdom は色も幅も当てないので、**構造と属性**（数字・符号・行番号・開閉・
+ * 全文との二重が無いこと）を守る。色と幅は検収と E2E が見る。
+ */
+
+const CARD = '11111111-2222-3333-4444-555555555555'
+
+beforeEach(() => {
+  clearAllTranscripts()
+})
+
+afterEach(() => {
+  clearAllTranscripts()
+})
+
+function node(id: string, parent: string | null, inner: Node): TreeNode {
+  return { id, parent, node: inner, ts: 0, branch: 0 }
+}
+
+function readNode(id = 'r1', parent: string | null = 'a1'): TreeNode {
+  return node(id, parent, {
+    kind: 'tool_call',
+    name: 'Read',
+    input: { file_path: 'src/a.ts' },
+    result: { type: 'file' },
+    status: 'ok',
+    subagent: null,
+  })
+}
+
+function editNode(
+  id: string,
+  {
+    added = 2,
+    removed = 1,
+  }: { added?: number; removed?: number } = {},
+  parent: string | null = 'a1',
+): TreeNode {
+  return node(id, parent, {
+    kind: 'tool_call',
+    name: 'Edit',
+    input: { file_path: 'src/a.ts' },
+    result: {
+      filePath: 'src/a.ts',
+      originalFile: 'もと',
+      structuredPatch: [
+        {
+          oldStart: 10,
+          oldLines: removed,
+          newStart: 20,
+          newLines: added,
+          lines: [
+            ...Array.from({ length: removed }, (_, index) => `-消した ${index}`),
+            ...Array.from({ length: added }, (_, index) => `+足した ${index}`),
+          ],
+        },
+      ],
+    },
+    status: 'ok',
+    subagent: null,
+  })
+}
+
+function said(id = 'a1'): TreeNode {
+  return node(id, null, { kind: 'assistant_text', text: '作業します' })
+}
+
+async function waitForRows(count: number) {
+  await waitFor(() => {
+    expect(screen.getByTestId('transcript-status').dataset.rowCount).toBe(String(count))
+  })
+}
+
+function rowsOf(kind: string) {
+  return screen.queryAllByTestId('transcript-row').filter((row) => row.dataset.kind === kind)
+}
+
+describe('畳みの一行', () => {
+  it('種類・件数・増減を出し、押すと開いて、もう一度押すと閉じる', async () => {
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 })])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(2)
+
+    const fold = rowsOf('fold')[0]!
+    expect(fold.dataset.expanded).toBe('false')
+    expect(fold.textContent).toContain('読み取り 1')
+    expect(fold.textContent).toContain('編集 1')
+    expect(fold.textContent).toContain('+3')
+    expect(within(fold).getByTestId('fold-diff').textContent).toContain('−1')
+    // 数字は演出の受け口として属性を持つ（設計§10）
+    expect(fold.querySelector('[data-fold-count="read"]')?.textContent).toBe('読み取り 1')
+    expect(fold.querySelector('[data-fold-count="edited"]')?.textContent).toBe('編集 1')
+    expect(fold.querySelector('[data-fold-target]')?.getAttribute('data-fold-target')).toBe(
+      fold.dataset.foldId,
+    )
+    expect(within(fold).getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.click(within(fold).getByRole('button'))
+    await waitForRows(4)
+    const opened = rowsOf('fold')[0]!
+    expect(opened.dataset.expanded).toBe('true')
+    expect(within(opened).getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+    // 開いた中に、まとめ行と差分のプレビューが出る
+    expect(rowsOf('activity')).toHaveLength(1)
+    expect(rowsOf('diff-preview')).toHaveLength(1)
+
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    await waitForRows(2)
+    expect(rowsOf('fold')[0]!.dataset.expanded).toBe('false')
+  })
+})
+
+describe('開かずに見せる差分', () => {
+  it('行番号・符号・増減を出し、全文を開くとプレビューと二重にならない', async () => {
+    // 見せている途中の編集だけを外に出す（演出の段階を試験から注入）
+    setFoldPhaseForTests(CARD, (id) => (id === 'e1' ? 'showing' : 'filed'))
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 })])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(4)
+
+    const preview = rowsOf('diff-preview')[0]!
+    expect(preview.dataset.ownerId).toBe('e1')
+    expect(preview.dataset.expanded).toBe('false')
+    expect(within(preview).getByTestId('diff-preview-count').textContent).toContain('+3')
+    // 見出しは末尾の名前。パス全体は `title` に持つ（設計§7）
+    expect(within(preview).getByTestId('diff-preview-file').textContent).toBe('a.ts')
+    expect(within(preview).getByTestId('diff-preview-file').getAttribute('title')).toBe(
+      'src/a.ts',
+    )
+
+    // 削除は赤の面と旧番号、追加は緑の面と新番号（クラスと数字で確かめる）
+    const deletes = preview.querySelectorAll('[data-line-kind="delete"]')
+    const inserts = preview.querySelectorAll('[data-line-kind="insert"]')
+    expect(deletes).toHaveLength(1)
+    expect(inserts).toHaveLength(3)
+    expect(deletes[0]?.getAttribute('data-old-line')).toBe('10')
+    expect(inserts[0]?.getAttribute('data-new-line')).toBe('20')
+    expect(deletes[0]?.textContent).toContain('−')
+    // 16行に収まる差分には「続きを読む」を出さない
+    expect(within(preview).queryByTestId('diff-preview-more')).toBeNull()
+  })
+
+  it('長い差分は16行で切り、「続きを読む」で全文になる', async () => {
+    setFoldPhaseForTests(CARD, (id) => (id === 'e1' ? 'showing' : 'filed'))
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 20, removed: 0 })])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(4)
+
+    const preview = rowsOf('diff-preview')[0]!
+    expect(preview.querySelectorAll('[data-line-kind]')).toHaveLength(16)
+    await userEvent.click(within(preview).getByTestId('diff-preview-more'))
+    const expanded = rowsOf('diff-preview')[0]!
+    expect(expanded.dataset.expanded).toBe('true')
+    expect(within(expanded).getByTestId('diff-view')).toBeInTheDocument()
+    // **通常プレビューと全文を同時に置かない**
+    expect(expanded.querySelectorAll('[data-line-kind]')).toHaveLength(0)
+  })
+})
