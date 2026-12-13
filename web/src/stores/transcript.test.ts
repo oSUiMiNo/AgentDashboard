@@ -760,10 +760,10 @@ describe('中身の無い思考', () => {
 
     // 思考は畳みの中に入る（設計§2）。開くと空の思考の行が残っている
     openFolds()
-    expect(rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'k1')).toBe(true)
+    expect(rowsOf(CARD).filter(row => row.kind !== 'fold').map(row => row.id)).toEqual(['k1', `${ACTIVITY_ROW_PREFIX}t1`])
     // 子は落ちた思考の下に残り、まとめ行として出る
     openFolds()
-    expect(rowsOf(CARD).some((row) => row.kind === 'activity')).toBe(true)
+    expect(rowsOf(CARD).filter(row => row.kind !== 'fold').map(row => row.kind)).toEqual(['node', 'activity'])
   })
 
   /**

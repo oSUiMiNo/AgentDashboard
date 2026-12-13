@@ -1,0 +1,129 @@
+import type { TreeNode, Node } from './protocol'
+import { cancelFiling, dueAt, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, startFiling, type Source } from './foldReveal'
+import { registerFoldViewport, scheduleNearestDeadline } from '@/stores/foldScheduler'
+
+function example() {
+  const tree = { byId: new Map<string, TreeNode>(), children: new Map<string, string[]>(), reveal: newFoldEpoch(1, 10) }
+  function put(id: string, node: Node, source: Source = 'stream', parent: string | null = null) {
+    const next = { id, node, branch: 0, ts: 11, parent }
+    const old = tree.byId.get(id)
+    tree.byId.set(id, next)
+    if (!old && parent) tree.children.set(parent, [...(tree.children.get(parent) ?? []), id])
+    reconcileReveal(tree, next, old, source)
+    resolveHeld(tree)
+    return tree.reveal.entries.get(id)
+  }
+  return { tree, put, r: tree.reveal }
+}
+
+const thinking: Node = { kind: 'thinking', text: '検討' }
+const pending: Extract<Node, { kind: 'tool_call' }> = { kind: 'tool_call', name: 'Edit', status: 'pending', result: null, input: {}, subagent: null }
+const patch = { filePath: 'a.ts', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }
+
+it.each([4000, 6000])('表示された時間だけ %i ms、収納の96msとは別に数える', duration => {
+  const { put, r } = example()
+  const item = duration === 4000 ? put('a', thinking)! : put('a', pending)!
+  expect(dueAt(item)).toBe(Infinity)
+  if (duration === 6000) {
+    expect(item.phase).toBe('held')
+    put('a', { ...pending, result: patch, status: 'ok' })
+  }
+  const e = r.entries.get('a')!
+  expect(e.remainingMs).toBe(duration)
+  setBlocker(e, 'outside', false, 60000)
+  startFiling(e, 60000 + duration - 1, 96)
+  expect(e.phase).toBe('showing')
+  startFiling(e, 60000 + duration, 96)
+  expect(e.phase).toBe('filing')
+  expect(dueAt(e)).toBeGreaterThan(60000 + duration + 95)
+  expect(dueAt(e)).toBe(60000 + duration + 96)
+  setBlocker(e, 'selection', true, 60000 + duration + 95)
+  expect(e.phase).toBe('showing')
+  expect(e.remainingMs).toBe(600)
+})
+
+it('停止理由がすべて消えるまで進めず、仮想化で外れても数え直さない', () => {
+  const e = example().put('a', thinking)!
+  setBlocker(e, 'outside', false, 0)
+  setBlocker(e, 'pointer', true, 1700)
+  for (const b of ['focus', 'selection', 'hidden', 'outside', 'detail'] as const) setBlocker(e, b, true, 2000)
+  for (const b of ['focus', 'selection', 'pointer', 'outside', 'detail'] as const) setBlocker(e, b, false, 7000)
+  expect(dueAt(e)).toBe(Infinity)
+  setBlocker(e, 'hidden', false, 10000)
+  expect(dueAt(e)).toBe(12300)
+  startFiling(e, 12300, 96)
+  cancelFiling(e, 12321)
+  expect(dueAt(e)).toBe(12921)
+})
+
+it('裏で20件完了、直近4件と読んでいるものと待ちだけを残す', () => {
+  const { put, r } = example()
+  put('pending', pending)
+  for (let i = 0; i < 20; i++) put(String(i), thinking)
+  expect(limitReady(r.entries)).toHaveLength(16)
+  setBlocker(r.entries.get('1')!, 'pointer', true, 0)
+  expect(limitReady(r.entries).sort()).toEqual(Array.from({ length: 16 }, (_, i) => String(i)).filter(s => s !== '1').sort())
+})
+
+it('回答待ち、承認待ちでは結果が来ても再開せず、待ち解除後に空の結果も完了にする', () => {
+  const { put, r, tree } = example()
+  r.status = { kind: 'waiting_permission' }
+  const ask = { ...pending, name: 'AskUserQuestion' }
+  put('ask', ask)
+  expect(put('ask', { ...ask, status: 'ok' })?.phase).toBe('held')
+  r.status = { kind: 'working' }
+  resolveHeld(tree)
+  expect(r.entries.get('ask')?.phase).toBe('showing')
+})
+
+it('非同期の子2人のうち機械の終了通知と一致した子と親だけを解く', () => {
+  const { tree, put, r } = example()
+  r.status = { kind: 'waiting_subagents' }
+  r.active = 2
+  for (const id of ['x', 'y']) {
+    put(id, { ...pending, name: 'Agent', status: 'ok', result: { status: 'async_launched', agentId: id } })
+    put(`agent:${id}`, { kind: 'subagent', agent_type: 'test', spawn_depth: 1 }, 'stream', id)
+  }
+  r.active = 0
+  resolveHeld(tree)
+  const text = '<task-notification><task-id>x</task-id><status>completed</status></task-notification>'
+  put('quote', { kind: 'user_message', origin: { kind: 'human' }, text })
+  expect([...r.entries.values()].every(e => e.phase === 'held')).toBe(true)
+  put('event', { kind: 'user_message', origin: { kind: 'task_notification' }, text })
+  expect(r.entries.get('x')?.phase).toBe('showing')
+  expect(r.entries.get('agent:x')?.phase).toBe('showing')
+  expect(r.entries.get('y')?.phase).toBe('held')
+  expect(r.entries.get('agent:y')?.phase).toBe('held')
+  r.status = { kind: 'waiting_input' }
+  resolveHeld(tree)
+  expect(r.entries.get('y')?.phase).toBe('showing')
+})
+
+it('2区画の期限は1本、同時満期をまとめて進め、破棄してタイマーが残らない', () => {
+  vi.useFakeTimers()
+  const remove: (() => void)[] = []
+  try {
+    const received: string[] = []
+    for (const card of ['a', 'b']) {
+      let deadline = performance.now() + 4000
+      remove.push(registerFoldViewport(card, {
+        before: vi.fn(), reset: vi.fn(), busy: () => false, deadline: () => deadline,
+        tick: now => { received.push(card); deadline = now + 96 },
+      }))
+    }
+    scheduleNearestDeadline()
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(3999)
+    expect(received).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(received).toEqual(['a', 'b'])
+    remove[0]()
+    vi.advanceTimersByTime(96)
+    expect(received).toEqual(['a', 'b', 'b'])
+    remove[1]()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    remove.forEach(stop => stop())
+    vi.useRealTimers()
+  }
+})

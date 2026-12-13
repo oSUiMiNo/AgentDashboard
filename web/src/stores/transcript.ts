@@ -20,10 +20,12 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { CardId, Node, NodeId, TreeNode } from '@/lib/protocol'
+import type { CardId, Node, NodeId, SessionStatus, TreeNode } from '@/lib/protocol'
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
+import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
+import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
 import type {
   ChangeCount,
   DiffPreviewRow,
@@ -35,7 +37,6 @@ import type {
 } from '@/lib/transcriptFold'
 import {
   foldIdOf,
-  isFoldHeld,
   projectFoldRun,
   toolKindOf,
 } from '@/lib/transcriptFold'
@@ -129,6 +130,7 @@ export interface ActivityRow {
   expanded: boolean
   /** 種類ごとの件数。文言は `activitySummary()` が組み立てる（設計§3-1） */
   counts: ActivitySummaryInput
+  waiting?: string
   /** 子の差分の合計（設計§3-2）。編集を1つも含まなければ `null` */
   diff: { added: number; removed: number } | null
   /** どの畳みに属するか（設計§10）。畳みの中に出す行だけが持つ */
@@ -222,6 +224,8 @@ export const REWOUND_ROW_ID = '#rewound'
 export const ACTIVITY_ROW_PREFIX = '#activity:'
 
 interface CardState {
+  reveal: FoldEpoch
+  revision: number
   byId: Map<string, TreeNode>
   /** 親ID（根は [`ROOT`]）→ 子IDの並び（届いた順） */
   children: Map<string, string[]>
@@ -282,13 +286,21 @@ const cards = new Map<string, CardState>()
 const listeners = new Map<string, Set<() => void>>()
 
 /** rAF でまとめて反映するための待ち行列。 */
-const pending = new Map<string, TreeNode[]>()
+interface Batch {
+  nodes: TreeNode[]
+  source: Source
+  epoch: number
+}
+let epoch = 0
+const pending = new Map<string, Batch[]>()
 let scheduled = false
 
 function stateOf(cardId: CardId): CardState {
   let state = cards.get(cardId)
   if (!state) {
     state = {
+      reveal: newFoldEpoch(++epoch),
+      revision: 0,
       byId: new Map(),
       children: new Map(),
       expanded: new Set(),
@@ -611,7 +623,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       return 'filed'
     }
     // 土台の既定。保護（結果待ち・走っている子）だけを外に残す（設計§10）
-    return isFoldHeld({ node, byId: state.byId, children: state.children }) ? 'held' : 'filed'
+    return state.reveal.entries.get(id)?.phase ?? (held(state, node) ? 'held' : 'filed')
   }
 
   /** 区間として溜めている単位。 */
@@ -691,12 +703,18 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       let added = 0
       let removed = 0
       let edits = false
+      const waiting = new Map<string, number>()
       for (const memberId of members) {
         const child = state.byId.get(memberId)
         if (!child) {
           continue
         }
-        tally(counts, child.node)
+        if (phaseOf(memberId) === 'held') {
+          const label = state.reveal.status?.kind === 'waiting_permission' ? '承認待ち'
+            : child.node.kind === 'tool_call' && ['AskUserQuestion', 'ExitPlanMode'].includes(child.node.name)
+              ? '回答待ち' : '実行中'
+          waiting.set(label, (waiting.get(label) ?? 0) + 1)
+        } else tally(counts, child.node)
         const diff = changesOf(child)
         if (diff) {
           added += diff.added
@@ -711,6 +729,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         depth: unit.depth,
         expanded,
         counts,
+        ...(waiting.size ? { waiting: [...waiting].map(([label, count]) => `${label} ${count}件`).join('・') } : {}),
         diff: edits ? { added, removed } : null,
         fold: { foldId, ownerIds: [...members] },
       }
@@ -967,18 +986,91 @@ function notify(cardId: string) {
   }
 }
 
+function recordManualState(state: CardState, rows: FlatRow[]) {
+  const entries = state.reveal.entries
+  for (const row of rows) {
+    if (row.kind !== 'activity' && row.kind !== 'node') continue
+    if (!row.fold) continue
+    for (const id of row.fold.ownerIds) {
+      const entry = entries.get(id)
+      if (!entry) continue
+      if (state.expandedFolds.has(row.fold.foldId)) {
+        entry.eligible = false
+        if (entry.phase !== 'held') entries.delete(id)
+      } else if (row.kind === 'activity' || row.node.kind !== 'tool_call') {
+        setBlocker(entry, 'detail', row.expanded || state.expandedDiffs.has(id) || state.bodyOpen.has(id), performance.now())
+      }
+    }
+  }
+}
+
+export function foldEpoch(cardId: CardId) {
+  return cards.get(cardId)?.reveal
+}
+
+export function commitFoldBatch(cardId: CardId, generation: number, ids: readonly NodeId[], reason: FoldChange['reason'], publish = true) {
+  const state = cards.get(cardId)
+  if (!state || state.reveal.epoch !== generation || !ids.length) return
+  const view = foldViewport(cardId)
+  if (reason === 'overflow' && view?.busy()) return
+  view?.before({ epoch: generation, revision: ++state.revision, ownerIds: ids, reason })
+  for (const id of ids) {
+    const entry = state.reveal.entries.get(id)
+    if (entry?.phase !== 'held') state.reveal.entries.delete(id)
+    else if (reason === 'manual') entry.eligible = false
+  }
+  state.flat = null
+  if (publish) notify(cardId)
+  scheduleNearestDeadline()
+}
+
+function publishChanges(cardId: CardId, state: CardState) {
+  state.flat = null
+  const r = state.reveal
+  if (r.entries.size && (state.expandedFolds.size || state.expandedActivity.size || state.expandedDiffs.size || state.bodyOpen.size)) {
+    const size = r.entries.size
+    recordManualState(state, snapshot(cardId))
+    if (size !== r.entries.size) state.flat = null
+  }
+  commitFoldBatch(cardId, r.epoch, limitReady(r.entries), 'overflow', false)
+  notify(cardId)
+  scheduleNearestDeadline()
+}
+
 function flush() {
   scheduled = false
   const batch = new Map(pending)
   pending.clear()
-
-  for (const [cardId, nodes] of batch) {
-    const state = stateOf(cardId)
-    for (const node of nodes) {
-      upsert(state, node)
+  for (const [cardId, batches] of batch) {
+    const state = cards.get(cardId)
+    if (!state) continue
+    let changed = false
+    for (const { nodes, source, epoch } of batches) {
+      if (epoch !== state.reveal.epoch) continue
+      for (const node of nodes) {
+        const old = state.byId.get(node.id)
+        if (old?.node.kind === 'tool_call' && old.node.status !== 'pending' &&
+          node.node.kind === 'tool_call' && node.node.status === 'pending') continue
+        upsert(state, node)
+        reconcileReveal(state, node, old, source)
+        changed = true
+      }
     }
-    state.flat = null
-    notify(cardId)
+    if (!changed) continue
+    resolveHeld(state)
+    for (const [id, entry] of state.reveal.entries) {
+      let parent = state.byId.get(id)?.parent
+      while (parent) {
+        const ancestor = state.byId.get(parent)
+        if (!ancestor || ancestor.node.kind === 'tool_call' || ancestor.node.kind === 'subagent' || ancestor.node.kind === 'thinking') {
+          if (entry.phase !== 'held') state.reveal.entries.delete(id)
+          else entry.eligible = false
+          break
+        }
+        parent = ancestor.parent
+      }
+    }
+    publishChanges(cardId, state)
   }
 }
 
@@ -997,28 +1089,69 @@ function schedule() {
 }
 
 /** サーバからの `transcript_append` を取り込む。 */
-export function appendNodes(cardId: CardId, nodes: TreeNode[]) {
-  if (nodes.length === 0) {
-    return
-  }
+export function appendNodes(cardId: CardId, nodes: TreeNode[], delivery?: Pick<Batch, 'source' | 'epoch'>) {
+  if (!nodes.length) return
+  const state = delivery ? cards.get(cardId) : stateOf(cardId)
+  if (!state || (delivery && state.reveal.epoch !== delivery.epoch)) return
+  const batch: Batch = { nodes, source: delivery?.source ?? 'snapshot', epoch: state.reveal.epoch }
   const queued = pending.get(cardId)
-  if (queued) {
-    queued.push(...nodes)
-  } else {
-    pending.set(cardId, [...nodes])
-  }
+  if (queued) queued.push(batch)
+  else pending.set(cardId, [batch])
   schedule()
 }
 
-/** `transcript_reset`（巻き戻り・購読し直し）を取り込む。 */
+export function suspendTranscript(cardId: CardId) {
+  const state = cards.get(cardId)
+  if (!state) return
+  pending.delete(cardId)
+  const previous = state.reveal
+  state.reveal = newFoldEpoch(++epoch, previous.maxTs)
+  disposeEpoch(cardId)
+  if (previous.entries.size) {
+    state.flat = null
+    notify(cardId)
+  }
+}
+
 export function resetTranscript(cardId: CardId) {
   pending.delete(cardId)
   cards.delete(cardId)
   phaseOverrides.delete(cardId)
+  disposeEpoch(cardId)
   notify(cardId)
 }
 
-/** 開け閉めを切り替える。 */
+export function beginTranscriptEpoch(cardId: CardId, watermark?: number, switching = false, activity = 0) {
+  const prior = switching ? cards.get(cardId) : undefined
+  const previousIds = prior ? new Set(prior.byId.keys()) : undefined
+  let lower = Math.max(watermark || 0, prior?.reveal.maxTs ?? 0, switching ? activity || 0 : 0)
+  if (prior) {
+    for (const batch of pending.get(cardId) ?? []) for (const item of batch.nodes) {
+      previousIds?.add(item.id)
+      if (Number.isFinite(item.ts)) lower = Math.max(lower, item.ts)
+    }
+  }
+  resetTranscript(cardId)
+  const r = stateOf(cardId).reveal
+  r.watermark = r.maxTs = lower
+  r.previousIds = previousIds
+  r.uncertain = lower === 0 && (switching || watermark === 0)
+  return r.epoch
+}
+
+export function updateFoldStatus(cardId: CardId, status: SessionStatus, active: number) {
+  const state = cards.get(cardId)
+  if (!state) return
+  const r = state.reveal
+  if (r.status?.kind === status.kind && r.active === active) return
+  r.status = status
+  r.active = active
+  if (r.entries.size) {
+    resolveHeld(state)
+    publishChanges(cardId, state)
+  }
+}
+
 export function toggleNode(cardId: CardId, nodeId: NodeId) {
   const state = stateOf(cardId)
   if (state.expanded.has(nodeId)) {
@@ -1119,6 +1252,7 @@ export function toggleRewound(cardId: CardId) {
  */
 export function toggleFold(cardId: CardId, foldId: string) {
   const state = stateOf(cardId)
+  commitFoldBatch(cardId, state.reveal.epoch, state.foldOwners.get(foldId) ?? [], 'manual', false)
   if (state.expandedFolds.has(foldId)) {
     state.expandedFolds.delete(foldId)
   } else {
@@ -1148,7 +1282,9 @@ export function toggleDiff(cardId: CardId, nodeId: NodeId) {
 
 /** テストの後始末用。ストアがモジュール単位で生き残るので、明示的に畳む。 */
 export function clearAllTranscripts() {
+  const ids = [...cards.keys()]
   cards.clear()
+  for (const id of ids) disposeEpoch(id)
   pending.clear()
   phaseOverrides.clear()
   scheduled = false

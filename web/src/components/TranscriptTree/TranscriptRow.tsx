@@ -416,7 +416,7 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
         className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
       >
         <span className="text-fold-muted min-w-0 shrink truncate">
-          {activitySummary(row.counts)}
+          {[row.waiting, activitySummary(row.counts)].filter(Boolean).join('・')}
         </span>
         {row.diff && (
           <span data-testid="activity-diff" className="shrink-0 text-xs">

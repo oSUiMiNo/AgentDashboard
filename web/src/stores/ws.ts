@@ -80,7 +80,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
-import { appendNodes, resetTranscript } from '@/stores/transcript'
+import { appendNodes, beginTranscriptEpoch, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
@@ -258,6 +258,48 @@ const terminals = new Map<CardId, TerminalEntry>()
 
 /** 開いている履歴の台帳。 */
 const transcripts = new Set<CardId>()
+interface TranscriptFeed {
+  epoch?: number
+  legacy: boolean
+  session?: string | null
+  resetAhead?: boolean
+  switching?: boolean
+  activity: number
+  status?: SessionStatus
+  active: number
+}
+const feeds = new Map<CardId, TranscriptFeed>()
+
+function awaitTranscript(cardId: CardId) {
+  const old = feeds.get(cardId)
+  if (old?.epoch !== undefined) suspendTranscript(cardId)
+  const meta = getSession(cardId)
+  feeds.set(cardId, {
+    legacy: false, session: meta?.claude_session_id, activity: meta?.last_activity_at ?? 0,
+    status: meta?.status, active: meta?.subagent_active ?? 0,
+  })
+}
+
+function noteTranscriptStatus(meta: Pick<SessionMeta, 'card_id' | 'status' | 'subagent_active' | 'last_activity_at'> & Partial<Pick<SessionMeta, 'claude_session_id'>>) {
+  const id = meta.card_id
+  const feed = feeds.get(id)
+  if (!feed) return
+  const session = meta.claude_session_id
+  if (session && feed.session && session !== feed.session) {
+    if (feed.resetAhead) feed.resetAhead = false
+    else {
+      feed.switching = true
+      feed.epoch = undefined
+      suspendTranscript(id)
+    }
+  }
+  if (session) feed.session = session
+  feed.activity = meta.last_activity_at
+  feed.status = meta.status
+  feed.active = meta.subagent_active
+  if (feed.epoch !== undefined) updateFoldStatus(id, feed.status, feed.active)
+}
+
 
 /**
  * 開いているメモの台帳（レビュー対応3）。**鍵は宛先の綴り、値は宛先そのもの。**
@@ -402,6 +444,7 @@ function resubscribe() {
     send({ t: 'sub_pty', card_id: cardId, cols: entry.cols, rows: entry.rows })
   }
   for (const cardId of transcripts) {
+    awaitTranscript(cardId)
     send({ t: 'sub_transcript', card_id: cardId })
   }
   // **メモも作り直す。** ここに居ないと、繋ぎ直しても古い一覧が残る
@@ -423,6 +466,7 @@ function resubscribeCard(cardId: CardId) {
     send({ t: 'sub_pty', card_id: cardId, cols: entry.cols, rows: entry.rows })
   }
   if (transcripts.has(cardId)) {
+    awaitTranscript(cardId)
     send({ t: 'sub_transcript', card_id: cardId })
   }
 }
@@ -516,6 +560,7 @@ async function openSocket(set: SetState) {
   socket = next
 
   next.onopen = () => {
+    if (socket !== next) return
     retryAttempt = 0
     set({ status: 'open' })
     // 開き直したときに台帳の購読を出し直す。初回は台帳が空なので何も起きない
@@ -536,6 +581,8 @@ async function openSocket(set: SetState) {
   }
 
   next.onclose = (event) => {
+    if (socket !== next) return
+    for (const card of transcripts) awaitTranscript(card)
     // 台帳は消さない。消すと繋ぎ直せても画面が二度と更新されない
     set({ status: 'closed' })
     // **切れたことをログへ残す**（設計§12-1）。画面には出さない——切断は繋ぎ直しで
@@ -557,6 +604,7 @@ async function openSocket(set: SetState) {
   }
 
   next.onmessage = (event) => {
+    if (socket !== next || next.readyState !== WebSocket.OPEN) return
     if (typeof event.data === 'string') {
       handleJson(event.data, set)
       return
@@ -590,7 +638,9 @@ export const useWsStore = create<WsState>((set) => ({
     socket?.close()
     socket = null
     terminals.clear()
+    for (const card of transcripts) resetTranscript(card)
     transcripts.clear()
+    feeds.clear()
     alive.clear()
     断られた.clear()
     set({ status: 'closed' })
@@ -698,9 +748,12 @@ export const useWsStore = create<WsState>((set) => ({
   // 直接受け取る（画面はそちらを購読する）
   subscribeTranscript: (cardId) => {
     transcripts.add(cardId)
+    awaitTranscript(cardId)
     send({ t: 'sub_transcript', card_id: cardId })
     return () => {
       transcripts.delete(cardId)
+      if (feeds.get(cardId)?.epoch !== undefined) resetTranscript(cardId)
+      feeds.delete(cardId)
       send({ t: 'unsub_transcript', card_id: cardId })
     }
   },
@@ -724,6 +777,7 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'session_upsert':
       upsertSession(message.session)
+      noteTranscriptStatus(message.session)
       // 起こし直しは線に触らないので、**状態を見て自分で気づくしかない**
       noteLiveness(message.session.card_id, message.session.status)
       // 別名の実測はサーバが覚えるので、**切り替えた直後は画面の手元が古い**。
@@ -732,6 +786,9 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'session_removed':
       removeSession(message.card_id)
+      feeds.delete(message.card_id)
+      transcripts.delete(message.card_id)
+      resetTranscript(message.card_id)
       // 台帳に残すと、同じIDが二度と来ないのに死んだ値を持ち続ける
       alive.delete(message.card_id)
       // **断りの記録も同じ。** 生死の台帳だけ消して断りを残すと、仮にそのIDが
@@ -743,6 +800,7 @@ function handleJson(raw: string, set: SetState) {
       // 状態だけの差分。フックはツールコールのたびに飛んでくるので、
       // カード全体を送り直すのはそれ以外が変わったときに限られる（設計§4）
       patchSessionStatus(message)
+      noteTranscriptStatus(message)
       noteLiveness(message.card_id, message.status)
       break
     case 'context_usage':
@@ -772,13 +830,25 @@ function handleJson(raw: string, set: SetState) {
       // まま残っていた。ここが唯一の更新点になる
       useSettingsStore.getState().applyAgentPresence(message.agent_id, message.connected)
       break
-    case 'transcript_append':
-      appendNodes(message.card_id, message.nodes)
+    case 'transcript_append': {
+      const feed = feeds.get(message.card_id)
+      if (feed?.epoch === undefined || !message.nodes.length) break
+      const source = message.snapshot ? 'snapshot' : feed.legacy ? 'legacy-first' : 'stream'
+      feed.legacy = false
+      appendNodes(message.card_id, message.nodes, { source, epoch: feed.epoch })
       break
-    case 'transcript_reset':
-      // 巻き戻り、または購読し直し。どちらも「作り直す」で正しい
-      resetTranscript(message.card_id)
+    }
+    case 'transcript_reset': {
+      const feed = feeds.get(message.card_id)
+      if (!feed) break
+      feed.resetAhead = feed.epoch !== undefined
+      feed.epoch = beginTranscriptEpoch(message.card_id, message.history_through_ms,
+        feed.resetAhead || feed.switching, feed.activity)
+      feed.switching = false
+      feed.legacy = message.history_through_ms === undefined
+      if (feed.status) updateFoldStatus(message.card_id, feed.status, feed.active)
       break
+    }
     case 'parser_status':
       set({ parserState: message.state, parserDetail: message.detail })
       break

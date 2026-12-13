@@ -14,6 +14,8 @@ import {
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
+import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
+import type { TreeNode } from '@/lib/protocol'
 import { agentOf, useSettingsStore, type Settings } from './settings'
 import { remoteAgent, settingsFixture } from '@/test/fixtures'
 
@@ -1390,5 +1392,98 @@ describe('費用の便', () => {
 
     expect(getSessions()).toHaveLength(1)
     expect(getSession(CARD)?.cost).toEqual(費用)
+  })
+})
+
+describe('構造化ビューで履歴と新着を混ぜない', () => {
+  function send(nodes: TreeNode[], snapshot?: boolean) {
+    latest().deliver({ t: 'transcript_append', card_id: CARD, nodes, snapshot })
+  }
+  function reset(history_through_ms?: number) {
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms })
+  }
+  function item(id: string, ts: number, branch = 0): TreeNode {
+    return { id, ts, parent: null, branch, node: { kind: 'thinking', text: id } }
+  }
+  function tool(id: string, status: 'pending' | 'ok', ts = 1): TreeNode {
+    return { ...item(id, ts), node: { kind: 'tool_call', name: 'Bash', input: {}, result: null, status, subagent: null } }
+  }
+  async function start() {
+    await useWsStore.getState().connect()
+    latest().accept()
+    return useWsStore.getState().subscribeTranscript(CARD)
+  }
+  it('同じ描画で写し・境界・新着2件を混ぜず、再送・古い予約・解除後の返信を無視', async () => {
+    const stop = await start()
+    const queue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => queue.push(fn))
+    send([item('late', 99)])
+    reset(10)
+    send([item('old', 20)], true)
+    send([item('same', 20), item('zero', 0), item('a', 21), item('b', 21)])
+    queue.splice(0).forEach(fn => fn(0))
+    const r = foldEpoch(CARD)!
+    expect([...r.entries.keys()]).toEqual(['a', 'b'])
+    expect(getNode(CARD, 'late')).toBeUndefined()
+    const first = r.entries.get('a')
+    send([item('a', 21), item('b', 21)], true)
+    queue.splice(0).forEach(fn => fn(0))
+    expect(r.entries.get('a')).toBe(first)
+    send([item('discard', 30)])
+    reset(25)
+    send([item('a', 31), item('new', 32)])
+    queue.splice(0).forEach(fn => fn(0))
+    commitFoldBatch(CARD, r.epoch, ['new'], 'timeout')
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['new'])
+    stop()
+    reset(30)
+    send([item('unknown', 100)])
+    expect(foldEpoch(CARD)).toBeUndefined()
+  })
+  it('履歴の未完了だけは実完了を見せ、旧時刻の分割再読と写しでの完了は動かさない', async () => {
+    await start()
+    reset(10)
+    send([tool('live', 'pending'), tool('copy', 'pending')], true)
+    send([tool('file', 'pending')])
+    send([tool('live', 'ok'), tool('file', 'ok')])
+    send([tool('copy', 'ok'), tool('live', 'pending')], true)
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['live'])
+    expect(getNode(CARD, 'live')?.node).toMatchObject({ status: 'ok' })
+    const entry = foldEpoch(CARD)!.entries.get('live')
+    send([tool('live', 'ok')])
+    expect(foldEpoch(CARD)!.entries.get('live')).toBe(entry)
+    latest().deliver({ t: 'status', card_id: CARD, status: { kind: 'waiting_permission' }, subagent_active: 0, last_activity_at: 15 })
+    expect(entry?.phase).toBe('held')
+    latest().deliver({ t: 'status', card_id: CARD, status: { kind: 'working' }, subagent_active: 0, last_activity_at: 16 })
+    expect(entry?.phase).toBe('showing')
+  })
+  it('旧サーバでは空便を数えず最初の1通を履歴に倒し、開いたままの到着には時計を作らない', async () => {
+    await start()
+    reset()
+    send([])
+    send([item('past', 10)])
+    send([item('live', 11)])
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['live'])
+    const fold = getRows(CARD)[0]
+    toggleFold(CARD, fold.id)
+    send([item('open', 12)])
+    expect(foldEpoch(CARD)!.entries.size).toBe(0)
+    expect(getRows(CARD)[0]).toMatchObject({ filedCount: 3 })
+  })
+  it('枝分かれの履歴500＋500＋1件は初めから畳み、巻き戻しで旧枝の時計だけ捨てる', async () => {
+    await start()
+    reset(2000)
+    for (const offset of [0, 500]) send(Array.from({ length: 500 }, (_, i) => item(`h${offset+i}`, offset+i+1)))
+    send([item('last', 1001)])
+    expect(foldEpoch(CARD)!.entries.size).toBe(0)
+    expect(getRows(CARD)[0]).toMatchObject({ filedCount: 1001 })
+    send([item('live', 2001)])
+    send([item('new', 2002, 1), item('late', 2003)])
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['new'])
+    latest().drop()
+    expect(foldEpoch(CARD)!.entries.size).toBe(0)
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 1 })
+    send([item('ghost', 2004)])
+    expect(getNode(CARD, 'ghost')).toBeUndefined()
   })
 })

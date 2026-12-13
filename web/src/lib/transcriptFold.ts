@@ -302,6 +302,8 @@ export interface FoldHoldInput {
   status?: SessionStatus
   /** 終了を確認できたID。**土台では渡さない**。 */
   finished?: ReadonlySet<NodeId>
+  active?: number
+  candidate?: boolean
 }
 
 /**
@@ -311,30 +313,25 @@ export interface FoldHoldInput {
  * 承認待ち・質問は `pending` の間に含まれる。**カードの状態が来ていないので、待ちの
  * 対象が一意でない場合は保護しない**——演出側が `status` を渡して強める。
  */
-export function isFoldHeld({ node, byId, children, status, finished }: FoldHoldInput): boolean {
+export function isFoldHeld({ node, byId, children, status, finished, active = 0, candidate }: FoldHoldInput): boolean {
   const inner = node.node
-  if (inner.kind === 'thinking' || inner.kind === 'unknown') {
-    return false
-  }
-  // 対象が一意に決まらないカード単位の待ちでは、候補を全部残す（設計§5）
-  if (status?.kind === 'waiting_permission' && inner.kind !== 'user_message') {
-    return true
-  }
-  if (inner.kind === 'tool_call') {
-    return inner.status === 'pending'
-  }
-  if (inner.kind !== 'subagent') {
-    return false
-  }
-  if (finished?.has(node.id)) {
-    return false
-  }
-  // 起動ツールがまだ終わっていなければ、その子も走っている
-  const parent = node.parent === null ? undefined : byId.get(node.parent)
-  if (parent?.node.kind === 'tool_call' && parent.node.status === 'pending') {
-    return true
-  }
-  // 中のツールが1つでも終わっていなければ、サブエージェントは走っている
+  if (inner.kind !== 'subagent' && inner.kind !== 'tool_call') return false
+  if (inner.kind === 'tool_call' && inner.status === 'pending') return true
+  if (status?.kind === 'waiting_permission') return true
+  const tool = inner.kind === 'tool_call' ? inner : node.parent ? byId.get(node.parent)?.node : undefined
+  const agent = tool?.kind === 'tool_call' && (tool.name === 'Agent' || tool.name === 'Task' || !!tool.subagent)
+  if (inner.kind === 'tool_call' && !agent && !children.has(node.id)) return false
+  if (finished?.has(node.id)) return false
+  if (tool?.kind === 'tool_call' && tool.status === 'pending') return true
+  if (agent) {
+    const result = tool.result as { agentId?: unknown; status?: unknown } | null
+    const key = typeof result?.agentId === 'string' ? `agent:${result.agentId}` : undefined
+    if ((key && finished?.has(key)) || children.get(node.id)?.some(id => finished?.has(id))) return false
+    const async = result?.status === 'async_launched' || (tool.input as { run_in_background?: boolean } | null)?.run_in_background
+    if (async && tool.status !== 'error' && result?.status !== 'completed' && candidate &&
+      status?.kind !== 'ended' && (status?.kind !== 'waiting_input' || active > 0)) return true
+  } else if (inner.kind === 'subagent' && candidate && status && status.kind !== 'ended' &&
+    (status.kind !== 'waiting_input' || active > 0)) return true
   return hasPendingInside(node.id, byId, children, new Set())
 }
 
