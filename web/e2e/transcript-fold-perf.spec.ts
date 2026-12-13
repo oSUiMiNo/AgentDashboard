@@ -8,6 +8,7 @@ import { answer, edit, records, result, thought, use } from './fold-input'
 
 const output = process.env.FOLD_PERF
 const baseline = process.env.FOLD_BEFORE
+const original = process.env.FOLD_ORIGINAL
 const rounds = Number(process.env.FOLD_ROUNDS ?? 3)
 const seconds = Number(process.env.FOLD_SECONDS ?? 30)
 const profile = process.env.FOLD_PROFILE
@@ -15,17 +16,24 @@ const profile = process.env.FOLD_PROFILE
 test.skip(!output, '実測を頼んだときにだけ流す')
 
 async function monitor(page: Page) {
-  await page.addInitScript(() => {
+  await page.addInitScript(diagnose => {
+    const nodes = new WeakSet<Element>()
+    const ids = new Set<string>()
+    const breakdown: Record<string, number> = {}
     const windows: number[] = [], intervals: [number, number][] = [], inputs: number[] = []
     const tasks: { start: number; end: number; duration: number }[] = []
     const origins = new Map<Element, { id: string; top: number }>()
+    let rich = 0, calm = 0, shifts = 0
     let enters = 0, measurements = 0, copies = 0, panes = 0, minPanes = Infinity, gathers = 0, maxTail = 0, maxDrift = 0
     let since = Infinity, last = 0, moving = 0, active = false, latestInput = -Infinity
     const animate = Element.prototype.animate
     Element.prototype.animate = function (frames, options) {
       const a = animate.call(this, frames, options)
       if (active && a.id === 'fold-enter') enters++
+      if (active && a.id === 'fold-shift') shifts++
       if (active && a.id === 'fold-gather') {
+        if (a.effect?.getTiming().duration === 96) rich++
+        if (a.effect?.getTiming().duration === 100) calm++
         const t = performance.now()
         gathers++
         windows.push(t)
@@ -38,7 +46,17 @@ async function monitor(page: Page) {
     window.ResizeObserver = class extends resize {
       constructor(callback: ResizeObserverCallback) {
         super((changes, observer) => {
-          if (active) for (const item of changes) if (item.target.hasAttribute('data-index')) measurements++
+          for (const { target } of changes) {
+            if (!target.hasAttribute('data-index')) continue
+            if (active) measurements++
+            if (!diagnose) continue
+            const id = `${target.closest('[data-card-id]')?.getAttribute('data-card-id')}/${target.getAttribute('data-row-id') ?? target.getAttribute('data-index')}`
+            const kind = target.querySelector('[data-kind]')?.getAttribute('data-kind') ?? 'other'
+            const reason = nodes.has(target) ? 'resize' : ids.has(id) ? 'remount' : 'new'
+            if (active) breakdown[`${reason}-${kind}`] = (breakdown[`${reason}-${kind}`] ?? 0) + 1
+            ids.add(id)
+            nodes.add(target)
+          }
           callback(changes, observer)
         })
       }
@@ -93,14 +111,15 @@ async function monitor(page: Page) {
         active = false
         const all = intervals.map(([, dt]) => dt)
         const during = intervals.filter(([t, dt]) => windows.some(w => t >= w && t - dt <= w + 425)).map(([,dt]) => dt)
+        if (diagnose) console.log('fold-measures', JSON.stringify(breakdown))
         return { frames: all.length, p50: percentile(all,.5), p95: percentile(all,.95), p99: percentile(all,.99),
           gatherFrames: during.length, gather95: percentile(during,.95), gather99: percentile(during,.99),
           over50: tasks.length, over100During: tasks.filter(task => task.duration > 100 && windows.some(w => task.end >= w && task.start <= w + 425)).length,
-          inputs: inputs.length, input95: percentile(inputs,.95), enters, measurements, copies, minPanes, panes, gathers, maxTail, maxDrift,
+          inputs: inputs.length, input95: percentile(inputs,.95), enters, measurements, copies, minPanes, panes, gathers, rich, calm, shifts, maxTail, maxDrift,
           active: document.querySelectorAll('[data-testid="session-view"][data-status="working"]').length }
       },
     })
-  })
+  }, Boolean(profile))
 }
 
 declare global {
@@ -146,7 +165,8 @@ for (const count of [1, 12]) {
     }))
     const batches = files.map(() => records())
     const cdp = profile ? await page.context().newCDPSession(page) : undefined
-    const costs: Record<string, number[]> = {}
+    if (cdp) page.on('console', msg => { if (msg.text().startsWith('fold-measures')) console.log(msg.text()) })
+    let costs: Record<string, number[]> = {}
     cdp?.on('Tracing.dataCollected', event => {
       for (const entry of event.value) {
         if (entry.ph !== 'X' || !entry.dur) continue
@@ -155,15 +175,18 @@ for (const count of [1, 12]) {
         costs[String(entry.name)].push(ms)
       }
     })
-    let before = false
-    if (baseline) {
-      const assets = path.join(baseline, 'assets')
-      const archived = await readdir(assets)
+    let archive: string | undefined
+    if (baseline || original) {
+      const builds = new Map<string, string[]>()
+      for (const root of [baseline, original]) if (root) builds.set(root, await readdir(path.join(root, 'assets')))
       await page.route('**/assets/*', async route => {
+        if (!archive) return route.continue()
+        const assets = path.join(archive, 'assets')
+        const archived = builds.get(archive)!
         const name = path.basename(new URL(route.request().url()).pathname)
         const file = /^index-[^.]+\.(js|css)$/.test(name)
           ? archived.find(f => f.startsWith('index-') && f.endsWith(path.extname(name))) : name
-        if (before && file && archived.includes(file)) await route.fulfill({ path: path.join(assets, file) })
+        if (file && archived.includes(file)) await route.fulfill({ path: path.join(assets, file) })
         else await route.continue()
       })
     }
@@ -176,10 +199,15 @@ for (const count of [1, 12]) {
     }))
     for (let round = 0; round < rounds; round++) {
       for (const width of count === 1 ? [1280] : [1280, 8560]) {
-        if (profile && width !== 8560) continue
-        for (const mode of profile ? ['lively'] : baseline ? ['before', 'lively', 'still'] : ['lively', 'still']) {
-          before = mode === 'before'
-          await page.request.put('/api/settings', { data: { motion_quiet: mode === 'still' ? 'still' : 'lively' } })
+        if (process.env.FOLD_WIDTH && width !== Number(process.env.FOLD_WIDTH)) continue
+        const modes = [...(baseline ? ['before'] : []), 'lively', ...(original ? ['original-still'] : []), 'still', ...(original ? ['original-lively'] : [])]
+        for (let index = 0; index < modes.length; index++) {
+          const mode = modes[(round + index) % modes.length]
+          while (loadavg()[0] > 15) await wait(5000)
+          costs = {}
+          const before = mode === 'before'
+          archive = before ? baseline : mode.startsWith('original-') ? original : undefined
+          await page.request.put('/api/settings', { data: { motion_quiet: mode.endsWith('still') ? 'still' : 'lively' } })
           await page.setViewportSize({ width, height: 780 })
           await page.goto(url)
           await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open', { timeout: 12000 })
@@ -225,7 +253,13 @@ for (const count of [1, 12]) {
               await page.getByTestId('group-rail').evaluate((el, right) => { el.scrollLeft = right ? el.scrollWidth : 0 }, tick % 10 === 3)
             }
             const dy = [0, 0, -310, -245, 0, 0, 210, 1800, 0, 0][tick % 10]
-            if (dy) await page.mouse.wheel(0, dy)
+            if (dy) {
+              const start = performance.now()
+              for (let step = 0; step < 7; step++) {
+                await wait(Math.max(0, start + step * 80 - performance.now()))
+                await page.mouse.wheel(0, Math.round((step + 1) * dy / 7) - Math.round(step * dy / 7))
+              }
+            }
           }
           await wait(Math.max(0, origin + (seconds + 5) * 1000 - performance.now()))
           const metrics = await page.evaluate(() => window.finishFoldMeasurement())
@@ -244,12 +278,13 @@ for (const count of [1, 12]) {
             console.log('fold-trace', JSON.stringify(summary.sort((a,b) => b.total - a.total).slice(0, 24)))
           }
           const received = [...seen.values()].map(ids => ids.size)
-          const data = { count, round, width, mode, load, loadEnd: loadavg()[0], received, ...metrics }
+          const data = { count, round, index, width, mode, load, loadEnd: loadavg()[0], received, ...metrics }
           console.log('fold-perf', JSON.stringify(data))
           await appendFile(output!, `${JSON.stringify(data)}\n`)
           expect(metrics.panes).toBe(width === 8560 ? 12 : Math.min(2, count))
           expect(metrics.copies).toBeLessThanOrEqual(3)
           expect(Math.min(...received)).toBeGreaterThanOrEqual(seconds - 1)
+          if (seconds >= 30) expect(metrics.inputs).toBeGreaterThanOrEqual(60)
           if (!before) expect.soft(metrics.gathers).toBeGreaterThan(0)
         }
       }
