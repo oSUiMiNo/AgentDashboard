@@ -1,0 +1,533 @@
+import { expect, test, type Page } from '@playwright/test'
+import { writeFile } from 'node:fs/promises'
+import { archiveAll, fireHook, openDashboard, showTerminal, showTranscript, spawnSession, WORK_DIR } from './helpers'
+import { answer, arrived, edit, live, result, thought, use } from './fold-input'
+
+const changes = [' export function total(items: Item[]) {', '-  return items.reduce((sum, item) => sum + item.price, 0)', '+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0)', ' }']
+const fold = '[data-kind="fold"]'
+const thinking = '[data-kind="thinking"]'
+const preview = '[data-kind="diff-preview"]'
+const activity = '[data-kind="activity"]'
+const record = '[data-testid="transcript-row"]'
+const saved = process.env.FOLD_SHOTS
+
+declare global {
+  interface Window {
+    foldAnimations: { name: string; when: number; transform: boolean; duration: number }[]
+    foldPaused: Animation[]
+    seenSockets: WebSocket[]
+  }
+}
+
+async function instrument(page: Page, freeze = false) {
+  await page.addInitScript((pause) => {
+    window.foldAnimations = []
+    window.foldPaused = []
+    window.seenSockets = []
+    window.WebSocket = class extends WebSocket {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args)
+        window.seenSockets.push(this)
+      }
+    }
+    const native = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      const a = native.call(this, frames, options)
+      if (a.id.startsWith('fold-')) {
+        const effect = a.effect as KeyframeEffect
+        window.foldAnimations.push({ name: a.id, when: performance.now(),
+          transform: effect.getKeyframes().some(k => !!k.transform), duration: Number(effect.getTiming().duration) })
+        if (pause && a.id !== 'fold-enter') { a.pause(); window.foldPaused.push(a) }
+      }
+      return a
+    }
+  }, freeze)
+}
+
+async function shot(page: Page, name: string) {
+  if (saved) await page.screenshot({ path: `${saved}/${name}.png` })
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.request.put('/api/settings', { data: { motion_quiet: 'lively' } })
+  await page.setViewportSize({ width: 990, height: 750 })
+})
+
+test.afterEach(async ({ page }) => {
+  await page.request.put('/api/settings', { data: { motion_quiet: 'lively' } })
+  await archiveAll(page)
+})
+
+test('未完了を残し、新着の思考は4秒、編集差分は6秒見せてから一度だけしまう', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  input.push([answer('数量が計算に入っているか、合計を出す関数を確認します。')])
+  input.push([thought('単価だけでなく、各商品の数量も掛け合わせます。'), use('edit')])
+  await input.send()
+  await expect(page.locator(thinking)).toBeVisible(arrived)
+  await expect(page.locator(activity)).toContainText('実行中')
+  await expect(page.locator(preview)).toHaveCount(0)
+  await page.waitForTimeout(3300)
+  await expect(page.locator(thinking)).toBeVisible()
+  await expect(page.locator(thinking)).toHaveCount(0, { timeout: 3000 })
+  await expect(page.locator(activity)).toContainText('実行中')
+  input.push([result('edit')], edit(changes))
+  input.push([answer('合計を **単価 × 数量** の合算に直しました。')])
+  await input.send()
+  await expect(page.locator(preview)).toBeVisible(arrived)
+  const removed = page.locator('[data-line-kind="delete"]')
+  const added = page.locator('[data-line-kind="insert"]')
+  await expect(removed).toContainText('42−')
+  await expect(added).toContainText('42+')
+  const background = (el: Element) => getComputedStyle(el).backgroundColor
+  expect(await added.evaluate(background)).not.toBe(await removed.evaluate(background))
+  await page.waitForTimeout(500)
+  await shot(page, '01-差分のプレビュー')
+  await page.waitForTimeout(4500)
+  await expect(page.locator(preview)).toBeVisible()
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', { timeout: 4000 })
+  await page.waitForTimeout(550)
+  await expect(page.locator(fold)).toContainText('編集 1')
+  await expect(page.locator(fold)).toContainText('+1 −1')
+  await expect(page.locator('[data-fold-ghost], [data-fold-previous]')).toHaveCount(0)
+  await shot(page, '02-収納後')
+  const animations = await page.evaluate(() => window.foldAnimations)
+  console.log('実時間の動き', JSON.stringify(animations))
+  for (const name of ['enter', 'travel', 'condense']) expect(animations.filter(a => a.name === `fold-${name}`)).toHaveLength(2)
+  expect(animations.some(a => a.name === 'fold-receive')).toBeTruthy()
+  await page.locator(fold).getByRole('button').press('Enter')
+  await expect(page.locator(preview)).toBeVisible()
+  await expect(page.locator(thinking)).toBeVisible()
+  await page.locator(fold).getByRole('button').press('Space')
+  await expect(page.locator(preview)).toHaveCount(0)
+  await page.reload()
+  await showTranscript(page)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', arrived)
+  await expect(page.locator(preview)).toHaveCount(0)
+  await page.waitForTimeout(450)
+  expect(await page.evaluate(() => window.foldAnimations)).toEqual([])
+  input.push([thought('最後にテストします。')])
+  await input.send()
+  await expect(page.locator(thinking)).toBeVisible(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.map(a => a.name))).toEqual(['fold-enter'])
+})
+
+test('縮ませた見出しを増えた数字で受け取る。実寸で止めても回答を飛び越えない', async ({ page }, info) => {
+  await instrument(page, true)
+  await page.clock.install()
+  const input = await live(page, info)
+  input.push([answer('金額の計算を見直します。')])
+  input.push([thought('以前の計算を確認します。')], undefined, Date.now() - 60000)
+  input.push([use('first')], undefined, Date.now() - 60000)
+  input.push([result('first')], edit(['-  const rate = 0', '+  const rate = 1']), Date.now() - 60000)
+  input.push([use('second')])
+  input.push([result('second')], edit(changes))
+  input.push([answer('**数量を掛けた金額** を合算するように直しました。')])
+  await input.send()
+  await expect(page.locator(preview)).toBeVisible(arrived)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 6000 - performance.now()))
+  await page.clock.runFor(until + 10)
+  await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
+  const seek = async (t: number) => {
+    await page.evaluate(ms => {
+      for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? ms : ms - 96
+    }, t)
+    await shot(page, `03-${String(t).padStart(3, '0')}ms`)
+  }
+  await seek(0)
+  await seek(88)
+  await page.clock.runFor(97)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3')
+  await expect(page.locator(preview)).toHaveCount(0)
+  await seek(96)
+  await seek(195)
+  await expect(page.locator('[data-fold-previous]').first()).toBeAttached()
+  const geometry = await page.evaluate(() => {
+    const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON()
+    return { trail: rect('[data-fold-ghost]'), layer: rect('[data-fold-layer]'),
+      answer: document.querySelectorAll('[data-kind="assistant_text"]')[1].getBoundingClientRect().toJSON(),
+      destination: rect('[data-fold-count="edited"]') }
+  })
+  expect(geometry.trail.x).toBeGreaterThanOrEqual(geometry.layer.x)
+  expect(geometry.trail.right).toBeLessThanOrEqual(geometry.layer.right)
+  expect(geometry.trail.bottom).toBeLessThanOrEqual(geometry.answer.top + 1)
+  await seek(276)
+  await seek(308)
+  await seek(404)
+  await page.clock.runFor(500)
+  await expect(page.locator('[data-fold-ghost], [data-fold-previous]')).toHaveCount(0)
+  await shot(page, '03-500ms')
+  await page.clock.resume()
+})
+
+test('幅で切れた1行も全文を開ける。新規書き込みの16行はプレビューと詳細に重複しない', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  const input = await live(page, info)
+  const long = 'const message = "' + '調整'.repeat(70) + '末尾"'
+  input.push([use('edit')])
+  input.push([result('edit')], edit([`+${long}`]))
+  await input.send()
+  const more = page.getByTestId('diff-preview-more')
+  await expect(more).toBeVisible(arrived)
+  await expect(page.locator('.diff-preview-code')).toHaveCount(1)
+  expect(await page.locator('.diff-preview-code').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+  await more.click()
+  await expect(page.getByTestId('diff-view')).toContainText('末尾')
+  await expect(page.locator('.diff-preview-lines')).toHaveCount(0)
+  await page.waitForTimeout(6200)
+  await expect(page.getByTestId('diff-view')).toBeVisible()
+  await page.getByTestId('diff-preview-collapse').click()
+  await page.mouse.move(1, 1)
+  input.push([use('new', 'Write', 'src/rates.ts')])
+  input.push([result('new')], { type: 'create', filePath: 'src/rates.ts', content: Array.from({length: 20}, (_, i) => `const rate${i} = ${i}`).join('\n') })
+  await input.send()
+  await expect(page.locator(preview)).toHaveCount(2, arrived)
+  const second = page.locator(preview).last()
+  await expect(second.locator('[data-line-kind="insert"]')).toHaveCount(16)
+  await expect(second.locator('[data-line-kind="delete"]')).toHaveCount(0)
+  await expect(second.getByTestId('diff-preview-count')).toHaveText('+20 −0')
+  await shot(page, '04-狭い画面-新規ファイル')
+  await page.locator(activity).getByRole('button').click()
+  const details = page.locator('[data-kind="tool_call"]').last()
+  await details.getByRole('button').first().click()
+  await expect(details.getByTestId('diff-view')).toHaveCount(1)
+  await expect(page.locator(preview)).toHaveCount(1)
+  await details.getByRole('button').first().click()
+  await expect(page.locator(preview)).toHaveCount(2)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await expect(second.locator('.diff-preview-sign').first()).toHaveText('+')
+})
+
+test('選択範囲の途中、焦点、接触、ターミナル切替中は読んでいた行を取り上げない', async ({ page }, info) => {
+  await instrument(page)
+  await page.clock.install()
+  const input = await live(page, info)
+  input.push([answer('変更の前に内容を確認します。')])
+  input.push([thought('まだ読んでいる記録です。'), use('start','Read')])
+  input.push([result('start')], {})
+  input.push([answer('処理を続けます。')])
+  await input.send()
+  await expect(page.locator(thinking)).toBeVisible(arrived)
+  await expect(page.locator(activity)).toContainText('読み取り')
+  await page.locator(thinking).hover()
+  await page.clock.pauseAt(new Date(Date.now() + 600))
+  await page.evaluate(() => {
+    const answers = document.querySelectorAll('[data-kind="assistant_text"]')
+    const range = document.createRange()
+    range.setStartBefore(answers[0]); range.setEndAfter(answers[1])
+    getSelection()!.removeAllRanges(); getSelection()!.addRange(range)
+  })
+  await page.mouse.move(1, 1)
+  await page.clock.fastForward(8000)
+  await expect(page.locator(thinking)).toBeVisible()
+  await expect(page.locator(activity)).toBeVisible()
+  await page.locator(activity).getByRole('button').press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(page.locator(activity).getByRole('button')).toBeFocused()
+  await page.locator(thinking).dispatchEvent('pointerdown', { pointerId: 12, pointerType: 'touch' })
+  await page.evaluate(() => getSelection()!.removeAllRanges())
+  await page.clock.fastForward(8000)
+  await expect(page.locator(thinking)).toBeVisible()
+  await expect(page.locator(activity)).toBeVisible()
+  await page.locator(thinking).dispatchEvent('pointercancel', { pointerId: 12, pointerType: 'touch' })
+  await page.getByTestId('terminal-toggle').press('Enter')
+  await expect(page.getByTestId('transcript-tree')).toBeHidden()
+  await page.clock.fastForward(8000)
+  await page.getByTestId('terminal-toggle').press('Enter')
+  await expect(page.locator(thinking)).toBeVisible()
+  await expect(page.locator(activity)).toBeVisible()
+  await page.clock.resume()
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', { timeout: 6500 })
+})
+
+for (const quiet of ['reduce', 'calm', 'still'] as const) {
+  test(`動きの抑制 ${quiet} は時計だけ残して移動と縮小を省く`, async ({ page }, info) => {
+    if (quiet === 'reduce') await page.emulateMedia({ reducedMotion: 'reduce' })
+    else await page.request.put('/api/settings', { data: { motion_quiet: quiet } })
+    await instrument(page)
+    const input = await live(page, info)
+    input.push([thought('表示を保つ内容です。')])
+    await input.send()
+    await expect(page.locator(thinking)).toBeVisible(arrived)
+    await page.waitForTimeout(3200)
+    await expect(page.locator(thinking)).toBeVisible()
+    await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 4000 })
+    expect(await page.evaluate(() => window.foldAnimations)).toEqual([
+      expect.objectContaining({ name: 'fold-gather', transform: false, duration: quiet === 'calm' ? 100 : 80 }),
+    ])
+    await page.locator(fold).getByRole('button').press('Enter')
+    input.push([thought('開いたまま受け取りました。')])
+    await input.send()
+    await expect(page.locator(thinking)).toHaveCount(2, arrived)
+    await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2')
+    await page.locator(fold).getByRole('button').press('Space')
+    await expect(page.locator(thinking)).toHaveCount(0)
+    expect(await page.evaluate(() => window.foldAnimations.length)).toBe(1)
+  })
+}
+
+test('上端の長い差分をしまっても次の回答の位置を守り、読み終えたら最新へ戻れる', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  for (let i = 0; i < 36; i++) input.push([answer(`前の回答 ${i}`)])
+  input.push([use('tall')])
+  input.push([result('tall')], edit(Array.from({ length: 22 }, (_, i) => `${i % 2 ? '+' : '-'}const price${i} = ${i};`)))
+  const id = input.push([answer('この回答の位置を固定する')]) + '.0'
+  for (let i = 0; i < 28; i++) input.push([answer(`続きの回答 ${i}`)])
+  await input.send()
+  const tree = page.getByTestId('transcript-tree')
+  await expect.poll(() => page.getByTestId('transcript-status').getAttribute('data-row-count'), arrived).toBe('69')
+  await tree.evaluate(el => { el.scrollTop = el.scrollHeight * .48 })
+  await expect(page.locator(preview)).toBeAttached(arrived)
+  await page.locator(preview).evaluate(el => {
+    const box = el.closest('[data-testid="transcript-tree"]')!
+    box.scrollTop += el.getBoundingClientRect().bottom - box.getBoundingClientRect().top - 70
+  })
+  await page.waitForTimeout(350)
+  const row = page.locator(`[data-row-id="${id}"]`)
+  const top = () => row.evaluate(el => el.getBoundingClientRect().top - el.closest('[data-testid="transcript-tree"]')!.getBoundingClientRect().top)
+  const before = await top()
+  expect(before).toBeGreaterThan(0)
+  expect(before).toBeLessThan(120)
+  await expect(page.getByTestId('transcript-to-latest')).toBeVisible()
+  await expect(page.locator(preview)).toHaveCount(0, { timeout: 10000 })
+  await page.waitForTimeout(600)
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
+  expect((await page.evaluate(() => window.foldAnimations)).some(a => a.name === 'fold-gather')).toBe(true)
+  await page.getByTestId('transcript-to-latest').click()
+  await expect.poll(() => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2)
+  await page.getByTestId('composer-input').fill('入力欄を\n伸ばす\n試験')
+  await expect.poll(() => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2)
+  const overlap = await page.locator(record).evaluateAll(list => list.slice(1).some((row, i) =>
+    list[i].getBoundingClientRect().bottom - row.getBoundingClientRect().top > 1))
+  expect(overlap).toBe(false)
+})
+
+test('スクロール外と裏にいた時間は消費せず、回収中に触れば読み直せる', async ({ page, context }, info) => {
+  await instrument(page)
+  await page.clock.install()
+  const input = await live(page, info)
+  for (let i = 0; i < 54; i++) input.push([answer(`確認した内容 ${i}`)])
+  input.push([thought('最後に届いた思考')])
+  await input.send()
+  await expect(page.locator(thinking)).toBeVisible(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.some(a => a.name === 'fold-enter'))).toBe(true)
+  const tree = page.getByTestId('transcript-tree')
+  await tree.evaluate(el => { el.scrollTop = 0 })
+  await expect(page.locator(thinking)).toHaveCount(0)
+  await page.waitForTimeout(4400)
+  await tree.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(page.locator(thinking)).toBeInViewport()
+  const cdp = await context.newCDPSession(page)
+  await page.evaluate(() => { document.addEventListener('visibilitychange', () => {
+    if (document.hidden) document.body.dataset.wasHidden = 'yes'
+  }) })
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+  const other = await context.newPage()
+  await other.bringToFront()
+  const actual = await page.evaluate(() => document.hidden)
+  if (!actual) {
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+  console.log('裏タブの入力', actual ? '実タブ切替' : 'headless：visibilitychange の模擬')
+  await page.waitForTimeout(4500)
+  await other.close()
+  await page.bringToFront()
+  if (!actual) await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await expect(page.locator('body')).toHaveAttribute('data-was-hidden', 'yes')
+  await expect(page.locator(thinking)).toBeInViewport()
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 300)))
+  for (let i = 0; i < 90 && !await page.locator('[data-fold-ghost]').count(); i++) await page.clock.runFor(50)
+  await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
+  await page.locator(thinking).dispatchEvent('pointerover', { pointerType: 'mouse' })
+  await expect(page.locator('[data-fold-ghost]')).toHaveCount(0)
+  await page.clock.fastForward(8000)
+  await expect(page.locator(thinking)).toBeVisible()
+  await page.locator(thinking).dispatchEvent('pointerout', { pointerType: 'mouse' })
+  await page.clock.runFor(550)
+  await expect(page.locator(thinking)).toBeVisible()
+  await page.clock.runFor(200)
+  await expect(page.locator(thinking)).toHaveCount(0)
+  await page.clock.resume()
+  await expect.poll(() => tree.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThanOrEqual(2)
+  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-enter').length)).toBe(1)
+})
+
+test('再接続でも枝分かれ後の再読でも動かさず、その後の新着は見せる', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  input.push([thought('過去の作業'), answer('ここまでを引き継ぎます。')], undefined, Date.now() - 5000)
+  await input.send()
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', arrived)
+  await page.locator(fold).getByRole('button').click()
+  await expect(page.locator(thinking)).toBeVisible()
+  await page.evaluate(() => window.seenSockets.at(-1)!.close())
+  await expect.poll(() => page.evaluate(() => window.seenSockets.length), arrived).toBeGreaterThan(1)
+  await expect(page.locator(fold)).toHaveAttribute('data-expanded', 'false', arrived)
+  await showTerminal(page)
+  await fireHook(page, 'Stop', '{"last_assistant_message":"ここまでを引き継ぎます。"}')
+  await page.getByTestId('zoom-toggle').click()
+  const branch = page.getByTestId('branch-card')
+  await expect(branch).toBeEnabled(arrived)
+  await branch.click()
+  await expect(page.getByTestId('session-view')).toHaveCount(2, { timeout: 60000 })
+  const pane = page.getByTestId('session-view').filter({ has: page.getByTestId('branch-badge') })
+  await expect(pane).toHaveCount(1, arrived)
+  const send = async () => {
+    await writeFile(info.outputPath('session.jsonl'), input.lines.join('\n') + '\n')
+    const box = pane.getByTestId('composer-input')
+    await box.fill(`jsonl ${info.outputPath('session.jsonl')}`)
+    await box.press('Control+Enter')
+  }
+  await send()
+  await expect(pane.locator(fold)).toHaveAttribute('data-filed-count', '1', arrived)
+  await expect(pane.locator(thinking)).toHaveCount(0)
+  expect(await page.evaluate(() => window.foldAnimations)).toHaveLength(0)
+  input.push([thought('枝で初めての新着')])
+  await send()
+  await expect(pane.locator(thinking)).toBeVisible(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-enter').length)).toBe(1)
+})
+
+test('横並びの外の時計は止まり、見える位置に戻った後だけ進む', async ({ page }, info) => {
+  await instrument(page)
+  await page.setViewportSize({ width: 620, height: 780 })
+  await openDashboard(page)
+  await spawnSession(page)
+  await spawnSession(page)
+  await page.goto(`/p/local/${encodeURIComponent(WORK_DIR)}`)
+  const panes = page.getByTestId('session-view')
+  await expect(panes).toHaveCount(2)
+  const target = panes.first()
+  const input = target.getByTestId('composer-input')
+  const file = info.outputPath('session.jsonl')
+  for (const line of ['hook SessionStart', 'hook UserPromptSubmit']) {
+    await input.fill(line)
+    await input.press('Control+Enter')
+  }
+  await expect(target).toHaveAttribute('data-status', 'working', arrived)
+  await writeFile(file, JSON.stringify({ uuid: 'new-thought', type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [thought('横並びの新着')] } }) + '\n')
+  await input.fill(`jsonl ${file}`)
+  await input.press('Control+Enter')
+  const rail = page.getByTestId('group-rail')
+  await expect(target.locator(thinking)).toBeInViewport(arrived)
+  await page.waitForTimeout(900)
+  await rail.evaluate(el => { el.scrollLeft = el.scrollWidth })
+  await expect(target.locator(thinking)).not.toBeInViewport()
+  await page.waitForTimeout(4500)
+  await expect(target.locator(thinking)).toBeAttached()
+  await rail.evaluate(el => { el.scrollLeft = 0 })
+  await expect(target.locator(thinking)).toBeInViewport()
+  await expect(target.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 4500 })
+  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-enter').length)).toBe(1)
+})
+
+test('差分から実際のファイルを開き、表示の途中で動きの設定を変えても収納できる', async ({ page }, info) => {
+  await instrument(page)
+  const file = info.outputPath('total.ts')
+  await writeFile(file, 'export const total = 42;\n')
+  const input = await live(page, info, info.outputDir)
+  input.push([use('file', 'Edit', file)])
+  input.push([result('file')], edit(['-export const total = 0;', '+export const total = 42;'], file))
+  await input.send()
+  await expect(page.locator(preview)).toBeInViewport(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.map(a => a.name))).toContain('fold-enter')
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 8200 })
+  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name !== 'fold-enter').map(a => a.transform))).toEqual([false, false])
+  await page.locator(fold).getByRole('button').click()
+  await page.getByTestId('diff-preview-file').click()
+  await expect(page.getByTestId('file-column')).toBeVisible(arrived)
+  await expect(page.getByTestId('file-column')).toContainText('42', arrived)
+})
+
+test('浮いた入力欄の下の新着は出るまで待ち、見える位置に戻すとしまう', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  for (let i = 0; i < 22; i++) input.push([answer(`計算した行 ${i}`)])
+  input.push([thought('入力欄の下に隠す記録')])
+  await input.send()
+  const tree = page.getByTestId('transcript-tree')
+  const row = page.locator(thinking)
+  await expect(row).toBeInViewport(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
+  await tree.evaluate(el => { el.scrollTop -= 105 })
+  await page.waitForTimeout(400)
+  const covered = await row.evaluate(el => {
+    const clip = document.querySelector('[data-fold-layer]')!.getBoundingClientRect()
+    const line = el.getBoundingClientRect()
+    return { top: line.top, bottom: clip.bottom, viewport: innerHeight }
+  })
+  expect(covered.top).toBeGreaterThan(covered.bottom)
+  expect(covered.top).toBeLessThan(covered.viewport)
+  await page.waitForTimeout(4400)
+  await expect(row).toBeAttached()
+  await tree.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 5500 })
+  await expect.poll(() => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2)
+})
+
+test('ポインタが行内の別の要素へ移っても、離すまで回収せず、離したら残りだけ進む', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  input.push([thought('名前や数量の表示も確認します。')])
+  await input.send()
+  const row = page.locator(thinking)
+  await expect(row).toBeInViewport(arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
+  await page.waitForTimeout(1700)
+  await row.hover({ position: { x: 8, y: 8 } })
+  await page.waitForTimeout(2400)
+  await row.hover({ position: { x: 100, y: 10 } })
+  await page.waitForTimeout(2200)
+  await expect(row).toBeVisible()
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(900)
+  await expect(row).toBeVisible()
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 2300 })
+  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-travel'))).toHaveLength(1)
+})
+
+test('末尾で読んでいるとき、後着の長い差分とその収納で走る人が入力欄に潜らない', async ({ page }, info) => {
+  await instrument(page)
+  const input = await live(page, info)
+  for (let i = 0; i < 45; i++) input.push([answer(`手順 ${i} を確かめました。`)])
+  input.push([thought('計算を確かめます。')])
+  await input.send()
+  const tree = page.getByTestId('transcript-tree')
+  const tail = () => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await expect(page.locator(thinking)).toBeInViewport(arrived)
+  await expect.poll(tail).toBeLessThanOrEqual(2)
+  input.push([use('patch')])
+  await input.send()
+  await expect(page.locator(activity)).toContainText('実行中', arrived)
+  input.push([result('patch')], edit(Array.from({ length: 20 }, (_, i) => `${i % 2 ? '+' : '-'}const value${i} = ${i};`)))
+  await input.send()
+  await expect(page.locator(preview)).toBeVisible(arrived)
+  await page.waitForTimeout(450)
+  expect(await tail()).toBeLessThanOrEqual(2)
+  const footer = page.getByTestId('transcript-working')
+  await expect(footer).toBeVisible()
+  const checkFooter = async () => {
+    const a = await footer.boundingBox()
+    const b = await page.getByTestId('input-dock').boundingBox()
+    expect(a!.y + a!.height).toBeLessThanOrEqual(b!.y + 1)
+  }
+  await checkFooter()
+  await expect(page.locator(preview)).toHaveCount(0, { timeout: 8500 })
+  await page.waitForTimeout(450)
+  expect(await tail()).toBeLessThanOrEqual(2)
+  await checkFooter()
+  await expect(page.getByTestId('transcript-to-latest')).toHaveCount(0)
+  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-travel').length)).toBeGreaterThan(0)
+})

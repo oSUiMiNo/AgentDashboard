@@ -90,7 +90,18 @@ test('フィクスチャの履歴が構造化ビューに出る', async ({ page 
  * 行は画面に1つも出ない。**開くと中から別のまとめ行が出てくることがある**（サブエージェント
  * の中など）ので、1周では足りない——「畳まれたまとめ行が無い」を条件に回す。
  */
+async function openFolds(page: Parameters<typeof openDashboard>[0]) {
+  const closed = page.locator('[data-kind="fold"][data-expanded="false"] button')
+  await expect(page.locator('[data-kind="fold"], [data-kind="activity"]').first()).toBeVisible(届くまで)
+  for (let guard = 0; guard < 30; guard++) {
+    if (!await closed.count()) return
+    await closed.first().click()
+  }
+  throw new Error('畳みを開き切れなかった')
+}
+
 async function openActivities(page: Parameters<typeof openDashboard>[0]) {
+  await openFolds(page)
   const collapsed = page.locator(
     '[data-testid="transcript-row"][data-kind="activity"][data-expanded="false"]',
   )
@@ -100,6 +111,7 @@ async function openActivities(page: Parameters<typeof openDashboard>[0]) {
 
   // 上限は青天井にしない。開いても減らない形になったら、そこで止めて落とす
   for (let guard = 0; guard < 30; guard += 1) {
+    await openFolds(page)
     if ((await collapsed.count()) === 0) {
       return
     }
@@ -134,8 +146,8 @@ test('サブエージェントの中まで掘れる', async ({ page }) => {
   await startSession(page)
 
   await showTerminal(page)
-  await fireHook(page, 'SessionStart')
   await writeTranscript(page, 'v2.1.220/subagent/session.jsonl')
+  await fireHook(page, 'SessionStart')
   await showTranscript(page)
 
   await openActivities(page)
@@ -147,6 +159,8 @@ test('サブエージェントの中まで掘れる', async ({ page }) => {
   await agentRow.getByRole('button').first().click()
 
   // サブエージェントの行が現れ、開くとその中の作業が見える
+  await expect(page.locator('[data-kind="subagent"], [data-kind="fold"] button[aria-label*="サブエージェント"]').first()).toBeVisible(届くまで)
+  await openFolds(page)
   const subagent = page.locator('[data-testid="transcript-row"][data-kind="subagent"]').first()
   await expect(subagent).toBeVisible(届くまで)
   await subagent.getByRole('button').first().click()
@@ -1121,6 +1135,7 @@ test('中身の無い思考は出ず、前後の活動がひと続きになる',
   await expect(page.locator('[data-testid="transcript-row"][data-kind="thinking"]')).toHaveCount(0)
 
   // 思考を挟んだ2件が、1つのまとめ行に入っている
+  await openFolds(page)
   const まとめ行 = page.locator('[data-testid="transcript-row"][data-kind="activity"]')
   await expect(まとめ行).toHaveCount(1)
   await expect(まとめ行).toHaveAttribute('data-member-count', '2')
@@ -1183,6 +1198,7 @@ test('行のどこを押しても開く（記号だけが押せるのではな�
   await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
   await showTranscript(page)
 
+  await openFolds(page)
   const まとめ行 = page.locator('[data-testid="transcript-row"][data-kind="activity"]').first()
   await expect(まとめ行).toBeVisible(届くまで)
   await expect(まとめ行).toHaveAttribute('data-expanded', 'false')
@@ -2154,6 +2170,7 @@ test('1行の短い本文でも、コピーのボタンは行の高さを変え�
  */
 async function loadThinkingAndCode(page: Parameters<typeof openDashboard>[0]) {
   await loadBodies(page, 'synthetic/thinking-and-code/session.jsonl')
+  await openFolds(page)
   await expect(page.locator('[data-testid="transcript-row"][data-kind="thinking"]')).toHaveCount(2, 届くまで)
 }
 
