@@ -166,13 +166,14 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     }
   }, [cardId])
 
+  const itemKey = useCallback((index: number) => rows[index]?.id ?? index, [rows])
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ESTIMATED_ROW,
     // 並び替えや開け閉めで位置がずれるため、添字ではなくノードIDで同一性を見る。
     // 添字にすると、上に行が増えるたびに実測した高さが誤って捨てられる
-    getItemKey: (index) => rows[index]?.id ?? index,
+    getItemKey: itemKey,
     anchorTo: 'end',
     followOnAppend: true,
     // 開け閉めの間だけ負にして、末尾へ引き直す枝を黙らせる（`lib/tailAnchor.ts`）

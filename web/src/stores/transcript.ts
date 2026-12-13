@@ -280,6 +280,8 @@ interface CardState {
    * しまった中身のIDも引ける必要がある。`flat` を作り直すたびに一緒に作り直す。
    */
   foldOwners: Map<string, NodeId[]>
+  immutableRows: WeakMap<TreeNode, NodeRow>
+  singleFolds: WeakMap<TreeNode, FoldRow>
 }
 
 const cards = new Map<string, CardState>()
@@ -312,6 +314,8 @@ function stateOf(cardId: CardId): CardState {
       rawOpen: new Set(),
       showRewound: false,
       flat: null,
+      immutableRows: new WeakMap(),
+      singleFolds: new WeakMap(),
       foldOwners: new Map(),
     }
     cards.set(cardId, state)
@@ -651,11 +655,17 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const left = runLeft
     runUnits = []
     const id = foldIdOf(branch, scope, left)
-    state.foldOwners.set(
-      id,
-      units.flatMap((unit) => [...unit.members]),
-    )
+    const members = units.length === 1 ? [...units[0].members] : units.flatMap(unit => unit.members)
+    state.foldOwners.set(id, members)
     const expanded = state.expandedFolds.has(id)
+    const single = !expanded && members.length === 1 && units[0].kind === 'thinking' && phaseOf(members[0]) === 'filed'
+      ? state.byId.get(members[0]) : undefined
+    const cached = single && state.singleFolds.get(single)
+    if (cached && cached.id === id && cached.depth === depth) {
+      rows.push(cached)
+      remember(cached)
+      return
+    }
     const projection = projectFoldRun(
       { id, branch, depth, units },
       expanded,
@@ -664,6 +674,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       changesOf,
     )
     if (projection.header) {
+      if (single) state.singleFolds.set(single, projection.header)
       rows.push(projection.header)
       remember(projection.header)
     }
@@ -710,9 +721,9 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           continue
         }
         if (phaseOf(memberId) === 'held') {
-          const label = state.reveal.status?.kind === 'waiting_permission' ? '承認待ち'
-            : child.node.kind === 'tool_call' && ['AskUserQuestion', 'ExitPlanMode'].includes(child.node.name)
-              ? '回答待ち' : '実行中'
+          const label = child.node.kind === 'tool_call' && child.node.name === 'AskUserQuestion' ? '回答待ち'
+            : state.reveal.status?.kind === 'waiting_permission' || (child.node.kind === 'tool_call' && child.node.name === 'ExitPlanMode')
+              ? '承認待ち' : '実行中'
           waiting.set(label, (waiting.get(label) ?? 0) + 1)
         } else tally(counts, child.node)
         const diff = changesOf(child)
@@ -781,6 +792,15 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     // **落とす思考を除いてから数える。** ここを生の並びで数えると、子が中身の無い思考
     // だけの行が「開ける」ことになり、**開いても何も出ない**——いま直しているものと
     // 同じ壊れ方を、1つ内側に作ることになる
+    const cacheable = !fold && !state.children.has(id)
+    const cached = cacheable ? state.immutableRows.get(node) : undefined
+    if (cached && cached.depth === depth && cached.expanded === state.expanded.has(id) &&
+      cached.bodyOpen === state.bodyOpen.has(id) && cached.commandOpen === state.commandOpen.has(id) &&
+      cached.rawOpen === state.rawOpen.has(id)) {
+      rows.push(cached)
+      remember(cached)
+      return
+    }
     const childIds = (state.children.get(id) ?? []).filter((childId) => !droppable(state, childId))
     const hasChildren = childIds.length > 0
     // **活動は畳みへ移るので、本文の行では「開けば出るもの」として数えない**（設計§2-5）。
@@ -812,6 +832,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     }
     rows.push(row)
     remember(row)
+    if (cacheable) state.immutableRows.set(node, row)
     if (expanded && hasChildren) {
       walkSiblings(childIds, depth + 1, () => scope)
     }
@@ -1060,7 +1081,10 @@ function flush() {
     resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
       let parent = state.byId.get(id)?.parent
-      while (parent) {
+      if (!parent) continue
+      const seen = new Set<NodeId>()
+      while (parent && !seen.has(parent)) {
+        seen.add(parent)
         const ancestor = state.byId.get(parent)
         if (!ancestor || ancestor.node.kind === 'tool_call' || ancestor.node.kind === 'subagent' || ancestor.node.kind === 'thinking') {
           if (entry.phase !== 'held') state.reveal.entries.delete(id)
@@ -1103,9 +1127,18 @@ export function appendNodes(cardId: CardId, nodes: TreeNode[], delivery?: Pick<B
 export function suspendTranscript(cardId: CardId) {
   const state = cards.get(cardId)
   if (!state) return
-  pending.delete(cardId)
   const previous = state.reveal
+  const queued = pending.get(cardId)
+  pending.delete(cardId)
   state.reveal = newFoldEpoch(++epoch, previous.maxTs)
+  if (queued) {
+    const ids = new Set<NodeId>()
+    for (const batch of queued) for (const node of batch.nodes) {
+      ids.add(node.id)
+      if (Number.isFinite(node.ts)) state.reveal.maxTs = Math.max(state.reveal.maxTs, node.ts)
+    }
+    state.reveal.previousIds = ids
+  }
   disposeEpoch(cardId)
   if (previous.entries.size) {
     state.flat = null
@@ -1123,7 +1156,7 @@ export function resetTranscript(cardId: CardId) {
 
 export function beginTranscriptEpoch(cardId: CardId, watermark?: number, switching = false, activity = 0) {
   const prior = switching ? cards.get(cardId) : undefined
-  const previousIds = prior ? new Set(prior.byId.keys()) : undefined
+  const previousIds = prior ? new Set([...prior.byId.keys(), ...(prior.reveal.previousIds ?? [])]) : undefined
   let lower = Math.max(watermark || 0, prior?.reveal.maxTs ?? 0, switching ? activity || 0 : 0)
   if (prior) {
     for (const batch of pending.get(cardId) ?? []) for (const item of batch.nodes) {
@@ -1135,7 +1168,7 @@ export function beginTranscriptEpoch(cardId: CardId, watermark?: number, switchi
   const r = stateOf(cardId).reveal
   r.watermark = r.maxTs = lower
   r.previousIds = previousIds
-  r.uncertain = lower === 0 && (switching || watermark === 0)
+  r.uncertain = lower === 0 && switching
   return r.epoch
 }
 
@@ -1144,6 +1177,7 @@ export function updateFoldStatus(cardId: CardId, status: SessionStatus, active: 
   if (!state) return
   const r = state.reveal
   if (r.status?.kind === status.kind && r.active === active) return
+  if (r.status?.kind === 'waiting_input' && status.kind === 'working') r.uncertain = false
   r.status = status
   r.active = active
   if (r.entries.size) {

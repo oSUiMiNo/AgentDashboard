@@ -505,6 +505,37 @@ describe('起こし直しと購読', () => {
     }
   }
 
+  it.each([true, false])('会話切替の前後で重複履歴を動かさず、実際の新着は失わない（reset先行 %s）', async resetFirst => {
+    await useWsStore.getState().connect()
+    latest().accept()
+    useWsStore.getState().subscribeTranscript(CARD)
+    const identify = (session: string, time: number) => latest().deliver({
+      t: 'session_upsert', session: { ...カードの写し({ kind: 'working' }), claude_session_id: session, last_activity_at: time },
+    })
+    const send = (id: string, ts: number) => latest().deliver({ t: 'transcript_append', card_id: CARD,
+      nodes: [{ id, ts, branch: 0, parent: null, node: { kind: 'thinking', text: id } }] })
+    const reset = () => latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 0 })
+    identify('old', 1)
+    reset()
+    send('kept', 10)
+    expect(foldEpoch(CARD)?.entries.size).toBe(1)
+    if (resetFirst) reset()
+    identify('branch', 20)
+    if (!resetFirst) {
+      send('wrong', 40)
+      reset()
+    }
+    send('kept', 31)
+    send('history', 19)
+    send('live', 21)
+    expect(getNode(CARD, 'wrong')).toBeUndefined()
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['live'])
+    latest().deliver({ t: 'session_removed', card_id: CARD })
+    expect(foldEpoch(CARD)).toBeUndefined()
+    send('late', 50)
+    expect(getRows(CARD)).toEqual([])
+  })
+
   /** そのカードが止まったことにする。 */
   function ended() {
     latest().deliver({
@@ -1469,6 +1500,29 @@ describe('構造化ビューで履歴と新着を混ぜない', () => {
     send([item('open', 12)])
     expect(foldEpoch(CARD)!.entries.size).toBe(0)
     expect(getRows(CARD)[0]).toMatchObject({ filedCount: 3 })
+  })
+  it('結果の到着順で直近4件を見せ、先に起動した処理を誤って先に片付けない', async () => {
+    await start()
+    reset(10)
+    const ids = ['a', 'b', 'c', 'd', 'e']
+    send(ids.map(id => tool(id, 'pending', 11)))
+    send([...ids].reverse().map(id => tool(id, 'ok', 11)))
+    expect([...foldEpoch(CARD)!.entries.keys()]).toEqual(['d', 'c', 'b', 'a'])
+    expect(getRows(CARD)[0]).toMatchObject({ kind: 'fold', filedCount: 1 })
+    expect(getRows(CARD)[1]).toMatchObject({ kind: 'activity', members: ['a', 'b', 'c', 'd'] })
+  })
+  it('同一フレームで入力と結果が揃ったツールも1回だけ入り、手で畳んだ後は復活しない', async () => {
+    await start()
+    reset(10)
+    send([item('history', 1)], true)
+    send([tool('b', 'pending', 11), tool('b', 'ok', 11)])
+    expect(foldEpoch(CARD)?.entries.get('b')).toMatchObject({ phase: 'showing', entered: false })
+    const id = getRows(CARD)[0].id
+    toggleFold(CARD, id)
+    toggleFold(CARD, id)
+    send([tool('b', 'ok', 11)])
+    expect(foldEpoch(CARD)?.entries.size).toBe(0)
+    expect(getRows(CARD)[0]).toMatchObject({ filedCount: 2 })
   })
   it('枝分かれの履歴500＋500＋1件は初めから畳み、巻き戻しで旧枝の時計だけ捨てる', async () => {
     await start()

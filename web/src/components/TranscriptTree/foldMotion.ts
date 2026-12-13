@@ -6,7 +6,7 @@ import { emptyFoldCounts, foldSummaryParts, toolKindOf } from '@/lib/transcriptF
 
 const motion = {
   enter: 160, gather: 96, appear: 48, travel: 192, receive: 152, rise: 60, settle: 96,
-  out: 'cubic-bezier(.2,.8,.2,1)', in: 'cubic-bezier(.4,0,.2,1)', spring: 'cubic-bezier(.16,1,.3,1)',
+  shift: 'cubic-bezier(.32,.06,.24,1)', out: 'cubic-bezier(.2,.8,.2,1)', in: 'cubic-bezier(.4,0,.2,1)', spring: 'cubic-bezier(.16,1,.3,1)',
 }
 const flying = new Set<HTMLElement>()
 
@@ -68,7 +68,12 @@ export function foldMotion(card: string, layer: HTMLElement) {
 
   function play(element: HTMLElement, id: string, frames: Keyframe[], duration: number, delay = 0, easing = 'linear', persist = false) {
     if (!element.animate) return
-    const a = element.animate(frames, { duration, delay, easing, fill: persist ? 'both' : 'backwards', id: `fold-${id}` })
+    let a: Animation
+    try {
+      a = element.animate(frames, { duration, delay, easing, fill: persist ? 'both' : 'backwards', id: `fold-${id}` })
+    } catch {
+      return
+    }
     animations.add(a)
     a.onfinish = () => {
       if (!persist) animations.delete(a)
@@ -77,7 +82,9 @@ export function foldMotion(card: string, layer: HTMLElement) {
   }
 
   function cancelMotion() {
-    for (const animation of animations) animation.cancel()
+    for (const animation of animations) {
+      try { animation.cancel() } catch { continue }
+    }
     animations.clear()
     for (const el of previous.splice(0)) el.remove()
     layer.replaceChildren()
@@ -183,7 +190,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
       { transform: `translate(${dx}px,${dy}px) scale(.62)`, opacity: 0 },
     ], far ? 160 : motion.travel, 0, far ? motion.out : 'linear', true)
     for (const { surface, delta } of flip) {
-      play(surface, 'shift', [{ transform: `translateY(${delta}px)` }, { transform: 'none' }], motion.travel, 0, 'cubic-bezier(.32,.06,.24,1)')
+      play(surface, 'shift', [{ transform: `translateY(${delta}px)` }, { transform: 'none' }], motion.travel, 0, motion.shift)
     }
     if (end && visible(center(end))) {
       if (!old.size && target) {

@@ -10,7 +10,7 @@
  * 通常のプレビューと全文を同時には置かない。
  */
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CardId } from '@/lib/protocol'
 import type { DiffPreviewRow } from '@/lib/transcriptFold'
 import { diffForTool, previewLines } from '@/lib/diff'
@@ -44,10 +44,8 @@ export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: Di
     measure()
     return () => observer.disconnect()
   }, [node, row.expanded])
-  if (!node || node.node.kind !== 'tool_call') {
-    return null
-  }
-  const diff = diffForTool(node.node)
+  const diff = useMemo(() => node?.node.kind === 'tool_call' ? diffForTool(node.node) : null, [node])
+  const preview = useMemo(() => diff?.kind === 'changes' ? previewLines(diff.source, 16) : null, [diff])
   if (!diff) {
     return null
   }
@@ -79,8 +77,7 @@ export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: Di
         </button>
       </>
     )
-  } else {
-    const preview = previewLines(diff.source, 16)
+  } else if (preview) {
     body = (
       <>
         <div ref={previewRef} className="diff diff-preview-lines">

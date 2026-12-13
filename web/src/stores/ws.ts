@@ -80,7 +80,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
-import { appendNodes, beginTranscriptEpoch, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
+import { appendNodes, beginTranscriptEpoch, foldEpoch, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
@@ -286,8 +286,14 @@ function noteTranscriptStatus(meta: Pick<SessionMeta, 'card_id' | 'status' | 'su
   if (!feed) return
   const session = meta.claude_session_id
   if (session && feed.session && session !== feed.session) {
-    if (feed.resetAhead) feed.resetAhead = false
-    else {
+    if (feed.resetAhead) {
+      feed.resetAhead = false
+      const r = foldEpoch(id)
+      if (r && r.epoch === feed.epoch && meta.last_activity_at > r.watermark) {
+        r.watermark = meta.last_activity_at
+        r.uncertain = false
+      }
+    } else {
       feed.switching = true
       feed.epoch = undefined
       suspendTranscript(id)

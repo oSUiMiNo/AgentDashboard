@@ -4,7 +4,7 @@ import { isFoldHeld, toolKindOf } from './transcriptFold'
 
 export const REVEAL_DEFAULTS = { normalMs: 4000, diffMs: 6000, maxReady: 4 }
 export type Source = 'stream' | 'snapshot' | 'legacy-first'
-export type Blocker = 'outside' | 'hidden' | 'pointer' | 'focus' | 'selection' | 'detail' | 'scroll'
+export type Blocker = 'outside' | 'hidden' | 'pointer' | 'focus' | 'selection' | 'detail'
 export interface RevealEntry {
   phase: 'held' | 'showing' | 'filing'
   remainingMs: number
@@ -101,7 +101,10 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
   const valid = Number.isFinite(ts) && ts > 0
   if (valid) {
     r.maxTs = Math.max(r.maxTs, ts)
-    if (source !== 'stream') r.watermark = Math.max(r.watermark, ts)
+    if (source !== 'stream') {
+      r.watermark = Math.max(r.watermark, ts)
+      r.uncertain = false
+    }
   }
   if (branch > r.branch) {
     r.branch = branch
@@ -117,21 +120,23 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
   const entry = r.entries.get(id)
   const pending = node.kind === 'tool_call' && node.status === 'pending'
   const completion = old?.node.kind === 'tool_call' && old.node.status === 'pending' && !pending
-  if (completion && source !== 'stream') r.entries.delete(id)
+  if (completion) r.entries.delete(id)
   if (old && !completion) return
   const eligible = source === 'stream' && (completion ? entry?.eligible : fresh && !r.uncertain)
   if (!pending && !eligible && node.kind !== 'subagent' && !(node.kind === 'tool_call' && (node.name === 'Agent' || node.name === 'Task'))) return
   r.entries.set(id, {
     phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0,
-    entered: !!completion && node.kind === 'tool_call' && !diffForTool(node),
+    entered: !!entry?.entered && node.kind === 'tool_call' && !diffForTool(node),
     blockers: new Set(['outside']), epoch: r.epoch, eligible: !!eligible || (pending && source !== 'stream'), diff: false,
   })
 }
 
 export function held(tree: FoldTree, item: TreeNode): boolean {
   const r = tree.reveal
-  return isFoldHeld({ ...tree, node: item, status: r.entries.has(item.id) ? r.status : undefined,
-    finished: r.finished, active: r.active, candidate: r.entries.has(item.id) })
+  if (item.node.kind !== 'tool_call' && item.node.kind !== 'subagent') return false
+  const candidate = r.entries.has(item.id)
+  return isFoldHeld({ byId: tree.byId, children: tree.children, node: item, status: candidate ? r.status : undefined,
+    finished: r.finished, active: r.active, candidate })
 }
 
 export function resolveHeld(tree: FoldTree) {
@@ -156,6 +161,8 @@ export function resolveHeld(tree: FoldTree) {
       continue
     }
     const node = item.node
+    if ((r.status?.kind === 'waiting_input' || r.status?.kind === 'ended') &&
+      (node.kind === 'subagent' || (node.kind === 'tool_call' && ['Agent', 'Task'].includes(node.name)))) r.finished.add(id)
     entry.diff = node.kind === 'tool_call' && diffForTool(node)?.kind === 'changes'
     entry.phase = 'showing'
     entry.remainingMs = entry.diff ? REVEAL_DEFAULTS.diffMs : REVEAL_DEFAULTS.normalMs

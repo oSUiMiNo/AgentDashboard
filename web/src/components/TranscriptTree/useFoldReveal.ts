@@ -41,6 +41,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   let disposed = false
   let anchor: Anchor | undefined
   let frame = 0
+  let revision = 0
   let expectedScroll = -1
   let previousWidth = 0
   let inset = -1
@@ -53,7 +54,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   let pointer: Element | null = null
   const current = () => foldEpoch(cardId)
   const busy = () => navigating || suppressed
-  const disabled = () => pageHidden || doc.hidden || !!box.closest('[hidden],[inert],.hidden')
+  const disabled = () => pageHidden || doc.hidden || !!box.closest('[hidden],[inert],.hidden') || box.checkVisibility?.({ visibilityProperty: true }) === false
 
   function abortFiling() {
     const now = performance.now()
@@ -62,6 +63,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   }
 
   function reset() {
+    watch(false)
+    revision = 0
     cancelAnimationFrame(frame)
     frame = 0
     expectedScroll = -1
@@ -84,11 +87,18 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
 
   function deadline() {
     let due = Math.min(idleAt, motion.deadline())
-    for (const entry of current()?.entries.values() ?? []) due = Math.min(due, dueAt(entry))
+    if (busy()) return due
+    let filing = Infinity
+    for (const entry of current()?.entries.values() ?? []) {
+      if (entry.phase === 'filing') filing = Math.min(filing, dueAt(entry))
+      else due = Math.min(due, dueAt(entry))
+    }
+    if (Number.isFinite(filing)) return filing
     return due
   }
 
   function before(change: FoldChange) {
+    revision = change.revision
     if (change.reason === 'manual') {
       abortFiling()
       anchor = undefined
@@ -121,7 +131,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     let previousHeight = -1, rounds = 0
     cancelAnimationFrame(frame)
     function align() {
-      if (disposed || current()?.epoch !== change.epoch || busy() || disabled()) return
+      if (disposed || revision !== change.revision || current()?.epoch !== change.epoch || busy() || disabled()) return
       const rect = layer.getBoundingClientRect()
       if (tail) {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) virtualizer.scrollToEnd({ behavior: 'auto' })
@@ -140,6 +150,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       updateTail()
       const height = box.scrollHeight
       if (settled(previousHeight, height, rounds, SETTLE_FRAME_LIMIT)) {
+        if (!current()?.entries.size) rendered = []
         frame = 0
         return
       }
@@ -150,9 +161,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     align()
     if (change.reason === 'timeout') {
       const top = layer.getBoundingClientRect().top
-      for (const [id, y] of old) old.set(id, y + top)
-      motion.playReceipt(rendered, old, fixed)
-      for (const [id, y] of old) old.set(id, y - top)
+      motion.playReceipt(rendered, new Map([...old].map(([id, y]) => [id, y + top])), fixed)
     }
   }
 
@@ -160,7 +169,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     const entries = current()?.entries
     const relevant = rendered.filter(row => row.owners.some(id => {
       const e = entries?.get(id)
-      return e && e.phase !== 'held' && (!e.diff || row.row.kind === 'diff-preview')
+      return e && (e.phase !== 'held' || !e.entered) && (!e.diff || row.row.kind === 'diff-preview')
     }))
     const next = new Set(relevant.map(row => row.box))
     for (const el of observed) if (!next.has(el)) {
@@ -170,7 +179,12 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       local?.unobserve(el)
       screen?.unobserve(el)
     }
-    if (!next.size) return
+    if (!next.size) {
+      local?.disconnect()
+      screen?.disconnect()
+      local = screen = undefined
+      return
+    }
     const margin = Math.round(parseFloat(getComputedStyle(box).paddingBottom) || 0)
     if (!local || margin !== inset) {
       local?.disconnect()
@@ -202,6 +216,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     if (disposed) return
     const r = current()
     if (!r || !r.entries.size) {
+      if (motion.deadline() !== Infinity && disabled()) motion.cancelMotion()
+      if (motion.deadline() === Infinity) watch(false)
       scheduleNearestDeadline()
       return
     }
@@ -212,7 +228,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     let cancel = false
     const entering = new Set<HTMLElement>()
     for (const [id, entry] of r.entries) {
-      if (entry.phase === 'held') continue
+      if (entry.phase === 'held' && entry.entered) continue
       const own = rendered.filter(row => row.owners.includes(id))
       const main = own.find(({ row }) => !entry.diff || row.kind === 'diff-preview')
       let visible = false
@@ -221,10 +237,13 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
         visible = Math.min(b.bottom, rect.bottom, innerHeight) > Math.max(b.top, rect.top, 0) &&
           Math.min(b.right, rect.right, innerWidth) > Math.max(b.left, rect.left, 0)
       }
+      if (entry.phase === 'held') {
+        if (visible) entry.entered = true
+        continue
+      }
       const filing = entry.phase === 'filing'
       setBlocker(entry, 'outside', !visible, now)
       setBlocker(entry, 'hidden', hidden, now)
-      setBlocker(entry, 'scroll', busy(), now)
       setBlocker(entry, 'focus', own.some(row => row.box.contains(doc.activeElement)), now)
       setBlocker(entry, 'selection', own.some(row => ranges.some(range => range.intersectsNode(row.box))), now)
       setBlocker(entry, 'pointer', own.some(row => row.box.contains(pointer) || [...touches.values()].some(el => row.box.contains(el))), now)
@@ -237,7 +256,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
         if (mode() === 'lively') entering.add(main.surface)
       }
     }
-    if (cancel || hidden && motion.deadline() !== Infinity) abortFiling()
+    if (cancel || (hidden && motion.deadline() !== Infinity)) abortFiling()
     for (const el of entering) motion.enter(el)
     if (!busy()) commitFoldBatch(cardId, r.epoch, limitReady(r.entries), 'overflow')
     scheduleNearestDeadline()
@@ -271,21 +290,23 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     }
     suppressed = next.suppressed
     rows = next.rows
-    if (anchor || current()?.entries.size || rendered.length) {
+    if (anchor || current()?.entries.size || rendered.length || observed.size) {
+      if (current()?.entries.size) watch(true)
       rendered = renderedRows(box, rows)
       if (anchor) {
         const saved = anchor
         anchor = undefined
-        if (current()?.epoch === saved.change.epoch) restore(saved)
+        if (current()?.epoch === saved.change.epoch && revision === saved.change.revision) restore(saved)
       }
       observe()
       check()
-      if (!current()?.entries.size) rendered = []
+      if (!current()?.entries.size && !frame) rendered = []
     }
   }
 
   function scroll() {
     if (Math.abs(expectedScroll - box.scrollTop) < .5) return
+    if (!navigating && box.scrollHeight - box.clientHeight - box.scrollTop <= 1) return
     interrupt()
   }
   function interrupt() {
@@ -321,15 +342,29 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     previousWidth = box.clientWidth
     if (current()?.entries.size) { observe(); check() }
   })
-  resize.observe(layer)
-  const visibilityWatch = new MutationObserver(() => { if (current()?.entries.size) { observe(); check() } })
-  for (let parent = box.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
-    visibilityWatch.observe(parent, { attributes: true, attributeFilter: ['inert', 'hidden', 'class'] })
+  const visibilityWatch = new MutationObserver(() => {
+    if (current()?.entries.size) observe()
+    check()
+  })
+  let watching = false
+  function watch(active: boolean) {
+    if (active === watching) return
+    watching = active
+    if (!active) {
+      resize.disconnect()
+      visibilityWatch.disconnect()
+      doc.removeEventListener('selectionchange', update)
+      return
+    }
+    doc.addEventListener('selectionchange', update)
+    resize.observe(layer)
+    for (let parent = box.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+      visibilityWatch.observe(parent, { attributes: true, attributeFilter: ['inert', 'hidden', 'class'] })
+    }
   }
   const events = new AbortController()
   const opts = { signal: events.signal, passive: true }
   doc.addEventListener('visibilitychange', visibility, opts)
-  doc.addEventListener('selectionchange', update, opts)
   window.addEventListener('pagehide', hide, opts)
   window.addEventListener('pageshow', show, opts)
   reduce.addEventListener('change', changeMode, opts)
@@ -346,8 +381,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     dispose() {
       disposed = true
       events.abort()
-      resize.disconnect()
-      visibilityWatch.disconnect()
+      watch(false)
       unregister()
     },
   }

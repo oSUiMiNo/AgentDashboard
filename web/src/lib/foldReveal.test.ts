@@ -127,3 +127,32 @@ it('2区画の期限は1本、同時満期をまとめて進め、破棄して�
     vi.useRealTimers()
   }
 })
+
+it('結果だけで非同期か分からない子は、別の子が動く間は保護し、入力待ち後は復活させない', () => {
+  const { tree, put, r } = example()
+  r.status = { kind: 'waiting_subagents' }
+  r.active = 1
+  put('run', { ...pending, name: 'Agent', status: 'ok' })
+  expect(r.entries.get('run')?.phase).toBe('held')
+  r.active = 0
+  resolveHeld(tree)
+  expect(r.entries.get('run')?.phase).toBe('held')
+  r.status = { kind: 'waiting_input' }
+  resolveHeld(tree)
+  expect(r.entries.get('run')?.phase).toBe('showing')
+  r.status = { kind: 'working' }
+  r.active = 1
+  resolveHeld(tree)
+  expect(r.entries.get('run')?.phase).toBe('showing')
+})
+
+it('親を開いていなくても中の処理の終了まで保護する', () => {
+  const { put, r } = example()
+  put('parent', { ...pending, name: 'Agent' })
+  put('agent:s', { kind: 'subagent', agent_type: 'test', spawn_depth: 1 }, 'stream', 'parent')
+  put('worker', pending, 'stream', 'agent:s')
+  put('parent', { ...pending, name: 'Agent', status: 'ok' })
+  expect(r.entries.get('parent')?.phase).toBe('held')
+  put('worker', { ...pending, status: 'error' }, 'stream', 'agent:s')
+  expect(r.entries.get('parent')?.phase).toBe('showing')
+})

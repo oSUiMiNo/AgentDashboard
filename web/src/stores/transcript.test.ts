@@ -96,6 +96,17 @@ function tool(status: 'pending' | 'ok'): Node {
 }
 
 describe('履歴ストア', () => {
+  it('無関係な追記で既存の本文を描き直さず、本文の更新や開閉では差し替える', () => {
+    appendNodes(CARD, [node('a', null, { kind: 'assistant_text', text: 'A' })])
+    const first = rowsOf(CARD)[0]
+    appendNodes(CARD, [node('b', null, { kind: 'assistant_text', text: 'B' })])
+    expect(rowsOf(CARD)[0]).toBe(first)
+    toggleBody(CARD, 'a')
+    expect(rowsOf(CARD)[0]).not.toBe(first)
+    appendNodes(CARD, [node('a', null, { kind: 'assistant_text', text: 'C' })])
+    expect(rowsOf(CARD)[0]).toMatchObject({ node: { text: 'C' }, bodyOpen: true })
+  })
+
   it('同じIDのノードは上書きされる', () => {
     appendNodes(CARD, [node('t1', null, tool('pending'))])
     appendNodes(CARD, [node('t1', null, tool('ok'))])

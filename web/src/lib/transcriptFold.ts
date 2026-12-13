@@ -328,7 +328,8 @@ export function isFoldHeld({ node, byId, children, status, finished, active = 0,
     const key = typeof result?.agentId === 'string' ? `agent:${result.agentId}` : undefined
     if ((key && finished?.has(key)) || children.get(node.id)?.some(id => finished?.has(id))) return false
     const async = result?.status === 'async_launched' || (tool.input as { run_in_background?: boolean } | null)?.run_in_background
-    if (async && tool.status !== 'error' && result?.status !== 'completed' && candidate &&
+    const uncertain = status?.kind === 'waiting_subagents' || active > 0
+    if ((async || uncertain) && tool.status !== 'error' && result?.status !== 'completed' && candidate &&
       status?.kind !== 'ended' && (status?.kind !== 'waiting_input' || active > 0)) return true
   } else if (inner.kind === 'subagent' && candidate && status && status.kind !== 'ended' &&
     (status.kind !== 'waiting_input' || active > 0)) return true
