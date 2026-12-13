@@ -57,12 +57,16 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
         >
           <span data-fold-target={row.id} className="flex min-w-0 flex-1 items-baseline gap-1.5">
             <span className="fold-summary-full text-fold-muted min-w-0 shrink truncate">
-              {parts.map((part, index) => (
-                <span key={part.kind}>
-                  <span data-fold-count={part.kind}>{part.text}</span>
-                  {index < parts.length - 1 ? '・' : ''}
-                </span>
-              ))}
+              {parts.length === 0 ? (
+                '作業の記録'
+              ) : (
+                parts.map((part, index) => (
+                  <span key={part.kind}>
+                    <span data-fold-count={part.kind}>{part.text}</span>
+                    {index < parts.length - 1 ? '・' : ''}
+                  </span>
+                ))
+              )}
             </span>
             {/* 狭い区画では「作業 7件」へ。意味は `aria-label` が全文で持つ */}
             <span className="fold-summary-compact text-fold-muted shrink-0">

@@ -321,69 +321,106 @@ export interface DiffPreviewLines {
  * 長い置換で削除だけで枠が尽きないよう、末尾の削除を1行残して追加を1行入れる。
  */
 export function previewLines(source: DiffSource, maxLines = 16): DiffPreviewLines {
-  const all: PreviewLine[] = []
-  source.hunks.forEach((hunk, index) => {
-    if (index > 0) {
-      all.push({ kind: 'gap', oldLine: null, newLine: null, content: '…' })
-    }
-    for (const change of hunk.changes) {
-      if (change.type === 'insert') {
-        all.push({
-          kind: 'insert',
-          oldLine: null,
-          newLine: change.lineNumber ?? null,
-          content: change.content,
-        })
-      } else if (change.type === 'delete') {
-        all.push({
-          kind: 'delete',
-          oldLine: change.lineNumber ?? null,
-          newLine: null,
-          content: change.content,
-        })
-      } else {
-        all.push({
-          kind: 'normal',
-          oldLine: change.oldLineNumber ?? null,
-          newLine: change.newLineNumber ?? null,
-          content: change.content,
-        })
+  const first = source.hunks[0]
+  // 最初の変更より前の文脈は2行まで（数えるのは先頭の塊の先頭だけ）
+  let leading = 0
+  if (first) {
+    for (const change of first.changes) {
+      if (change.type !== 'normal') {
+        break
       }
+      leading += 1
+    }
+  }
+  const skip = Math.max(0, leading - 2)
+
+  // **表示行の総数は、変更の件数から O(hunk) で出す。** 大きな差分でも
+  // 全行の文字を作らない（設計§7の「整形済みの行を持たない」）
+  let total = 0
+  source.hunks.forEach((hunk, index) => {
+    total += hunk.changes.length
+    if (index > 0) {
+      total += 1
     }
   })
+  total = Math.max(0, total - skip)
 
-  // 最初の変更より前の文脈は2行まで
-  const firstChange = all.findIndex((line) => line.kind === 'insert' || line.kind === 'delete')
-  if (firstChange > 2) {
-    all.splice(0, firstChange - 2)
+  const lines: PreviewLine[] = []
+  /** 窓のすぐ次（削除と追加の入れ替えの判断に使う）。 */
+  let firstAfter: PreviewLine | null = null
+  /** 窓の後ろで最初に現れる追加（長い削除の並びの後ろ）。 */
+  let nextInsert: PreviewLine | null = null
+  let skipped = 0
+
+  outer: for (let index = 0; index < source.hunks.length; index += 1) {
+    if (index > 0) {
+      if (lines.length < maxLines) {
+        lines.push({ kind: 'gap', oldLine: null, newLine: null, content: '…' })
+      } else if (firstAfter === null) {
+        firstAfter = { kind: 'gap', oldLine: null, newLine: null, content: '…' }
+        break
+      }
+    }
+    for (const change of source.hunks[index]!.changes) {
+      if (index === 0 && change.type === 'normal' && skipped < skip) {
+        skipped += 1
+        continue
+      }
+      const line = toPreviewLine(change)
+      if (lines.length < maxLines) {
+        lines.push(line)
+        continue
+      }
+      if (firstAfter === null) {
+        firstAfter = line
+      }
+      if (line.kind === 'insert') {
+        nextInsert = line
+        break outer
+      }
+      if (line.kind !== 'delete') {
+        // 削除の並びが切れたら、後ろに追加があっても入れ替えの対象にしない
+        break outer
+      }
+    }
   }
 
-  const total = all.length
-  if (total <= maxLines) {
-    return { lines: all, total, truncated: false }
-  }
-
-  const lines = all.slice(0, maxLines)
   // 削除だけで枠が尽きたら、**削除を1行残して**、追加を1行入れる（設計§7）。
   // 追加が窓のすぐ次なら入れ替え、離れていれば `…` を挟む。
-  const rest = all.slice(maxLines)
-  const insertAt = rest.findIndex((line) => line.kind === 'insert')
-  if (insertAt >= 0 && lines[lines.length - 1]?.kind === 'delete') {
-    const need = insertAt === 0 ? 1 : 2
+  if (total > maxLines && lines[lines.length - 1]?.kind === 'delete') {
     let trailingDeletes = 0
     for (let i = lines.length - 1; i >= 0 && lines[i].kind === 'delete'; i -= 1) {
       trailingDeletes += 1
     }
-    const canPop = Math.min(need, Math.max(0, trailingDeletes - 1), lines.length - 1)
-    if (canPop >= 1) {
+    if (firstAfter?.kind === 'insert' && trailingDeletes > 1) {
+      lines.pop()
+      lines.push(firstAfter)
+    } else if (nextInsert && trailingDeletes > 1) {
+      const canPop = Math.min(2, trailingDeletes - 1)
       lines.length -= canPop
-      if (need === 2 && canPop === 2) {
+      if (canPop === 2) {
         lines.push({ kind: 'gap', oldLine: null, newLine: null, content: '…' })
       }
-      lines.push(rest[insertAt]!)
+      lines.push(nextInsert)
     }
   }
-  return { lines, total, truncated: true }
+
+  return { lines, total, truncated: total > maxLines }
+}
+
+function toPreviewLine(change: ChangeData): PreviewLine {
+  if (change.type === 'insert') {
+    return { kind: 'insert', oldLine: null, newLine: change.lineNumber ?? null, content: change.content }
+  }
+  if (change.type === 'delete') {
+    return { kind: 'delete', oldLine: change.lineNumber ?? null, newLine: null, content: change.content }
+  }
+  return {
+    kind: 'normal',
+    oldLine: change.oldLineNumber ?? null,
+    newLine: change.newLineNumber ?? null,
+    content: change.content,
+  }
 }
 
 /** 差分の増減行数（折り畳んだままでも規模が分かるように出す）。 */
