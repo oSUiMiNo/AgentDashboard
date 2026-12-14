@@ -89,7 +89,8 @@ def first_group(pattern, text, default=None):
     return m.group(1) if m else default
 
 running_version = first_group(r"走行\s*([0-9][^\s／/]*)", state.get("version", ""))
-disk_version = state.get("disk_version", "")
+disk_version_raw = state.get("disk_version", "")
+disk_version = disk_version_raw if re.fullmatch(r"[0-9][^\s／/]*", disk_version_raw or "") else ""
 pid = os.environ.get("SDU_DASH_PID", "").strip()
 reservation = first_group(r"予約[:：]\s*([^\s／/、)）]+)", state.get("state_dir", ""), "なし")
 
@@ -118,11 +119,21 @@ else:
 fields = []
 failed = []
 pid_missing_reason = None
+version_missing_reason = None
 
 if running_version and disk_version:
     version_pattern = r"走行\s*[0-9][^\s／/、)）]*\s*[／/]\s*ディスク\s*[0-9][^\s、)）]*"
     version_new = f"走行 {running_version}／ディスク {disk_version}"
     fields.append(("走行版・ディスクの版", version_pattern, version_new))
+else:
+    missing = []
+    if not running_version:
+        missing.append(f"走行の版（running-state の version：{state.get('version', '')!r}）")
+    if not disk_version:
+        missing.append(f"ディスクの版（running-state の disk_version：{disk_version_raw!r}）")
+    version_missing_reason = "・".join(missing)
+    print(f"state-doc-update: 走行版・ディスクの版は引けなかった：{version_missing_reason}", file=sys.stderr)
+    failed.append(f"手で直す：走行版・ディスクの版（引けなかった：{version_missing_reason}）")
 
 if pid and start_time:
     pidtime_pattern = r"PID\s*\d+・[0-9]{2}-[0-9]{2}\s+[0-9:]{8}\s*起動"
@@ -170,6 +181,10 @@ for label, pattern, new_value in unmarked_fields:
 
 for line in failed:
     print(line)
+
+if version_missing_reason:
+    print("差分が確定しない欄があるため何も書かない")
+    sys.exit(4)
 
 if not edits and not marked:
     print("差分が確定しない欄があるため何も書かない")
