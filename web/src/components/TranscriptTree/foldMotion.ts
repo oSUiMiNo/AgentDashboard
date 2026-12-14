@@ -208,7 +208,8 @@ export function foldMotion(card: string, layer: HTMLElement) {
     const preferred = kinds.find(([key]) => key === 'edited')
     const numberRect = ([key, el]: [string, HTMLElement]) => {
       const rect = (el.querySelector('[data-fold-number]') ?? el).getBoundingClientRect()
-      return key === 'total' || rect.right <= limit ? rect : undefined
+      const truncated = el.closest('.fold-summary-full') ? rect.right > limit : false
+      return key === 'total' || !truncated ? rect : undefined
     }
     const end = (preferred && numberRect(preferred)) ?? kinds.map(numberRect).find(Boolean) ??
       changes.find(([key]) => key === 'added' || key === 'removed')?.[1].getBoundingClientRect() ?? target?.getBoundingClientRect()

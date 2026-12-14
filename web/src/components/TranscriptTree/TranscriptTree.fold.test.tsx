@@ -69,6 +69,17 @@ function editNode(
   })
 }
 
+function failedNode(id = 'f1', parent: string | null = 'a1'): TreeNode {
+  return node(id, parent, {
+    kind: 'tool_call',
+    name: 'Read',
+    input: { file_path: 'src/b.ts' },
+    result: null,
+    status: 'error',
+    subagent: null,
+  })
+}
+
 function said(id = 'a1'): TreeNode {
   return node(id, null, { kind: 'assistant_text', text: '作業します' })
 }
@@ -115,6 +126,32 @@ describe('畳みの一行', () => {
     await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
     await waitForRows(2)
     expect(rowsOf('fold')[0]!.dataset.expanded).toBe('false')
+  })
+
+  it('要約が省略される幅でも、失敗の数は省略されない札で出す', async () => {
+    appendNodes(CARD, [said(), failedNode('f1'), editNode('e1', { added: 3, removed: 1 })])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(2)
+
+    const fold = rowsOf('fold')[0]!
+    const target = fold.querySelector<HTMLElement>('[data-fold-target]')!
+    const summary = target.querySelector<HTMLElement>('.fold-summary-full')!
+    const compact = target.querySelector<HTMLElement>('.fold-summary-compact')!
+    const failedSlot = target.querySelector<HTMLElement>('[data-fold-slot="failed"]')!
+    const diff = within(fold).getByTestId('fold-diff')
+
+    // 失敗は省略される要約の外にあり、幅が足りなくても縮まない
+    expect(failedSlot).not.toBeNull()
+    expect(summary.contains(failedSlot)).toBe(false)
+    expect(failedSlot.className).toContain('shrink-0')
+    expect(failedSlot.querySelector('[data-fold-count="failed"]')?.textContent).toBe('失敗 1')
+    expect(summary.textContent).not.toContain('失敗')
+    // 狭い区画の短い形の後ろ・差分の札の前
+    const order = [...target.children]
+    expect(order.indexOf(failedSlot)).toBeGreaterThan(order.indexOf(compact))
+    expect(order.indexOf(failedSlot)).toBeLessThan(order.indexOf(diff))
+    // 読み上げは今までどおり失敗を含む全文を持つ
+    expect(within(fold).getByRole('button').getAttribute('aria-label')).toContain('失敗 1')
   })
 })
 

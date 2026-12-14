@@ -25,6 +25,8 @@ function fullSummary(row: FoldRow): string {
 
 export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => void }) {
   const parts = foldSummaryParts(row.counts)
+  const detailParts = parts.filter((part) => part.kind !== 'failed')
+  const failed = parts.find((part) => part.kind === 'failed')
   const summary = fullSummary(row)
   const diffText = row.diff ? ` +${row.diff.added} −${row.diff.removed}` : ''
   const label = `${summary}${diffText}${row.expanded ? ' を畳む' : ' を開く'}`
@@ -60,12 +62,12 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
               {parts.length === 0 ? (
                 '作業の記録'
               ) : (
-                parts.map((part, index) => (
+                detailParts.map((part, index) => (
                   <span key={part.kind} data-fold-slot={part.kind} className="inline-block">
                     <span data-fold-count={part.kind}>
                       {part.text.slice(0, part.text.lastIndexOf(' '))} <span data-fold-number="">{part.count}</span>
                     </span>
-                    {index < parts.length - 1 ? '・' : ''}
+                    {index < detailParts.length - 1 ? '・' : ''}
                   </span>
                 ))
               )}
@@ -74,6 +76,13 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
             <span data-fold-count="total" className="fold-summary-compact text-fold-muted shrink-0">
               作業 <span data-fold-number="">{row.filedCount}</span>件
             </span>
+            {failed && (
+              <span data-fold-slot="failed" className="shrink-0 whitespace-nowrap text-red-400">
+                <span data-fold-count="failed">
+                  失敗 <span data-fold-number="">{failed.count}</span>
+                </span>
+              </span>
+            )}
             {row.diff && (
               <span data-fold-slot="diff" data-testid="fold-diff" className="shrink-0 text-xs">
                 <span data-fold-count="added" className="text-emerald-400">
