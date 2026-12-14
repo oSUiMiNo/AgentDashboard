@@ -25,7 +25,7 @@ async function monitor(page: Page) {
     const tasks: { start: number; end: number; duration: number }[] = []
     const origins = new Map<Element, { id: string; top: number }>()
     const identity = (el: HTMLElement) => el.dataset.rowId ?? el.dataset.index
-    let rich = 0, calm = 0, shifts = 0
+    let rich = 0, calm = 0, shifts = 0, still = 0, flights = 0, unveils = 0, lights = 0
     let enters = 0, measurements = 0, copies = 0, panes = 0, minPanes = Infinity, gathers = 0, maxTail = 0, maxDrift = 0
     let since = Infinity, last = 0, moving = 0, active = false, latestInput = -Infinity
     const animate = Element.prototype.animate
@@ -33,13 +33,18 @@ async function monitor(page: Page) {
       const a = animate.call(this, frames, options)
       if (active && a.id === 'fold-enter') enters++
       if (active && a.id === 'fold-shift') shifts++
+      if (active && a.id === 'fold-condense') flights++
+      if (active && a.id === 'fold-unveil') unveils++
+      if (active && a.id === 'fold-highlight') lights++
       if (active && a.id === 'fold-gather') {
-        if (a.effect?.getTiming().duration === 96) rich++
-        if (a.effect?.getTiming().duration === 100) calm++
+        const duration = a.effect?.getTiming().duration
+        if (duration === 96 || duration === 180) rich++
+        if (duration === 100) calm++
+        if (duration === 80) still++
         const t = performance.now()
         gathers++
         windows.push(t)
-        moving = t + 425
+        moving = t + 450
         copies = Math.max(copies, document.querySelectorAll('[data-fold-ghost]').length)
       }
       return a
@@ -112,12 +117,12 @@ async function monitor(page: Page) {
       finishFoldMeasurement() {
         active = false
         const all = intervals.map(([, dt]) => dt)
-        const during = intervals.filter(([t, dt]) => windows.some(w => t >= w && t - dt <= w + 425)).map(([,dt]) => dt)
+        const during = intervals.filter(([t, dt]) => windows.some(w => t >= w && t - dt <= w + 450)).map(([,dt]) => dt)
         if (diagnose) console.log('fold-measures', JSON.stringify(breakdown))
         return { frames: all.length, p50: percentile(all,.5), p95: percentile(all,.95), p99: percentile(all,.99),
           gatherFrames: during.length, gather95: percentile(during,.95), gather99: percentile(during,.99),
-          over50: tasks.length, over100During: tasks.filter(task => task.duration > 100 && windows.some(w => task.end >= w && task.start <= w + 425)).length,
-          inputs: inputs.length, input95: percentile(inputs,.95), enters, measurements, copies, minPanes, panes, gathers, rich, calm, shifts, maxTail, maxDrift,
+          over50: tasks.length, over100During: tasks.filter(task => task.duration > 100 && windows.some(w => task.end >= w && task.start <= w + 450)).length,
+          inputs: inputs.length, input95: percentile(inputs,.95), enters, measurements, copies, minPanes, panes, gathers, rich, calm, still, flights, unveils, lights, shifts, maxTail, maxDrift,
           active: document.querySelectorAll('[data-testid="session-view"][data-status="working"]').length }
       },
     })
@@ -302,6 +307,8 @@ for (const count of [1, 12]) {
           await appendFile(output!, `${JSON.stringify(data)}\n`)
           expect(metrics.panes).toBe(width === 8560 ? 12 : Math.min(2, count))
           expect(metrics.copies).toBeLessThanOrEqual(3)
+          expect(metrics.rich + metrics.calm + metrics.still).toBe(metrics.gathers)
+          if (mode.endsWith('still')) expect(metrics.still).toBe(metrics.gathers)
           expect(Math.min(...received)).toBeGreaterThanOrEqual(seconds - 1)
           if (seconds >= 30) expect(metrics.inputs).toBeGreaterThanOrEqual(60)
           if (!before) expect.soft(metrics.gathers).toBeGreaterThan(0)
