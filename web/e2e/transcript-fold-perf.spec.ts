@@ -38,7 +38,7 @@ async function monitor(page: Page) {
       if (active && a.id === 'fold-highlight') lights++
       if (active && a.id === 'fold-gather') {
         const duration = a.effect?.getTiming().duration
-        if (duration === 96 || duration === 180) rich++
+        if (duration === 96 || duration === 128 || duration === 180) rich++
         if (duration === 100) calm++
         if (duration === 80) still++
         const t = performance.now()
@@ -309,6 +309,7 @@ for (const count of [1, 12]) {
           expect(metrics.copies).toBeLessThanOrEqual(3)
           expect(metrics.rich + metrics.calm + metrics.still).toBe(metrics.gathers)
           if (mode.endsWith('still')) expect(metrics.still).toBe(metrics.gathers)
+          if (mode.endsWith('lively')) expect.soft(metrics.rich).toBeGreaterThan(0)
           expect(Math.min(...received)).toBeGreaterThanOrEqual(seconds - 1)
           if (seconds >= 30) expect(metrics.inputs).toBeGreaterThanOrEqual(60)
           if (!before) expect.soft(metrics.gathers).toBeGreaterThan(0)
