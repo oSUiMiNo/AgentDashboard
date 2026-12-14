@@ -519,6 +519,7 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
         流れてしまう。下端は入力欄の高さ（`--dock-h`）ぶん上げる——入力欄は履歴の上に
         浮いているので、そのまま下端へ付けると入力欄の裏に潜る。
       */}
+      <div className="transcript-edges" inert aria-hidden="true" />
       <div ref={layer} data-fold-layer="" inert aria-hidden="true" />
       {rows.length > 0 && 続きがある && (
         <button

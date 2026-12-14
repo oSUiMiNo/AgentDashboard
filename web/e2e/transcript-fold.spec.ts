@@ -271,6 +271,31 @@ for (const quiet of ['reduce', 'calm', 'still'] as const) {
   })
 }
 
+test('作業中も上下のぼかしは送れる側の32pxだけで、本文全体はマスクしない', async ({ page }, info) => {
+  const input = await live(page, info)
+  const tree = page.getByTestId('transcript-tree')
+  const edges = () => tree.evaluate(el => {
+    const edge = el.parentElement!.querySelector('.transcript-edges')!
+    const styles = ['::before', '::after'].map(p => getComputedStyle(edge, p))
+    return {
+      mask: getComputedStyle(el).maskImage,
+      pointer: getComputedStyle(edge).pointerEvents,
+      strips: styles.map(s => s.backgroundImage.includes('linear-gradient') ? s.height : null),
+    }
+  })
+  const expected = (start: boolean, end: boolean) => ({
+    mask: 'none', pointer: 'none', strips: [start ? '32px' : null, end ? '32px' : null],
+  })
+  await expect.poll(edges).toEqual(expected(false, false))
+  for (let i = 0; i < 48; i++) input.push([answer(`確認した記録 ${i}`)])
+  await input.send()
+  await expect.poll(edges, arrived).toEqual(expected(true, false))
+  await tree.evaluate(el => { el.scrollTop = el.scrollHeight / 2 })
+  await expect.poll(edges).toEqual(expected(true, true))
+  await tree.evaluate(el => { el.scrollTop = 0 })
+  await expect.poll(edges).toEqual(expected(false, true))
+})
+
 test('上端の長い差分をしまっても次の回答の位置を守り、読み終えたら最新へ戻れる', async ({ page }, info) => {
   await instrument(page)
   const input = await live(page, info)

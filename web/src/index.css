@@ -2145,6 +2145,32 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   user-select: none;
 }
 
+@media (forced-colors: none) {
+  .transcript-panel[data-edge-y]:not([data-edge]) {
+    mask-image: none;
+    isolation: isolate;
+  }
+  .transcript-edges {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+  }
+  .transcript-panel:is([data-edge-y='start'], [data-edge-y='both']):not([data-edge]) ~ .transcript-edges::before,
+  .transcript-panel:is([data-edge-y='end'], [data-edge-y='both']):not([data-edge]) ~ .transcript-edges::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: var(--edge-y, 32px);
+    background: linear-gradient(to bottom, var(--background), transparent);
+  }
+  .transcript-edges::before { top: 0; }
+  .transcript-edges::after {
+    bottom: 0;
+    transform: scaleY(-1);
+  }
+}
+
 [data-fold-layer] {
   position: absolute;
   inset: 0 0 var(--dock-h, 0px);
