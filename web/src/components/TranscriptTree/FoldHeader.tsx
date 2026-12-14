@@ -61,7 +61,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
                 '作業の記録'
               ) : (
                 parts.map((part, index) => (
-                  <span key={part.kind}>
+                  <span key={part.kind} data-fold-slot={part.kind} className="inline-block">
                     <span data-fold-count={part.kind}>
                       {part.text.slice(0, part.text.lastIndexOf(' '))} <span data-fold-number="">{part.count}</span>
                     </span>
@@ -75,7 +75,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
               作業 <span data-fold-number="">{row.filedCount}</span>件
             </span>
             {row.diff && (
-              <span data-testid="fold-diff" className="shrink-0 text-xs">
+              <span data-fold-slot="diff" data-testid="fold-diff" className="shrink-0 text-xs">
                 <span data-fold-count="added" className="text-emerald-400">
                   +{row.diff.added}
                 </span>{' '}
@@ -85,7 +85,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
               </span>
             )}
           </span>
-          <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
+          <span aria-hidden data-fold-slot="chevron" className="chevron-mark text-muted-foreground shrink-0 text-xs">
             {row.expanded ? '⌄' : '›'}
           </span>
         </button>
