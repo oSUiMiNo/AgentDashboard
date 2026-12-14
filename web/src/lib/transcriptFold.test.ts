@@ -227,7 +227,7 @@ describe('終わっていない物を残す判定', () => {
     ).toBe(false)
   })
 
-  it('思考と未知の記録は、完成した塊としてしまう', () => {
+  it('思考と未知のレコードは、完成した塊としてしまう', () => {
     const k = node('k1', null, { kind: 'thinking', text: '考え' })
     const x = node('x1', null, { kind: 'unknown', record_type: 'mystery', raw: {} })
     expect(isFoldHeld({ node: k, byId, children })).toBe(false)

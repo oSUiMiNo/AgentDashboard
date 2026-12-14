@@ -191,7 +191,7 @@ const FOLD_WORDS: { kind: Exclude<keyof FoldCounts, 'failed'>; label: string }[]
   { kind: 'read', label: '読み取り' },
   { kind: 'edited', label: '編集' },
   { kind: 'used', label: 'その他のツール' },
-  { kind: 'unknown', label: '未知の記録' },
+  { kind: 'unknown', label: '未知のレコード' },
   { kind: 'subagent', label: 'サブエージェント' },
 ]
 

@@ -2991,7 +2991,7 @@ tests       = [
   { file = "web/src/lib/transcriptFold.test.ts", name = "失敗は最後に足し、種類の数へ二重に数えない" },
   { file = "web/src/lib/transcriptFold.test.ts", name = "結果待ちのツールは残す" },
 ]
-breaks_when = "transcriptFold.ts の foldSummaryParts で、0件の種類を省く `if (count > 0)` を `if (count > -1)` にすると、名指しの「語順は固定で、0件の種類は省く」が「expect(foldSummary(counts)).toBe('思考 2・コマンド 1・編集 1・サブエージェント 1')」で落ちる（読み取り 0・その他のツール 0・未知の記録 0 まで並ぶ）"
+breaks_when = "transcriptFold.ts の foldSummaryParts で、0件の種類を省く `if (count > 0)` を `if (count > -1)` にすると、名指しの「語順は固定で、0件の種類は省く」が「expect(foldSummary(counts)).toBe('思考 2・コマンド 1・編集 1・サブエージェント 1')」で落ちる（読み取り 0・その他のツール 0・未知のレコード 0 まで並ぶ）"
 verified    = true
 
 [[entry]]
