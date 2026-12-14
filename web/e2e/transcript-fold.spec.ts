@@ -97,7 +97,9 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   console.log('実時間の動き', JSON.stringify(animations))
   for (const name of ['enter', 'travel', 'condense']) expect(animations.filter(a => a.name === `fold-${name}`)).toHaveLength(2)
   expect(animations.filter(a => a.name === 'fold-unveil').map(a => a.duration)).toEqual([104])
-  expect(animations.filter(a => a.name === 'fold-highlight').map(a => a.duration)).toEqual([176, 176])
+  expect(animations.filter(a => a.name === 'fold-highlight').map(a => a.duration)).toEqual([188, 188])
+  expect(animations.filter(a => a.name === 'fold-gather').map(a => a.duration)).toEqual([128, 128, 128])
+  expect(animations.filter(a => a.name === 'fold-travel').map(a => a.duration)).toEqual([200, 200])
   expect(animations.some(a => a.name === 'fold-receive')).toBeTruthy()
   await page.locator(fold).getByRole('button').press('Enter')
   await expect(page.locator(preview)).toBeVisible()
@@ -137,12 +139,12 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
   const seek = async (t: number) => {
     await page.evaluate(ms => {
-      for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? ms : ms - 180
+      for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? ms : ms - 128
     }, t)
     await shot(page, `03-${String(t).padStart(3, '0')}ms`)
   }
   await seek(0)
-  await seek(120)
+  await seek(86)
   const gathering = await page.locator(preview).evaluate(el => {
     const surface = el.closest('[data-fold-motion]')!
     const parent = surface.parentElement!.getBoundingClientRect()
@@ -151,14 +153,27 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   })
   expect(gathering.scale).toBeGreaterThan(.38)
   expect(gathering.scale).toBeLessThan(.5)
-  expect(gathering.opacity).toBeGreaterThan(.8)
+  expect(gathering.opacity).toBeCloseTo(.7, 2)
   expect(gathering.gap).toBeLessThan(10)
   await expect(page.locator('[data-fold-ghost]')).toHaveAttribute('data-fold-patch', 'both')
-  await page.clock.runFor(171)
+  await seek(100)
+  const fading = await page.locator(preview).evaluate(el => Number(getComputedStyle(el.closest('[data-fold-motion]')!).opacity))
+  expect(fading).toBeGreaterThan(.3)
+  expect(fading).toBeLessThan(.65)
+  await seek(128)
+  const closed = await page.locator(preview).evaluate(el => {
+    const rect = el.closest('[data-fold-motion]')!.getBoundingClientRect()
+    const ghost = document.querySelector('[data-fold-ghost]')!.getBoundingClientRect()
+    return [rect.height, ghost.height, rect.left - ghost.left, rect.top - ghost.top]
+  })
+  for (const [i, expected] of [22, 22, 0, 0].entries()) expect(closed[i]).toBeCloseTo(expected, 1)
+  await page.clock.runFor(119)
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3')
   await expect(page.locator(preview)).toHaveCount(0)
-  await seek(180)
-  await seek(265)
+  await seek(128)
+  await seek(268)
+  const traveling = await page.locator('[data-fold-ghost]').evaluate(el => Number(getComputedStyle(el).opacity))
+  expect(traveling).toBeCloseTo(.92, 2)
   await expect(page.locator('[data-fold-previous]').first()).toBeAttached()
   const geometry = await page.evaluate(() => {
     const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON()
@@ -169,7 +184,18 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   expect(geometry.trail.x).toBeGreaterThanOrEqual(geometry.layer.x)
   expect(geometry.trail.right).toBeLessThanOrEqual(geometry.layer.right)
   expect(geometry.trail.bottom).toBeLessThanOrEqual(geometry.answer.top + 1)
-  await seek(334)
+  const gaps = await page.evaluate(() => {
+    const copy = document.querySelector('[data-fold-ghost]')!
+    const reply = document.querySelectorAll('[data-kind="assistant_text"]')[1]
+    const gaps = []
+    for (let t = 0; t <= 200; t += 5) {
+      for (const a of window.foldPaused) if (a.id === 'fold-travel' || a.id === 'fold-shift') a.currentTime = t
+      gaps.push(copy.getBoundingClientRect().bottom - reply.getBoundingClientRect().top)
+    }
+    return gaps
+  })
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(1)
+  await seek(332)
   const landing = await page.evaluate(() => {
     const light = getComputedStyle(document.querySelector('[data-fold-light]')!)
     const plus = getComputedStyle(document.querySelector('[data-fold-count="added"]')!)
@@ -180,10 +206,69 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   expect(landing.glow).not.toBe('none')
   expect(landing.zoom).toBeGreaterThan(1.15)
   expect(landing.unchanged).toBe(false)
-  await seek(448)
+  await seek(436)
   await page.clock.runFor(500)
   await expect(page.locator('[data-fold-ghost], [data-fold-previous], [data-fold-light], [data-fold-lit]')).toHaveCount(0)
   await shot(page, '03-500ms')
+  await page.clock.resume()
+})
+
+test('横に遠い編集の数へ着地し、その他のツールと開閉記号は飛ばずに場所を空ける', async ({ page }, info) => {
+  await instrument(page, true)
+  await page.clock.install()
+  await page.setViewportSize({ width: 1280, height: 780 })
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  input.push([answer('合計の動作を確かめています。')], undefined, past)
+  for (let i = 0; i < 100; i++) {
+    input.push([thought(`確認中 ${i}`)], undefined, past)
+    for (const name of ['Bash', 'Read']) {
+      const id = `${name}-${i}`
+      input.push([use(id, name)], undefined, past)
+      input.push([result(id)], {}, past)
+    }
+  }
+  for (const name of ['Grep', 'WebSearch']) {
+    input.push([use(name, name)], undefined, past)
+    input.push([result(name)], {}, past)
+  }
+  input.push([use('last')])
+  input.push([result('last')], edit(changes))
+  await input.send()
+  await expect(page.locator(preview)).toBeVisible(arrived)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '302', arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 400)))
+  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 6000 - performance.now()))
+  await page.clock.runFor(until + 10)
+  const positions = () => page.evaluate(() => ['[data-fold-count="used"]', '.fold-header .chevron-mark'].map(s => document.querySelector(s)!.getBoundingClientRect().left))
+  const start = await positions()
+  await page.clock.runFor(119)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '303')
+  const seek = (ms: number) => page.evaluate(t => {
+    for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? 128 : t
+  }, ms)
+  await seek(0)
+  const from = await positions()
+  const ghost = page.locator('[data-fold-ghost]')
+  const origin = await ghost.boundingBox()
+  await seek(135)
+  const middle = await positions()
+  await seek(200)
+  const end = await positions()
+  for (const i of [0, 1]) {
+    expect(Math.abs(from[i] - start[i])).toBeLessThan(1)
+    expect(middle[i]).toBeGreaterThan(start[i] + 3)
+    expect(middle[i]).toBeLessThan(end[i] - 3)
+    expect(end[i]).toBeGreaterThan(start[i] + 25)
+  }
+  const target = await page.locator('[data-fold-count="edited"] [data-fold-number]').boundingBox()
+  const landed = await ghost.boundingBox()
+  expect(target!.x - origin!.x).toBeGreaterThan(180)
+  expect(landed!.x).toBeLessThan(target!.x + target!.width)
+  expect(landed!.x + landed!.width).toBeGreaterThan(target!.x)
+  expect(landed!.y).toBeLessThan(target!.y + target!.height)
+  expect(landed!.y + landed!.height).toBeGreaterThan(target!.y)
   await page.clock.resume()
 })
 
@@ -410,10 +495,10 @@ test('スクロール外と裏にいた時間は消費せず、回収中に触�
   await page.locator(thinking).dispatchEvent('pointerout', { pointerType: 'mouse' })
   await page.clock.runFor(550)
   await expect(page.locator(thinking)).toBeVisible()
-  await page.clock.runFor(200)
+  await page.clock.runFor(177)
   await expect(page.locator(thinking)).toHaveCount(1)
   await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
-  await page.clock.runFor(50)
+  await page.clock.runFor(2)
   await expect(page.locator(thinking)).toHaveCount(0)
   await page.clock.resume()
   await expect.poll(() => tree.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThanOrEqual(2)

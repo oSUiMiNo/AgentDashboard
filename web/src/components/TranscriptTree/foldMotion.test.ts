@@ -24,7 +24,7 @@ it('3区画が動いている間は差分の開きと写しと光を省き、100
     motion.cancelMotion()
     animate.mockClear()
     const now = performance.now()
-    for (const other of layers.slice(0, 3)) expect(budget.request(other, 'lively', now, 448)).toBe('lively')
+    for (const other of layers.slice(0, 3)) expect(budget.request(other, 'lively', now, 436)).toBe('lively')
     motion.enter(surface)
     expect(motion.playGather(rendered, ['edit'], 'lively', now)).toBe(100)
     expect(motion.hasFlight()).toBe(false)
