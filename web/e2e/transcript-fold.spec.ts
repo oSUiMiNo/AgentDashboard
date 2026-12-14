@@ -213,6 +213,35 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   await page.clock.resume()
 })
 
+test('同じ見出しに実行中の作業が残るときも、最初のコマから札を出す', async ({ page }, info) => {
+  await instrument(page, true)
+  await page.clock.install()
+  const input = await live(page, info)
+  input.push([use('read', 'Read')])
+  input.push([result('read')], {})
+  input.push([use('pending')])
+  await input.send()
+  await expect(page.locator(activity)).toContainText('実行中', arrived)
+  await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 400)))
+  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 4000 - performance.now()))
+  await page.clock.runFor(until + 10)
+  await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
+  const alpha = await page.evaluate(() => {
+    const copy = window.foldPaused.find(a => a.id === 'fold-condense')!
+    return [0, 12.5, 25, 100, 112.5, 125].map(t => {
+      copy.currentTime = t
+      return Number(getComputedStyle(document.querySelector('[data-fold-ghost]')!).opacity)
+    })
+  })
+  expect(alpha[0]).toBe(0)
+  for (let i = 1; i < alpha.length; i++) expect(alpha[i]).toBeGreaterThan(alpha[i - 1])
+  await page.clock.runFor(119)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1')
+  await expect(page.locator(activity)).toContainText('実行中')
+  await page.clock.resume()
+})
+
 test('横に遠い編集の数へ着地し、その他のツールと開閉記号は飛ばずに場所を空ける', async ({ page }, info) => {
   await instrument(page, true)
   await page.clock.install()

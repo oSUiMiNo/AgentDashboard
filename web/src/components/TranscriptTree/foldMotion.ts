@@ -132,10 +132,10 @@ export function foldMotion(card: string, layer: HTMLElement) {
     const rich = source?.foldId && !!layer.animate && flying.size < 3 &&
       budget.request(layer, quiet, now, motion.gather + motion.receive + motion.rise + motion.settle) === 'lively'
     const duration = rich ? motion.gather : quiet === 'still' ? 80 : 100
-    const surfaces = rich ? whole.map(r => r.surface.getBoundingClientRect()) : []
+    const surfaces = rich ? whole.map(r => r.row.kind === 'diff-preview' ? r.surface.getBoundingClientRect() : undefined) : []
     if (rich) {
       const region = layer.getBoundingClientRect()
-      const from = source.box.getBoundingClientRect()
+      const from = surfaces[whole.indexOf(source)] ?? source.box.getBoundingClientRect()
       const fold = source.foldId!
       const target = rendered.find(r => r.row.id === fold)?.box.querySelector<HTMLElement>('[data-fold-target]') ?? undefined
       const old = new Map([...counts(target)].map(([kind, el]) => [kind, el.textContent ?? '']))
@@ -164,22 +164,22 @@ export function foldMotion(card: string, layer: HTMLElement) {
       layer.append(ghost)
       flying.add(layer)
       flight = { fold, top, left, ghost, old, positions }
+      const appear = whole.length ? motion.appear : motion.gather
       play(ghost, 'condense', [
         { transform: `translate(-12px,${Math.min(42, from.height * .4)}px) scale(1.28,.32)`, opacity: 0 },
         { offset: .5, transform: 'translate(-2px,3px) scale(1.06,.88)', opacity: .92 },
         { transform: 'none', opacity: 1 },
-      ], motion.appear, motion.gather - motion.appear, motion.out, true)
+      ], appear, motion.gather - appear, whole.length ? motion.out : 'linear', true)
     }
     for (const [index, row] of whole.entries()) {
-      const diff = row.row.kind === 'diff-preview'
       const rect = surfaces[index]
       const scale = rect?.height ? Math.min(1, motion.ghostHeight / rect.height) : 1
-      const end = diff && flight
+      const end = rect && flight
         ? `translate(${flight.left - rect.left}px,${flight.top - motion.ghostHeight / 2 - rect.top}px) scale(.16,${scale})`
-        : `translate(46px,-1px) scale(.54,${scale})`
+        : 'translate(46px,-1px) scale(.54,.24)'
       play(row.surface, 'gather', rich ? [
         { opacity: 1, transform: 'none', easing: motion.in },
-        { offset: .67, opacity: .7, transform: diff ? 'translate(20px,7px) scale(.72,.44)' : `translate(16px,-2px) scale(.93,${Math.max(.8, scale)})`, easing: motion.in },
+        { offset: .67, opacity: .7, transform: rect ? 'translate(20px,7px) scale(.72,.44)' : 'translate(16px,-2px) scale(.93,.8)', easing: motion.in },
         { opacity: 0, transform: end },
       ] : [{ opacity: 1 }, { opacity: 0 }], duration, 0, rich || quiet === 'still' ? 'linear' : 'ease-out', true)
     }
@@ -197,10 +197,10 @@ export function foldMotion(card: string, layer: HTMLElement) {
     const target = rows.find(r => r.row.id === fold)?.box.querySelector<HTMLElement>('[data-fold-target]') ?? undefined
     const current = counts(target)
     const changes = [...current].filter(([key, el]) => el.textContent !== old.get(key))
-    const slides = [...slots(target)].flatMap(([key, { el, left }]) => {
+    const slides = positions.size ? [...slots(target)].flatMap(([key, { el, left }]) => {
       const delta = (positions.get(key)?.left ?? left) - left
       return delta ? [{ el, delta }] : []
-    })
+    }) : []
     const visible = (x: number, y: number) => x >= Math.max(0, region.left) && x <= Math.min(innerWidth, region.right) &&
       y >= Math.max(0, region.top) && y <= Math.min(innerHeight, region.bottom)
     const limit = target?.querySelector('.fold-summary-full')?.getBoundingClientRect().right ?? region.right
