@@ -19,6 +19,8 @@
 | 13 | [ ] | 2026-1206-0640 | ec6cef0c-1197-4cd5-9aa4-82b325f0a19b | 製品コード（web/src・server/crates の試験を除くファイル）のコメントに「修正ラッシュ_」「要望[0-… |
 | 14 | [ ] | 2026-1206-0640 | ec6cef0c-1197-4cd5-9aa4-82b325f0a19b | web/e2e/dpad.spec.ts の「Esc を連打しても、2発は別のフレームで 30ms 以上空く」の境目を見… |
 | 15 | [ ] | 2026-1206-0946 | ec6cef0c-1197-4cd5-9aa4-82b325f0a19b | Rust の試験 hooks_state「メインが走っていれば作業中のまま動かない」が、重い時（混み具合7.6）に1回だ… |
+| 18 | [ ] | 2026-1214-1738 | a1790ec0-6f76-47cb-9284-6501891c6e4c | sandbox-dashboard（仮のダッシュボード）に、会話の記録（JSONL）を履歴として流し込む口を足す。中で … |
+| 19 | [ ] | 2026-1214-1739 | a1790ec0-6f76-47cb-9284-6501891c6e4c | make ci（と make test）に、Rust の試験の同時実行数を外から渡す口を足す（例：scripts/car… |
 <!-- proposal_submit:summary-rows -->
 
 ---
@@ -110,6 +112,19 @@
 担当イシュー：無し
 背景：0.1.190 の配布の門1の2回目で落ちた。単独では5回とも緑、門1の過去のログ109本で落ちたのはこの1回だけ。ユーザスコープのチップス load-only-test-failure-is-a-real-bug.md（重い時だけ落ちる試験は本物の不具合のことが多い）に当たる
 特記事項：落ちた回のログ：/home/osuim/.claude/coord/adash-0912/logs/1206-091856-ec6cef0c-version_release-8d49a511.log（crates/core/tests/hooks_state.rs:1381、left=WaitingSubagents right=Working）
+
+
+### 18
+提案：sandbox-dashboard（仮のダッシュボード）に、会話の記録（JSONL）を履歴として流し込む口を足す。中で hook SessionStart を先に送ってから jsonl を書き、パーサの静止（ノード数が数秒変わらない）を待ってから返す。ui_verify の撮影の段で、畳みのような時間で動く表示や、長い記録での見え方を撮れるようにする
+担当イシュー：構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）
+背景：0.1.197 の畳みの検収で、ui_verify の撮影の段（仮のダッシュボード＋隠し画面の Chrome）は、擬似 claude が空から始まるため動きを再現できず、作業役が Rust の試験サーバーと WebSocket で撮った録画で代えた。本物の記録で確かめた作業役も同じ口を手で組んだ（台本はリポジトリの外にあり、本物の記録の中身を含む場所なので、そのままは使えない）
+特記事項：落とし穴：擬似 claude は起動時に SessionStart を撃たないので、jsonl の前に hook SessionStart を送らないと、パーサが transcript_path を知らず0ノードのまま止まる。サーバを AGENTDASHBOARD_CLAUDE_BIN と TMPDIR を付けずに起こすと本物の claude が選ばれる。本物の記録はリポジトリ・MyDocs へ写さない（個人の会話を含む）
+
+### 19
+提案：make ci（と make test）に、Rust の試験の同時実行数を外から渡す口を足す（例：scripts/cargo が NEXTEST_TEST_THREADS をコンテナへ渡す、または make ci JOBS=6 のような変数）
+担当イシュー：構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）
+背景：他のセッションと同じ PC で流すとき、Rust の試験の同時実行数を6本までに絞りたかったが、Makefile は nextest を固定の形で呼び、scripts/cargo は NEXTEST_TEST_THREADS をコンテナへ渡さない。作業役は make ci の中身（make lint → ./scripts/cargo nextest run -j 6 → make build）を手で並べ直して流した。手で並べると、make ci の中身が変わったときに食い違う
+特記事項：無し
 <!-- proposal_submit:detail-sections -->
 
 ---
