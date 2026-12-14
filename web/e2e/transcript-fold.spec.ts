@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -381,31 +381,41 @@ test('選択範囲の途中、焦点、接触、ターミナル切替中は読�
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', { timeout: 6500 })
 })
 
-for (const quiet of ['reduce', 'calm', 'still'] as const) {
-  test(`動きの抑制 ${quiet} は時計だけ残して移動と縮小を省く`, async ({ page }, info) => {
-    if (quiet === 'reduce') await page.emulateMedia({ reducedMotion: 'reduce' })
-    else await page.request.put('/api/settings', { data: { motion_quiet: quiet } })
-    await instrument(page)
-    const input = await live(page, info)
-    input.push([thought('表示を保つ内容です。')])
-    await input.send()
-    await expect(page.locator(thinking)).toBeVisible(arrived)
-    await page.waitForTimeout(3200)
-    await expect(page.locator(thinking)).toBeVisible()
-    await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 4000 })
-    expect(await page.evaluate(() => window.foldAnimations)).toEqual([
-      expect.objectContaining({ name: 'fold-gather', transform: false, duration: quiet === 'calm' ? 100 : 80 }),
-    ])
-    await page.locator(fold).getByRole('button').press('Enter')
-    input.push([thought('開いたまま受け取りました。')])
-    await input.send()
-    await expect(page.locator(thinking)).toHaveCount(2, arrived)
-    await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2')
-    await page.locator(fold).getByRole('button').press('Space')
-    await expect(page.locator(thinking)).toHaveCount(0)
-    expect(await page.evaluate(() => window.foldAnimations.length)).toBe(1)
-  })
+async function suppressedMotion(quiet: 'reduce' | 'calm' | 'still', page: Page, info: TestInfo) {
+  if (quiet === 'reduce') await page.emulateMedia({ reducedMotion: 'reduce' })
+  else await page.request.put('/api/settings', { data: { motion_quiet: quiet } })
+  await instrument(page)
+  const input = await live(page, info)
+  input.push([thought('表示を保つ内容です。')])
+  await input.send()
+  await expect(page.locator(thinking)).toBeVisible(arrived)
+  await page.waitForTimeout(3200)
+  await expect(page.locator(thinking)).toBeVisible()
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 4000 })
+  expect(await page.evaluate(() => window.foldAnimations)).toEqual([
+    expect.objectContaining({ name: 'fold-gather', transform: false, duration: quiet === 'calm' ? 100 : 80 }),
+  ])
+  await page.locator(fold).getByRole('button').press('Enter')
+  input.push([thought('開いたまま受け取りました。')])
+  await input.send()
+  await expect(page.locator(thinking)).toHaveCount(2, arrived)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2')
+  await page.locator(fold).getByRole('button').press('Space')
+  await expect(page.locator(thinking)).toHaveCount(0)
+  expect(await page.evaluate(() => window.foldAnimations.length)).toBe(1)
 }
+
+test('動きの抑制 reduce は時計だけ残して移動と縮小を省く', async ({ page }, info) => {
+  await suppressedMotion('reduce', page, info)
+})
+
+test('動きの抑制 calm は時計だけ残して移動と縮小を省く', async ({ page }, info) => {
+  await suppressedMotion('calm', page, info)
+})
+
+test('動きの抑制 still は時計だけ残して移動と縮小を省く', async ({ page }, info) => {
+  await suppressedMotion('still', page, info)
+})
 
 test('作業中も上下のぼかしは送れる側の32pxだけで、本文全体はマスクしない', async ({ page }, info) => {
   const input = await live(page, info)
