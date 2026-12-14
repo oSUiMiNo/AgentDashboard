@@ -2974,6 +2974,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "要約が幅に収まらず省略されるときでも、失敗の数は省略されない札で出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "要約が省略される幅でも、失敗の数は省略されない札で出す" },
+]
+breaks_when = "FoldHeader.tsx で失敗を省略される要約の中へ戻す（`detailParts` の絞り込みを外す）と、TranscriptTree.fold.test.tsx の「要約が省略される幅でも…」が「expect(summary.contains(failedSlot)).toBe(false)」で落ちる（AssertionError: expected true to be false）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
 behavior    = "要約を作るとき、語順は固定で 0件の種類を省き、失敗は種類の数へ二重に数えない／結果待ちのツールは終わるまでしまわない"
 gate        = "unit"
 tests       = [
