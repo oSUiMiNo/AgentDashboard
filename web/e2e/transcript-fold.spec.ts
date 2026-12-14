@@ -39,7 +39,7 @@ async function instrument(page: Page, freeze = false) {
         const effect = a.effect as KeyframeEffect
         window.foldAnimations.push({ name: a.id, when: performance.now(),
           transform: effect.getKeyframes().some(k => !!k.transform), duration: Number(effect.getTiming().duration) })
-        if (pause && a.id !== 'fold-enter') { a.pause(); window.foldPaused.push(a) }
+        if (pause && !['fold-enter', 'fold-unveil'].includes(a.id)) { a.pause(); window.foldPaused.push(a) }
       }
       return a
     }
@@ -91,11 +91,13 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   await page.waitForTimeout(550)
   await expect(page.locator(fold)).toContainText('編集 1')
   await expect(page.locator(fold)).toContainText('+1 −1')
-  await expect(page.locator('[data-fold-ghost], [data-fold-previous]')).toHaveCount(0)
+  await expect(page.locator('[data-fold-ghost], [data-fold-previous], [data-fold-light], [data-fold-lit]')).toHaveCount(0)
   await shot(page, '02-収納後')
   const animations = await page.evaluate(() => window.foldAnimations)
   console.log('実時間の動き', JSON.stringify(animations))
   for (const name of ['enter', 'travel', 'condense']) expect(animations.filter(a => a.name === `fold-${name}`)).toHaveLength(2)
+  expect(animations.filter(a => a.name === 'fold-unveil').map(a => a.duration)).toEqual([104])
+  expect(animations.filter(a => a.name === 'fold-highlight').map(a => a.duration)).toEqual([176, 176])
   expect(animations.some(a => a.name === 'fold-receive')).toBeTruthy()
   await page.locator(fold).getByRole('button').press('Enter')
   await expect(page.locator(preview)).toBeVisible()
@@ -135,17 +137,28 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
   const seek = async (t: number) => {
     await page.evaluate(ms => {
-      for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? ms : ms - 96
+      for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? ms : ms - 180
     }, t)
     await shot(page, `03-${String(t).padStart(3, '0')}ms`)
   }
   await seek(0)
-  await seek(88)
-  await page.clock.runFor(97)
+  await seek(120)
+  const gathering = await page.locator(preview).evaluate(el => {
+    const surface = el.closest('[data-fold-motion]')!
+    const parent = surface.parentElement!.getBoundingClientRect()
+    const rect = surface.getBoundingClientRect()
+    return { scale: rect.height / parent.height, gap: rect.top - parent.top, opacity: Number(getComputedStyle(surface).opacity) }
+  })
+  expect(gathering.scale).toBeGreaterThan(.38)
+  expect(gathering.scale).toBeLessThan(.5)
+  expect(gathering.opacity).toBeGreaterThan(.8)
+  expect(gathering.gap).toBeLessThan(10)
+  await expect(page.locator('[data-fold-ghost]')).toHaveAttribute('data-fold-patch', 'both')
+  await page.clock.runFor(171)
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3')
   await expect(page.locator(preview)).toHaveCount(0)
-  await seek(96)
-  await seek(195)
+  await seek(180)
+  await seek(265)
   await expect(page.locator('[data-fold-previous]').first()).toBeAttached()
   const geometry = await page.evaluate(() => {
     const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON()
@@ -156,11 +169,20 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   expect(geometry.trail.x).toBeGreaterThanOrEqual(geometry.layer.x)
   expect(geometry.trail.right).toBeLessThanOrEqual(geometry.layer.right)
   expect(geometry.trail.bottom).toBeLessThanOrEqual(geometry.answer.top + 1)
-  await seek(276)
-  await seek(308)
-  await seek(404)
+  await seek(334)
+  const landing = await page.evaluate(() => {
+    const light = getComputedStyle(document.querySelector('[data-fold-light]')!)
+    const plus = getComputedStyle(document.querySelector('[data-fold-count="added"]')!)
+    return { opacity: Number(light.opacity), glow: plus.textShadow, zoom: new DOMMatrix(plus.transform).a,
+      unchanged: document.querySelector('[data-fold-count="thinking"] [data-fold-lit]') !== null }
+  })
+  expect(landing.opacity).toBeGreaterThan(.8)
+  expect(landing.glow).not.toBe('none')
+  expect(landing.zoom).toBeGreaterThan(1.15)
+  expect(landing.unchanged).toBe(false)
+  await seek(448)
   await page.clock.runFor(500)
-  await expect(page.locator('[data-fold-ghost], [data-fold-previous]')).toHaveCount(0)
+  await expect(page.locator('[data-fold-ghost], [data-fold-previous], [data-fold-light], [data-fold-lit]')).toHaveCount(0)
   await shot(page, '03-500ms')
   await page.clock.resume()
 })
@@ -471,7 +493,9 @@ test('差分から実際のファイルを開き、表示の途中で動きの�
   await expect.poll(() => page.evaluate(() => window.foldAnimations.map(a => a.name))).toContain('fold-enter')
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', { timeout: 8200 })
-  expect(await page.evaluate(() => window.foldAnimations.filter(a => a.name !== 'fold-enter').map(a => a.transform))).toEqual([false, false])
+  expect(await page.evaluate(() => window.foldAnimations.map(a => [a.name, a.transform, a.duration]))).toEqual([
+    ['fold-enter', true, 208], ['fold-unveil', false, 80], ['fold-gather', false, 80], ['fold-gather', false, 80],
+  ])
   await page.locator(fold).getByRole('button').click()
   await page.getByTestId('diff-preview-file').click()
   await expect(page.getByTestId('file-column')).toBeVisible(arrived)

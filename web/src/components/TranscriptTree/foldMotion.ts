@@ -5,7 +5,8 @@ import { foldBudget } from './foldBudget'
 import { emptyFoldCounts, foldSummaryParts, toolKindOf } from '@/lib/transcriptFold'
 
 const motion = {
-  enter: 160, gather: 96, appear: 48, travel: 192, receive: 152, rise: 60, settle: 96,
+  enter: 208, line: 26, gather: 180, appear: 88, travel: 164, receive: 104, rise: 70, settle: 94,
+  light: 92,
   shift: 'cubic-bezier(.32,.06,.24,1)', out: 'cubic-bezier(.2,.8,.2,1)', in: 'cubic-bezier(.4,0,.2,1)', spring: 'cubic-bezier(.16,1,.3,1)',
 }
 const flying = new Set<HTMLElement>()
@@ -66,6 +67,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
   const animations = new Set<Animation>()
   let flight: { fold: string; top: number; left: number; oldTop?: number; ghost: HTMLElement; old: Map<string, string> } | undefined
   const previous: HTMLElement[] = []
+  const lit: HTMLElement[] = []
   let cleanup = Infinity
 
   function play(element: HTMLElement, id: string, frames: Keyframe[], duration: number, delay = 0, easing = 'linear', persist = false) {
@@ -90,6 +92,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
     }
     animations.clear()
     for (const el of previous.splice(0)) el.remove()
+    for (const el of lit.splice(0)) delete el.dataset.foldLit
     layer.replaceChildren()
     flying.delete(layer)
     flight = undefined
@@ -98,16 +101,25 @@ export function foldMotion(card: string, layer: HTMLElement) {
 
   function enter(element: HTMLElement) {
     if (budget.request(layer, 'lively', performance.now(), motion.enter) !== 'lively') return
+    const lines = element.querySelector<HTMLElement>('.diff-preview-lines')
     play(element, 'enter', [
-      { transform: 'translateY(5px) scale(.994)', opacity: .55 },
+      { transform: 'translateY(8px) scale(.986)', opacity: .25 },
       { transform: 'none', opacity: 1 },
     ], motion.enter, 0, motion.out)
+    if (lines) {
+      const duration = Math.min(motion.enter, Math.max(80, lines.childElementCount * motion.line))
+      play(lines, 'unveil', [
+        { clipPath: 'inset(0 0 100% 0 round 4px)' },
+        { clipPath: 'inset(0 0 0% 0 round 4px)' },
+      ], duration)
+    }
   }
 
   function playGather(rendered: RenderedRow[], ids: string[], quiet: MotionQuiet, now: number) {
     const picked = new Set(ids)
     const rows = rendered.filter(r => r.owners.some(id => picked.has(id)))
-    const source = rows.find(r => r.owners.every(id => picked.has(id))) ?? rows[0]
+    const whole = rows.filter(r => r.owners.every(id => picked.has(id)))
+    const source = whole.find(r => r.row.kind === 'diff-preview') ?? whole[0] ?? rows[0]
     if (flight) cancelMotion()
     const rich = source?.foldId && !!layer.animate && flying.size < 3 &&
       budget.request(layer, quiet, now, motion.gather + motion.receive + motion.rise + motion.settle) === 'lively'
@@ -123,8 +135,11 @@ export function foldMotion(card: string, layer: HTMLElement) {
       const data = summary(card, ids.filter(id => group.some(r => r.owners.includes(id))))
       const ghost = document.createElement('span')
       ghost.dataset.foldGhost = ''
-      ghost.textContent = data.label
+      const label = document.createElement('span')
+      label.textContent = data.label
+      ghost.append(label)
       if (data.added || data.removed) {
+        ghost.dataset.foldPatch = data.added && data.removed ? 'both' : data.added ? 'insert' : 'delete'
         for (const [text, color] of [[` +${data.added}`, 'text-emerald-400'], [` −${data.removed}`, 'text-red-400']]) {
           const part = document.createElement('span')
           part.className = color
@@ -132,23 +147,26 @@ export function foldMotion(card: string, layer: HTMLElement) {
           ghost.append(part)
         }
       }
-      const top = Math.max(region.top + 10, Math.min(region.bottom - 10, from.top + 13))
-      const left = from.left + 7 + ('depth' in source.row ? source.row.depth * 18 : 0)
-      ghost.style.cssText = `left:${left - region.left}px;top:${top - region.top - 10}px`
+      const top = Math.max(region.top + 11, Math.min(region.bottom - 11, from.top + Math.min(22, from.height / 2)))
+      const inset = ('depth' in source.row ? source.row.depth * 18 : 0) + (source.row.kind === 'diff-preview' ? 86 : 54)
+      const left = Math.min(region.right - region.width * .65, from.left + inset)
+      ghost.style.cssText = `left:${left - region.left}px;top:${top - region.top - 11}px`
       layer.append(ghost)
       flying.add(layer)
       flight = { fold, top, left, oldTop, ghost, old }
       play(ghost, 'condense', [
-        { transform: 'translateY(3px) scale(.96)', opacity: 0 },
-        { transform: 'none', opacity: .96 },
+        { transform: `translate(-12px,${Math.min(42, from.height * .4)}px) scale(1.28,.32)`, opacity: 0 },
+        { offset: .5, transform: 'translate(-2px,3px) scale(1.06,.88)', opacity: .92 },
+        { transform: 'none', opacity: 1 },
       ], motion.appear, motion.gather - motion.appear, motion.out, true)
     }
-    for (const row of rows) {
-      if (!row.owners.every(id => picked.has(id))) continue
+    for (const row of whole) {
+      const diff = row.row.kind === 'diff-preview'
       play(row.surface, 'gather', rich ? [
-        { opacity: 1, transform: 'none' },
-        { opacity: 0, transform: 'translate(5px,-5px) scale(.985,.94)' },
-      ] : [{ opacity: 1 }, { opacity: 0 }], duration, 0, rich ? motion.in : quiet === 'still' ? 'linear' : 'ease-out', true)
+        { opacity: 1, transform: 'none', easing: motion.in },
+        { offset: .67, opacity: .88, transform: diff ? 'translate(20px,7px) scale(.72,.44)' : 'translate(16px,-2px) scale(.93,.8)', easing: motion.out },
+        { opacity: 0, transform: diff ? 'translate(70px,18px) scale(.16,.035)' : 'translate(46px,-1px) scale(.54,.24)' },
+      ] : [{ opacity: 1 }, { opacity: 0 }], duration, 0, rich || quiet === 'still' ? 'linear' : 'ease-out', true)
     }
     cleanup = now + duration + 500
     return duration
@@ -165,7 +183,8 @@ export function foldMotion(card: string, layer: HTMLElement) {
     const current = counts(target)
     const changes = [...current].filter(([key, el]) => el.textContent !== old.get(key))
     const visible = (y?: number) => y !== undefined && y >= region.top && y <= region.bottom
-    const point = changes.find(([, el]) => {
+    const patch = changes.find(([key]) => key === 'added' || key === 'removed')
+    const point = patch?.[1] ?? changes.find(([, el]) => {
       const right = el.getBoundingClientRect().right
       return right <= (el.closest('.fold-summary-full') ?? layer).getBoundingClientRect().right
     })?.[1] ?? target
@@ -190,19 +209,30 @@ export function foldMotion(card: string, layer: HTMLElement) {
       const number = prior ? el.querySelector<HTMLElement>('[data-fold-number]') ?? el : el
       return { el, prior, number, x: prior ? number.offsetLeft : 0, y: prior ? number.offsetTop : 0 }
     }) : []
-    const inward = dy > -12
-    play(ghost, 'travel', far ? [
-      { transform: 'none', opacity: .96 },
-      { transform: 'translateY(-12px) scale(.88)', opacity: 0 },
-    ] : [
-      { transform: 'none', opacity: .96, easing: motion.in },
-      { offset: .55, transform: `translate(${.46 * dx + 6}px,${inward ? -12 : .41 * dy}px) scale(.89)`, opacity: .76, easing: motion.out },
-      { transform: `translate(${dx}px,${dy}px) scale(.62)`, opacity: 0 },
-    ], far ? 160 : motion.travel, 0, far ? motion.out : 'linear', true)
+    const up = far ? -32 : Math.min(dy, -14)
+    const across = far ? -16 : dx
+    play(ghost, 'travel', [
+      { transform: 'none', opacity: 1, easing: motion.in },
+      { offset: .54, transform: `translate(${.55 * across + 5}px,${.68 * up}px) scale(.9,.85)`, opacity: .92, easing: motion.out },
+      { transform: `translate(${across}px,${up}px) scale(.34,.22)`, opacity: 0 },
+    ], motion.travel, 0, 'linear', true)
     for (const { surface, delta } of flip) {
       play(surface, 'shift', [{ transform: `translateY(${delta}px)` }, { transform: 'none' }], motion.travel, 0, motion.shift)
     }
     if (end && visible(center(end))) {
+      if (target && numbers.length) {
+        const light = document.createElement('span')
+        light.dataset.foldLight = ''
+        light.setAttribute('aria-hidden', 'true')
+        light.inert = true
+        previous.push(light)
+        target.prepend(light)
+        play(light, 'highlight', [
+          { transform: 'scale(.32,.65)', opacity: 0, easing: motion.out },
+          { offset: .35, transform: 'scale(1,1)', opacity: 1, easing: motion.in },
+          { transform: 'scale(1.08,.96)', opacity: 0 },
+        ], motion.receive + motion.rise + motion.settle - motion.light, motion.light, 'linear', true)
+      }
       if (!old.size && target) {
         const placeholder = document.createElement('span')
         placeholder.textContent = '作業の記録'
@@ -233,14 +263,16 @@ export function foldMotion(card: string, layer: HTMLElement) {
             { transform: 'none', opacity: 1 }, { transform: 'translateY(-4px)', opacity: 0 },
           ], motion.rise, motion.receive, motion.out, true)
         }
+        lit.push(number)
+        number.dataset.foldLit = ''
         play(number, 'receive', [
-          { transform: 'translateY(5px) scale(.95)', opacity: 0, easing: motion.out },
-          { offset: motion.rise / (motion.rise + motion.settle), transform: 'translateY(-1px) scale(1.055)', opacity: 1, easing: motion.spring },
+          { transform: 'translateY(6px) scale(.84)', opacity: 0, easing: motion.out },
+          { offset: motion.rise / (motion.rise + motion.settle), transform: 'translateY(-1px) scale(1.18)', opacity: 1, easing: motion.spring },
           { transform: 'none', opacity: 1 },
         ], motion.rise + motion.settle, motion.receive)
       }
     }
-    cleanup = performance.now() + motion.receive + motion.rise + motion.settle + 20
+    cleanup = performance.now() + motion.receive + motion.rise + motion.settle
   }
 
   return { enter, playGather, playReceipt, cancelMotion, hasFlight: () => !!flight, deadline: () => cleanup }
