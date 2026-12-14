@@ -59,7 +59,7 @@
 #
 # ## 
 
-min_entries = 246
+min_entries = 260
 
 [[entry]]
 issue       = "イシューグループ_2026-0821-1953/セッションごとにも全体にも自分用のメモを残せるようにする"
@@ -2840,6 +2840,158 @@ tests       = [
   { file = "server/crates/server-core/tests/cluster.rs", name = "跨いで届いた取り下げを約束の列に積めなければ_PC_の接続を畳む" },
 ]
 breaks_when = "gateway.rs の deliver_command で、約束のレーンの知らせを send_or_refuse に通さず conn.send で積むだけにすると、名指しの1本が「★跨いで届いた取り下げを約束の列に積めなかったのに、PC の接続を保っている」で落ちることを直した担当が実測した（実装レビュー第8回）。自分でも deliver_command の約束のレーンの分岐を外し（else の conn.send へ落とす）、名指しの1本が同じ★で落ちることを当て直した。実装レビュー第9回で試験の中身が変わった（約束の列を積めなくなるまで積む形にした。名前は同じ）。変わった後の試験にも同じ壊し方（if false && lane_of(…) == Lane::Promise）を当て直し、同じ★で落ちることを確かめた"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "3区画が同時に動いているとき、または遅いフレームが続いたときは、新しく始める収納を 100ms の薄れへ落とす"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/foldMotion.test.ts", name = "3区画が動いている間は差分の開きと写しと光を省き、100msの薄れだけを再生する" },
+  { file = "web/src/components/TranscriptTree/foldBudget.test.ts", name = "遅いフレーム1回は許し、続けて遅れたら一時的に薄れへ落とす" },
+]
+breaks_when = "foldMotion.ts の enter で、予算の判定（budget.request が 'lively' を返さなければ戻す）の後ろに `&& false` を足して素通りさせると、foldMotion.test.ts の「3区画が動いている間は…」が「toHaveBeenCalledExactlyOnceWith」で落ちる（Number of calls: 3。3区画が動いている間でも差分の開きを再生してしまう）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "しまうとき、札は要約の増える種類の件数へ着地し、要約が長くて件数が横に遠い場合でも退避せずに届き、既存の語は跳ばずに横へ滑る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "縮ませた見出しを増えた数字で受け取る。実寸で止めても回答を飛び越えない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "横に遠い編集の数へ着地し、その他のツールと開閉記号は飛ばずに場所を空ける" },
+]
+breaks_when = "foldMotion.ts の playReceipt で、既存の語を横へ滑らせる slides の組み立て（positions.size ? [...slots(target)].flatMap(...) : []）を、中の flatMap が必ず空を返す形にすると、名指しの「横に遠い編集の数へ着地し…」が「expect(Math.abs(from[i] - start[i])).toBeLessThan(1)」で落ちる（Expected: < 1・Received: 50。語が滑らず、収納の瞬間に新しい位置へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "スクロールの外・裏のタブ・横並びの外・入力欄の下にいた間は見せる時間を消費せず、見える位置に戻ったあとで進む"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "スクロール外と裏にいた時間は消費せず、回収中に触れば読み直せる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "横並びの外の時計は止まり、見える位置に戻った後だけ進む" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "浮いた入力欄の下の新着は出るまで待ち、見える位置に戻すとしまう" },
+]
+breaks_when = "useFoldReveal.ts の check で `const hidden = outside || disabled()` を `const hidden = outside` にし、裏のタブにいる間も動いているものとして扱うと、名指しの「スクロール外と裏にいた時間は消費せず…」が「expect(page.locator(thinking)).toBeInViewport()」で落ちる（Expected: in viewport・Error: element(s) not found。裏にいた間に思考の行が畳まれて消える）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "上端の長い差分をしまったあとでも、次の回答の位置が跳ばず、末尾で読んでいるときも走る人が入力欄に潜らない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "上端の長い差分をしまっても次の回答の位置を守り、読み終えたら最新へ戻れる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "末尾で読んでいるとき、後着の長い差分とその収納で走る人が入力欄に潜らない" },
+]
+breaks_when = "useFoldReveal.ts の restore で、位置を合わせる基準の行を `visible.find(id => …)` から `visible.find(() => false)` にすると、名指しの「上端の長い差分をしまっても…」が「expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)」で落ちる（Expected: <= 2・Received: 313。差分が縮んだ分だけ次の回答が上へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "作業中に新着が届いたとき、思考は4秒・編集の差分は6秒見せてから畳みへ一度だけしまい、終わっていない物は残す"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "未完了を残し、新着の思考は4秒、編集差分は6秒見せてから一度だけしまう" },
+]
+breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.normalMs を 4000 から 8000 へ変えると、名指しの「未完了を残し、新着の思考は4秒…」が「expect(page.locator(thinking)).toHaveCount(0)」で落ちる（Expected: 0・Received: 1・Timeout: 3000ms。4秒で畳むはずの思考が残る）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "作業中の印が動いているときでも、上下のぼかしは送れる側の端 32px だけに掛け、本文全体を mask しない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "作業中も上下のぼかしは送れる側の32pxだけで、本文全体はマスクしない" },
+]
+breaks_when = "index.css の `.transcript-edges::before/::after` の `height: var(--edge-y, 32px)` を `height: 64px` にすると、名指しの「作業中も上下のぼかしは…」が「expect.poll(edges, arrived).toEqual(expected(true, false))」で落ちる（strips が 32px ではなく 64px になる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "再接続のあとや枝分かれの後の再読でも、過去の作業は最初から畳んだ形で出し、動かさない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "再接続でも枝分かれ後の再読でも動かさず、その後の新着は見せる" },
+]
+breaks_when = "foldReveal.ts の reconcileReveal で、fresh の条件から `source === 'stream'` と `ts > r.watermark` を外すと、名指しの「再接続でも枝分かれ後の再読でも…」が「expect(await page.evaluate(() => window.foldAnimations)).toHaveLength(0)」で落ちる（Expected length: 0・Received length: 9。枝分かれ後の再読で過去の行が動き出す）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "動きを減らす設定（OS の設定・calm・still）のときは、時計でしまう振る舞いだけ残し、移動と縮小を省く"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "動きの抑制 reduce は時計だけ残して移動と縮小を省く" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "動きの抑制 calm は時計だけ残して移動と縮小を省く" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "動きの抑制 still は時計だけ残して移動と縮小を省く" },
+]
+breaks_when = "foldMotion.ts の playGather で、静けさの長さを `quiet === 'still' ? 80 : 100` から `quiet === 'calm' ? 80 : 100` に取り違えると、名指しの「動きの抑制 reduce は時計だけ残して…」が「expect(await page.evaluate(() => window.foldAnimations)).toEqual([...])」で落ちる（Expected duration: 80・Received: 100。OS の「動きを減らす」が calm と同じ長さで動く）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "幅で切れた1行でも全文を開け、新規書き込みの16行はプレビューと詳細に重複しない／差分を見せている最中に動きの設定を変えても収納できる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "幅で切れた1行も全文を開ける。新規書き込みの16行はプレビューと詳細に重複しない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "差分から実際のファイルを開き、表示の途中で動きの設定を変えても収納できる" },
+]
+breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、名指しの「幅で切れた1行も全文を開ける。新規書き込みの16行は…」が「expect(second.locator('[data-line-kind=\"insert\"]')).toHaveCount(16)」で落ちる（Expected: 16・Received: 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "文字を選んでいる最中・焦点がある間・触れている間・ターミナルへ切り替えている間は、読んでいた行をしまわない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "選択範囲の途中、焦点、接触、ターミナル切替中は読んでいた行を取り上げない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "ポインタが行内の別の要素へ移っても、離すまで回収せず、離したら残りだけ進む" },
+]
+breaks_when = "foldReveal.ts の setBlocker で、塞ぐ物が外れたときに時計を再開する行（`if (!entry.blockers.size && entry.phase === 'showing') entry.runningSince = now`）を `&& false` で効かなくすると、名指しの「ポインタが行内の別の要素へ移っても…」が「expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1')」で落ちる（Expected: \"1\"・Received: \"0\"・Timeout: 2300ms。離しても残りの時間が進まない）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "横に隠れた区画で新着が溜まったときは、戻ると最新4件だけを見せる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "横に隠れた区画では新着を受け取り続け、戻ると最新4件だけを見せる" },
+]
+breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変えると、名指しの「横に隠れた区画では…」が「expect(target.locator(thinking)).toHaveCount(4)」で落ちる（Expected: 4・Received: 6）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "編集のツールが届いたとき、行を開かずに行番号つき・赤緑の差分を出し、長い差分は16行で切る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "行番号・符号・増減を出し、全文を開くとプレビューと二重にならない" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "長い差分は16行で切り、「続きを読む」で全文になる" },
+]
+breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、TranscriptTree.fold.test.tsx の「長い差分は16行で切り…」が「expect(preview.querySelectorAll('[data-line-kind]')).toHaveLength(16)」で落ちる（expected length 16, got 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "要約を作るとき、語順は固定で 0件の種類を省き、失敗は種類の数へ二重に数えない／結果待ちのツールは終わるまでしまわない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/transcriptFold.test.ts", name = "語順は固定で、0件の種類は省く" },
+  { file = "web/src/lib/transcriptFold.test.ts", name = "失敗は最後に足し、種類の数へ二重に数えない" },
+  { file = "web/src/lib/transcriptFold.test.ts", name = "結果待ちのツールは残す" },
+]
+breaks_when = "transcriptFold.ts の foldSummaryParts で、0件の種類を省く `if (count > 0)` を `if (count > -1)` にすると、名指しの「語順は固定で、0件の種類は省く」が「expect(foldSummary(counts)).toBe('思考 2・コマンド 1・編集 1・サブエージェント 1')」で落ちる（読み取り 0・その他のツール 0・未知の記録 0 まで並ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "見出しの一部だけをしまうときでも、最初のコマから札を出す"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "同じ見出しに実行中の作業が残るときも、最初のコマから札を出す" },
+]
+breaks_when = "foldMotion.ts の playGather で、札の縮みの長さを `whole.length ? motion.appear : motion.gather` から常に `motion.appear` にすると、名指しの「同じ見出しに実行中の作業が残るときも…」が「expect(alpha[i]).toBeGreaterThan(alpha[i - 1])」で落ちる（Expected: > 0・Received: 0。最初のコマから薄れが進まない）"
 verified    = true
 
 [[entry]]
