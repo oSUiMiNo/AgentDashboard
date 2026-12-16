@@ -1211,4 +1211,40 @@ describe('作業の記録の畳み', () => {
       expect(activity?.expanded).toBe(false)
     })
   })
+
+  describe('畳みの行の深さ', () => {
+    it('回答の子のツールをまとめた畳みは、回答と同じ深さ0になる', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok')), said('a2', '終わりました')])
+      expect(folds()).toHaveLength(1)
+      expect(foldOf().depth).toBe(0)
+      toggleFold(CARD, foldOf().id)
+      const activity = rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')
+      expect(activity?.depth).toBe(1)
+    })
+
+    it('根の思考から始まる畳みは、深さ0のまま', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('k1', null, { kind: 'thinking', text: '考え中' }),
+        said('a2', '終わりました'),
+      ])
+      expect(folds()).toHaveLength(1)
+      expect(foldOf().depth).toBe(0)
+    })
+
+    it('開いたサブエージェントの中の畳みは、挟む回答の行と同じ深さになる', () => {
+      appendNodes(CARD, [
+        node('s1', null, { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+        said('b1', 'やります', 's1'),
+        node('t2', 'b1', tool('ok')),
+        said('b2', '終わりました', 's1'),
+      ])
+      toggleFold(CARD, foldOf().id)
+      toggleNode(CARD, 's1')
+      const b1 = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'b1')
+      expect(b1?.kind === 'node' ? b1.depth : undefined).toBe(1)
+      expect(folds()).toHaveLength(2)
+      expect(foldOf(1).depth).toBe(1)
+    })
+  })
 })

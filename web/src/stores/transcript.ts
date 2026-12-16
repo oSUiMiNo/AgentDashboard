@@ -693,14 +693,14 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     flushRun()
   }
 
-  function pushUnit(unit: FoldUnit, scope: FoldScope): void {
+  function pushUnit(unit: FoldUnit, scope: FoldScope, anchor: number): void {
     if (runUnits.length > 0 && (runScope !== scope || runBranch !== unit.branch)) {
       flushRun()
     }
     if (runUnits.length === 0) {
       runScope = scope
       runBranch = unit.branch
-      runDepth = unit.depth
+      runDepth = anchor
       runLeft = leftBoundary
     }
     runUnits.push(unit)
@@ -840,7 +840,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     remember(row)
     if (cacheable) state.immutableRows.set(node, row)
     if (expanded && hasChildren) {
-      walkSiblings(childIds, depth + 1, () => scope)
+      walkSiblings(childIds, depth + 1, () => scope, hasFoldableBody(node.node) ? depth : depth + 1)
     }
   }
 
@@ -856,6 +856,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     all: readonly string[],
     depth: number,
     scopeFor: (id: string) => FoldScope,
+    anchor: number,
   ): void {
     const alive = all.filter((id) => !droppable(state, id))
     // **待ちは、届いた順の位置から抜いて末尾へ回す**（設計§7-5）。抜くのは並べる前
@@ -928,6 +929,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
             members: [id],
           },
           scopeFor(id),
+          anchor,
         )
         index += 1
         continue
@@ -953,6 +955,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           members,
         },
         scopeFor(first),
+        anchor,
       )
     }
     // **積み終えたあとに、待ちを足す。** ここが「常にいちばん下」の実体である
@@ -991,13 +994,14 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     rows.push(header)
     remember(header)
     if (state.showRewound) {
-      walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope)
+      walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope, 0)
     }
   }
   walkSiblings(
     roots.filter((id) => branchOf(state, id) >= latest),
     0,
     () => 'main',
+    0,
   )
   flushRun()
   return rows

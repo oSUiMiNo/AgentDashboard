@@ -230,8 +230,8 @@ describe('構造化ビュー', () => {
     renderTree()
     await waitForRows(4)
     expect(rowsOf('assistant_text')[0].dataset.depth).toBe('0')
-    // 畳みとまとめ行は、束ねた子と同じ深さに置く（設計§2-4）
-    expect(rowByKind('fold').dataset.depth).toBe('1')
+    // 畳みは挟む回答の行と同じ深さ、まとめ行は束ねた子と同じ深さに置く（設計§2-4）
+    expect(rowByKind('fold').dataset.depth).toBe('0')
     await openFolds()
     expect(rowsOf('activity')[0].dataset.depth).toBe('1')
 

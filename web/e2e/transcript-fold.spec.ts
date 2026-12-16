@@ -293,7 +293,7 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   }
   const target = await page.locator('[data-fold-count="edited"] [data-fold-number]').boundingBox()
   const landed = await ghost.boundingBox()
-  expect(target!.x - origin!.x).toBeGreaterThan(180)
+  expect(target!.x - origin!.x).toBeGreaterThan(150)
   expect(landed!.x).toBeLessThan(target!.x + target!.width)
   expect(landed!.x + landed!.width).toBeGreaterThan(target!.x)
   expect(landed!.y).toBeLessThan(target!.y + target!.height)
