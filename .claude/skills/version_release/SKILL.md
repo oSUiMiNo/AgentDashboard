@@ -113,6 +113,7 @@ effort: "xhigh"
 - 報告の「結果」と、各門の行を読む。**作業役の「配った」を鵜呑みにしない**：`git -C /home/osuim/Dev/AgentDashboard log -1 --format=%s origin/main`（`chore(release): <版>` か、その後の文書のコミット）と `/home/osuim/Dev/AgentDashboard/.claude/skills/version_release/bin/release-check --version <版> --max 5` の1行目（`status: ok`）を自分で見る
 - 「止まった」なら、red と出力の要点から、止まった理由を判断する。直せるもの（CHANGELOG のファイルの誤り・HEAD が動いた）は直して起こし直す。テストの赤が本物なら、配らずに利用者へ伝える
 - 段2の門0（4ファイルの書きかけ）で止まったら、`git -C /home/osuim/Dev/AgentDashboard diff -- server/Cargo.toml server/Cargo.lock docker/compose.yml CHANGELOG.md` を見る。前の回の作業役が bump の後に切れた残り（版の番号と CHANGELOG の仮の節だけの差分）なら、呼び出し側が `git restore` で戻してから起こし直す。他のセッションの書きかけなら、相手の作業が終わるのを待つ
+- 門1が「落ちたテストは無い。Vitest がテストの外のエラー（Unhandled Errors）…」で止まったら、テストは全部通っていて、テストの後片付けの後に走った遅い呼び出しなどが拾われている。出力の「This error originated in」のファイルを単独で数回、web の試験の全体を1回流し、出なければ負荷による揺れとして起こし直す（2026-12-17、`TranscriptTree.scroll.test.tsx` で、表示の仮想化の部品の遅らせた呼び出しが試験の環境の片付けの後に走り `window is not defined`。門1の間は負荷の平均が約19。単独で5回・全体で1回流して出なかった）。何度も出るなら、試験の後片付けを直す
 - 門1の赤で止まった作業役を、同じ HEAD のまま何度も起こし直さない。起こし直すと流した回数が0に戻り、既知の揺れの上限（3回）が効かなくなる。赤の中身を読んで、本物の退行か揺れかを呼び出し側が判断してから起こす
 - 「手順と現実が食い違った所：あり」なら §5 を回す
 - 「握ったままの札」に `__版上げ__` があれば、押していない版のコミットが手元にある（push の失敗で止まった）。通信が戻ったら、同じ `<HEAD>`・同じ `<版>` で作業役を起こし直す（段0の 0-3 が続きから配る）。配るのをやめるなら、札を離し（`claim <名乗り> free __版上げ__`）、版のコミットの扱いを利用者と決める

@@ -47,8 +47,14 @@ failures="$(
 )"
 
 if [ -z "$failures" ]; then
+  unhandled="$(printf '%s\n' "$clean" | grep -E 'Vitest caught [0-9]+ unhandled errors?' | head -n 1 | sed -E 's/^[[:space:]]+//')"
+  if [ -n "$unhandled" ]; then
+    echo "落ちたテストは無い。Vitest がテストの外のエラー（Unhandled Errors）を拾って赤にした：$unhandled"
+    printf '%s\n' "$clean" | grep -n -E '^[A-Za-z]*Error:|This error originated in' | head -n 10
+    exit 2
+  fi
   echo "落ちたテストの名前を読み取れない（テストの赤ではなく、lint・型検査・ビルドの失敗の見込み）"
-  printf '%s\n' "$clean" | grep -n -E '(^|[^a-z])error(\[|:)|ERR!|Error:|failed' | tail -n 15
+  printf '%s\n' "$clean" | grep -n -E '(^|[^a-z])error(\[|:)|ERR!|Error:|failed' | grep -v -E '^[0-9]+:[[:space:]]*PASS[[:space:]]+\[' | tail -n 15
   exit 2
 fi
 
