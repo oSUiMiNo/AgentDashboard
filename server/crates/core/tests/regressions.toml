@@ -2963,6 +2963,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "畳みの行は、まとめた中身の先頭が思考でもツールでも、挟む回答・発言の行と同じ深さ（同じ左端）に置く。中身の行は元の深さのまま"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "回答の子のツールをまとめた畳みは、回答と同じ深さ0になる" },
+  { file = "web/src/stores/transcript.test.ts", name = "根の思考から始まる畳みは、深さ0のまま" },
+  { file = "web/src/stores/transcript.test.ts", name = "開いたサブエージェントの中の畳みは、挟む回答の行と同じ深さになる" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "入れ子の深さが行に出る" },
+]
+breaks_when = "transcript.ts の flatten の pushUnit で `runDepth = anchor` を `runDepth = unit.depth` に戻すと、transcript.test.ts の「回答の子のツールをまとめた畳みは…」（Expected: 0, Received: 1）・「開いたサブエージェントの中の畳みは…」（Expected: 1, Received: 2）と、TranscriptTree.test.tsx の「入れ子の深さが行に出る」（Expected: \"0\", Received: \"1\"）が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
 behavior    = "編集のツールが届いたとき、行を開かずに行番号つき・赤緑の差分を出し、長い差分は16行で切る"
 gate        = "unit"
 tests       = [
