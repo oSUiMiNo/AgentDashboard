@@ -1097,10 +1097,10 @@ function MarkdownBody({
     // 角ばった角の側も左右を入れ替える——`.speech-bubble-machine` が持つ
     return (
       <div className={machine ? 'flex justify-start pl-2' : 'flex justify-end pr-2'}>
-        {/* **吹き出しの横の空きに置く**（人は左・機械は右）。吹き出しの幅は 70%／77% までなので
-            空きが残り、行の高さは吹き出しが決める。上端は吹き出しの1行目にそろえる */}
+        {/* **吹き出しの横の空きに置く**（人は左下・機械は右下）。吹き出しの幅は 70%／77% までなので
+            空きが残り、行の高さは吹き出しが決める。下端は吹き出しの最終行にそろえる */}
         {!machine && (
-          <div className="mt-3 mr-1 flex items-center gap-1.5 self-start">
+          <div className="mr-1 mb-2 flex items-center gap-1.5 self-end">
             <SentAt ts={row.ts} />
             {copyText !== undefined && <CopyMessageButton text={copyText} />}
           </div>
@@ -1140,7 +1140,7 @@ function MarkdownBody({
           {inner}
         </div>
         {machine && (
-          <div className="mt-3 ml-1 flex items-center gap-1.5 self-start">
+          <div className="ml-1 mb-2 flex items-center gap-1.5 self-end">
             {copyText !== undefined && <CopyMessageButton text={copyText} />}
             <SentAt ts={row.ts} />
           </div>
@@ -1167,7 +1167,7 @@ function MarkdownBody({
           >
             {inner}
           </div>
-          <div className="mt-3 ml-1 flex shrink-0 items-center gap-1.5 self-start">
+          <div className="ml-1 mb-1.5 flex shrink-0 items-center gap-1.5 self-end">
             <SentAt ts={row.ts} />
             {copyText !== undefined && <CopyMessageButton text={copyText} />}
           </div>
@@ -1175,18 +1175,20 @@ function MarkdownBody({
       )
     }
     return (
-      <div className={`body-shell row-shell mt-1${fadeClass}`}>
-        {/* **本文の右上に浮かせる。** 流れの外なので行の高さは増えず、本文は最初の1行だけが
-            ボタンのぶん折り返す。右に空きの列を作ると、全部の本文の幅が狭くなる。
-
-            **`z-10` が要る。** フェードを敷く本文（`row-body`）はマスクで重なりの文脈を
-            作るので、浮かせただけでは本文の下に隠れて押せない（実物で、見出しが押す点を奪った） */}
-        <div className="relative float-right z-10 mt-0.5 ml-2 flex items-center gap-1.5">
-          <SentAt ts={row.ts} />
-          {copyText !== undefined && <CopyMessageButton text={copyText} />}
-        </div>
-        {inner}
-      </div>
+      <>
+        {/* **器は本文だけを包む。** 時刻とコピーを器の中へ入れると、畳んだ本文の帯
+            （`--fade-band`）の基準が増えたぶんだけ下へずれ、押す面と「続きを読む」が
+            時刻の列に重なる */}
+        <div className={`body-shell row-shell mt-1${fadeClass}`}>{inner}</div>
+        {/* **本文の右下に置く。** 本文の幅を狭めず、最後の行とも重ならない。
+            ボタンを外しても行の高さが変わらないよう、器の高さは `h-5` で固定する */}
+        {(copyText !== undefined || formatSentAt(row.ts) !== null) && (
+          <div className="mt-1 flex h-5 items-center justify-end gap-1.5 pr-2">
+            <SentAt ts={row.ts} />
+            {copyText !== undefined && <CopyMessageButton text={copyText} />}
+          </div>
+        )}
+      </>
     )
   }
 

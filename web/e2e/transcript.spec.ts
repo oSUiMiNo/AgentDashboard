@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { BODY_FOLD_GRACE_LINES } from '../src/lib/markdown'
 import {
@@ -2344,6 +2347,114 @@ test('吹き出しとアシスタントの本文に送られた時刻が出て�
   for (const { 行, 箱 } of 高さ) {
     expect(行).toBeLessThanOrEqual(箱 + 4.5)
   }
+})
+
+test('時刻とコピーは、右の吹き出しは左下・左の吹き出しは右下・回答は右下に置かれる', async ({
+  page,
+}) => {
+  await startSession(page)
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-placement-'))
+  const 見本 = join(置き場, 'session.jsonl')
+  const 長い人 = '右の吹き出しの時刻とコピーが左下に来ることを確かめるための、長い長い発言です。'.repeat(3)
+  const 長い返事 = '回答の時刻とコピーが右下に来ることを確かめるための、長い長い返事です。'.repeat(3)
+  const 機械の本文 = [
+    '<task-notification>',
+    '<task-id>t1</task-id>',
+    '<status>completed</status>',
+    '<summary>Agent "確認" finished</summary>',
+    '<result>確認の結果です。\n1行目\n2行目\n3行目</result>',
+    '</task-notification>',
+  ].join('\n')
+  const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000aa', version: '2.1.220' }
+  writeFileSync(
+    見本,
+    [
+      {
+        type: 'user',
+        uuid: 'cccccccc-0000-4000-8000-000000000101',
+        parentUuid: null,
+        ...共通,
+        timestamp: '2026-09-05T00:00:00.000Z',
+        origin: { kind: 'human' },
+        promptSource: 'typed',
+        message: { role: 'user', content: 長い人 },
+      },
+      {
+        type: 'assistant',
+        uuid: 'cccccccc-0000-4000-8000-000000000102',
+        parentUuid: 'cccccccc-0000-4000-8000-000000000101',
+        ...共通,
+        timestamp: '2026-09-05T00:00:01.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 長い返事 }] },
+      },
+      {
+        type: 'user',
+        uuid: 'cccccccc-0000-4000-8000-000000000103',
+        parentUuid: 'cccccccc-0000-4000-8000-000000000102',
+        ...共通,
+        timestamp: '2026-09-05T00:00:02.000Z',
+        origin: { kind: 'task-notification' },
+        promptSource: 'sdk',
+        message: { role: 'user', content: 機械の本文 },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n') + '\n',
+  )
+  await writeTranscript(page, 見本)
+  rmSync(置き場, { recursive: true, force: true })
+  await showTranscript(page)
+
+  const 吹き出しの位置 = async (選択: string) =>
+    page.locator(選択).first().evaluate((bubble) => {
+      const row = bubble.parentElement!
+      const meta = row.querySelector('[data-testid="sent-at"]')!.parentElement!
+      const 吹き出し = bubble.getBoundingClientRect()
+      const 時計 = meta.getBoundingClientRect()
+      return {
+        左の空き: 吹き出し.left - 時計.right,
+        右の空き: 時計.left - 吹き出し.right,
+        上端の差: 時計.top - 吹き出し.top,
+        下端の差: 吹き出し.bottom - 時計.bottom,
+        高さ: 吹き出し.height,
+      }
+    })
+
+  const 人の吹き出し = page.locator('[data-testid="user-bubble"]:not(.speech-bubble-machine)').first()
+  await expect(人の吹き出し).toBeVisible(届くまで)
+  const 人 = await 吹き出しの位置('[data-testid="user-bubble"]:not(.speech-bubble-machine)')
+  expect(人.左の空き, '右の吹き出しの左に置かれる').toBeGreaterThanOrEqual(-0.5)
+  expect(人.高さ, '複数行の吹き出しで上下を確かめる').toBeGreaterThan(50)
+  expect(人.上端の差, '右の吹き出しの下半分にある').toBeGreaterThan(人.高さ / 2)
+  expect(人.下端の差, '右の吹き出しの下端にそろう').toBeGreaterThanOrEqual(-0.5)
+  expect(人.下端の差).toBeLessThan(16)
+
+  const 機械の吹き出し = page.locator('[data-testid="user-bubble"].speech-bubble-machine').first()
+  await expect(機械の吹き出し).toBeVisible(届くまで)
+  const 機械 = await 吹き出しの位置('[data-testid="user-bubble"].speech-bubble-machine')
+  expect(機械.右の空き, '左の吹き出しの右に置かれる').toBeGreaterThanOrEqual(-0.5)
+  expect(機械.高さ, '複数行の吹き出しで上下を確かめる').toBeGreaterThan(50)
+  expect(機械.上端の差, '左の吹き出しの下半分にある').toBeGreaterThan(機械.高さ / 2)
+  expect(機械.下端の差, '左の吹き出しの下端にそろう').toBeGreaterThanOrEqual(-0.5)
+  expect(機械.下端の差).toBeLessThan(16)
+
+  const 本文の行 = page.locator('[data-testid="transcript-row"][data-kind="assistant_text"]').first()
+  await expect(本文の行).toBeVisible(届くまで)
+  const 本文 = await 本文の行.evaluate((row) => {
+      const meta = row.querySelector('[data-testid="sent-at"]')!.parentElement!
+      const body = row.querySelector('[data-testid="row-body"]')!
+      const 右端 = meta.lastElementChild!.getBoundingClientRect()
+      const m = meta.getBoundingClientRect()
+      const b = body.getBoundingClientRect()
+      const r = row.getBoundingClientRect()
+      return { 上端の差: m.top - b.bottom, 右端の差: b.right - 右端.right, 下端の差: r.bottom - m.bottom }
+    })
+  expect(本文.上端の差, '回答の本文の下に置かれる').toBeGreaterThanOrEqual(-0.5)
+  expect(Math.abs(本文.右端の差), '回答の本文の右端にそろう').toBeLessThan(2)
+  expect(本文.下端の差, '行の下端にある').toBeGreaterThanOrEqual(-0.5)
+  expect(本文.下端の差).toBeLessThan(16)
 })
 
 test('作業中のあいだだけ、履歴のいちばん下に走る人が出る', async ({ page }) => {
