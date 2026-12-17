@@ -48,7 +48,7 @@ done
 
 EXE=""
 EXE_ERR=""
-EXE=$(timeout 2 "$AD_BIN" --resolve 2>&1)
+EXE=$(timeout 10 "$AD_BIN" --resolve 2>&1)
 EXE_RC=$?
 if [ $EXE_RC -ne 0 ]; then
   EXE_ERR="$EXE"
@@ -62,7 +62,7 @@ else
 fi
 
 if [ -n "$EXE" ] && [ -x "$EXE" ]; then
-  DISK_VER_RAW=$(timeout 2 "$EXE" --version 2>&1)
+  DISK_VER_RAW=$(timeout 10 "$EXE" --version 2>&1)
   DISK_VER_RC=$?
   if [ $DISK_VER_RC -eq 0 ]; then
     DISK_VER_DISP=$(printf '%s' "$DISK_VER_RAW" | awk '{print $NF}')
@@ -77,7 +77,7 @@ fi
 RUNNING_VER=""
 RESERVED_VER=""
 LOCAL_LATEST_VER=""
-VLS=$(timeout 2 "$AD_BIN" version ls 2>&1)
+VLS=$(timeout 10 "$AD_BIN" version ls 2>&1)
 VLS_RC=$?
 if [ $VLS_RC -ne 0 ]; then
   RUNNING_VER_DISP="取れない：${VLS:-ad version ls に失敗}"
@@ -115,7 +115,7 @@ case "$WC_RC" in
 esac
 F3="PID ${SELF_PID}（親 ${SELF_PPID}）／${CHILD_DESC}"
 
-SD=$(timeout 2 "$AD_BIN" state-dir 2>&1)
+SD=$(timeout 10 "$AD_BIN" state-dir 2>&1)
 SD_RC=$?
 if [ $SD_RC -ne 0 ] || [ -z "$SD" ]; then
   F4="取れない：${SD:-ad state-dir に失敗}"
@@ -129,7 +129,7 @@ else
   fi
 fi
 
-SESS_JSON=$(timeout 3 "$AD_BIN" session ls --json 2>&1)
+SESS_JSON=$(timeout 10 "$AD_BIN" session ls --json 2>&1)
 SESS_RC=$?
 if [ $SESS_RC -ne 0 ]; then
   F5="取れない：${SESS_JSON:-ad session ls に失敗}"
