@@ -29,6 +29,8 @@ function listing(path: string, names: string[], truncated = false) {
 }
 
 let dirCalls: string[] = []
+/** `/dir/search`（PC 全体からの名前探し）へ飛んだ問い合わせ */
+let searchCalls: string[] = []
 /** 枠を足すときにサーバへ渡した中身。**宛先が落ちていないか**をここで見る */
 let posted: { host: string; path: string } | null = null
 
@@ -36,6 +38,7 @@ beforeEach(() => {
   clearProjects()
   clearSessions()
   dirCalls = []
+  searchCalls = []
   posted = null
   useSettingsStore.setState({
     settings: settingsFixture(),
@@ -45,6 +48,10 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/dir/search')) {
+        searchCalls.push(url)
+        return new Response(JSON.stringify({ hits: [], truncated: false }), { status: 200 })
+      }
       if (url.startsWith('/api/hosts/')) {
         dirCalls.push(url)
         const asked = new URL(url, 'http://x').searchParams.get('path')
@@ -410,6 +417,12 @@ describe('PJT を追加', () => {
     expect(within(sheet).getByTestId('project-add-asleep')).toBeInTheDocument()
     expect(screen.queryByTestId('folder-browser')).toBeNull()
     expect(dirCalls, '寝ている PC へは問い合わせないこと').toHaveLength(0)
+
+    // 名前を打っても、寝ている PC へは名前探しを聞かない
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'mix')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(searchCalls, '寝ている PC へは名前探しも聞かないこと').toHaveLength(0)
+    await userEvent.clear(within(sheet).getByTestId('project-add-path'))
 
     await userEvent.type(within(sheet).getByTestId('project-add-path'), '/dev/app')
     await userEvent.click(within(sheet).getByTestId('project-add-submit'))
@@ -1078,3 +1091,203 @@ function sessionMeta(cardId: string, project: string, agentId: string | null = n
     cost: null,
   }
 }
+
+describe('PC 全体からの名前探し', () => {
+  /** 検索の答えにだけ在るフォルダを返す fetch。一覧は `/home/me` の中に `dev` だけ */
+  function stubSearch(
+    onSearch: (url: string) => Response | Promise<Response>,
+  ): { searched: string[] } {
+    const searched: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/dir/search')) {
+          searched.push(url)
+          return onSearch(url)
+        }
+        if (url.startsWith('/api/hosts/')) {
+          const asked = new URL(url, 'http://x').searchParams.get('path')
+          const at = asked ?? '/home/me'
+          return new Response(
+            JSON.stringify(listing(at, at === '/home/me' ? ['dev'] : ['app'])),
+            { status: 200 },
+          )
+        }
+        return new Response('[]', { status: 200 })
+      }),
+    )
+    return { searched }
+  }
+
+  const hit = (path: string) => ({ path, is_project: false })
+
+  it('下の一覧が別の場所でも、検索の答えにだけ在るフォルダが候補に出る', async () => {
+    const { searched } = stubSearch(
+      () =>
+        new Response(
+          JSON.stringify({ hits: [hit('/home/me/Dev/MusicMix')], truncated: false }),
+          { status: 200 },
+        ),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'mix')
+
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    expect(rows.some((row) => row.getAttribute('data-path') === '/home/me/Dev/MusicMix')).toBe(true)
+    // 打ち終えてから1回だけ聞く（1字ごとには聞かない）
+    expect(searched).toHaveLength(1)
+    expect(searched[0]).toContain('/api/hosts/local/dir/search?q=mix')
+  })
+
+  it('場所の形の入力と空の入力では聞かない', async () => {
+    const { searched } = stubSearch(
+      () => new Response(JSON.stringify({ hits: [], truncated: false }), { status: 200 }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), '/home/me/x')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    expect(searched).toHaveLength(0)
+  })
+
+  it('答えが返る前に検索語が変わったら、古い答えは捨てる', async () => {
+    const gate: { release?: () => void } = {}
+    const { searched } = stubSearch((url) => {
+      if (url.endsWith('q=mi')) {
+        return new Promise<Response>((resolve) => {
+          gate.release = () =>
+            resolve(
+              new Response(
+                JSON.stringify({ hits: [hit('/home/me/Dev/MixOld')], truncated: false }),
+                { status: 200 },
+              ),
+            )
+        })
+      }
+      return new Response(
+        JSON.stringify({ hits: [hit('/home/me/Dev/MixNew')], truncated: false }),
+        { status: 200 },
+      )
+    })
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+    const input = within(sheet).getByTestId('project-add-path')
+
+    await userEvent.type(input, 'mi')
+    await waitFor(() => expect(searched).toHaveLength(1))
+    // 先の問い合わせが返らないうちに、検索語を変える
+    await userEvent.type(input, 'x')
+    await waitFor(() =>
+      expect(
+        within(sheet)
+          .getAllByTestId('project-add-result')
+          .some((row) => row.getAttribute('data-path') === '/home/me/Dev/MixNew'),
+      ).toBe(true),
+    )
+
+    // 遅れて古い答えが届いても、候補に入らない（`MixOld` は新しい検索語 `mix` にも当たる名前
+    // なので、混ざるなら見える）
+    gate.release?.()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const paths = within(sheet)
+      .getAllByTestId('project-add-result')
+      .map((row) => row.getAttribute('data-path'))
+    expect(paths).toContain('/home/me/Dev/MixNew')
+    expect(paths).not.toContain('/home/me/Dev/MixOld')
+  })
+
+  it('検索が失敗しても落ちず、手元の材料だけで続ける', async () => {
+    applyProjectSnapshot([
+      { id: 'p1', host: 'local', path: '/home/me/dev/mixer', created_at: 1, position: 0, kind: 'project' },
+    ])
+    const { searched } = stubSearch(
+      () => new Response('版が古い', { status: 409 }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'mix')
+
+    await waitFor(() => expect(searched).toHaveLength(1))
+    const rows = await within(sheet).findAllByTestId('project-add-result')
+    expect(rows.some((row) => row.getAttribute('data-path') === '/home/me/dev/mixer')).toBe(true)
+  })
+
+  it('通信が切れても落ちない', async () => {
+    const { searched } = stubSearch(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'dev')
+
+    await waitFor(() => expect(searched).toHaveLength(1))
+    expect(await within(sheet).findAllByTestId('project-add-result')).not.toHaveLength(0)
+  })
+
+  it('シートを閉じたら、走っている問い合わせを止める', async () => {
+    let aborted = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('/dir/search')) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              aborted = true
+              reject(new DOMException('aborted', 'AbortError'))
+            })
+          })
+        }
+        const asked = new URL(url, 'http://x').searchParams.get('path')
+        return Promise.resolve(
+          new Response(JSON.stringify(listing(asked ?? '/home/me', ['dev'])), { status: 200 }),
+        )
+      }),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'mix')
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/dir/search'))).toBe(true),
+    )
+    await userEvent.click(within(sheet).getByTestId('project-add-close'))
+
+    await waitFor(() => expect(aborted).toBe(true))
+  })
+
+  it('ハーネスの枠は、PJT のシートの検索の答えにも出さない', async () => {
+    applyProjectSnapshot([
+      { id: 'h1', host: 'local', path: '/home/me/.claude', created_at: 1, position: 0, kind: 'harness' },
+    ])
+    stubSearch(
+      () =>
+        new Response(
+          JSON.stringify({ hits: [hit('/home/me/.claude'), hit('/home/me/.claude-mix')], truncated: false }),
+          { status: 200 },
+        ),
+    )
+    const sheet = await openSheet()
+    await screen.findByTestId('folder-browser')
+
+    await userEvent.type(within(sheet).getByTestId('project-add-path'), 'claude')
+
+    await waitFor(() =>
+      expect(
+        within(sheet)
+          .getAllByTestId('project-add-result')
+          .some((row) => row.getAttribute('data-path') === '/home/me/.claude-mix'),
+      ).toBe(true),
+    )
+    expect(
+      within(sheet)
+        .getAllByTestId('project-add-result')
+        .some((row) => row.getAttribute('data-path') === '/home/me/.claude'),
+    ).toBe(false)
+  })
+})

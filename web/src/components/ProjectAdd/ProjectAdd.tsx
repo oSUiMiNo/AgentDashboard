@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
 import { HarnessCandidates } from '@/components/ProjectAdd/HarnessCandidates'
-import { childOf, listDir, type DirListing } from '@/lib/hostfs'
+import { childOf, findFolders, listDir, type DirListing } from '@/lib/hostfs'
 import {
   ancestorsOf,
   baseName,
@@ -106,6 +106,9 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
   // 検索結果のうち、いま選ばれている**パス**（Enter と ↑↓ で動く）。
   // 番号で持つと、候補の順位が後から変わったときに別のフォルダを選んでしまう
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  // PC のホームの下を名前で探した答え。**いま開いている一覧に関係なく**候補を足す。
+  // どの PC への答えかも持つ（PC を切り替えたあとに前の PC の道を混ぜない）
+  const [remoteFound, setRemoteFound] = useState<{ host: string; paths: string[] } | null>(null)
 
   /**
    * 候補は**登録されている PC 全部**（設計§17・§29）。
@@ -148,6 +151,37 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     setSelectedPath(null)
   }, [host])
 
+  /*
+    **打ち終えて 200ms 後に、PC のホームの下のフォルダを名前で探す。** 下の一覧が
+    どこを開いていても出るようにするため（材料が「いま開いている一覧の子」だけだと、
+    未登録・未起動のフォルダは、その親を開いているときしか当たらない）。
+
+    検索語が変わる・シートを閉じる・PC を切り替えると、走っている呼び出しを止める
+    （古い答えが新しい検索語の候補を上書きしない）。失敗（古い PC・通信）は黙って
+    手元の材料だけで続ける。寝ている PC へは問い合わせない。
+  */
+  const searchQuery = typed.trim()
+  useEffect(() => {
+    if (searchQuery === '' || looksLikePath(searchQuery) || host === '' || asleep) {
+      setRemoteFound(null)
+      return
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      findFolders(host, searchQuery, controller.signal)
+        .then((found) => {
+          if (!controller.signal.aborted) {
+            setRemoteFound({ host, paths: found.hits.map((hit) => hit.path) })
+          }
+        })
+        .catch(() => {})
+    }, 200)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [searchQuery, host, asleep])
+
   /**
    * 最近使った場所（設計§13）。
    *
@@ -182,8 +216,9 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
 
   /**
    * 探す材料（要望71）。**登録済み・過去のカードの作業フォルダ・親の階層・
-   * いま開いている一覧の子**を積む。親の階層を入れるのは、`work` のような
-   * 途中のフォルダ名でも、その場所へ直接飛べるようにするため。
+   * いま開いている一覧の子・PC のホームの下を名前で探した答え**を積む。
+   * 親の階層を入れるのは、`work` のような途中のフォルダ名でも、その場所へ
+   * 直接飛べるようにするため。
    */
   const pool = useMemo(() => {
     const out: FolderCandidate[] = []
@@ -245,8 +280,14 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
         }
       }
     }
+    // **いちばん後ろ**に積む。同点なら、手元の材料（最近のもの・登録済み）が先に出る
+    if (remoteFound !== null && remoteFound.host === host) {
+      for (const path of remoteFound.paths) {
+        push(path)
+      }
+    }
     return out
-  }, [projects, host, kind, isHarness, listing])
+  }, [projects, host, kind, isHarness, listing, remoteFound])
 
   /**
    * 打ち込んだ字で探す。場所の形（`/…`・`C:\…`・`~/…`）なら、**その場所を開く**

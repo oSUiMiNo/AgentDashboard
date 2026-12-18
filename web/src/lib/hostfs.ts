@@ -188,6 +188,45 @@ export async function listDir(
   return (await response.json()) as DirListing
 }
 
+/** 名前で探したフォルダの1件。Rust 側の `protocol::fs::FolderHit` と同じ綴り。 */
+export interface FolderHit {
+  path: string
+  /** `.git` を持つフォルダ */
+  is_project: boolean
+}
+
+/** フォルダを名前で探した答え。Rust 側の `protocol::fs::FolderSearchResult` と同じ綴り。 */
+export interface FolderSearchResult {
+  hits: FolderHit[]
+  /** 見る数か時間の上限で探索を打ち切ったか */
+  truncated: boolean
+}
+
+/**
+ * その PC のホームの下のフォルダを、名前で探す。
+ *
+ * 一覧（[`listDir`]）と違い、**開いている場所に関係なく PC 全体**を探す。古い PC は
+ * サーバが 409 で断る。呼ぶ側は、断られても落とさず手元の材料だけで続けること。
+ */
+export async function findFolders(
+  host: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<FolderSearchResult> {
+  const response = await fetch(
+    `/api/hosts/${encodeURIComponent(host)}/dir/search?q=${encodeURIComponent(query)}`,
+    { signal },
+  )
+  if (!response.ok) {
+    throw new HostFsError(response.status, await reason(response))
+  }
+  const body = (await response.json()) as Partial<FolderSearchResult> | null
+  if (body === null || !Array.isArray(body.hits)) {
+    throw new HostFsError(0, 'フォルダ探しの答えを読めませんでした')
+  }
+  return { hits: body.hits, truncated: body.truncated === true }
+}
+
 /**
  * ファイルの中身を引く（設計§9・§10）。
  *
