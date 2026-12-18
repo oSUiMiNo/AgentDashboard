@@ -433,6 +433,20 @@ pub async fn host_dir(
     http::fetch_as(target, &url).await
 }
 
+/// `GET /api/hosts/{host}/dir/search`（ホームの下のフォルダを名前で探す）。
+pub async fn host_dir_search(
+    target: &Target,
+    host: &str,
+    query: &str,
+) -> Result<(protocol::fs::FolderSearchResult, String), ClientError> {
+    let url = format!(
+        "/api/hosts/{}/dir/search?q={}",
+        http::percent_encode(host),
+        http::percent_encode(query)
+    );
+    http::fetch_as(target, &url).await
+}
+
 /// `GET /api/hosts/{host}/resources`（その PC の資源と、いま何枚起こし直せるか）。
 ///
 /// **「全て復旧」を押す前に画面が聞くのと同じ口**（起こし直し設計§18-4）。

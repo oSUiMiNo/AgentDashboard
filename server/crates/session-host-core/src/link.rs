@@ -1108,6 +1108,9 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // 上10個と同じで、**この実行ファイルは `hostfs::move_entry` を持っている**
         // ので常に真
         supports_fs_move: true,
+        // ホームの下のフォルダを名前で探せる版であることを名乗る。
+        // **この実行ファイルは `hostfs::search_folders` を持っている**ので常に真
+        supports_fs_search: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1292,6 +1295,8 @@ fn handle_incoming(
 enum Ask {
     /// 一覧。`None` はその PC のホーム（設計§26-2）
     Dir(Option<String>),
+    /// ホームの下のフォルダを名前で探す
+    SearchFolders(String),
     /// 上限つきで読む。2つめは**設定の上限**（サーバが運んできた値。欄が無ければ
     /// `fs::WHOLE_TEXT_BYTES`）。`ファイル閲覧の上限を設定から変え、大きいものは流し読みする` 設計§3-2
     File(String, u64),
@@ -1408,6 +1413,12 @@ fn answer_ask(outgoing: mpsc::UnboundedSender<Outgoing>, request_id: RequestId, 
                 Ok(listing) => HostReply::Dir(listing),
                 Err(err) => failed(err),
             },
+            Ask::SearchFolders(query) => {
+                match crate::hostfs::search_folders(&crate::hostfs::resolve_start(None), &query) {
+                    Ok(result) => HostReply::FolderSearch(result),
+                    Err(err) => failed(err),
+                }
+            }
             Ask::File(path, limit) => match crate::hostfs::read_file_from_within(&path, limit) {
                 Ok(content) => HostReply::File(content),
                 Err(err) => failed(err),
@@ -1827,6 +1838,9 @@ fn apply_command(
             // 省略ならホーム、貼られた形なら読み替える（設計§26-2・§13）。
             // どちらも解決できるのはこちら側だけ——**解決そのものは逃がした先で行う**
             answer_ask(outgoing.clone(), request_id, Ask::Dir(path));
+        }
+        ServerToAgent::SearchFolders { request_id, query } => {
+            answer_ask(outgoing.clone(), request_id, Ask::SearchFolders(query));
         }
         ServerToAgent::ReadFile {
             request_id,

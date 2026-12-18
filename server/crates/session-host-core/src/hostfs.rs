@@ -37,9 +37,9 @@
 use protocol::a2s::HostFailure;
 use protocol::fs::{
     DirEntry, DirListing, EntryKind, EntryRef, FILE_VIEW_LIMIT_MAX, FileBlob, FileChunk,
-    FileContent, FileKind, FileRange, MAX_BLOB_BYTES, MAX_ENTRIES, MAX_LISTING_BYTES,
-    RANGE_MAX_BYTES, WHOLE_TEXT_BYTES, WINDOW_BYTES, WrittenFile, human_bytes, kind_of,
-    media_type_of,
+    FileContent, FileKind, FileRange, FolderHit, FolderSearchResult, MAX_BLOB_BYTES, MAX_ENTRIES,
+    MAX_LISTING_BYTES, RANGE_MAX_BYTES, WHOLE_TEXT_BYTES, WINDOW_BYTES, WrittenFile, human_bytes,
+    kind_of, media_type_of,
 };
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -234,6 +234,167 @@ pub fn list_dir(path: &Path) -> Result<DirListing, HostFsError> {
         truncated,
         writable: false,
     })
+}
+
+/// フォルダ探しで、中へ入らず候補にも出さない名前。**依存物・ビルドの出力・道具の置き場**で、
+/// 数が桁違いに多く、利用者が PJT として選ぶものではない。
+const SEARCH_SKIP_NAMES: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".hg",
+    ".svn",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cache",
+    ".npm",
+    ".pnpm-store",
+    ".yarn",
+    ".gradle",
+    ".m2",
+    ".rustup",
+    ".cargo",
+    "snap",
+    ".Trash",
+    "site-packages",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".tox",
+    ".next",
+    ".nuxt",
+    "AppData",
+];
+
+/// 返す件数の上限。
+const SEARCH_MAX_HITS: usize = 200;
+
+/// フォルダ探しの打ち切りの線。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchLimits {
+    /// 探し始めた場所から何段目のフォルダまで候補にするか
+    pub max_depth: usize,
+    /// 中身を読むフォルダの合計
+    pub max_visited: usize,
+    /// かかってよい時間
+    pub max_time: std::time::Duration,
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            max_depth: 6,
+            max_visited: 60_000,
+            max_time: std::time::Duration::from_secs(2),
+        }
+    }
+}
+
+/// 当たりの強さ。小さいほど上。`needle` は小文字にしてあること。
+fn search_rank(lower_name: &str, needle: &str) -> Option<u8> {
+    if lower_name == needle {
+        return Some(0);
+    }
+    if lower_name.starts_with(needle) {
+        return Some(1);
+    }
+    if lower_name.contains(needle) {
+        return Some(2);
+    }
+    let mut wanted = needle.chars().peekable();
+    for c in lower_name.chars() {
+        if wanted.peek() == Some(&c) {
+            wanted.next();
+        }
+    }
+    if wanted.peek().is_none() {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+/// `start` の下のフォルダを、名前で探す（PJT 追加シートの「フォルダを探す」）。
+///
+/// 当て方は、検索語が**フォルダ名**（末尾の名前）に、大文字小文字を区別せず**字の順番どおり**
+/// に現れること（画面の `fuzzyScore` と同じ規則。続いていなくてよい）。並びは、名前が同じ ＞
+/// 名前が検索語で始まる ＞ 続けて含む ＞ 順番どおりに含むだけ、の順で、同じ段では浅い方が先、
+/// 次にパスの辞書順。上位 200 件を返す。
+///
+/// 幅優先で、**リンクはたどらない**・読めないフォルダは黙って飛ばす。`SEARCH_SKIP_NAMES` の
+/// 名前は候補にも出さず中へも入らない。隠しフォルダは出す。数か時間の上限で打ち切ったら
+/// `truncated` を立てる。**探し始める場所は呼ぶ側が渡す**（本番はホーム）。
+pub fn search_folders(start: &Path, query: &str) -> Result<FolderSearchResult, HostFsError> {
+    search_folders_within(start, query, &SearchLimits::default())
+}
+
+/// [`search_folders`] の、打ち切りの線を引数で受ける版。
+pub fn search_folders_within(
+    start: &Path,
+    query: &str,
+    limits: &SearchLimits,
+) -> Result<FolderSearchResult, HostFsError> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(FolderSearchResult {
+            hits: Vec::new(),
+            truncated: false,
+        });
+    }
+
+    let began = std::time::Instant::now();
+    let mut queue: std::collections::VecDeque<(PathBuf, usize)> = std::collections::VecDeque::new();
+    queue.push_back((start.to_path_buf(), 0));
+    let mut found: Vec<(u8, usize, PathBuf)> = Vec::new();
+    let mut visited = 0usize;
+    let mut truncated = false;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if visited >= limits.max_visited || began.elapsed() >= limits.max_time {
+            truncated = true;
+            break;
+        }
+        visited += 1;
+        let Ok(reader) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in reader.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if SEARCH_SKIP_NAMES.contains(&name.as_str()) {
+                continue;
+            }
+            let child_depth = depth + 1;
+            let path = entry.path();
+            if let Some(rank) = search_rank(&name.to_lowercase(), &needle) {
+                found.push((rank, child_depth, path.clone()));
+            }
+            // 隠しフォルダ自身は候補に出すが、中は道具の置き場所なので探さない
+            if child_depth < limits.max_depth && !name.starts_with('.') {
+                queue.push_back((path, child_depth));
+            }
+        }
+    }
+
+    found.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.as_os_str().cmp(b.2.as_os_str()))
+    });
+    found.truncate(SEARCH_MAX_HITS);
+    let hits = found
+        .into_iter()
+        .map(|(_, _, path)| FolderHit {
+            is_project: path.join(".git").exists(),
+            path: path.display().to_string(),
+        })
+        .collect();
+    Ok(FolderSearchResult { hits, truncated })
 }
 
 /// ファイル1つを**バイト列で**返す（`ファイル閲覧で画像とHTMLも表示する` 設計§3-2）。

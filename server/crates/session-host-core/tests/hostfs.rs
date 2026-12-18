@@ -1682,3 +1682,239 @@ fn 同じフォルダへの移動は何もしないで成功する() {
     assert!(file.is_file(), "そのまま在ること");
     assert_eq!(moved.path, file.display().to_string());
 }
+
+// ───── フォルダを名前で探す（PJT 追加シートの「フォルダを探す」）─────
+
+fn 探す(sandbox: &Sandbox, query: &str) -> protocol::fs::FolderSearchResult {
+    hostfs::search_folders(sandbox.path(), query).expect("探せること")
+}
+
+fn 見つかった名前(result: &protocol::fs::FolderSearchResult, root: &Path) -> Vec<String> {
+    result
+        .hits
+        .iter()
+        .map(|hit| {
+            Path::new(&hit.path)
+                .strip_prefix(root)
+                .expect("起点の下であること")
+                .display()
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn 深い所の未登録のフォルダも名前で見つかる() {
+    let sandbox = Sandbox::new("search-deep");
+    std::fs::create_dir_all(sandbox.path().join("a/b/c/d/MusicMix")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("a/other")).expect("作れること");
+
+    let result = 探す(&sandbox, "mix");
+
+    assert_eq!(
+        見つかった名前(&result, sandbox.path()),
+        vec!["a/b/c/d/MusicMix"]
+    );
+    assert!(!result.truncated);
+}
+
+#[test]
+fn 飛ばす名前の中は探さず_そのフォルダ自身も出さない() {
+    let sandbox = Sandbox::new("search-skip");
+    // 飛ばす名前の中にだけ在る / 飛ばす名前そのもの / 隠しフォルダ
+    std::fs::create_dir_all(sandbox.path().join("node_modules/hidden-mix")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("proj/target/mix-build")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("proj/.git/mix-objects")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("proj/venv")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join(".claude/mix-skills")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("real/mix")).expect("作れること");
+
+    // 在るはずのものが当たる対照：飛ばさない側は見つかる
+    let mix = 見つかった名前(&探す(&sandbox, "mix"), sandbox.path());
+    assert_eq!(mix, vec!["real/mix"]);
+
+    // 飛ばす名前そのものを検索語にしても出ない
+    for skipped in ["node_modules", "target", ".git", "venv"] {
+        let names = 見つかった名前(&探す(&sandbox, skipped), sandbox.path());
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.ends_with(skipped) && !name.contains(&format!("{skipped}/"))),
+            "{skipped} は候補に出ない：{names:?}"
+        );
+    }
+}
+
+#[test]
+fn リンクはたどらない() {
+    let sandbox = Sandbox::new("search-symlink");
+    let outside = Sandbox::new("search-symlink-outside");
+    std::fs::create_dir_all(outside.path().join("linked-mix")).expect("作れること");
+    std::os::unix::fs::symlink(outside.path(), sandbox.path().join("door"))
+        .expect("リンクを作れること");
+    // リンク名そのものも、候補にならない
+    std::os::unix::fs::symlink(outside.path(), sandbox.path().join("mix-link"))
+        .expect("リンクを作れること");
+    std::fs::create_dir_all(sandbox.path().join("own-mix")).expect("作れること");
+
+    let names = 見つかった名前(&探す(&sandbox, "mix"), sandbox.path());
+
+    assert_eq!(names, vec!["own-mix"]);
+}
+
+#[test]
+fn 大文字小文字を区別せず_字の順番どおりに当たる() {
+    let sandbox = Sandbox::new("search-subsequence");
+    for name in ["Test_TTS-STT", "tools", "unrelated"] {
+        std::fs::create_dir_all(sandbox.path().join(name)).expect("作れること");
+    }
+
+    let names = 見つかった名前(&探す(&sandbox, "TTS"), sandbox.path());
+    assert_eq!(names, vec!["Test_TTS-STT"]);
+
+    // 続いていなくてよいが、順番は守る
+    assert_eq!(
+        見つかった名前(&探す(&sandbox, "tts"), sandbox.path()),
+        vec!["Test_TTS-STT"]
+    );
+    assert!(
+        探す(&sandbox, "stt-tts").hits.is_empty(),
+        "順番が逆なら当たらない"
+    );
+}
+
+#[test]
+fn 並びは同名_前方一致_続けて含む_順番どおり_の順で浅い方が先() {
+    let sandbox = Sandbox::new("search-order");
+    for path in [
+        "deep/a/abc",
+        "abc",
+        "abcd",
+        "xabc",
+        "a_b_c",
+        "zz/abc",
+        "aa/abcz",
+    ] {
+        std::fs::create_dir_all(sandbox.path().join(path)).expect("作れること");
+    }
+
+    let names = 見つかった名前(&探す(&sandbox, "abc"), sandbox.path());
+
+    assert_eq!(
+        names,
+        vec![
+            // 同名：浅い順、同じ浅さではパスの辞書順
+            "abc",
+            "zz/abc",
+            "deep/a/abc",
+            // 前方一致：浅い方が先
+            "abcd",
+            "aa/abcz",
+            // 続けて含む
+            "xabc",
+            // 順番どおりに含むだけ
+            "a_b_c",
+        ]
+    );
+}
+
+#[test]
+fn gitを持つフォルダにだけ_is_project_が立つ() {
+    let sandbox = Sandbox::new("search-project");
+    std::fs::create_dir_all(sandbox.path().join("with-mix/.git")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("plain-mix")).expect("作れること");
+
+    let result = 探す(&sandbox, "mix");
+
+    let flag = |name: &str| {
+        result
+            .hits
+            .iter()
+            .find(|hit| hit.path.ends_with(name))
+            .map(|hit| hit.is_project)
+    };
+    assert_eq!(flag("with-mix"), Some(true));
+    assert_eq!(flag("plain-mix"), Some(false));
+}
+
+#[test]
+fn 深さは6段までで_それより深いものは探さない() {
+    let sandbox = Sandbox::new("search-depth");
+    std::fs::create_dir_all(sandbox.path().join("1/2/3/4/5/mix6")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("1/2/3/4/5/6/mix7")).expect("作れること");
+
+    let names = 見つかった名前(&探す(&sandbox, "mix"), sandbox.path());
+
+    assert_eq!(names, vec!["1/2/3/4/5/mix6"]);
+}
+
+#[test]
+fn 見るフォルダの数の上限で打ち切ると_truncated_が立つ() {
+    let sandbox = Sandbox::new("search-visited");
+    for index in 0..10 {
+        std::fs::create_dir_all(sandbox.path().join(format!("d{index}/mix{index}")))
+            .expect("作れること");
+    }
+
+    // 対照：上限が足りていれば打ち切られず、全部見つかる
+    let full =
+        hostfs::search_folders_within(sandbox.path(), "mix", &hostfs::SearchLimits::default())
+            .expect("探せること");
+    assert!(!full.truncated);
+    assert_eq!(full.hits.len(), 10);
+
+    let limits = hostfs::SearchLimits {
+        max_visited: 3,
+        ..hostfs::SearchLimits::default()
+    };
+    let cut = hostfs::search_folders_within(sandbox.path(), "mix", &limits).expect("探せること");
+
+    assert!(cut.truncated, "上限で切ったことが答えに載る");
+    assert!(cut.hits.len() < 10);
+}
+
+#[test]
+fn 時間の上限で打ち切ると_truncated_が立つ() {
+    let sandbox = Sandbox::new("search-time");
+    std::fs::create_dir_all(sandbox.path().join("a/mix")).expect("作れること");
+    let limits = hostfs::SearchLimits {
+        max_time: std::time::Duration::ZERO,
+        ..hostfs::SearchLimits::default()
+    };
+
+    let result = hostfs::search_folders_within(sandbox.path(), "mix", &limits).expect("探せること");
+
+    assert!(result.truncated);
+}
+
+#[test]
+fn 返すのは200件までで_空の検索語は何も返さない() {
+    let sandbox = Sandbox::new("search-cap");
+    for index in 0..230 {
+        std::fs::create_dir_all(sandbox.path().join(format!("mix{index:03}"))).expect("作れること");
+    }
+
+    assert_eq!(探す(&sandbox, "mix").hits.len(), 200);
+    assert!(探す(&sandbox, "  ").hits.is_empty());
+}
+
+#[test]
+fn 隠しフォルダ自身は見つかるが_その子は探さない() {
+    let sandbox = Sandbox::new("search-hidden");
+    std::fs::create_dir_all(sandbox.path().join(".claude/mix-skills")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("proj/.claude/mix-inner")).expect("作れること");
+    std::fs::create_dir_all(sandbox.path().join("real/mix")).expect("作れること");
+
+    // 隠しフォルダ自身は候補に出る（ハーネスの追加シートが要る）
+    let names = 見つかった名前(&探す(&sandbox, "claude"), sandbox.path());
+    assert_eq!(names, vec![".claude", "proj/.claude"]);
+
+    // その中は探さない。対照：隠しでない所の子は見つかる
+    let names = 見つかった名前(&探す(&sandbox, "mix"), sandbox.path());
+    assert_eq!(names, vec!["real/mix"]);
+
+    // 探し始める場所そのものが隠しフォルダなら、中を探す
+    let inside = sandbox.path().join(".claude");
+    let result = hostfs::search_folders(&inside, "mix").expect("探せること");
+    assert_eq!(見つかった名前(&result, &inside), vec!["mix-skills"]);
+}

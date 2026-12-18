@@ -86,6 +86,11 @@ command = "host dir"
 
 [[entry]]
 kind = "rest"
+target = "GET /api/hosts/{host}/dir/search"
+command = "host dir-search"
+
+[[entry]]
+kind = "rest"
 target = "GET /api/hosts/{host}/file"
 command = "host file --raw"
 

@@ -502,6 +502,12 @@ pub struct Capabilities {
     /// **投げる前にここを見る。** 名乗らない PC へ投げると永遠に答えが返らない。
     #[serde(default)]
     pub supports_fs_move: bool,
+    /// ホームの下のフォルダを**名前で探せる**か。
+    ///
+    /// 上の12個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると永遠に答えが返らない。
+    #[serde(default)]
+    pub supports_fs_search: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1544,6 +1550,7 @@ fn reply_kind(reply: &HostReply) -> &'static str {
         HostReply::Renamed(_) => "renamed",
         HostReply::Deleted(_) => "deleted",
         HostReply::Moved(_) => "moved",
+        HostReply::FolderSearch(_) => "folder_search",
         HostReply::Resources(_) => "resources",
         HostReply::Sessions { .. } => "sessions",
         HostReply::Swept(_) => "swept",
@@ -2138,6 +2145,26 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         }
     }
 
+    async fn search_folders(
+        &self,
+        request: crate::session_host::HostAskRequest,
+        query: &str,
+    ) -> Result<protocol::fs::FolderSearchResult, crate::session_host::HostAskError> {
+        let query = query.to_string();
+        match self
+            .ask(request, Need::FsSearch, move |request_id| {
+                ServerToAgent::SearchFolders { request_id, query }
+            })
+            .await?
+        {
+            HostReply::FolderSearch(result) => Ok(result),
+            HostReply::Failed { reason, detail } => {
+                Err(crate::session_host::HostAskError::Failed { reason, detail })
+            }
+            other => Err(wrong_answer(other)),
+        }
+    }
+
     async fn move_entry(
         &self,
         request: crate::session_host::HostAskRequest,
@@ -2478,6 +2505,9 @@ enum Need {
     /// **`FsEdit` に相乗りさせない**——作る・名前を変える・消す道は既に配ったホストが
     /// 持っているが、親を変えて移す道は持っていない。
     FsMove,
+    /// ホームの下のフォルダを**名前で探せる**か。**`HostFs` に相乗りさせない**——
+    /// 一覧を読む道は既に配ったホストが持っているが、探す道は持っていない。
+    FsSearch,
 }
 
 /// 答えを待つ上限（設計§23-3 の実測で決めた値）。
@@ -2640,6 +2670,7 @@ impl RemoteSessionHost {
             Need::FileRange => capabilities.supports_file_range,
             Need::FsEdit => capabilities.supports_fs_edit,
             Need::FsMove => capabilities.supports_fs_move,
+            Need::FsSearch => capabilities.supports_fs_search,
         }))
     }
 }
@@ -2808,6 +2839,7 @@ async fn agent_loop(
         supports_file_range,
         supports_fs_edit,
         supports_fs_move,
+        supports_fs_search,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -2851,6 +2883,7 @@ async fn agent_loop(
         supports_file_range,
         supports_fs_edit,
         supports_fs_move,
+        supports_fs_search,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {

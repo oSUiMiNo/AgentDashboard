@@ -536,6 +536,26 @@ impl SessionHost for LocalSessionHost {
         .await
     }
 
+    /// ホームの下のフォルダを**名前で探す**。
+    ///
+    /// ローカルモードでも同じ道を通す（`list_dir` と同じ理由）。探索は
+    /// ファイルシステムを何万回も叩くので、逃がした先で行う。
+    async fn search_folders(
+        &self,
+        request: server_core::session_host::HostAskRequest,
+        query: &str,
+    ) -> Result<protocol::fs::FolderSearchResult, server_core::session_host::HostAskError> {
+        reject_target(&request)?;
+        let query = query.to_string();
+        blocking_ask(move || {
+            session_host_core::hostfs::search_folders(
+                &session_host_core::hostfs::resolve_start(None),
+                &query,
+            )
+        })
+        .await
+    }
+
     /// この機械のファイルを**別のフォルダへ移す**
     /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
     ///

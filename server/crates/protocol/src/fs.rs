@@ -203,6 +203,23 @@ pub struct EntryRef {
     pub kind: EntryKind,
 }
 
+/// フォルダを名前で探した答えの1件（PJT 追加シートの「フォルダを探す」用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderHit {
+    /// 当たったフォルダの絶対パス。
+    pub path: String,
+    /// `.git` を持つか。[`DirEntry::is_project`] と同じ意味。
+    pub is_project: bool,
+}
+
+/// フォルダを名前で探した答え。**並びは当たりの良い順**（PC 側が決める）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSearchResult {
+    pub hits: Vec<FolderHit>,
+    /// 見る数か時間の上限で探索を打ち切ったか。**隠さない**（[`DirListing::truncated`] と同じ約束）。
+    pub truncated: bool,
+}
+
 /// ファイル1つの中身（設計§9）。
 ///
 /// **テキストだけ。** バイナリと判断したものはここへ入れず、断る側（`HostFailure`）へ回す。

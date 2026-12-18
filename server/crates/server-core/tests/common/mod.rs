@@ -367,6 +367,7 @@ pub fn hello(name: &str) -> AgentMessage {
         // 一覧の `writable` を見る試験が全部「出さない」側へ倒れる
         supports_fs_edit: true,
         supports_fs_move: true,
+        supports_fs_search: true,
     }
 }
 

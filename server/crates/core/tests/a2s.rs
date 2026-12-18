@@ -4561,3 +4561,53 @@ async fn 作る口を名乗らない_PC_には投げずに断る() {
         .expect("一覧は今までどおり読めること");
     assert!(!listing.entries.is_empty(), "中身が読めること");
 }
+
+#[tokio::test]
+async fn フォルダ探しが_A2S_越しに往復する() {
+    // **線を跨いで往復すること**だけを確かめる。探し方の決まりは `session-host-core` の
+    // 単体が持つ。探すのはこの PC のホームなので、**当たらない検索語**で答えの型だけを見る
+    let a2s = A2s::start("hostfs-search-roundtrip").await;
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+
+    let result = a2s
+        .browser
+        .search_folders(
+            ask(a2s.account_id, Some(target)),
+            &format!("zz-none-{}", uuid::Uuid::new_v4().simple()),
+        )
+        .await
+        .expect("答えが返ること");
+
+    assert!(result.hits.is_empty());
+}
+
+#[tokio::test]
+async fn フォルダ探しを名乗らない_PC_へは問いを投げない() {
+    let a2s = A2s::start("hostfs-search-old").await;
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+
+    // フォルダは読めるが、探す口は名乗らない古い版と同じ状態にする
+    let old = serde_json::json!({
+        "available_modes": ["default"],
+        "always_bypass_permissions": false,
+        "agent_version": "0.1.150",
+        "supports_host_fs": true,
+    });
+    pairing::save_capabilities(a2s.hub.db(), target, old)
+        .await
+        .expect("名乗りを書き換えられること");
+
+    let started = tokio::time::Instant::now();
+    let err = a2s
+        .browser
+        .search_folders(ask(a2s.account_id, Some(target)), "mix")
+        .await
+        .expect_err("断ること");
+
+    assert_eq!(err, server_core::session_host::HostAskError::Unsupported);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "投げる前に断ること（{:?} かかった）",
+        started.elapsed()
+    );
+}

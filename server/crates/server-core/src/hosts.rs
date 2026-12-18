@@ -95,6 +95,13 @@ pub struct DeleteEntryQuery {
     pub path: String,
 }
 
+/// `?q=<検索語>`（フォルダを名前で探す）。
+#[derive(Debug, serde::Deserialize)]
+pub struct DirSearchQuery {
+    #[serde(default)]
+    pub q: String,
+}
+
 /// `?path=<移す対象>&to=<移す先のフォルダ>`
 /// （`フォルダやファイルをドラッグで移動できるようにする` 設計§2）。
 #[derive(Debug, serde::Deserialize)]
@@ -230,6 +237,32 @@ pub async fn api_dir(
     let fs_edit = fs_edit_for(&state, &identity, &host).await;
     書けるかを入れる(&mut listing, fs_edit, &writable_roots);
     Ok(Json(listing))
+}
+
+/// `GET /api/hosts/{host}/dir/search?q=…` — ホームの下のフォルダを名前で探す
+/// （PJT 追加シートの「フォルダを探す」）。
+///
+/// 読むだけの口なので、`api_dir` と同じく書ける場所の判定は要らない。**一覧と違って
+/// 鍵を伏せる処理も要らない**——探すのはフォルダだけで、鍵のファイルは候補に出ない。
+pub async fn api_dir_search(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Path(host): Path<String>,
+    Query(query): Query<DirSearchQuery>,
+) -> Result<Json<protocol::fs::FolderSearchResult>, (StatusCode, String)> {
+    let target = parse_host(&host)?;
+    let result = state
+        .agent
+        .search_folders(
+            HostAskRequest {
+                account_id: identity.account_id,
+                target,
+            },
+            &query.q,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(Json(result))
 }
 
 /// 親のパスに子の名前を足す。**区切りは親の最後の区切りを真似る**（設計§5-3）。

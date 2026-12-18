@@ -427,6 +427,20 @@ pub fn render_dir(listing: &protocol::fs::DirListing) -> String {
     out
 }
 
+/// `host dir-search` の一覧。PC が決めた並び（当たりの良い順）をそのまま出す。
+pub fn render_dir_search(result: &protocol::fs::FolderSearchResult) -> String {
+    let mut out = String::new();
+    for hit in &result.hits {
+        let mark = if hit.is_project { "  [PJT]" } else { "" };
+        out.push_str(&format!("{}{mark}\n", hit.path));
+    }
+    if result.truncated {
+        out.push_str("（探す範囲が広すぎたので途中まで）\n");
+    }
+    out.pop();
+    out
+}
+
 /// `host file --offset` で窓を読んだときに標準エラーへ出す1行
 /// （`ファイル閲覧の上限を設定から変え、大きいものは流し読みする` 設計§8-1）。
 ///

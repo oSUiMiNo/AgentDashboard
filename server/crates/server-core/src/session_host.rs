@@ -439,6 +439,20 @@ pub trait SessionHost: Send + Sync + 'static {
         roots: &[String],
     ) -> Result<protocol::fs::EntryRef, HostAskError>;
 
+    /// ホームの下のフォルダを**名前で探す**（PJT 追加シートの「フォルダを探す」）。
+    ///
+    /// 読むだけの口。**ローカルモードもここを通る**（理由は [`SessionHost::list_dir`] と同じ）。
+    ///
+    /// # 名乗りを見る
+    ///
+    /// `supports_fs_search` の無い PC へは投げない（`HostAskError::Unsupported`）——
+    /// 名乗らない PC は接続を保ったまま無視するので、投げると永遠に答えが返らない。
+    async fn search_folders(
+        &self,
+        request: HostAskRequest,
+        query: &str,
+    ) -> Result<protocol::fs::FolderSearchResult, HostAskError>;
+
     /// ファイル1つを**バイト列で**（`ファイル閲覧で画像とHTMLも表示する` 設計§3）。
     ///
     /// **[`SessionHost::read_file`] と分けてある。** あちらは「テキストだけ」を契約に

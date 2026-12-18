@@ -168,6 +168,10 @@ pub enum HostReply {
     ///
     /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
     Moved(crate::fs::EntryRef),
+    /// フォルダを**名前で探した**答え（PJT 追加シートの「フォルダを探す」）。
+    ///
+    /// **PC → サーバ方向なので [`A2S_VERSION`] は上げない。**
+    FolderSearch(crate::fs::FolderSearchResult),
     /// **履歴が実在する CLI セッション**（名前付け設計§8-3）。
     ///
     /// `Log` や `Resources` と同じ理由でここへ足した。別の答えの型を作ると、待ち口・
@@ -428,6 +432,13 @@ pub enum AgentMessage {
         /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
         #[serde(default)]
         supports_fs_move: bool,
+        /// **フォルダを名前で探せる**か。上の12個とまったく同じ形で、
+        /// [`ServerToAgent::SearchFolders`] を名乗らない PC へは投げない
+        /// （名乗らない PC は接続を保ったまま無視するので、答えが永遠に返らない）。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_fs_search: bool,
     },
     /// カード1枚の最新（意味は [`crate::ws::ServerMessage::SessionUpsert`] と同じ）。
     ///
@@ -973,6 +984,17 @@ pub enum ServerToAgent {
         /// 移してよい場所の一覧。**サーバが組み立てたものをそのまま使う**
         roots: Vec<String>,
     },
+    /// ホームの下のフォルダを**名前で探してほしい**（PJT 追加シートの「フォルダを探す」）。
+    ///
+    /// 探し始める場所は PC が決める（ホーム）。`query` は大文字小文字を区別せず、
+    /// フォルダ名に**字の順番どおりに現れる**ものが当たる。答えは [`HostReply::FolderSearch`]。
+    ///
+    /// 投げる前に**名乗り**（`supports_fs_search`）を見ること。名乗らない PC は接続を
+    /// 保ったまま無視するので、投げると永遠に答えが返らない。
+    SearchFolders {
+        request_id: RequestId,
+        query: String,
+    },
     /// ファイルを**バイト列で**教えてほしい（`ファイル閲覧で画像とHTMLも表示する` 設計§3-3）。
     ///
     /// **[`Self::ReadFile`] と別の種別にしてある。** あちらは「テキストだけ」を契約に
@@ -1167,6 +1189,7 @@ mod tests {
                 supports_file_range: true,
                 supports_fs_edit: true,
                 supports_fs_move: true,
+                supports_fs_search: true,
             },
             AgentMessage::SessionUpsert {
                 session: Box::new(sample_meta()),
@@ -1381,6 +1404,10 @@ mod tests {
                 request_id: RequestId::new(),
                 path: None,
             },
+            ServerToAgent::SearchFolders {
+                request_id: RequestId::new(),
+                query: "mix".to_string(),
+            },
             // 上限つき（`ファイル閲覧の上限を設定から変え、大きいものは流し読みする` 設計§2-4）。
             // **欄のある形と無い形（`None`）の両方が往復すること**を固定する
             ServerToAgent::ReadFile {
@@ -1495,7 +1522,7 @@ mod tests {
     }
 
     #[test]
-    fn 答えの12種と理由の7値がすべて往復する() {
+    fn 答えの13種と理由の7値がすべて往復する() {
         // 断る側を1つでも落とすと、その理由だけが画面へ出せなくなる。
         // 「まとめて駄目でした」に潰れるのを防ぐため、**7値を数え上げて**固定する
         let reasons = [
@@ -1589,6 +1616,13 @@ mod tests {
                 path: "/home/example/dev/app/移した.md".to_string(),
                 kind: crate::fs::EntryKind::File,
             }),
+            HostReply::FolderSearch(crate::fs::FolderSearchResult {
+                hits: vec![crate::fs::FolderHit {
+                    path: "/home/example/dev/app".to_string(),
+                    is_project: true,
+                }],
+                truncated: false,
+            }),
         ];
         for reason in reasons {
             all.push(HostReply::Failed {
@@ -1597,8 +1631,8 @@ mod tests {
             });
         }
         // 窓1つ（`FileRange`）を足して8つ（`ファイル閲覧の上限を設定から変え、大きいものは
-        // 流し読みする` 設計§2-4）。移した（`Moved`）を足して12種
-        assert_eq!(all.len(), 12 + reasons.len());
+        // 流し読みする` 設計§2-4）。移した（`Moved`）を足して12種、フォルダ探し（`FolderSearch`）を足して13種
+        assert_eq!(all.len(), 13 + reasons.len());
         for reply in &all {
             assert_eq!(&roundtrip(reply), reply);
         }
@@ -1808,6 +1842,7 @@ mod tests {
             supports_file_range,
             supports_fs_edit,
             supports_fs_move,
+            supports_fs_search,
             agent_version,
             ..
         } = parsed
@@ -1835,6 +1870,8 @@ mod tests {
         // 移す能力も同じ。名乗らないホストへ投げると永遠に答えが返らない
         // （`フォルダやファイルをドラッグで移動できるようにする` 設計§3）
         assert!(!supports_fs_move);
+        // 探す能力も同じ。名乗らないホストへ投げると永遠に答えが返らない
+        assert!(!supports_fs_search);
         assert_eq!(agent_version, "0.1.5");
     }
 

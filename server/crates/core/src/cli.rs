@@ -631,6 +631,15 @@ enum HostCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    /// PC のホームの下のフォルダを名前で探す（PJT 追加シートの「フォルダを探す」と同じ口）
+    DirSearch {
+        /// どの PC か。この機械なら `local`、繋いだ PC はその ID
+        host: String,
+        /// 探す名前。大文字小文字を区別せず、フォルダ名に字の順番どおりに現れるものが当たる
+        query: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
     /// PC のファイルを読む
     File {
         /// どの PC か。この機械なら `local`
@@ -1613,6 +1622,11 @@ async fn client_host(cmd: HostCmd, target: &client::Target) -> Result<(), client
             let human = output::render_dir(&listing);
             println!("{}", output::pick(out.json, &raw, &human));
         }
+        HostCmd::DirSearch { host, query, out } => {
+            let (result, raw) = client::host_dir_search(target, &host, &query).await?;
+            let human = output::render_dir_search(&result);
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
         HostCmd::File {
             host,
             path,
@@ -2093,6 +2107,11 @@ mod tests {
         );
         // 群そのものは生きている（比較対象。これも落ちたら試験の作りが壊れている）
         assert!(Cli::try_parse_from(["agentdashboard", "host", "dir", "local"]).is_ok());
+        // フォルダを名前で探す口（PC 全体から探す）。検索語は必須
+        assert!(
+            Cli::try_parse_from(["agentdashboard", "host", "dir-search", "local", "mix"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["agentdashboard", "host", "dir-search", "local"]).is_err());
     }
 
     #[test]
