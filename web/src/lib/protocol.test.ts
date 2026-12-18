@@ -1,4 +1,5 @@
 import {
+  EFFORT_LEVELS,
   isEnded,
   isHookSilent,
   PERMISSION_MODES,
@@ -503,6 +504,34 @@ describe('サーバと同じ JSON になること', () => {
     expect(JSON.stringify(message)).toBe(
       `{"t":"set_model","card_id":"${CARD_ID}","model":"opus"}`,
     )
+  })
+
+  it('set_effort', () => {
+    // Rust 側 `SetEffort` の線の形と1文字も違わないこと。運ぶのは段階の文字列だけ
+    const message: ClientMessage = {
+      t: 'set_effort',
+      card_id: CARD_ID,
+      level: 'xhigh',
+    }
+    expect(JSON.stringify(message)).toBe(
+      `{"t":"set_effort","card_id":"${CARD_ID}","level":"xhigh"}`,
+    )
+  })
+
+  it('エフォートの段階は Rust と同じ5つが同じ順で決まっている', () => {
+    // Rust 側 `protocol::EFFORT_LEVELS` の双子。ultracode は含めない（状態行は xhigh として出す）
+    expect([...EFFORT_LEVELS]).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  })
+
+  it('エフォートの便は Rust と同じ綴りで届き、消える向きは null で届く', () => {
+    const some = JSON.parse(
+      `{"t":"effort","card_id":"${CARD_ID}","effort":"max"}`,
+    ) as ServerMessage
+    expect(some.t === 'effort' && some.effort).toBe('max')
+    const none = JSON.parse(
+      `{"t":"effort","card_id":"${CARD_ID}","effort":null}`,
+    ) as ServerMessage
+    expect(none.t === 'effort' && none.effort).toBeNull()
   })
 
   it('revive_session', () => {

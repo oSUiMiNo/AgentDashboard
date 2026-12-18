@@ -70,6 +70,7 @@ fn meta(card_id: CardId) -> SessionMeta {
         nickname: None,
         branched_from: None,
         context_usage: None,
+        effort: None,
         rate_limits: None,
         cost: None,
     }
@@ -1781,6 +1782,33 @@ async fn モデルの切替も跨いで届く() {
         match message {
             protocol::a2s::ServerToAgent::SetModel { model, .. } => {
                 assert_eq!(model.as_str(), "opus", "[{}]", backend.name)
+            }
+            other => panic!("[{}] 実際: {other:?}", backend.name),
+        }
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn エフォートの切替も跨いで届く() {
+    for backend in common::backends("cluster-effort").await {
+        let broker = MemoryBroker::new();
+        let (a, _b, mut agent, card_id, _account) = split(&backend.db, &broker).await;
+
+        RemoteSessionHost::new(Arc::clone(&a.hub))
+            .set_effort(card_id, "high".to_string())
+            .await
+            .expect("指示を出せること");
+
+        let message = agent
+            .wait_for("跨ぎで届く切替", |message| {
+                matches!(message, protocol::a2s::ServerToAgent::SetEffort { .. })
+            })
+            .await;
+        match message {
+            protocol::a2s::ServerToAgent::SetEffort { level, .. } => {
+                assert_eq!(level, "high", "[{}]", backend.name)
             }
             other => panic!("[{}] 実際: {other:?}", backend.name),
         }

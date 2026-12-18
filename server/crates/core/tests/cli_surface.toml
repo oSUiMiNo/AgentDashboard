@@ -377,6 +377,11 @@ command = "session send"
 
 [[entry]]
 kind = "ws"
+target = "ClientMessage::SetEffort"
+command = "session effort"
+
+[[entry]]
+kind = "ws"
 target = "ClientMessage::SetModel"
 command = "session model"
 

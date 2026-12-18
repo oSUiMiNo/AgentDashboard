@@ -76,6 +76,7 @@ type Op =
   | { kind: 'remove'; cardId: CardId }
   | { kind: 'status'; patch: StatusPatch }
   | { kind: 'context_usage'; cardId: CardId; usage: ContextUsage | null }
+  | { kind: 'effort'; cardId: CardId; effort: string | null }
   /**
    * **`| null` を付けない。** 便が運ぶのは素の値で、**消える向きが無い**
    * （status 設計「便」。フェーズ2 で判定済み）。コンテキスト残量は `/compact` で
@@ -487,6 +488,16 @@ function flush() {
         touched.add(op.cardId)
         break
       }
+      case 'effort': {
+        const known = metas.get(op.cardId)
+        if (!known) {
+          // `context_usage` と同じ。`session_upsert` が後から来るので捨ててよい
+          break
+        }
+        metas.set(op.cardId, { ...known, effort: op.effort })
+        touched.add(op.cardId)
+        break
+      }
       case 'session_cost': {
         const known = metas.get(op.cardId)
         if (!known) {
@@ -624,6 +635,14 @@ export function patchSessionStatus(patch: StatusPatch) {
  */
 export function patchSessionContextUsage(cardId: CardId, usage: ContextUsage | null) {
   enqueue({ kind: 'context_usage', cardId, usage })
+}
+
+/**
+ * エフォートだけを当てる。**`null` も運ぶ**（受け付けないモデルへ替わったとき、
+ * 古い段階を残さない）。`patchSessionContextUsage` と同じ「一部だけ更新する近道」。
+ */
+export function patchSessionEffort(cardId: CardId, effort: string | null) {
+  enqueue({ kind: 'effort', cardId, effort })
 }
 
 /**
@@ -1027,6 +1046,23 @@ function subscribeStructure(listener: () => void): () => void {
 
 export function subscribeSessionList(listener: () => void): () => void {
   return subscribeStructure(listener)
+}
+
+/**
+ * カード1枚の**いまのエフォート**を購読する。値（文字列）で比べるので、エフォートが変わらない
+ * 限り、他の欄が動いても呼び出し側は再描画されない。
+ *
+ * `undefined` はカードを知らない、`null` は「まだ分からない」か「受け付けないモデル」。
+ */
+export function useSessionEffort(cardId: CardId): string | null | undefined {
+  return useSyncExternalStore(
+    (listener) => subscribeCard(cardId, listener),
+    () => {
+      const meta = metas.get(cardId)
+      return meta === undefined ? undefined : (meta.effort ?? null)
+    },
+    () => undefined,
+  )
 }
 
 /** カード1枚を購読する。他のカードが変わっても呼び出し側は再描画されない。 */

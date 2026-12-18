@@ -173,6 +173,13 @@ pub async fn receive_model(
         state.manager.apply_session_cost(&session, cost);
     }
 
+    // **エフォートも、モデルの検査より前で読む**（理由は上と同じ）。
+    // 受け付けないモデルでは欄ごと無いのが正しい経路で、控えた値を消す（`None` を渡す）。
+    // 壊れた JSON の1回では消さない
+    if let EffortRead::Read(effort) = read_effort(&payload) {
+        state.manager.apply_effort(&session, effort);
+    }
+
     let Some(id) = payload
         .get("model")
         .and_then(|model| model.get("id"))
@@ -255,6 +262,38 @@ fn read_context_usage(payload: &Value) -> ContextRead {
             .and_then(Value::as_u64)
             .unwrap_or(0),
     }))
+}
+
+/// `statusLine` の payload から、そのセッションの**いまのエフォート**を読む。
+///
+/// 形は `"effort": { "level": "high" }`。**モデルがエフォートを受け付けないときは欄ごと
+/// 無い**（`ultracode` は `xhigh` として出る）。
+///
+/// | payload | 結果 |
+/// |---|---|
+/// | `effort.level` が5つの段階のどれか | `Read(Some(段階))` |
+/// | 欄が無い・`level` が無い・5つ以外の値 | `Read(None)`（「エフォートなし」。画面は無効の「—」） |
+/// | JSON として読めなかった（辞書でない） | [`EffortRead::Unreadable`]（**控えた値を消さない**） |
+///
+/// 5つ以外を `None` にするのは、画面が選択肢にない値を「いまの値」として出せないため。
+fn read_effort(payload: &Value) -> EffortRead {
+    if !payload.is_object() {
+        return EffortRead::Unreadable;
+    }
+    let level = payload
+        .get("effort")
+        .and_then(|effort| effort.get("level"))
+        .and_then(Value::as_str)
+        .filter(|level| protocol::EFFORT_LEVELS.contains(level))
+        .map(str::to_string);
+    EffortRead::Read(level)
+}
+
+/// [`read_effort`] の結果。[`ContextRead`] と同じ理由で2段にする——「欄が無かった」は
+/// 受け付けないモデルの正しい経路で値を消すが、「payload が読めなかった」は消さない。
+enum EffortRead {
+    Read(Option<String>),
+    Unreadable,
 }
 
 /// `statusLine` の payload から**使用上限の窓**を取り出す。
@@ -567,6 +606,58 @@ mod tests {
             assert!(
                 読めない(&read_context_usage(&payload)),
                 "{形} は「読めなかった」であること（控えた値を消さない）"
+            );
+        }
+    }
+
+    fn エフォート(payload: &Value) -> Option<String> {
+        match read_effort(payload) {
+            EffortRead::Read(effort) => effort,
+            EffortRead::Unreadable => panic!("読める形のはずが Unreadable でした"),
+        }
+    }
+
+    #[test]
+    fn エフォートの段階を読む() {
+        for level in ["low", "medium", "high", "xhigh", "max"] {
+            let mut payload = 実測の形(r#"{ "used_percentage": 24 }"#);
+            payload
+                .as_object_mut()
+                .expect("辞書であること")
+                .insert("effort".to_string(), serde_json::json!({ "level": level }));
+            assert_eq!(エフォート(&payload).as_deref(), Some(level));
+        }
+    }
+
+    #[test]
+    fn エフォートの欄が無い_または段階でない値は_エフォートなし() {
+        // 受け付けないモデルは欄ごと無い（正しい経路。控えた値を消す側）
+        assert_eq!(エフォート(&実測の形(r#"{ "used_percentage": 24 }"#)), None);
+        for 形 in [
+            serde_json::json!({}),
+            serde_json::json!({ "level": null }),
+            serde_json::json!({ "level": "ultracode" }),
+            serde_json::json!({ "level": "High" }),
+            serde_json::json!({ "level": "" }),
+            serde_json::json!({ "level": 3 }),
+            serde_json::json!("high"),
+            serde_json::Value::Null,
+        ] {
+            let mut payload = 実測の形(r#"{ "used_percentage": 24 }"#);
+            payload
+                .as_object_mut()
+                .expect("辞書であること")
+                .insert("effort".to_string(), 形.clone());
+            assert_eq!(エフォート(&payload), None, "{形} は「エフォートなし」");
+        }
+    }
+
+    #[test]
+    fn エフォートは壊れた_payload_では控えた値を消さない() {
+        for 形 in [Value::Null, serde_json::json!([1]), serde_json::json!("x")] {
+            assert!(
+                matches!(read_effort(&形), EffortRead::Unreadable),
+                "{形} は「読めなかった」であること"
             );
         }
     }

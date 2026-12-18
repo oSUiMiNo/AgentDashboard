@@ -368,6 +368,7 @@ pub fn hello(name: &str) -> AgentMessage {
         supports_fs_edit: true,
         supports_fs_move: true,
         supports_fs_search: true,
+        supports_effort: true,
     }
 }
 
@@ -397,6 +398,7 @@ pub fn meta(card_id: CardId) -> SessionMeta {
         nickname: None,
         branched_from: None,
         context_usage: None,
+        effort: None,
         rate_limits: None,
         cost: None,
     }

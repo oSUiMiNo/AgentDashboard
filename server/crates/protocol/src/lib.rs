@@ -881,7 +881,30 @@ pub struct SessionMeta {
     /// `#[serde(default)]` の理由は [`SessionMeta::context_usage`] と同じ。
     #[serde(default)]
     pub cost: Option<SessionCost>,
+    /// そのセッションの**いまのエフォート**（`low`・`medium`・`high`・`xhigh`・`max`）。
+    ///
+    /// `None` は「**まだ分からない**」と「**そのモデルがエフォートを受け付けない**」の
+    /// 両方を指す。`statusLine` はモデルが受け付けないとき欄ごと送ってこないので、
+    /// 2つは線の上で区別がつかない（画面はどちらも無効の「—」で出す）。
+    ///
+    /// 運ぶのは文字列で、取り込む側（`session-host-core`）が5つ以外を捨てる。
+    ///
+    /// # ここが値の正本である
+    ///
+    /// 軽い便（[`crate::ws::ServerMessage::Effort`]）でも運ぶが、正本はこちらに置く
+    /// ——理由は [`SessionMeta::context_usage`] と同じで、別の理由の全体報告で欄が
+    /// 空だと画面の値が「まだ分からない」へ戻る。記録（DB）の列にもしない。
+    ///
+    /// `#[serde(default)]` の理由は [`SessionMeta::context_usage`] と同じ。
+    #[serde(default)]
+    pub effort: Option<String>,
 }
+
+/// エフォートとして受け付ける5つの段階（`/effort` の引数）。
+///
+/// **`ultracode` は含めない。** `statusLine` は `xhigh` として出すので、読む側にも
+/// 切り替える側にも現れない。
+pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// 利用者が付けたものの**宛先**（名前付け設計§3-2）。
 ///
@@ -1385,6 +1408,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         }
@@ -1467,6 +1491,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         };
@@ -1502,12 +1527,13 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         };
         assert_eq!(
             serde_json::to_string(&meta).unwrap(),
-            r#"{"card_id":"00000000-0000-0000-0000-000000000001","project":"/p","claude_session_id":null,"resumed_from":null,"permission_mode":null,"model":null,"model_label":null,"model_requested":null,"status":{"kind":"working"},"subagent_active":0,"last_activity_at":1,"last_assistant_message":null,"created_at":1,"hooks_seen":false,"agent_id":null,"agent_connected":true,"account":null,"toml_account":null,"session_title":null,"position":0,"nickname":null,"branched_from":null,"context_usage":null,"rate_limits":null,"cost":null}"#
+            r#"{"card_id":"00000000-0000-0000-0000-000000000001","project":"/p","claude_session_id":null,"resumed_from":null,"permission_mode":null,"model":null,"model_label":null,"model_requested":null,"status":{"kind":"working"},"subagent_active":0,"last_activity_at":1,"last_assistant_message":null,"created_at":1,"hooks_seen":false,"agent_id":null,"agent_connected":true,"account":null,"toml_account":null,"session_title":null,"position":0,"nickname":null,"branched_from":null,"context_usage":null,"rate_limits":null,"cost":null,"effort":null}"#
         );
     }
 
@@ -1527,6 +1553,18 @@ mod tests {
         // **欄が無いことと、値が無いことは同じ扱いでよい。** どちらも「まだ分からない」
         // であって 0% ではない
         assert_eq!(meta.context_usage, None);
+        // エフォートの欄も同じ。**必須にすると、欄を持たない古い PC の報告が全部落ちる**
+        assert_eq!(meta.effort, None);
+    }
+
+    #[test]
+    fn エフォートは段階の文字列で往復し_5段階が決まっている() {
+        let mut meta = 生きたカード();
+        meta.effort = Some("xhigh".to_string());
+        assert_eq!(roundtrip(&meta).effort.as_deref(), Some("xhigh"));
+        meta.effort = None;
+        assert_eq!(roundtrip(&meta).effort, None);
+        assert_eq!(EFFORT_LEVELS, ["low", "medium", "high", "xhigh", "max"]);
     }
 
     #[test]
@@ -1875,6 +1913,7 @@ mod tests {
                 nickname: None,
                 branched_from: None,
                 context_usage: None,
+                effort: None,
                 rate_limits: None,
                 cost: None,
             }
@@ -1937,6 +1976,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         };
@@ -1977,6 +2017,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         };

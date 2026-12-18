@@ -2276,6 +2276,20 @@ impl SessionRegistry {
                 self.publish_local(account_id, ServerMessage::ContextUsage { card_id, usage });
             }
 
+            // **こちらにも明示の腕が要る**（残量と同じ理由）。素通しにすると、PC を抱えて
+            // いないインスタンスに繋いだブラウザが初期スナップショットでエフォートを得られない
+            ServerMessage::Effort { card_id, effort } => {
+                let Some(record) = self.owned(account_id, card_id) else {
+                    return;
+                };
+                {
+                    let mut meta = record.meta.lock().expect("ロックが壊れていない");
+                    meta.effort = effort.clone();
+                }
+                record.live.store(true, Ordering::Relaxed);
+                self.publish_local(account_id, ServerMessage::Effort { card_id, effort });
+            }
+
             // **こちらにも明示の腕が要る**（上と同じ理由）。バスから来た使用上限を
             // 素通しにすると、**PC を抱えていないインスタンスに繋いだブラウザ**が
             // REST で空を受け取る（サーバを2台以上並べたときだけ出る欠落）。
@@ -2514,6 +2528,8 @@ impl SessionRegistry {
             meta.context_usage = known
                 .as_ref()
                 .and_then(|record| record.meta().context_usage);
+            // **エフォートも同じ**（列を持たない値なので、かぶせないと読み直しのたびに消える）
+            meta.effort = known.as_ref().and_then(|record| record.meta().effort);
             let record = match known {
                 Some(record) => record,
                 None => match self.record_for(account_id, card_id).await? {
@@ -2629,6 +2645,12 @@ impl SessionRegistry {
             }
             ServerMessage::SessionCost { card_id, cost } => {
                 self.session_cost(origin, card_id, cost);
+                Ok(())
+            }
+            // **素通しの腕へ落とさない**（残量と同じ理由）。落とすと配信だけが起きて手元の
+            // 控えが更新されず、後から繋いだブラウザの初期スナップショットに値が乗らない
+            ServerMessage::Effort { card_id, effort } => {
+                self.effort(origin, card_id, effort);
                 Ok(())
             }
             // **セッションホストからメモは来ない**（メモ設計§1-2。記録はサーバだけで
@@ -3237,6 +3259,24 @@ impl SessionRegistry {
             record.account_id,
             ServerMessage::ContextUsage { card_id, usage },
         );
+    }
+
+    /// エフォートの軽い便。**記録（DB）を触らない**（[`SessionRegistry::context_usage`] と同じ）。
+    ///
+    /// **署名は同期・戻り値なしのまま保つ。** 署名が「DB を触らない」という決定を守る仕掛け
+    /// である（あちらの doc を参照）。値は送る側の関門（`Session::store_effort`）が
+    /// 「変わったときだけ」に絞っている。
+    fn effort(&self, origin: &ReportOrigin, card_id: CardId, effort: Option<String>) {
+        // **持ち主の検査をここで通す**（設計§8-6）。素通しの腕へ落とすとこの門だけが抜ける
+        let Some(record) = self.owned(origin.account_id, card_id) else {
+            return;
+        };
+        {
+            let mut meta = record.meta.lock().expect("ロックが壊れていない");
+            meta.effort = effort.clone();
+        }
+        record.live.store(true, Ordering::Relaxed);
+        self.publish(record.account_id, ServerMessage::Effort { card_id, effort });
     }
 
     /// 使用上限の軽い便。**記録（DB）を触らない**（status設計「保管」）。
@@ -3875,6 +3915,7 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
         nickname: None,
         branched_from: None,
         context_usage: None,
+        effort: None,
         rate_limits: None,
         cost: None,
     }
@@ -3907,6 +3948,7 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         nickname: None,
         branched_from: None,
         context_usage: None,
+        effort: None,
         rate_limits: None,
         cost: None,
     }

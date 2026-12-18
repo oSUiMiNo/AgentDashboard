@@ -283,6 +283,12 @@ pub trait SessionHost: Send + Sync + 'static {
     /// モデルの切替（利用者のグローバル既定の保護まで含めて向こう側で行う）。
     async fn set_model(&self, card_id: CardId, model: ModelId) -> Result<(), String>;
 
+    /// エフォートの切替（`/effort <段階> s`。このセッションの間だけで、設定ファイルは
+    /// 書き換わらない）。`level` の検査は向こう側（セッションホスト）が持つ。
+    ///
+    /// リモートでは**名乗らない PC へ投げずに断る**（`supports_effort`）。
+    async fn set_effort(&self, card_id: CardId, level: String) -> Result<(), String>;
+
     // --- ファイルシステム -----------------------------------------------------
 
     /// フォルダ1つの中身（イシューグループ_2026_0805_0514 設計§5・§8）。

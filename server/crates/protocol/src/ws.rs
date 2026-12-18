@@ -69,6 +69,8 @@ pub enum ErrorKind {
     PermissionMode,
     /// モデルの切替
     Model,
+    /// エフォートの切替
+    Effort,
     /// 起こし直し
     Revive,
     /// 名前を付ける
@@ -241,6 +243,19 @@ pub enum ClientMessage {
     SetModel {
         card_id: CardId,
         model: ModelId,
+    },
+    /// 走っているセッションのエフォート（モデルがどれだけ考えるか）を切り替える。
+    ///
+    /// 実体は TUI へ `/effort <段階> s` を送ること。**末尾の `s` は「このセッションの間だけ」
+    /// の印**で、付けないと `~/.claude/settings.json` に保存されて以後の全セッションの
+    /// 既定を汚す。`level` は [`crate::EFFORT_LEVELS`] の5つのどれかで、**それ以外は
+    /// 受け取る側が断る**（`ultracode`・空・空白や改行入りなど）。
+    ///
+    /// 着いたかどうかは [`ServerMessage::Effort`]（`statusLine` が告げた確定値）で分かる。
+    /// 結果は [`ServerMessage::Error`] で返りうる。
+    SetEffort {
+        card_id: CardId,
+        level: String,
     },
     /// Composer からの指示送信。
     ///
@@ -516,6 +531,18 @@ pub enum ServerMessage {
         card_id: CardId,
         usage: Option<ContextUsage>,
     },
+    /// エフォートだけの差分更新。
+    ///
+    /// [`ServerMessage::ContextUsage`] と同じ「軽い便」で、**記録を1行も書き換えずに配る**。
+    /// `effort` が `None` のときは「まだ分からない」か「そのモデルが受け付けない」
+    /// （[`SessionMeta::effort`]）。**消える向きも運ぶ**ので、エフォートを受け付けない
+    /// モデルへ切り替えたあとに、画面が古い段階のまま残らない。
+    ///
+    /// 正本は [`SessionMeta::effort`]。これは一部だけ更新する近道である。
+    Effort {
+        card_id: CardId,
+        effort: Option<String>,
+    },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
     /// [`ServerMessage::ContextUsage`] と同じ「軽い便」で、記録を1行も書き換えずに配る。
@@ -778,6 +805,7 @@ impl ErrorKind {
         match self {
             Self::PermissionMode => "permission_mode",
             Self::Model => "model",
+            Self::Effort => "effort",
             Self::Revive => "revive",
             Self::Nickname => "nickname",
             Self::Kill => "kill",
@@ -881,6 +909,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         }
@@ -915,6 +944,10 @@ mod tests {
             ClientMessage::SetModel {
                 card_id,
                 model: ModelId::new("opus"),
+            },
+            ClientMessage::SetEffort {
+                card_id,
+                level: "high".to_string(),
             },
             ClientMessage::SendInput {
                 card_id,
@@ -1258,6 +1291,15 @@ mod tests {
             ServerMessage::ContextUsage {
                 card_id,
                 usage: None,
+            },
+            // エフォートの便。**消える向き**（受け付けないモデルへ替わった）も運ぶ
+            ServerMessage::Effort {
+                card_id,
+                effort: Some("xhigh".to_string()),
+            },
+            ServerMessage::Effort {
+                card_id,
+                effort: None,
             },
             ServerMessage::ParserStatus {
                 state: ParserState::Degraded,
@@ -1727,6 +1769,35 @@ mod tests {
         assert_eq!(
             text,
             format!(r#"{{"t":"set_model","card_id":"{card_id}","model":"opus"}}"#)
+        );
+
+        // エフォートは段階の文字列をそのまま運ぶ。検査は受け取る側（セッションホスト）が持つ
+        let text = serde_json::to_string(&ClientMessage::SetEffort {
+            card_id,
+            level: "xhigh".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"set_effort","card_id":"{card_id}","level":"xhigh"}}"#)
+        );
+        let text = serde_json::to_string(&ServerMessage::Effort {
+            card_id,
+            effort: Some("max".to_string()),
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"effort","card_id":"{card_id}","effort":"max"}}"#)
+        );
+        let text = serde_json::to_string(&ServerMessage::Effort {
+            card_id,
+            effort: None,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"effort","card_id":"{card_id}","effort":null}}"#)
         );
 
         // 起こし直しはカードIDだけを運ぶ。**欄が増えていないこと**もここで固定する——

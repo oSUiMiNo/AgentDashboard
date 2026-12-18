@@ -371,6 +371,11 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
             card_id: *card_id,
             usage: *usage,
         },
+        // **こちらも写しを落とすと、セルフホストでだけエフォートが永遠に届かない。**
+        ServerMessage::Effort { card_id, effort } => AgentMessage::Effort {
+            card_id: *card_id,
+            effort: effort.clone(),
+        },
         // **`agent_id` はここで落とす。** ブラウザ向けの便は「どの PC のものか」を
         // 持つが、PC に名乗らせてはいけない——帰属を決めるのはサーバの仕事であり
         // （`ReportOrigin`）、名乗れる形にすると他人の PC を騙る道ができる。
@@ -1111,6 +1116,10 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // ホームの下のフォルダを名前で探せる版であることを名乗る。
         // **この実行ファイルは `hostfs::search_folders` を持っている**ので常に真
         supports_fs_search: true,
+        // エフォートを切り替えられる版であることを名乗る。**この実行ファイルは
+        // `Session::request_effort` を持っている**ので常に真。名乗らない PC には、サーバが
+        // 投げる前に断る（押しても何も起きないままにしない）
+        supports_effort: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1821,6 +1830,26 @@ fn apply_command(
             });
         }
 
+        // エフォートの切替。`/effort <段階> s` を1行送るだけで、待つものが無い。
+        // 段階の検査と画面の読み取り確認は `Session::request_effort` が持つ
+        ServerToAgent::SetEffort { card_id, level } => {
+            let manager = Arc::clone(manager);
+            tokio::spawn(async move {
+                let Some(session) = manager.get(card_id) else {
+                    report_error(
+                        &manager,
+                        card_id,
+                        NOT_FOUND.to_string(),
+                        ErrorKind::NotFound,
+                    );
+                    return;
+                };
+                if let Err(err) = session.request_effort(&level).await {
+                    report_error(&manager, card_id, err.to_string(), ErrorKind::Effort);
+                }
+            });
+        }
+
         // 画面の配信（§7-4）。視聴者が現れた・居なくなった、の2つしか来ない
         ServerToAgent::SubScreen {
             card_id,
@@ -2223,6 +2252,15 @@ mod tests {
                 card_id,
                 usage: None,
             },
+            // エフォートも写しが要る。**消える向き**（受け付けないモデルへ替わった）も
+            ServerMessage::Effort {
+                card_id,
+                effort: Some("xhigh".to_string()),
+            },
+            ServerMessage::Effort {
+                card_id,
+                effort: None,
+            },
         ];
 
         for event in &運ぶと決めたもの {
@@ -2233,6 +2271,10 @@ mod tests {
                 (
                     ServerMessage::ContextUsage { usage: 元, .. },
                     AgentMessage::ContextUsage { usage: 写, .. },
+                ) => assert_eq!(元, 写, "写しで値が変わっている"),
+                (
+                    ServerMessage::Effort { effort: 元, .. },
+                    AgentMessage::Effort { effort: 写, .. },
                 ) => assert_eq!(元, 写, "写しで値が変わっている"),
                 _ => panic!("{event:?} が別の種別へ写っている"),
             }

@@ -736,6 +736,30 @@ async fn handle_request(
             });
         }
 
+        // 走っているセッションのエフォートを切り替える。`/effort <段階> s` を1行送るだけで、
+        // 時間はかからないが、モデルと同じく**別のタスクへ逃がす**（本文と確定の間に待ちがある）。
+        // **グローバル既定のロックは要らない**——`s` で保存されないので汚れない。
+        // 段階の検査は向こう側（セッションホスト）が持つ
+        ClientMessage::SetEffort { card_id, level } => {
+            if !state.agent.exists(card_id) {
+                send_error(
+                    outbound,
+                    Some(card_id),
+                    bodiless_reason(state, identity, card_id, Attempt::Effort),
+                    ErrorKind::Effort,
+                )
+                .await;
+                return;
+            }
+            let agent = Arc::clone(&state.agent);
+            let outbound = outbound.clone();
+            tokio::spawn(async move {
+                if let Err(message) = agent.set_effort(card_id, level).await {
+                    send_error(&outbound, Some(card_id), message, ErrorKind::Effort).await;
+                }
+            });
+        }
+
         // 抜け殻のカードを、元の CLI セッションで起こし直す
         // （接続断のカードを復旧ボタンで戻す 設計§3-5・§4-2）。
         //
@@ -1241,6 +1265,7 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::UnsubPty { card_id }
         | ClientMessage::SetPermissionMode { card_id, .. }
         | ClientMessage::SetModel { card_id, .. }
+        | ClientMessage::SetEffort { card_id, .. }
         | ClientMessage::SendInput { card_id, .. }
         | ClientMessage::Resize { card_id, .. }
         | ClientMessage::PtyFlow { card_id, .. }
@@ -1731,6 +1756,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         };

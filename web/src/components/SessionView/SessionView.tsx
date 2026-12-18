@@ -34,6 +34,7 @@ import { PowerButton } from '@/components/ui/power-button'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { InputDock } from '@/components/InputDock/InputDock'
 import { MemoPane } from '@/components/MemoPane/MemoPane'
+import { EffortPicker } from '@/components/EffortPicker/EffortPicker'
 import { ModelPicker } from '@/components/ModelPicker/ModelPicker'
 import { PermissionModePicker } from '@/components/PermissionModePicker/PermissionModePicker'
 import { TerminalPane } from '@/components/TerminalPane/TerminalPane'
@@ -731,6 +732,7 @@ export function SessionView({
             {!isEnded(session.status) && (
               <>
                 <ModelPicker cardId={session.card_id} />
+                <EffortPicker cardId={session.card_id} />
                 <PermissionModePicker cardId={session.card_id} />
               </>
             )}

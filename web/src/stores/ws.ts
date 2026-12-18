@@ -65,6 +65,7 @@ import {
   markBranching,
   markReviving,
   patchSessionContextUsage,
+  patchSessionEffort,
   patchSessionCost,
   patchSessionStatus,
   removeSession,
@@ -172,6 +173,12 @@ interface WsState {
    * 手応えはそちらから届く。**ブラウザ側にも持つと2箇所が食い違う。**
    */
   setModel: (cardId: CardId, model: ModelId) => void
+  /**
+   * エフォート（モデルがどれだけ考えるか）の切替を頼む。**このセッションの間だけ**で、設定ファイルは
+   * 書き換わらない。確定は `statusLine` が告げるので、**印はこの関数では立てない**
+   * （切替中の見た目は部品が持つ）。
+   */
+  setEffort: (cardId: CardId, level: string) => void
   kill: (cardId: CardId) => void
   archive: (cardId: CardId) => boolean
   /**
@@ -665,6 +672,7 @@ export const useWsStore = create<WsState>((set) => ({
     send({ t: 'set_permission_mode', card_id: cardId, mode }),
 
   setModel: (cardId, model) => send({ t: 'set_model', card_id: cardId, model }),
+  setEffort: (cardId, level) => send({ t: 'set_effort', card_id: cardId, level }),
   kill: (cardId) => send({ t: 'kill', card_id: cardId }),
   archive: (cardId) => send({ t: 'archive', card_id: cardId }),
 
@@ -813,6 +821,10 @@ function handleJson(raw: string, set: SetState) {
       // **一部だけを当てる近道**（コンテキスト残量設計§2）。整数パーセントが
       // 動いたときだけ飛ぶので、`session_upsert` を待つと会話中は古い値で止まる
       patchSessionContextUsage(message.card_id, message.usage)
+      break
+    case 'effort':
+      // **一部だけを当てる近道**。`statusLine` が3秒ごとに告げ、変わったときだけ飛ぶ
+      patchSessionEffort(message.card_id, message.effort)
       break
     case 'rate_limits':
       // **宛先はカードではなくアカウント内の全ブラウザ**（status設計「便」）。

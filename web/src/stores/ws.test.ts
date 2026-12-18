@@ -1055,6 +1055,46 @@ describe('コンテキストの使い具合が、軽い便で届く', () => {
     expect(getSessions()).toHaveLength(1)
     expect(getSession(CARD)?.context_usage).toEqual(使い具合)
   })
+  it('便を流すと、そのカードのエフォートだけが変わる（消える向きも届く）', async () => {
+    await カードを1枚立てる()
+    expect(getSession(CARD)?.effort ?? null).toBeNull()
+
+    latest().deliver({
+      t: 'status',
+      card_id: CARD,
+      status: { kind: 'working' },
+      subagent_active: 3,
+      last_activity_at: 77,
+    })
+    latest().deliver({ t: 'effort', card_id: CARD, effort: 'xhigh' })
+
+    const 手元 = getSession(CARD)
+    expect(手元?.effort).toBe('xhigh')
+    expect(手元?.subagent_active).toBe(3)
+
+    latest().deliver({ t: 'effort', card_id: CARD, effort: null })
+    expect(getSession(CARD)?.effort).toBeNull()
+  })
+
+  it('知らないカードの便は捨てる', async () => {
+    await カードを1枚立てる()
+    latest().deliver({
+      t: 'effort',
+      card_id: 'ffffffff-0000-0000-0000-00000000ffff',
+      effort: 'max',
+    })
+    expect(getSessions()).toHaveLength(1)
+  })
+
+  it('setEffort は set_effort の1通を送る', async () => {
+    await カードを1枚立てる()
+    useWsStore.getState().setEffort(CARD, 'high')
+    expect(latest().requests().at(-1)).toEqual({
+      t: 'set_effort',
+      card_id: CARD,
+      level: 'high',
+    })
+  })
 })
 
 describe('使用上限の便', () => {

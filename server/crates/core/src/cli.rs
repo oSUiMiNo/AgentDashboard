@@ -415,6 +415,17 @@ enum SessionCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    /// エフォート（モデルがどれだけ考えるか）を切り替える（確定の知らせまで待つ）。
+    /// このセッションの間だけで、設定ファイルは書き換わらない
+    Effort {
+        /// カードID。先頭の数文字で足りる
+        id: String,
+        /// 段階（low / medium / high / xhigh / max）
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(protocol::EFFORT_LEVELS))]
+        level: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
     /// 権限モードを切り替える（反映の知らせまで待つ）
     Mode {
         /// カードID。先頭の数文字で足りる
@@ -1371,6 +1382,10 @@ async fn client_session(
             let outcome = client::set_model(target, &id, &model).await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
         }
+        SessionCmd::Effort { id, level, out } => {
+            let outcome = client::set_effort(target, &id, &level).await?;
+            println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
+        }
         SessionCmd::Mode { id, mode, out } => {
             let outcome = client::set_mode(target, &id, &mode).await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
@@ -2228,6 +2243,7 @@ mod tests {
                 "attach",
                 "branch",
                 "compactions",
+                "effort",
                 "key",
                 "kill",
                 "ls",

@@ -20,6 +20,7 @@ pub mod account_toml;
 pub mod activity;
 pub mod asking;
 pub mod cwd;
+pub mod effort;
 pub mod hook_log;
 pub mod hooks_settings;
 pub mod input;
@@ -850,6 +851,27 @@ pub enum ModelSwitchError {
     Write(String),
 }
 
+/// エフォートの切替に失敗した理由。
+///
+/// モデルと別の型にしているのは、**起こりうる失敗が違う**ため。エフォートは確認画面も
+/// 別名の解決も無く、`/effort <段階> s` の一撃で切り替わる。
+#[derive(Debug, thiserror::Error)]
+pub enum EffortSwitchError {
+    #[error(
+        "いま画面に何が出ているか読み取れないので、エフォートの切替を送りませんでした。\
+        メニューや確認が出ていないか、ターミナルビューで確かめてください"
+    )]
+    Unreadable,
+    /// 切替先として受け取れない値だった。**端末へは何も送っていない**
+    #[error("エフォートの切替先として受け取れませんでした（{0}）。端末へは何も送っていません")]
+    InvalidLevel(String),
+    /// このセッションで既に切替を送っている。**待たせずにその場で断る**
+    #[error("このセッションはエフォートを切替中です。終わってからもう一度選んでください")]
+    Busy,
+    #[error("端末へ書き込めませんでした: {0}")]
+    Write(String),
+}
+
 /// スクロールバック用の固定容量バッファ。
 ///
 /// 上限を超えたら古いバイトから捨てる。ブラウザを開き直したときに「直前までの画面」を
@@ -1287,6 +1309,21 @@ pub struct Session {
     /// [`SessionMeta::model_requested`] を印の代わりにはしない。あれは端末へ送った
     /// **あと**に立つので、送る前の隙間を2本目が通り抜ける。
     model_switching: AtomicBool,
+    /// エフォートの切替を送っている最中か。**本文と確定を別々に書く**（[`Session::send_instruction`]）
+    /// ので、2本が重なると本文が2つ並んでから確定が2回走り、**1つのプロンプトとして
+    /// 送信される**。重なる頼みはその場で断る（[`EffortSwitchError::Busy`]）。
+    effort_switching: AtomicBool,
+}
+
+/// エフォート切替が走っていることの印。落ちると印も下りる。
+struct EffortInFlight<'a> {
+    session: &'a Session,
+}
+
+impl Drop for EffortInFlight<'_> {
+    fn drop(&mut self) {
+        self.session.effort_switching.store(false, Ordering::SeqCst);
+    }
 }
 
 /// モデル切替が走っていることの印。落ちると印も下りる。
@@ -1759,6 +1796,61 @@ impl Session {
             }
             return;
         }
+    }
+
+    /// エフォートの切替を要求する。**`/effort <段階> s` を端末へ1行送るだけ**で、
+    /// 確定は待たない（確定値は `statusLine` が告げる。[`Session::store_effort`]）。
+    ///
+    /// # モデル切替と同じ前提を置く
+    ///
+    /// 送る前に値を確かめ（[`effort::level_problem`]。改行入りは**全体が1つのプロンプトに
+    /// なる**）、画面のフッタが読めるか確かめる（[`Session::request_model`] と同じ。メニューや
+    /// 確認が出ている状態で打つと、別の相手に吸われる）。応答中かどうかは見ない——モデル・権限
+    /// モードの切替が既にそうしていて、フッタは応答中も読める。
+    ///
+    /// # 末尾の `s` は設定ファイルを汚さないための印
+    ///
+    /// [`effort::switch_command`] が必ず付ける。付けないと `~/.claude/settings.json` へ
+    /// 保存される。**そのため、モデル切替の `lock_switch` のような保護は要らない。**
+    ///
+    /// # 重なる頼みは断る
+    ///
+    /// 本文と確定を別々に書く送り方（[`Session::send_instruction`]）なので、2本が重なると
+    /// 1つのプロンプトとして送信される。
+    pub async fn request_effort(&self, level: &str) -> Result<(), EffortSwitchError> {
+        if let Some(problem) = effort::level_problem(level) {
+            return Err(EffortSwitchError::InvalidLevel(problem));
+        }
+        let Some(_in_flight) = self.begin_effort_switch() else {
+            return Err(EffortSwitchError::Busy);
+        };
+        if self.read_footer_mode().is_none() {
+            return Err(EffortSwitchError::Unreadable);
+        }
+        self.send_instruction(&effort::switch_command(level))
+            .await
+            .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))
+    }
+
+    fn begin_effort_switch(&self) -> Option<EffortInFlight<'_>> {
+        self.effort_switching
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| EffortInFlight { session: self })
+    }
+
+    /// `statusLine` が告げたエフォートを控える。**変わったときだけ `true`。**
+    ///
+    /// 値は3秒ごとに届くので、変化が無ければ何も配らない（[`Session::store_context_usage`]
+    /// と同じ関門）。`None` は「まだ分からない」か「そのモデルが受け付けない」で、
+    /// 消える向きも通す。
+    pub fn store_effort(&self, effort: Option<String>) -> bool {
+        let mut meta = self.meta.lock().expect("ロックが壊れていない");
+        if meta.effort == effort {
+            return false;
+        }
+        meta.effort = effort;
+        true
     }
 
     /// CLI が名乗ったモデルを控える。変わったときだけ `true`。
@@ -4130,6 +4222,7 @@ impl SessionManager {
                 nickname: None,
                 branched_from: None,
                 context_usage: None,
+                effort: None,
                 rate_limits: None,
                 cost: None,
             }),
@@ -4157,6 +4250,7 @@ impl SessionManager {
             asking: asking::AskingCell::default(),
             model_alias: Mutex::new(initial_alias),
             model_switching: AtomicBool::new(false),
+            effort_switching: AtomicBool::new(false),
             // 画面を作るかどうかは**報告先が決める**（設計§7-2・§22 読み替え2）
             screen: self.events.screens_enabled().then(|| {
                 screen::TermEmulator::new(
@@ -5481,6 +5575,23 @@ impl SessionManager {
         changed
     }
 
+    /// `statusLine` が知らせてきたエフォートを取り込む。
+    ///
+    /// [`SessionManager::apply_context_usage`] と同じ形。**控えた値が正本で、便は近道**
+    /// （記録を1行も書き換えずに配る）。変わっていなければ何も起きない。
+    ///
+    /// 返り値は「配る必要があったか」。
+    pub fn apply_effort(&self, session: &Arc<Session>, effort: Option<String>) -> bool {
+        let changed = session.store_effort(effort.clone());
+        if changed {
+            self.events.emit(ServerMessage::Effort {
+                card_id: session.card_id,
+                effort,
+            });
+        }
+        changed
+    }
+
     /// `statusLine` が知らせてきた使用上限を取り込む。
     ///
     /// # 宛先は1件目と違う
@@ -6615,6 +6726,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         }

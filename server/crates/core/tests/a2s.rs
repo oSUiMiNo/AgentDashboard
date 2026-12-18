@@ -1331,6 +1331,130 @@ async fn モデル切替の指示が渡り_押した手応えが返る() {
     session.kill();
 }
 
+#[tokio::test]
+async fn エフォートの切替が_A2S_越しに渡り_端末へ_s_付きの1行が届く() {
+    // 切替の1行（`/effort <段階> s`）が線を越えて**そのセッションの端末へ**届くこと。
+    // 末尾の `s` が落ちると、利用者のグローバル既定（`settings.json`）が書き換わる
+    let a2s = A2s::start("set-effort").await;
+    let (session, _transcript) = a2s.start_session();
+    a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
+        .await;
+
+    a2s.browser
+        .set_effort(session.card_id, "xhigh".to_string())
+        .await
+        .expect("切替を指示できること");
+
+    a2s.wait_until("端末へ1行が届く", || {
+        session.scrollback_text().contains("/effort xhigh s")
+    })
+    .await;
+
+    session.kill();
+}
+
+#[tokio::test]
+async fn 段階でない値は端末へ何も送らずに断る() {
+    // 検査は PC 側が持つ（サーバは段階を知らなくてよい）。`ultracode`・改行入りは、
+    // 通すと**全体が1つのプロンプトとして送信される**
+    let a2s = A2s::start("set-effort-invalid").await;
+    let (session, _transcript) = a2s.start_session();
+    a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
+        .await;
+
+    for bad in ["ultracode", "", "high\n本当の指示", "High"] {
+        let err = session
+            .request_effort(bad)
+            .await
+            .expect_err("段階でない値は断ること");
+        assert!(
+            matches!(
+                err,
+                session_host_core::session::EffortSwitchError::InvalidLevel(_)
+            ),
+            "{bad:?} は「受け取れない値」として断ること: {err}"
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !session.scrollback_text().contains("/effort"),
+        "断った値は端末へ1文字も送らないこと"
+    );
+
+    session.kill();
+}
+
+#[tokio::test]
+async fn エフォートの切替を名乗らない_PC_へは投げずに断る() {
+    let a2s = A2s::start("set-effort-old").await;
+    let (session, _transcript) = a2s.start_session();
+    a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
+        .await;
+    let target = a2s.hub.online_of(a2s.account_id).await[0];
+
+    // 切替の口は名乗らない古い版と同じ状態にする
+    let old = serde_json::json!({
+        "available_modes": ["default"],
+        "always_bypass_permissions": false,
+        "agent_version": "0.1.150",
+        "supports_host_fs": true,
+    });
+    pairing::save_capabilities(a2s.hub.db(), target, old)
+        .await
+        .expect("名乗りを書き換えられること");
+
+    let started = tokio::time::Instant::now();
+    let message = a2s
+        .browser
+        .set_effort(session.card_id, "high".to_string())
+        .await
+        .expect_err("断ること");
+
+    assert!(
+        message.contains("古く"),
+        "古い版だと利用者に分かる文であること: {message}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "投げる前に断ること（{:?} かかった）",
+        started.elapsed()
+    );
+    // 投げていないことを端末で確かめる（無視されただけ、を区別する）
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!session.scrollback_text().contains("/effort"));
+
+    session.kill();
+}
+
+#[tokio::test]
+async fn エフォートの便が記録まで届き_消える向きも届く() {
+    // `statusLine` が告げた値を控えて配る道（`apply_effort`）が、A2S を越えて**サーバの
+    // 記録（一覧）まで**届くこと。一覧は後から繋いだブラウザの初期スナップショットの
+    // 材料なので、ここに乗らないと、開き直した画面だけ値が空になる
+    let a2s = A2s::start("effort-report").await;
+    let (session, _transcript) = a2s.start_session();
+    a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
+        .await;
+
+    assert!(a2s.manager.apply_effort(&session, Some("high".to_string())));
+    a2s.wait_for_listed("エフォートが載る", |listed| {
+        listed.first().and_then(|meta| meta.effort.as_deref()) == Some("high")
+    })
+    .await;
+
+    // 変わっていなければ配らない（3秒ごとに届くので、洪水の歯止め）
+    assert!(!a2s.manager.apply_effort(&session, Some("high".to_string())));
+
+    // 受け付けないモデルへ替わった（欄ごと無い）。消える向きも届く
+    assert!(a2s.manager.apply_effort(&session, None));
+    a2s.wait_for_listed("エフォートが消える", |listed| {
+        listed.first().is_some_and(|meta| meta.effort.is_none())
+    })
+    .await;
+
+    session.kill();
+}
+
 // ---------------------------------------------------------------------------
 // 画面配信（設計§7、テスト計画フェーズ4）
 // ---------------------------------------------------------------------------

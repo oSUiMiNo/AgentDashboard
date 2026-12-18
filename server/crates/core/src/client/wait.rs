@@ -60,6 +60,26 @@ pub fn note_revive_timeout(error: ClientError) -> ClientError {
         other => other,
     }
 }
+/// エフォートの時間切れに、**頼んだ段階にならなかった理由**の候補を添える。
+///
+/// モデルが頼んだ段階に対応していないと、使える中で指定以下のいちばん高い段階に落ちて動く
+/// （例：`xhigh` に対応しないモデルでは `high`）。また、そもそもエフォートを受け付けない
+/// モデルでは確定値が届かない。**どちらも失敗ではない**ので、現在の値の確かめ方を示す。
+pub fn note_effort_timeout(error: ClientError) -> ClientError {
+    match error {
+        ClientError::Timeout { what, secs, .. } => ClientError::Timeout {
+            what,
+            secs,
+            note: Some(
+                "モデルが頼んだ段階に対応していないと、使える中で近い段階に落ちて動きます。\
+                エフォートを受け付けないモデルでは値が届きません（session ls --json の effort で確かめられます）"
+                    .to_string(),
+            ),
+        },
+        other => other,
+    }
+}
+
 /// 終了の時間切れに、**答えが届かなかっただけかもしれない**ことと確かめ方を添える（実装レビュー
 /// 第6回 Astra 1）。
 ///
@@ -100,6 +120,9 @@ pub fn note_revive_answer_timeout(error: ClientError) -> ClientError {
 
 pub const MODEL_CAP: Duration = Duration::from_secs(60);
 pub const MODE_CAP: Duration = Duration::from_secs(60);
+/// エフォートの切替。**確認画面も確定待ちも無い**（`/effort <段階> s` を1行送るだけ）ので、
+/// 待つのは `statusLine` が次に確定値を告げるまで（既定3秒ごと）
+pub const EFFORT_CAP: Duration = Duration::from_secs(30);
 /// 名前を付ける（名前付け設計§11-2）。**記録へ書くだけ**なので PTY を待たない
 pub const NICKNAME_CAP: Duration = Duration::from_secs(30);
 /// メモの反映。**記録へ書いてから配られる**（設計§9-1）ので、待つのは1往復ぶん。
@@ -218,6 +241,9 @@ pub enum Goal {
     ModelApplied { card: CardId, seen_requested: bool },
     /// `mode`：`permission_mode` が要求した値になる
     ModeApplied { card: CardId, mode: PermissionMode },
+    /// `effort`：`statusLine` が告げたエフォートが要求した段階になる。**接続直後の写しが
+    /// もう頼んだ段階なら、そこで満ちる**（もう切り替わっているので送り直しは起きない）
+    EffortApplied { card: CardId, level: String },
 }
 
 impl Goal {
@@ -441,6 +467,23 @@ impl Goal {
                 }
                 Step::Continue
             }
+            Self::EffortApplied { card, level } => match message {
+                ServerMessage::Effort { card_id, effort }
+                    if card_id == card && effort.as_deref() == Some(level.as_str()) =>
+                {
+                    done(format!("エフォートを切り替えました：{level}"), message)
+                }
+                ServerMessage::SessionUpsert { session } if session.card_id == *card => {
+                    if let SessionStatus::Ended { .. } = session.status {
+                        return Step::Fail("待っている間にセッションが終了しました".to_string());
+                    }
+                    if session.effort.as_deref() == Some(level.as_str()) {
+                        return done(format!("エフォートを切り替えました：{level}"), message);
+                    }
+                    Step::Continue
+                }
+                _ => Step::Continue,
+            },
             Self::ModeApplied { card, mode } => {
                 if let ServerMessage::SessionUpsert { session } = message
                     && session.card_id == *card
@@ -481,7 +524,8 @@ impl Goal {
             | Self::NicknameSet { card, .. }
             | Self::Revived { card, .. }
             | Self::ModelApplied { card, .. }
-            | Self::ModeApplied { card, .. } => Some(card),
+            | Self::ModeApplied { card, .. }
+            | Self::EffortApplied { card, .. } => Some(card),
             // **メモはカードに紐づかない**（宛先はアカウントか CLI セッション）
             Self::MemosSeen { .. } => None,
         }
@@ -719,6 +763,7 @@ mod tests {
             nickname: None,
             branched_from: None,
             context_usage: None,
+            effort: None,
             rate_limits: None,
             cost: None,
         }
@@ -1464,6 +1509,57 @@ mod tests {
             Step::Done(outcome) => assert!(outcome.human.contains("Opus 5")),
             _ => panic!("印が消えたら満ちること"),
         }
+    }
+
+    #[test]
+    fn エフォート切替は要求した段階が確定したときに満ちる() {
+        let card = CardId::new();
+        let mut goal = Goal::EffortApplied {
+            card,
+            level: "high".to_string(),
+        };
+        // 古い値の写しでは満ちない
+        let mut old = meta(card, SessionStatus::WaitingInput);
+        old.effort = Some("medium".to_string());
+        assert!(matches!(goal.observe(&upsert(old)), Step::Continue));
+        // 別のカードの便・別の段階の便では満ちない
+        assert!(matches!(
+            goal.observe(&ServerMessage::Effort {
+                card_id: CardId::new(),
+                effort: Some("high".to_string()),
+            }),
+            Step::Continue
+        ));
+        assert!(matches!(
+            goal.observe(&ServerMessage::Effort {
+                card_id: card,
+                effort: Some("max".to_string()),
+            }),
+            Step::Continue
+        ));
+        assert!(matches!(
+            goal.observe(&ServerMessage::Effort {
+                card_id: card,
+                effort: None,
+            }),
+            Step::Continue
+        ));
+        // 頼んだ段階が告げられたら満ちる
+        match goal.observe(&ServerMessage::Effort {
+            card_id: card,
+            effort: Some("high".to_string()),
+        }) {
+            Step::Done(outcome) => assert!(outcome.human.contains("high")),
+            _ => panic!("確定値が届いたら満ちること"),
+        }
+        // 接続直後の写しがもう頼んだ段階なら、そこで満ちる
+        let mut goal = Goal::EffortApplied {
+            card,
+            level: "high".to_string(),
+        };
+        let mut now = meta(card, SessionStatus::WaitingInput);
+        now.effort = Some("high".to_string());
+        assert!(matches!(goal.observe(&upsert(now)), Step::Done(_)));
     }
 
     #[test]

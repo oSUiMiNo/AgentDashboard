@@ -50,6 +50,7 @@ fn meta(card_id: CardId) -> SessionMeta {
         nickname: None,
         branched_from: None,
         context_usage: None,
+        effort: None,
         rate_limits: None,
         cost: None,
     }
@@ -70,6 +71,13 @@ fn context_usage(card_id: CardId, percentage: Option<u8>) -> ServerMessage {
             total_input_tokens: u64::from(used_percentage) * 10_000,
             context_window_size: 1_000_000,
         }),
+    }
+}
+
+fn effort(card_id: CardId, level: Option<&str>) -> ServerMessage {
+    ServerMessage::Effort {
+        card_id,
+        effort: level.map(str::to_string),
     }
 }
 
@@ -2306,6 +2314,72 @@ async fn 読み直しても残量は消えない() {
                 .map(|u| u.used_percentage),
             Some(24),
             "[{}] 読み直しで値が消えている（引き直しが漏れている）",
+            backend.name
+        );
+    }
+}
+
+/// **エフォートの軽い便は記録の行を書き換えず、読み直しても消えず、消える向きも届くこと。**
+///
+/// 残量（`軽い便は記録の行を書き換えない`・`読み直しても残量は消えない`）と同じ3つを、
+/// エフォートについて1本で固定する。入れて・見えて・消える、の順に書く。
+#[tokio::test]
+async fn エフォートは記録を触らず_読み直しても消えず_消える向きも届く() {
+    use sea_orm::EntityTrait;
+
+    for backend in common::backends("effort_reload").await {
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        let card_id = CardId::new();
+        registry.apply(&local(), upsert(card_id)).await;
+        let 前 = server_core::db::entity::sessions::Entity::find_by_id(card_id.0)
+            .one(&backend.db)
+            .await
+            .expect("行を読めること")
+            .expect("カード行が在ること");
+
+        for level in ["low", "high", "xhigh"] {
+            registry.apply(&local(), effort(card_id, Some(level))).await;
+        }
+        assert_eq!(
+            registry.list(server_core::db::LOCAL_ACCOUNT_ID)[0]
+                .effort
+                .as_deref(),
+            Some("xhigh"),
+            "[{}] 便で値が乗ること",
+            backend.name
+        );
+        let あと = server_core::db::entity::sessions::Entity::find_by_id(card_id.0)
+            .one(&backend.db)
+            .await
+            .expect("行を読めること")
+            .expect("カード行が在ること");
+        assert_eq!(
+            前, あと,
+            "[{}] エフォートの便で記録の行が書き換わっている",
+            backend.name
+        );
+
+        registry
+            .reload_account(server_core::db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読み直せること");
+        assert_eq!(
+            registry.list(server_core::db::LOCAL_ACCOUNT_ID)[0]
+                .effort
+                .as_deref(),
+            Some("xhigh"),
+            "[{}] 読み直しで値が消えている（引き直しが漏れている）",
+            backend.name
+        );
+
+        registry.apply(&local(), effort(card_id, None)).await;
+        assert_eq!(
+            registry.list(server_core::db::LOCAL_ACCOUNT_ID)[0].effort,
+            None,
+            "[{}] 消える向きが届いていない",
             backend.name
         );
     }

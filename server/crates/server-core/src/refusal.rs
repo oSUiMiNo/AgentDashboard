@@ -26,6 +26,8 @@ pub enum Attempt {
     Mode,
     /// モデルを切り替える
     Model,
+    /// エフォートを切り替える
+    Effort,
     /// 端末を開く
     Terminal,
 }
@@ -36,6 +38,7 @@ impl Attempt {
             Self::Send => "送って",
             Self::Mode => "権限モードを切り替えて",
             Self::Model => "モデルを切り替えて",
+            Self::Effort => "エフォートを切り替えて",
             Self::Terminal => "端末を開いて",
         }
     }

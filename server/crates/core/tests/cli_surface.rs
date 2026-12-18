@@ -77,7 +77,9 @@ const TENANCY_SOURCE: &str = "crates/server-core/tests/tenancy.rs";
 /// だけ**、意識してこの数字を上げる。
 // 2026-09-05：枝分かれで1口増やした（ブランチ設計§2-1）。**段取りはサーバが持つ**ので、
 // ブラウザと CLI は同じ1通を送るだけで済む
-const WS_VARIANTS: usize = 21;
+// 2026-12-18：エフォートの切替（`SetEffort`）で1口増やした。**モデルの切替（`SetModel`）と
+// 同じ形の口**で、鍵の内側・持ち主の門（`target_card`）を通る。CLI は `session effort`
+const WS_VARIANTS: usize = 22;
 // 2026-09-05：知らせ（ベル）で4口増やした（トーストとベル設計§6-1・§10-3）。
 // 一覧・既読・1件消し・全消し。**消す道の2口は §10-3 が要求している**——
 // ベルに溜めたものを消せないと、上限で流れるまで消えない
@@ -811,7 +813,7 @@ fn 道連れを断る文面は製品コードに1つしか無い() {
 }
 
 #[test]
-fn wsの21種はブラウザ側の型にも全部ある() {
+fn wsの22種はブラウザ側の型にも全部ある() {
     let path = repo_root().join("web/src/lib/protocol.ts");
     let ts = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{} を読めること: {e}", path.display()));
@@ -838,7 +840,7 @@ fn wsの21種はブラウザ側の型にも全部ある() {
 /// つまり**Rust 側だけ欄を増やしても `make ci` が緑のまま通る。** TypeScript は
 /// 余分な JSON の欄を黙って捨てるので、**画面に出ないことにも誰も気づかない。**
 ///
-/// 形は [`wsの21種はブラウザ側の型にも全部ある`] からそのまま借りている。
+/// 形は [`wsの22種はブラウザ側の型にも全部ある`] からそのまま借りている。
 #[test]
 fn 資源の欄はブラウザ側の型にも全部ある() {
     let path = repo_root().join("web/src/lib/reviveBudget.ts");

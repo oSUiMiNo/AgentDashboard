@@ -204,7 +204,28 @@ export interface SessionMeta {
    * 明記している。**画面に出すときは断りを一緒に出すこと。**
    */
   cost: SessionCost | null
+  /**
+   * **そのセッションのいまのエフォート**（`low`・`medium`・`high`・`xhigh`・`max`。
+   * [`EFFORT_LEVELS`]）。
+   *
+   * `null` は「まだ分からない」と「そのモデルがエフォートを受け付けない」の**両方**
+   * ——`statusLine` は受け付けないモデルでは欄ごと送ってこないので、区別がつかない。
+   * 画面はどちらも無効の「—」で出す。
+   *
+   * **`?` を付けている**のは、古いサーバがこの欄ごと送ってこないため（開きっぱなしの
+   * タブと古いサーバの組み合わせ）。読む側は `undefined` を `null` と同じに扱う。
+   */
+  effort?: string | null
 }
+
+/**
+ * エフォートとして受け付ける5つの段階（`/effort` の引数。弱い順）。
+ *
+ * **Rust 側の `protocol::EFFORT_LEVELS` と同じ並びに保つ**（`protocol.test.ts` が双子の
+ * 並びを固定している）。`ultracode` は含めない——`statusLine` は `xhigh` として出す。
+ */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 
 /**
  * コンテキストウィンドウの使い具合（コンテキスト残量設計§5）。
@@ -353,6 +374,7 @@ export type NodeId = string
 export type ErrorKind =
   | 'permission_mode'
   | 'model'
+  | 'effort'
   | 'revive'
   | 'nickname'
   | 'kill'
@@ -535,6 +557,11 @@ export type ClientMessage =
   | { t: 'set_permission_mode'; card_id: CardId; mode: PermissionMode }
   /** 運ぶのは切り替え先の**別名**（`opus` など）。CLI が名乗り返すフルIDとは別物 */
   | { t: 'set_model'; card_id: CardId; model: ModelId }
+  /**
+   * エフォートを切り替える（このセッションの間だけ。設定ファイルは書き換わらない）。
+   * 運ぶのは [`EFFORT_LEVELS`] のどれか。**検査は受け取る側（セッションホスト）が持つ**
+   */
+  | { t: 'set_effort'; card_id: CardId; level: string }
   | { t: 'resize'; card_id: CardId; cols: number; rows: number }
   | { t: 'pty_flow'; card_id: CardId; state: FlowState }
   /**
@@ -673,6 +700,14 @@ export type ServerMessage =
    * 正本は `SessionMeta.context_usage`。これは一部だけ更新する近道である。
    */
   | { t: 'context_usage'; card_id: CardId; usage: ContextUsage | null }
+  /**
+   * エフォートだけの差分更新。`context_usage` と同じ「軽い便」で、記録を1行も書き換えずに配る。
+   * **`effort: null` は「まだ分からない」か「受け付けないモデル」**——受け付けないモデルへ
+   * 替わったときに古い段階が残らないよう、**消える向きも運ぶ**。
+   *
+   * 正本は `SessionMeta.effort`。これは一部だけ更新する近道である。
+   */
+  | { t: 'effort'; card_id: CardId; effort: string | null }
   /**
    * その PC の使用上限だけの差分更新（status 設計「便」）。
    *

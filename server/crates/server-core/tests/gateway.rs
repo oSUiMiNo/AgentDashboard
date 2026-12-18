@@ -381,6 +381,71 @@ async fn 残量の軽い便はサーバまで届く() {
     }
 }
 
+/// **エフォートの軽い便が A2S を通って記録層まで届くこと。** 腕を空へ戻すと、
+/// セルフホストの利用者だけが「出ない」と言う（ローカルモードはこの経路を通らない）。
+#[tokio::test]
+async fn エフォートの軽い便はサーバまで届く() {
+    for backend in common::backends("gw-effort").await {
+        let gateway = TestGateway::start(backend.db.clone()).await;
+        let (token, account_id) = issue(&backend.db, "みんとぶるー").await;
+        let mut socket = gateway.connect_as(&token, "仕事用ノート").await;
+        socket
+            .wait_for("名乗りの応答", |message| {
+                matches!(message, ServerToAgent::Hello { .. })
+            })
+            .await;
+
+        let card_id = CardId::new();
+        socket
+            .send(&AgentMessage::SessionUpsert {
+                session: Box::new(meta(card_id)),
+            })
+            .await;
+        wait_for_listed(&gateway.registry, account_id, "1枚出る", |listed| {
+            listed.len() == 1
+        })
+        .await;
+
+        socket
+            .send(&AgentMessage::Effort {
+                card_id,
+                effort: Some("xhigh".to_string()),
+            })
+            .await;
+        let listed = wait_for_listed(
+            &gateway.registry,
+            account_id,
+            "エフォートが載る",
+            |listed| listed.first().is_some_and(|m| m.effort.is_some()),
+        )
+        .await;
+        assert_eq!(
+            listed[0].effort.as_deref(),
+            Some("xhigh"),
+            "[{}] 軽い便が記録層まで届いていない（腕が空）",
+            backend.name
+        );
+
+        // **消える向きも通ること。** エフォートを受け付けないモデルへ替わった経路
+        socket
+            .send(&AgentMessage::Effort {
+                card_id,
+                effort: None,
+            })
+            .await;
+        let listed = wait_for_listed(
+            &gateway.registry,
+            account_id,
+            "エフォートが消える",
+            |listed| listed.first().is_some_and(|m| m.effort.is_none()),
+        )
+        .await;
+        assert_eq!(listed[0].effort, None, "[{}]", backend.name);
+
+        backend.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn 知らない種別が来ても線は切れない() {
     // **新しい PC ＋ 古いサーバ**の噛み合わせ（コンテキスト残量設計§2）。

@@ -393,6 +393,17 @@ impl SessionHost for LocalSessionHost {
         }
     }
 
+    async fn set_effort(&self, card_id: CardId, level: String) -> Result<(), String> {
+        let session = self
+            .manager
+            .get(card_id)
+            .ok_or_else(|| self.absent(card_id, Attempt::Effort))?;
+        session
+            .request_effort(&level)
+            .await
+            .map_err(|err| err.to_string())
+    }
+
     /// フォルダの中身（イシューグループ_2026_0805_0514 設計§5・§19）。
     ///
     /// **ここでディレクトリを読まない。** 読むのは `session_host_core::hostfs` で、

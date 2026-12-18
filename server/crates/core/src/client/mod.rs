@@ -1445,6 +1445,34 @@ pub async fn set_model(target: &Target, prefix: &str, model: &str) -> Result<Out
     outcome
 }
 
+/// `session effort`。`statusLine` が頼んだ段階を告げるまで待つ。
+pub async fn set_effort(
+    target: &Target,
+    prefix: &str,
+    level: &str,
+) -> Result<Outcome, ClientError> {
+    let card = resolve_card_id(target, prefix).await?;
+    let mut ws = ws::Ws::connect(target).await?;
+    ws.send(&ClientMessage::SetEffort {
+        card_id: card,
+        level: level.to_string(),
+    })
+    .await?;
+    let outcome = wait::run(
+        &mut ws,
+        Goal::EffortApplied {
+            card,
+            level: level.to_string(),
+        },
+        "エフォートの切り替え",
+        wait::EFFORT_CAP,
+    )
+    .await
+    .map_err(wait::note_effort_timeout);
+    ws.close().await;
+    outcome
+}
+
 /// `session mode`。`permission_mode` が要求した値になるまで待つ。
 pub async fn set_mode(target: &Target, prefix: &str, mode: &str) -> Result<Outcome, ClientError> {
     let card = resolve_card_id(target, prefix).await?;

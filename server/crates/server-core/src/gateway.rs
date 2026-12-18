@@ -508,6 +508,12 @@ pub struct Capabilities {
     /// **投げる前にここを見る。** 名乗らない PC へ投げると永遠に答えが返らない。
     #[serde(default)]
     pub supports_fs_search: bool,
+    /// **エフォートを切り替えられる**か（[`ServerToAgent::SetEffort`]）。
+    ///
+    /// 上の13個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると、押しても何も起きない。
+    #[serde(default)]
+    pub supports_effort: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1598,6 +1604,14 @@ fn screen_request_label(message: &ServerToAgent) -> &'static str {
 const NOT_CONNECTED: &str =
     "このセッションへは届けられません（眠っているか、PC が繋がっていません）";
 
+/// エフォートの切替を、名乗らない古い PC へ投げずに断る言葉。**黙って何も起きない形にしない**。
+const EFFORT_UNSUPPORTED: &str = "この PC のセッションホストが古く、エフォートの切替を受け付けません。\
+セッションホストを新しい版へ更新してください";
+
+/// 名乗りを読めなかった（記録の失敗）ときの言葉。**古いとは言い切れない**ので別にする。
+const EFFORT_UNKNOWN: &str = "この PC がエフォートの切替に対応しているか確かめられませんでした。\
+少し待ってからもう一度お試しください";
+
 /// 知らないカードを指されたときの説明。**他人のカードにも同じ言葉**（設計§18）。
 const NOT_FOUND: &str = "セッションが見つかりません";
 
@@ -1997,6 +2011,29 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
 
     async fn set_model(&self, card_id: CardId, model: protocol::ModelId) -> Result<(), String> {
         self.relay(card_id, ServerToAgent::SetModel { card_id, model })
+    }
+
+    /// エフォートの切替。**投げる前に名乗りを見る**（`Need::Effort`）。名乗らない古い PC は
+    /// 知らない種別を接続を保ったまま無視するので、投げると押しても何も起きない。答えを
+    /// 返す種別ではないので、ここで断らないと利用者へ理由を伝える道が無い。
+    async fn set_effort(&self, card_id: CardId, level: String) -> Result<(), String> {
+        let record = self
+            .hub
+            .registry
+            .get(card_id)
+            .ok_or_else(|| NOT_CONNECTED.to_string())?;
+        // リモートのカードは必ず PC を名乗る。**名乗らない（ローカルの記録）なら能力は見ない**
+        if let Some(agent_id) = record.meta().agent_id {
+            match self
+                .advertised(Need::Effort, record.account_id, agent_id)
+                .await
+            {
+                Some(true) => {}
+                Some(false) => return Err(EFFORT_UNSUPPORTED.to_string()),
+                None => return Err(EFFORT_UNKNOWN.to_string()),
+            }
+        }
+        self.relay(card_id, ServerToAgent::SetEffort { card_id, level })
     }
 
     async fn list_dir(
@@ -2508,6 +2545,9 @@ enum Need {
     /// ホームの下のフォルダを**名前で探せる**か。**`HostFs` に相乗りさせない**——
     /// 一覧を読む道は既に配ったホストが持っているが、探す道は持っていない。
     FsSearch,
+    /// **エフォートを切り替えられる**か。答えを返さない種別なので、`route` ではなく
+    /// [`RemoteSessionHost::set_effort`] が名乗りを直に見る。
+    Effort,
 }
 
 /// 答えを待つ上限（設計§23-3 の実測で決めた値）。
@@ -2671,6 +2711,7 @@ impl RemoteSessionHost {
             Need::FsEdit => capabilities.supports_fs_edit,
             Need::FsMove => capabilities.supports_fs_move,
             Need::FsSearch => capabilities.supports_fs_search,
+            Need::Effort => capabilities.supports_effort,
         }))
     }
 }
@@ -2840,6 +2881,7 @@ async fn agent_loop(
         supports_fs_edit,
         supports_fs_move,
         supports_fs_search,
+        supports_effort,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -2884,6 +2926,7 @@ async fn agent_loop(
         supports_fs_edit,
         supports_fs_move,
         supports_fs_search,
+        supports_effort,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {
@@ -3307,6 +3350,13 @@ async fn handle_report(
         AgentMessage::SessionCost { card_id, cost } => {
             hub.registry
                 .apply(origin, ServerMessage::SessionCost { card_id, cost })
+                .await;
+        }
+
+        // 残量と同じ形で、**記録を触らない受け口**へ振り分けられる（`apply` の中）
+        AgentMessage::Effort { card_id, effort } => {
+            hub.registry
+                .apply(origin, ServerMessage::Effort { card_id, effort })
                 .await;
         }
 
