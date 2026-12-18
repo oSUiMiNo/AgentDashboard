@@ -84,12 +84,12 @@ function node(
   return { id, parent, node: inner, ts: 0, branch }
 }
 
-function tool(status: 'pending' | 'ok'): Node {
+function tool(status: 'pending' | 'ok' | 'error'): Node {
   return {
     kind: 'tool_call',
     name: 'Bash',
     input: { command: 'npm test' },
-    result: status === 'ok' ? { stdout: '1 passed' } : null,
+    result: status === 'pending' ? null : { stdout: status === 'ok' ? '1 passed' : '' },
     status,
     subagent: null,
   }
@@ -625,6 +625,29 @@ describe('活動をまとめた行', () => {
       toggleActivity(CARD, activityOf().id)
       appendNodes(CARD, [said('a2', 'あとから来た発言')])
       expect(activityOf().expanded).toBe(true)
+    })
+  })
+
+  describe('失敗の数', () => {
+    it('失敗したツールコールの数を数える', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('f1', 'a1', tool('error')),
+        node('t1', 'a1', tool('ok')),
+        node('f2', 'a1', tool('error')),
+      ])
+      expect(activityOf().failed).toBe(2)
+    })
+
+    it('失敗が無いまとめ行は 0 件', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      expect(activityOf().failed).toBe(0)
+    })
+
+    it('結果が無く実行中のツールは失敗に数えない', () => {
+      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('pending'))])
+      expect(activityOf().waiting).toBe('実行中 1件')
+      expect(activityOf().failed).toBe(0)
     })
   })
 

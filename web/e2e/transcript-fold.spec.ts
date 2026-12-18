@@ -3,7 +3,7 @@ import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { archiveAll, fireHook, openDashboard, showTerminal, showTranscript, spawnSession, WORK_DIR } from './helpers'
-import { answer, arrived, edit, live, records, result, thought, use } from './fold-input'
+import { answer, arrived, edit, failure, live, records, result, thought, use } from './fold-input'
 
 const changes = [' export function total(items: Item[]) {', '-  return items.reduce((sum, item) => sum + item.price, 0)', '+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0)', ' }']
 const fold = '[data-kind="fold"]'
@@ -299,6 +299,32 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   expect(landed!.y).toBeLessThan(target!.y + target!.height)
   expect(landed!.y + landed!.height).toBeGreaterThan(target!.y)
   await page.clock.resume()
+})
+
+test('失敗した作業は、畳みを開いた先の行にも見出しと同じ赤い失敗の数で出る', async ({ page }, info) => {
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  input.push([answer('1つ目を確かめました。')], undefined, past)
+  input.push([use('ok-1', 'Bash')], undefined, past)
+  input.push([result('ok-1')], {}, past)
+  input.push([answer('2つ目を確かめています。')], undefined, past)
+  input.push([use('bad-1', 'Bash')], undefined, past)
+  input.push([failure('bad-1')], {}, past)
+  input.push([use('bad-2', 'Read', 'src/missing.ts')], undefined, past)
+  input.push([failure('bad-2', 'File does not exist')], {}, past)
+  await input.send()
+  await expect(page.locator(fold)).toHaveCount(2, arrived)
+  await expect(page.locator(fold).last().locator('[data-fold-count="failed"]')).toHaveText('失敗 2')
+  await expect(page.locator(fold).first().locator('[data-fold-count="failed"]')).toHaveCount(0)
+  await shot(page, '05-失敗-収納後')
+  await page.locator(fold).first().getByRole('button').click()
+  await page.locator(fold).last().getByRole('button').click()
+  await expect(page.locator(activity)).toHaveCount(2)
+  await expect(page.locator(activity).first().getByTestId('activity-failed')).toHaveCount(0)
+  await expect(page.locator(activity).last().getByTestId('activity-failed')).toHaveText('失敗 2')
+  const color = (selector: string) => page.locator(selector).first().evaluate(el => getComputedStyle(el).color)
+  expect(await color('[data-testid="activity-failed"]')).toBe(await color('[data-fold-slot="failed"]'))
+  await shot(page, '05-失敗-開いた先')
 })
 
 test('幅で切れた1行も全文を開ける。新規書き込みの16行はプレビューと詳細に重複しない', async ({ page }, info) => {

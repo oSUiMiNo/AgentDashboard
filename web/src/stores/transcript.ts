@@ -131,6 +131,7 @@ export interface ActivityRow {
   expanded: boolean
   /** 種類ごとの件数。文言は `activitySummary()` が組み立てる（設計§3-1） */
   counts: ActivitySummaryInput
+  failed: number
   waiting?: string
   /** 子の差分の合計（設計§3-2）。編集を1つも含まなければ `null` */
   diff: { added: number; removed: number } | null
@@ -720,6 +721,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       let added = 0
       let removed = 0
       let edits = false
+      let failed = 0
       const waiting = new Map<string, number>()
       for (const memberId of members) {
         const child = state.byId.get(memberId)
@@ -731,7 +733,12 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
             : state.reveal.status?.kind === 'waiting_permission' || (child.node.kind === 'tool_call' && child.node.name === 'ExitPlanMode')
               ? '承認待ち' : '実行中'
           waiting.set(label, (waiting.get(label) ?? 0) + 1)
-        } else tally(counts, child.node)
+        } else {
+          tally(counts, child.node)
+          if (child.node.kind === 'tool_call' && child.node.status === 'error') {
+            failed += 1
+          }
+        }
         const diff = changesOf(child)
         if (diff) {
           added += diff.added
@@ -746,6 +753,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         depth: unit.depth,
         expanded,
         counts,
+        failed,
         ...(waiting.size ? { waiting: [...waiting].map(([label, count]) => `${label} ${count}件`).join('・') } : {}),
         diff: edits ? { added, removed } : null,
         fold: { foldId, ownerIds: [...members] },

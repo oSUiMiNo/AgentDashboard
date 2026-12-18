@@ -128,6 +128,29 @@ describe('畳みの一行', () => {
     expect(rowsOf('fold')[0]!.dataset.expanded).toBe('false')
   })
 
+  it('畳みを開くと、失敗した活動の行に失敗数を出す', async () => {
+    appendNodes(CARD, [said(), failedNode()])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(2)
+
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    await waitForRows(3)
+
+    const activity = rowsOf('activity')[0]!
+    expect(within(activity).getByTestId('activity-failed').textContent).toBe('失敗 1')
+  })
+
+  it('失敗が無い活動の行には失敗数を出さない', async () => {
+    appendNodes(CARD, [said(), readNode()])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(2)
+
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    await waitForRows(3)
+
+    expect(within(rowsOf('activity')[0]!).queryByTestId('activity-failed')).toBeNull()
+  })
+
   it('要約が省略される幅でも、失敗の数は省略されない札で出す', async () => {
     appendNodes(CARD, [said(), failedNode('f1'), editNode('e1', { added: 3, removed: 1 })])
     render(<TranscriptTree cardId={CARD} />)

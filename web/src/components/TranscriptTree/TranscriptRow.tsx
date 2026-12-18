@@ -418,6 +418,11 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
         <span className="text-fold-muted min-w-0 shrink truncate">
           {[row.waiting, activitySummary(row.counts)].filter(Boolean).join('・')}
         </span>
+        {row.failed > 0 && (
+          <span data-testid="activity-failed" className="shrink-0 whitespace-nowrap text-red-400">
+            失敗 {row.failed}
+          </span>
+        )}
         {row.diff && (
           <span data-testid="activity-diff" className="shrink-0 text-xs">
             <span className="text-emerald-400">+{row.diff.added}</span>{' '}
