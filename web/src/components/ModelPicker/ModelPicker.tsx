@@ -11,9 +11,11 @@
  *
  * | 何 | 出どころ | 例 |
  * |---|---|---|
- * | いま動いているモデル | CLI が `statusLine` で名乗った表示名 | `Opus 5` |
+ * | いま動いているモデル | CLI が `statusLine` で名乗った表示名 | `Opus` |
  * | 切り替え先 | こちらが持つ別名の表と、その PC の設定 `modelPicker` | `Opus` / `Sol` |
- * | 選択肢の名前 | その別名で切り替えたときの実測、または CLI の対応表 | `Opus 5` |
+ * | 選択肢の名前 | その別名で切り替えたときの実測、または CLI の対応表 | `Opus` |
+ *
+ * モデル欄は利用者の依頼（2026-12-18）で版番号を出さない。別名を CLI へ送るため、最新版への追随は変わらない。
  *
  * # 表は PC ごと
  *
@@ -40,7 +42,8 @@ import {
 import {
   aliasForCurrent,
   modelChoices,
-  modelLabel,
+  pickerDisplayName,
+  withoutFamilyVersion,
 } from '@/lib/models'
 import { NEUTRAL_FACE, type CardId } from '@/lib/protocol'
 import { useSessionCard } from '@/stores/sessions'
@@ -98,18 +101,17 @@ export function ModelPicker({ cardId }: Props) {
         data-model={model ?? ''}
         data-requested={requested ?? ''}
         aria-label="モデル"
-        // **幅は 8rem に固定**（帯の設計§4）。モードと同じ値にしてあるのは「揃える」が
-        // 要件だから。**ラベルの文字（「モデル」）は出さない**——値そのものが名前として
-        // 読めるので判別はでき、読み上げには `aria-label` が効く
-        className={`w-32 ${
+        // **モデル名は短いので幅を縮めた（利用者の依頼 2026-12-18）**。長い表示は省略し、矢印は残す。
+        // **「モデル」の文字は出さない**——値そのものが名前として読めるので判別はでき、読み上げには `aria-label` が効く
+        className={`w-24 ${
           switching
             ? 'border-amber-500/15 bg-amber-500/20 text-amber-300'
             : NEUTRAL_FACE
         }`}
       >
         {switching
-          ? `${modelLabel(requested, null)} へ切替中…`
-          : modelLabel(model, label)}
+          ? `${pickerDisplayName(requested, null, seen, choices)} へ切替中…`
+          : pickerDisplayName(model, label, seen, choices)}
       </SelectTrigger>
       <SelectContent>
         {choices.map((entry) => (
@@ -122,7 +124,7 @@ export function ModelPicker({ cardId }: Props) {
             // 逃がすしかなく、**スマホではマウスを乗せられないので誰にも読めなかった**
             note={entry.description}
           >
-            {entry.label}
+            {withoutFamilyVersion(entry.label)}
           </SelectItem>
         ))}
       </SelectContent>

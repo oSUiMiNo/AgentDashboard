@@ -76,15 +76,95 @@ async function 開く() {
 }
 
 describe('ModelPicker', () => {
-  it('閉じているときは、いま動いているモデルが版番号つきで出る', () => {
-    // 版番号は CLI が名乗った表示名から来る。値のほうを出すと
-    // 「claude-opus-5」になってしまう（設計§12）
+  it('閉じているときは、いま動いているモデルを版番号なしで出す', () => {
     applySessionSnapshot([meta(CARD)])
     render(<ModelPicker cardId={CARD} />)
 
     const picker = screen.getByTestId('model-picker')
-    expect(picker).toHaveTextContent('Opus 5')
+    expect(picker).toHaveTextContent('Opus')
+    expect(picker).not.toHaveTextContent('5')
     expect(picker.dataset.model).toBe('claude-opus-5')
+  })
+
+  it('一覧は版番号を隠しても、最新の別名を選ぶと同じ値を送る', async () => {
+    const setModel = vi.fn()
+    useWsStore.setState({ setModel })
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable(
+          [{ alias: 'opus', id: 'claude-opus-5-6', display_name: 'Opus 5.6' }],
+          [],
+        ),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([
+      meta(CARD, {
+        model: 'claude-sonnet-5-5',
+        model_label: 'Sonnet 5.5',
+      }),
+    ])
+    render(<ModelPicker cardId={CARD} />)
+
+    expect(screen.getByTestId('model-picker')).toHaveTextContent('Sonnet')
+    await 開く()
+    const names = screen
+      .getAllByTestId('model-option')
+      .map((option) => option.children[0]?.textContent ?? '')
+    expect(names).toEqual(['既定', 'Opus', 'Fable', 'Sonnet', 'Haiku'])
+    expect(names.join(' ')).not.toMatch(/\d/)
+
+    await userEvent.click(screen.getByRole('option', { name: 'Opus' }))
+    expect(setModel).toHaveBeenCalledWith(CARD, 'opus')
+  })
+
+  it('設定の行の名前は変更しない', async () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable([], [], {
+          options: [{ model: 'sol', label: 'Sol 6.2' }],
+        }),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([meta(CARD)])
+    render(<ModelPicker cardId={CARD} />)
+    await 開く()
+
+    expect(screen.getByRole('option', { name: 'Sol 6.2' })).toBeInTheDocument()
+  })
+
+  it('CLI がフルIDしか名乗らないときは、設定の別名名で閉じた欄を出す', () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable(
+          [
+            {
+              alias: 'deepseek',
+              id: 'deepseek-v4.1-flash',
+              display_name: 'deepseek-v4.1-flash',
+            },
+          ],
+          [],
+          { options: [{ model: 'deepseek', label: 'DeepSeek' }] },
+        ),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([
+      meta(CARD, { model: 'deepseek-v4.1-flash', model_label: null }),
+    ])
+    render(<ModelPicker cardId={CARD} />)
+
+    const picker = screen.getByTestId('model-picker')
+    expect(picker).toHaveTextContent('DeepSeek')
+    expect(picker.dataset.model).toBe('deepseek-v4.1-flash')
   })
 
   it('まだ名乗っていないときは「不明」と出す', () => {
@@ -123,6 +203,25 @@ describe('ModelPicker', () => {
     expect(picker).toHaveTextContent('へ切替中')
   })
 
+  it('切替中は設定の別名名で進行状態を表示する', () => {
+    useSettingsStore.setState({
+      settings: settingsFixture({
+        always_bypass_permissions: false,
+        available_modes: ['default'],
+        ...localModelTable([], [], {
+          options: [{ model: 'deepseek', label: 'DeepSeek' }],
+        }),
+      }),
+      loading: false,
+    })
+    applySessionSnapshot([meta(CARD, { model_requested: 'deepseek' })])
+    render(<ModelPicker cardId={CARD} />)
+
+    expect(screen.getByTestId('model-picker')).toHaveTextContent(
+      'DeepSeek へ切替中',
+    )
+  })
+
   it('切替中は選び直せない', () => {
     // 連打するとサーバ側でロック待ちの行列ができ、他のカードの切替まで後ろへずれる。
     // サーバも同じ理由で断るが、押せてしまう画面のままだと理由が分からない
@@ -139,8 +238,7 @@ describe('ModelPicker', () => {
     expect(screen.getByTestId('model-picker')).toBeEnabled()
   })
 
-  it('一度選んだ別名は、CLI が名乗った名前で出る', async () => {
-    // 括弧で併記せず置き換える（`Opus` ではなく `Opus 5`）
+  it('一度選んだ別名は、版番号なしの系統名で出る', async () => {
     useSettingsStore.setState({
       settings: settingsFixture({ always_bypass_permissions: false, available_modes: ['default'], ...localModelTable([
           { alias: 'opus', id: 'claude-opus-5', display_name: 'Opus 5' },
@@ -150,17 +248,13 @@ describe('ModelPicker', () => {
     applySessionSnapshot([meta(CARD)])
     render(<ModelPicker cardId={CARD} />)
 
-    // **「現在値」の行はもう足していない**（帯の設計§4）。閉じたときに出す文字を
-    // 自分で決められるので、`Opus 5` が2行並ぶ心配ごと消えた
-    expect(screen.getByTestId('model-picker')).toHaveTextContent('Opus 5')
+    expect(screen.getByTestId('model-picker')).toHaveTextContent('Opus')
     await 開く()
-    expect(screen.getAllByRole('option', { name: 'Opus 5' })).toHaveLength(1)
-    // まだ選んでいない別名は素のまま（実測も対応表も無い）
+    expect(screen.getAllByRole('option', { name: 'Opus' })).toHaveLength(1)
     expect(screen.getByRole('option', { name: 'Sonnet' })).toBeInTheDocument()
   })
 
-  it('一度も選んでいない別名にも、対応表があれば版番号が出る', async () => {
-    // 設計§13。CLI 自身から取り出した対応表で、使う前から版番号が分かる
+  it('一度も選んでいない別名の行も、版番号なしで出る', async () => {
     useSettingsStore.setState({
       settings: settingsFixture({ always_bypass_permissions: false, available_modes: ['default'], ...localModelTable([], [
           { id: 'claude-sonnet-5', family: 'sonnet', display_name: 'Sonnet 5' },
@@ -172,9 +266,8 @@ describe('ModelPicker', () => {
     render(<ModelPicker cardId={CARD} />)
     await 開く()
 
-    expect(screen.getByRole('option', { name: 'Sonnet 5' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Haiku 4.5' })).toBeInTheDocument()
-    // 解決先が状況で変わる別名には出さない
+    expect(screen.getByRole('option', { name: 'Sonnet' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Haiku' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: '既定' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Opus' })).toBeInTheDocument()
   })
@@ -267,7 +360,7 @@ describe('ModelPicker', () => {
     render(<ModelPicker cardId={CARD} />)
 
     const picker = screen.getByTestId('model-picker')
-    expect(picker).toHaveTextContent('Opus 4.6')
+    expect(picker).toHaveTextContent('Opus')
     expect(picker.dataset.model).toBe('claude-opus-4-6')
 
     // 言い当てられないので、どの選択肢にも印は付かない
@@ -326,8 +419,8 @@ describe('モデルの表は PC ごと（セルフホスト化設計§13-4）', 
       .getAllByRole('option')
       .map((option) => option.textContent ?? '')
       .join('\n')
-    expect(labels).toContain('Opus 5')
+    expect(labels).toContain('Opus')
     // **手元（ローカル）の表は混ざらない**
-    expect(labels).not.toContain('Opus 4\n')
+    expect(labels).not.toContain('Opus 4')
   })
 })

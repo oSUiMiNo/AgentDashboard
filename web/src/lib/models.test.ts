@@ -5,6 +5,8 @@ import {
   modelInfo,
   modelLabel,
   modelOptionLabel,
+  pickerDisplayName,
+  withoutFamilyVersion,
   type ModelAliasSeen,
   type ModelCatalogEntry,
 } from './models'
@@ -35,6 +37,27 @@ describe('モデルの別名表', () => {
   it('default はモデル名ではなく指定を消す値として説明される', () => {
     expect(modelInfo('default').description).toContain('既定')
   })
+})
+
+describe('表示用に系統名から版番号を落とす', () => {
+  it.each([
+    ['Opus 5.5', 'Opus'],
+    ['Opus 5.5 (1M context)', 'Opus (1M context)'],
+    ['Fable 5.2', 'Fable'],
+    ['Sonnet 5.5', 'Sonnet'],
+    ['Haiku 4.5', 'Haiku'],
+    ['Mythos 5.2', 'Mythos'],
+    ['fAbLe 5.2 (1M context)', 'fAbLe (1M context)'],
+  ])('%s を %s にする', (name, expected) => {
+    expect(withoutFamilyVersion(name)).toBe(expected)
+  })
+
+  it.each(['GPT-6.2-Sol', 'claude-opus-4-6', 'Unknown Model 5.5'])(
+    '%s はそのまま返す',
+    (name) => {
+      expect(withoutFamilyVersion(name)).toBe(name)
+    },
+  )
 })
 
 describe('いま動いているモデルの表示', () => {
@@ -103,6 +126,68 @@ describe('選択肢に出す名前', () => {
       { alias: 'default', id: 'claude-opus-5', display_name: 'Opus 5' },
     ]
     expect(modelOptionLabel('default', meta, catalog)).toBe('既定')
+  })
+})
+
+describe('モデル欄に出す名前', () => {
+  const choices = modelChoices([], [], {
+    options: [
+      { model: 'deepseek', label: 'DeepSeek' },
+      { model: 'sol', label: 'Sol' },
+      { model: 'claude', label: 'Claude' },
+    ],
+  })
+  const seen: ModelAliasSeen[] = [
+    {
+      alias: 'deepseek',
+      id: 'deepseek-v4.1-flash',
+      display_name: 'deepseek-v4.1-flash',
+    },
+  ]
+
+  it('版番号を含む表示名から、系統名と残りを保つ', () => {
+    expect(pickerDisplayName('claude-opus-5-5', 'Opus 5.5', [], choices)).toBe(
+      'Opus',
+    )
+  })
+
+  it('表示名が無いとき、実測した別名から設定の名前を引く', () => {
+    expect(
+      pickerDisplayName('deepseek-v4.1-flash', null, seen, choices),
+    ).toBe('DeepSeek')
+  })
+
+  it('表示名がフルIDなら、実測した別名から設定の名前を引く', () => {
+    expect(
+      pickerDisplayName(
+        'deepseek-v4.1-flash',
+        'deepseek-v4.1-flash',
+        seen,
+        choices,
+      ),
+    ).toBe('DeepSeek')
+  })
+
+  it('別名の文字がID内にあっても、語として一致しなければ引かない', () => {
+    expect(pickerDisplayName('gpt-console-6', null, [], choices)).toBe(
+      'gpt-console-6',
+    )
+  })
+
+  it('一致する別名がないモデルIDは、そのまま表示する', () => {
+    expect(pickerDisplayName('vendor-model-x', null, [], choices)).toBe(
+      'vendor-model-x',
+    )
+  })
+
+  it('複数の語が一致したら、最も長い別名の名前を使う', () => {
+    expect(pickerDisplayName('claude-opus-5-5', null, [], choices)).toBe(
+      'Claude',
+    )
+  })
+
+  it('切替中の別名そのものから設定の名前を引く', () => {
+    expect(pickerDisplayName('deepseek', null, [], choices)).toBe('DeepSeek')
   })
 })
 

@@ -20,6 +20,9 @@
  *
  * 版番号は2つの経路で画面に出る。どちらも**表からではなく実測から**来る。
  *
+ * モデル欄では利用者の依頼（2026-12-18）により版番号を表示しない。選択時も別名を CLI へ送るため、
+ * 最新版への追随は変わらない。
+ *
  * | 何 | どこから |
  * |---|---|
  * | いま動いているモデルの名前 | CLI が `statusLine` でくれる `display_name`（設計§4） |
@@ -206,6 +209,13 @@ export function modelLabel(
   return model === null ? '不明' : modelInfo(model).label
 }
 
+export function withoutFamilyVersion(name: string): string {
+  return name.replace(
+    /^(Opus|Fable|Sonnet|Haiku|Mythos)\s+\d+(?:\.\d+)*(?=\s|$)/i,
+    '$1',
+  )
+}
+
 /**
  * その系統でいちばん新しいモデルを、CLI の対応表から引く（設計§13）。
  *
@@ -367,4 +377,51 @@ export function aliasForCurrent(
   )
   const hit = seen.find((entry) => entry.id === model && fixed.has(entry.alias))
   return hit?.alias ?? null
+}
+
+export function pickerDisplayName(
+  model: ModelId | null,
+  label: string | null | undefined,
+  seen: ModelAliasSeen[],
+  choices: ModelChoice[],
+): string {
+  if (
+    label &&
+    label !== model &&
+    !/^[a-z0-9]+(?:[-.][a-z0-9]+)+$/.test(label)
+  ) {
+    return withoutFamilyVersion(label)
+  }
+
+  const measuredAlias = aliasForCurrent(model, seen, choices)
+  if (measuredAlias !== null) {
+    const measuredChoice = choices.find(
+      (choice) => choice.value === measuredAlias,
+    )
+    if (measuredChoice) {
+      return withoutFamilyVersion(measuredChoice.label)
+    }
+  }
+
+  if (model !== null) {
+    const modelParts = model.toLowerCase().split(/[-._]/)
+    const matchingChoice = choices
+      .filter((choice) => {
+        if (choice.value === 'default') {
+          return false
+        }
+        const aliasParts = choice.value.toLowerCase().split(/[-._]/)
+        return modelParts.some((_, start) =>
+          aliasParts.every(
+            (part, offset) => modelParts[start + offset] === part,
+          ),
+        )
+      })
+      .sort((a, b) => b.value.length - a.value.length)[0]
+    if (matchingChoice) {
+      return withoutFamilyVersion(matchingChoice.label)
+    }
+  }
+
+  return withoutFamilyVersion(modelLabel(model, label))
 }

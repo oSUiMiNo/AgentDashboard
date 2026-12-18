@@ -598,13 +598,13 @@ verified    = false
 
 [[entry]]
 issue       = "クローズ/イシューグループ_2026-0813-2125/モデルとモードのドロップダウンを短くする"
-behavior    = "畳んでいるときは、いま動いているモデルを版番号つきで1行に収めて出す"
+behavior    = "畳んでいるときは、いま動いているモデルを版番号なしの短い名前で1行に収めて出す（版番号を隠す変更は利用者の依頼 2026-12-18。別名を送るので最新版への追随は変わらない）"
 gate        = "unit"
 tests       = [
-  { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "閉じているときは、いま動いているモデルが版番号つきで出る" },
+  { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "閉じているときは、いま動いているモデルを版番号なしで出す" },
   { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "表に無いモデルが来ても、いま何で動いているかは出し続ける" },
 ]
-breaks_when = "ModelPicker の畳んだ表示から版番号の欄を落とす（※壊し方の記録が無く、実装から書いた）"
+breaks_when = "ModelPicker の畳んだ表示を、CLI が名乗った版番号つきの表示名のまま出す形へ戻す（※壊し方の記録が無く、実装から書いた）"
 verified    = false
 
 [[entry]]
