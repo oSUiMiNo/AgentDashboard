@@ -2976,6 +2976,20 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+behavior    = "畳みを開いたとき、失敗した作業を含む活動の行には、畳みの見出しと同じ赤い「失敗 N」を出す。失敗の無い行・実行中の行には出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "失敗したツールコールの数を数える" },
+  { file = "web/src/stores/transcript.test.ts", name = "失敗が無いまとめ行は 0 件" },
+  { file = "web/src/stores/transcript.test.ts", name = "結果が無く実行中のツールは失敗に数えない" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "畳みを開くと、失敗した活動の行に失敗数を出す" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "失敗が無い活動の行には失敗数を出さない" },
+]
+breaks_when = "transcript.ts の flatten で活動の行の failed を数える `if (child.node.kind === 'tool_call' && child.node.status === 'error') { failed += 1 }` を外すと、transcript.test.ts の「失敗したツールコールの数を数える」が落ち、TranscriptRow.tsx の ActivityHeader の `row.failed > 0 && …activity-failed…` を外すと、TranscriptTree.fold.test.tsx の「畳みを開くと、失敗した活動の行に失敗数を出す」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
 behavior    = "編集のツールが届いたとき、行を開かずに行番号つき・赤緑の差分を出し、長い差分は16行で切る"
 gate        = "unit"
 tests       = [
