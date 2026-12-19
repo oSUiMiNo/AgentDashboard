@@ -1,5 +1,5 @@
 import type { TreeNode, Node } from './protocol'
-import { cancelFiling, dueAt, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, startFiling, type Source } from './foldReveal'
+import { cancelFiling, dueAt, held, limitReady, newFoldEpoch, reconcileReveal, remarkMsFor, resolveHeld, setBlocker, startFiling, type RevealEntry, type Source } from './foldReveal'
 import { registerFoldViewport, scheduleNearestDeadline } from '@/stores/foldScheduler'
 
 function example() {
@@ -155,4 +155,61 @@ it('親を開いていなくても中の処理の終了まで保護する', () =
   expect(r.entries.get('parent')?.phase).toBe('held')
   put('worker', { ...pending, status: 'error' }, 'stream', 'agent:s')
   expect(r.entries.get('parent')?.phase).toBe('showing')
+})
+
+it.each([
+  [0, 6000],
+  [50, 6000],
+  [100, 8000],
+  [187, 14960],
+  [500, 15000],
+])('途中の発言を見せる時間は、%i 文字なら %i ms（6000〜15000 ms）', (length, ms) => {
+  expect(remarkMsFor('あ'.repeat(length))).toBe(ms)
+})
+
+it('途中の発言の控えは、溜まった分を押し出す数にも押し出される相手にも入らない', () => {
+  const { put, r } = example()
+  for (let i = 0; i < 4; i++) put(String(i), thinking)
+  const remark = (readyOrder: number): RevealEntry => ({
+    phase: 'showing', remainingMs: 6000, runningSince: null, readyOrder, entered: true,
+    blockers: new Set(), epoch: r.epoch, eligible: true, diff: false, remark: true,
+  })
+  for (let i = 0; i < 6; i++) r.entries.set(`r${i}`, remark(100 + i))
+  expect(limitReady(r.entries)).toEqual([])
+  for (let i = 4; i < 8; i++) put(String(i), thinking)
+  expect(limitReady(r.entries)).toHaveLength(4)
+  expect(limitReady(r.entries).some(id => id.startsWith('r'))).toBe(false)
+})
+
+it('直接の子のツールが結果待ちの間だけ、その親の発言も保護される', () => {
+  const { tree, put } = example()
+  put('a', { kind: 'assistant_text', text: 'やります' })
+  expect(held(tree, tree.byId.get('a')!)).toBe(false)
+  put('t', pending, 'stream', 'a')
+  expect(held(tree, tree.byId.get('a')!)).toBe(true)
+  put('t', { ...pending, status: 'ok', result: {} }, 'stream', 'a')
+  expect(held(tree, tree.byId.get('a')!)).toBe(false)
+})
+
+it('ストリームで新しく届いた発言だけを控えへ入れ、履歴の発言は入れない', () => {
+  const { put, r } = example()
+  put('a', { kind: 'assistant_text', text: 'やります' })
+  expect(r.texts.has('a')).toBe(true)
+  put('b', { kind: 'assistant_text', text: '履歴の発言' }, 'snapshot')
+  expect(r.texts.has('b')).toBe(false)
+  expect(r.entries.size).toBe(0)
+})
+
+it('ストリームで届いた機械の吹き出しは控えを作り、直接の子のツールが結果待ちの間は保護され、人の吹き出しには作らない', () => {
+  const { tree, put, r } = example()
+  put('h', { kind: 'user_message', text: '人', origin: { kind: 'human' } })
+  expect(r.entries.has('h')).toBe(false)
+  const entry = put('b', { kind: 'user_message', text: 'ほかのセッション', origin: { kind: 'peer', name: null } })
+  expect(entry).toMatchObject({ remark: true, eligible: true, entered: false })
+  expect(entry?.remainingMs).toBe(remarkMsFor('ほかのセッション'))
+  put('t', pending, 'stream', 'b')
+  expect(held(tree, tree.byId.get('b')!)).toBe(true)
+  expect(r.entries.get('b')?.phase).toBe('held')
+  put('n', { kind: 'user_message', text: '履歴', origin: { kind: 'injected' } }, 'snapshot')
+  expect(r.entries.has('n')).toBe(false)
 })

@@ -8,6 +8,8 @@ import {
   foldSummary,
   foldSummaryParts,
   isFoldHeld,
+  isFoldedBubble,
+  midTalkIds,
   projectFoldRun,
   toolKindOf,
 } from './transcriptFold'
@@ -90,6 +92,16 @@ describe('要約', () => {
     const parts = foldSummaryParts(counts)
     expect(parts.map((part) => part.text)).toEqual(['コマンド 2', '失敗 1'])
     expect(foldSummary(counts)).toBe('コマンド 2・失敗 1')
+  })
+
+  it('発言は思考のすぐ後ろ、コマンドの前に並ぶ', () => {
+    const counts: FoldCounts = { ...emptyFoldCounts(), thinking: 2, remark: 2, ran: 3, subagent: 1 }
+    expect(foldSummary(counts)).toBe('思考 2・発言 2・コマンド 3・サブエージェント 1')
+  })
+
+  it('吹き出しは発言の後ろ、コマンドの前に並ぶ', () => {
+    const counts: FoldCounts = { ...emptyFoldCounts(), remark: 1, bubble: 2, ran: 1 }
+    expect(foldSummary(counts)).toBe('発言 1・吹き出し 2・コマンド 1')
   })
 
   it('何も無ければ「作業の記録」', () => {
@@ -247,5 +259,111 @@ describe('ツールの分類', () => {
       'unknown',
     )
     expect(toolKindOf(node('k', null, { kind: 'thinking', text: 'x' }).node)).toBeNull()
+  })
+})
+
+describe('途中の発言の判定（midTalkIds）', () => {
+  const said = (id: string) => node(id, null, { kind: 'assistant_text', text: id })
+  const think = (id: string) => node(id, null, { kind: 'thinking', text: id })
+  const user = (id: string) => node(id, null, { kind: 'user_message', text: id })
+  const unknown = (id: string) => node(id, null, { kind: 'unknown', record_type: 'mystery', raw: {} })
+  const image = (id: string) => node(id, null, { kind: 'image', path: null, media_type: null, file_name: 'a.png' })
+  const child = (id: string, parent: string, status: 'pending' | 'ok' | 'error' = 'ok') => ({
+    ...tool(id, 'Bash', status),
+    parent,
+  })
+
+  function run(order: string[], nodes: TreeNode[]): string[] {
+    const byId = new Map(nodes.map((item) => [item.id, item]))
+    const children = new Map<string, string[]>()
+    for (const item of nodes) {
+      if (item.parent) {
+        children.set(item.parent, [...(children.get(item.parent) ?? []), item.id])
+      }
+    }
+    return [...midTalkIds(order, byId, children)].sort()
+  }
+
+  it('自分の直接の子にツールがある発言は途中の発言', () => {
+    expect(run(['a1'], [said('a1'), child('t1', 'a1')])).toEqual(['a1'])
+  })
+
+  it('子にサブエージェントがある発言も途中の発言', () => {
+    const sub = node('s1', 'a1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 })
+    expect(run(['a1'], [said('a1'), sub])).toEqual(['a1'])
+  })
+
+  it('後ろの兄弟にツールがあれば途中の発言で、間の思考は関係しない', () => {
+    expect(run(['a1', 'k1', 't1'], [said('a1'), think('k1'), tool('t1')])).toEqual(['a1'])
+  })
+
+  it('後ろの兄弟が、直接の子にツールを持つ発言でも数える', () => {
+    expect(run(['a1', 'a2'], [said('a1'), said('a2'), child('t1', 'a2')])).toEqual(['a1', 'a2'])
+  })
+
+  it('利用者の発言・画像より後ろのツールは数えない', () => {
+    expect(run(['a1', 'u1', 't1'], [said('a1'), user('u1'), tool('t1')])).toEqual([])
+    expect(run(['a1', 'i1', 't1'], [said('a1'), image('i1'), tool('t1')])).toEqual([])
+  })
+
+  it('後ろに未知のレコードと思考だけがあっても最終回答のまま', () => {
+    expect(run(['a1', 'x1', 'k1'], [said('a1'), unknown('x1'), think('k1')])).toEqual([])
+  })
+
+  it('最終回答の前の発言だけが途中になる', () => {
+    const order = ['u1', 'k1', 'a1', 'k2', 'a2', 'a3']
+    const nodes = [
+      user('u1'),
+      think('k1'),
+      said('a1'),
+      child('t1', 'a1'),
+      think('k2'),
+      said('a2'),
+      child('t2', 'a2'),
+      said('a3'),
+    ]
+    expect(run(order, nodes)).toEqual(['a1', 'a2'])
+  })
+})
+
+describe('畳みへ入れる吹き出しの判定（isFoldedBubble）', () => {
+  const said = (origin?: Extract<Node, { kind: 'user_message' }>['origin'], command?: { typed: string }): Node => ({
+    kind: 'user_message',
+    text: 'x',
+    ...(origin ? { origin } : {}),
+    ...(command ? { command } : {}),
+  })
+
+  it.each([
+    [{ kind: 'peer', name: null }],
+    [{ kind: 'task_notification' }],
+    [{ kind: 'injected' }],
+    [{ kind: 'compact_summary' }],
+    [{ kind: 'other', name: 'x' }],
+  ] as const)('名乗り %j は畳みへ入る', (origin) => {
+    expect(isFoldedBubble(said(origin))).toBe(true)
+  })
+
+  it.each([
+    [{ kind: 'human' }],
+    [{ kind: 'unmarked' }],
+    [{ kind: 'sdk' }],
+    [{ kind: 'subagent_prompt' }],
+    [{ kind: 'interrupted' }],
+    [undefined],
+  ] as const)('名乗り %j は外に残る（欄が無いときも）', (origin) => {
+    expect(isFoldedBubble(said(origin))).toBe(false)
+  })
+
+  it('利用者が打ったコマンドの実行結果（/context の報告・コマンドの標準出力）は、差し込みでも外に残る', () => {
+    const injected = { kind: 'injected' } as const
+    expect(isFoldedBubble({ kind: 'user_message', text: '## Context Usage\n\n**Tokens:** 1k / 1m', origin: injected })).toBe(false)
+    expect(isFoldedBubble({ kind: 'user_message', text: '<local-command-stdout>Login ok</local-command-stdout>', origin: injected })).toBe(false)
+    expect(isFoldedBubble({ kind: 'user_message', text: '## Context Usage\n', origin: { kind: 'peer', name: null } })).toBe(true)
+  })
+
+  it('スラッシュコマンドと、利用者の発言以外は入れない', () => {
+    expect(isFoldedBubble(said({ kind: 'injected' }, { typed: '/context' }))).toBe(false)
+    expect(isFoldedBubble({ kind: 'assistant_text', text: 'x' })).toBe(false)
   })
 })

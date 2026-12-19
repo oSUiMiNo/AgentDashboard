@@ -84,6 +84,10 @@ function said(id = 'a1'): TreeNode {
   return node(id, null, { kind: 'assistant_text', text: '作業します' })
 }
 
+function answered(id = 'z1'): TreeNode {
+  return node(id, null, { kind: 'assistant_text', text: '終わりました' })
+}
+
 async function waitForRows(count: number) {
   await waitFor(() => {
     expect(screen.getByTestId('transcript-status').dataset.rowCount).toBe(String(count))
@@ -96,7 +100,7 @@ function rowsOf(kind: string) {
 
 describe('畳みの一行', () => {
   it('種類・件数・増減を出し、押すと開いて、もう一度押すと閉じる', async () => {
-    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 })])
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 }), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(2)
 
@@ -115,7 +119,7 @@ describe('畳みの一行', () => {
     expect(within(fold).getByRole('button')).toHaveAttribute('aria-expanded', 'false')
 
     await userEvent.click(within(fold).getByRole('button'))
-    await waitForRows(4)
+    await waitForRows(5)
     const opened = rowsOf('fold')[0]!
     expect(opened.dataset.expanded).toBe('true')
     expect(within(opened).getByRole('button')).toHaveAttribute('aria-expanded', 'true')
@@ -129,30 +133,30 @@ describe('畳みの一行', () => {
   })
 
   it('畳みを開くと、失敗した活動の行に失敗数を出す', async () => {
-    appendNodes(CARD, [said(), failedNode()])
+    appendNodes(CARD, [said(), failedNode(), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(2)
 
     await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
-    await waitForRows(3)
+    await waitForRows(4)
 
     const activity = rowsOf('activity')[0]!
     expect(within(activity).getByTestId('activity-failed').textContent).toBe('失敗 1')
   })
 
   it('失敗が無い活動の行には失敗数を出さない', async () => {
-    appendNodes(CARD, [said(), readNode()])
+    appendNodes(CARD, [said(), readNode(), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(2)
 
     await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
-    await waitForRows(3)
+    await waitForRows(4)
 
     expect(within(rowsOf('activity')[0]!).queryByTestId('activity-failed')).toBeNull()
   })
 
   it('要約が省略される幅でも、失敗の数は省略されない札で出す', async () => {
-    appendNodes(CARD, [said(), failedNode('f1'), editNode('e1', { added: 3, removed: 1 })])
+    appendNodes(CARD, [said(), failedNode('f1'), editNode('e1', { added: 3, removed: 1 }), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(2)
 
@@ -182,7 +186,7 @@ describe('開かずに見せる差分', () => {
   it('行番号・符号・増減を出し、全文を開くとプレビューと二重にならない', async () => {
     // 見せている途中の編集だけを外に出す（演出の段階を試験から注入）
     setFoldPhaseForTests(CARD, (id) => (id === 'e1' ? 'showing' : 'filed'))
-    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 })])
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 3, removed: 1 }), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(4)
 
@@ -210,7 +214,7 @@ describe('開かずに見せる差分', () => {
 
   it('長い差分は16行で切り、「続きを読む」で全文になる', async () => {
     setFoldPhaseForTests(CARD, (id) => (id === 'e1' ? 'showing' : 'filed'))
-    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 20, removed: 0 })])
+    appendNodes(CARD, [said(), readNode(), editNode('e1', { added: 20, removed: 0 }), answered()])
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(4)
 

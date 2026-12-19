@@ -2878,6 +2878,25 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ストリームで届いた途中の発言は、後からツールが付いたときは入場済みの控えに、同じ届きで付いたときは入場前の控えになり、ツールが結果待ちの間は外に残って、終わると本文の長さに応じた時間だけ見せてから畳みへしまう。履歴として読んだ発言・吹き出しは控えを作らず最初から畳む"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "先に届いた発言に後からツールが届くと、入場済みの途中の発言の控えになり、結果待ちの間は外に残る" },
+  { file = "web/src/stores/transcript.test.ts", name = "同じ届きでツールが付いた発言は、まだ入場していない" },
+  { file = "web/src/stores/transcript.test.ts", name = "ツールの結果が届くと、本文の長さに応じた時間だけ見せる状態へ移る" },
+  { file = "web/src/stores/transcript.test.ts", name = "履歴として読んだ発言には控えを作らず、最初から畳んだ形のまま" },
+  { file = "web/src/stores/transcript.test.ts", name = "ストリームで届いた他セッションの吹き出しは、入場する控えを作り、見せてから畳みへしまわれる" },
+  { file = "web/src/stores/transcript.test.ts", name = "吹き出しの子のツールが結果待ちの間は、吹き出しも外に残る" },
+  { file = "web/src/stores/transcript.test.ts", name = "人が打った吹き出しには控えを作らない" },
+  { file = "web/src/stores/transcript.test.ts", name = "履歴として読んだ吹き出しは、最初から畳んだ形のまま" },
+  { file = "web/src/lib/foldReveal.test.ts", name = "途中の発言の控えは、溜まった分を押し出す数にも押し出される相手にも入らない" },
+  { file = "web/src/lib/foldReveal.test.ts", name = "ストリームで届いた機械の吹き出しは控えを作り、直接の子のツールが結果待ちの間は保護され、人の吹き出しには作らない" },
+]
+breaks_when = "transcript.ts の promoteRemarks で、控えを作るときの `entered: shown` を `entered: false` にすると、transcript.test.ts の「先に届いた発言に後からツールが届くと…」が「expected { Object (phase, remainingMs, ...) } to match object { phase: 'held', remark: true, …(2) }」で落ちる（先に出していた発言にもう一度入場の動きが付く）。foldReveal.ts の held で子のツールの保護を外すと、「吹き出しの子のツールが結果待ちの間は…」が「expected 'showing' to be 'held'」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "上端の長い差分をしまったあとでも、次の回答の位置が跳ばず、末尾で読んでいるときも走る人が入力欄に潜らない"
 gate        = "e2e"
 tests       = [
@@ -2885,6 +2904,21 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "末尾で読んでいるとき、後着の長い差分とその収納で走る人が入力欄に潜らない" },
 ]
 breaks_when = "useFoldReveal.ts の restore で、位置を合わせる基準の行を `visible.find(id => …)` から `visible.find(() => false)` にすると、名指しの「上端の長い差分をしまっても…」が「expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)」で落ちる（Expected: <= 2・Received: 313。差分が縮んだ分だけ次の回答が上へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "他セッション・完了通知・差し込み・圧縮の要約など人以外が入れた吹き出しは畳みへ入れ、人・スラッシュコマンド・中断・利用者が打ったコマンドの実行結果（/context の報告など）の場合は外に残して区切りにする。吹き出しは後ろの作業に数えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "スラッシュコマンドは、名乗りが機械でも外に残る" },
+  { file = "web/src/stores/transcript.test.ts", name = "本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる" },
+  { file = "web/src/stores/transcript.test.ts", name = "吹き出しの子のツールも同じ畳みに入り、開くと吹き出しは開閉の無い行で二重に出ない" },
+  { file = "web/src/stores/transcript.test.ts", name = "吹き出しは後ろの作業に数えず、区切りのままなので、前の本文は最終回答として残る" },
+  { file = "web/src/lib/transcriptFold.test.ts", name = "スラッシュコマンドと、利用者の発言以外は入れない" },
+  { file = "web/src/lib/transcriptFold.test.ts", name = "利用者が打ったコマンドの実行結果（/context の報告・コマンドの標準出力）は、差し込みでも外に残る" },
+]
+breaks_when = "transcriptFold.ts の isFoldedBubble で、名乗りを読む `const kind = originOf(node).kind` を常に human にすると、transcript.test.ts の「名乗りが peer の吹き出しは畳みに入る」（5つの名乗りぶん）・「本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる」・「吹き出しの子のツールも同じ畳みに入り…」などと、transcriptFold.test.ts の「名乗り … は畳みへ入る」が落ちる（vitest で数十件が赤。機械の吹き出しが外に残って畳みが割れる）"
 verified    = true
 
 [[entry]]
@@ -2953,6 +2987,23 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "最終回答の前に途中の発言（自分の子か、次の利用者の発言より前の後ろの兄弟に、ツール・サブエージェントがある本文）がある場合は、思考・コマンドと一緒に1つの畳みへ入れ、最終回答だけを外に残す。結果待ちのツールを持つ発言は、終わるまで外に残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "自分の子にツールがある発言は畳みに入り、最後の最終回答だけが外に残る" },
+  { file = "web/src/stores/transcript.test.ts", name = "後ろの兄弟にツールがある発言も畳みに入る" },
+  { file = "web/src/stores/transcript.test.ts", name = "利用者の発言の後ろにしかツールが無い発言は、最終回答のまま" },
+  { file = "web/src/stores/transcript.test.ts", name = "後ろに未知のレコードだけがあっても、最終回答は外に残る" },
+  { file = "web/src/stores/transcript.test.ts", name = "利用者 → 思考 → A（ツール）→ 思考 → B（ツール）→ C は、畳み1つと C になり、開くと元の順で二重なく出る" },
+  { file = "web/src/stores/transcript.test.ts", name = "結果待ちのツールを持つ発言は、畳みの外に残る" },
+  { file = "web/src/lib/transcriptFold.test.ts", name = "最終回答の前の発言だけが途中になる" },
+  { file = "web/src/lib/foldReveal.test.ts", name = "直接の子のツールが結果待ちの間だけ、その親の発言も保護される" },
+]
+breaks_when = "transcriptFold.ts の midTalkIds で、途中の発言を数える `if (kind === 'assistant_text' && (own || later))` に `&& false` を足して途中の発言が1つも見つからない形にすると、transcript.test.ts の「自分の子にツールがある発言は…」「利用者 → 思考 → A（ツール）→ …」「結果待ちのツールを持つ発言は…」と transcriptFold.test.ts の「最終回答の前の発言だけが途中になる」などが落ちる（vitest で transcript.test.ts 17件・transcriptFold.test.ts 5件が赤。途中の発言が畳みへ入らず外に出る）。foldReveal.ts の held で、発言の分岐の `held(tree, child)` を `false && held(tree, child)` にすると、「結果待ちのツールを持つ発言は…」が「expected [ 'u1', 'fold', '#activity:t2' ] to deeply equal [ 'u1', 'fold', 'a2', '#activity:t2' ]」で、foldReveal.test.ts の「直接の子のツールが結果待ちの間だけ…」が「expected false to be true」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "横に隠れた区画で新着が溜まったときは、戻ると最新4件だけを見せる"
 gate        = "e2e"
 tests       = [
@@ -2986,6 +3037,18 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "失敗が無い活動の行には失敗数を出さない" },
 ]
 breaks_when = "transcript.ts の flatten で活動の行の failed を数える `if (child.node.kind === 'tool_call' && child.node.status === 'error') { failed += 1 }` を外すと、transcript.test.ts の「失敗したツールコールの数を数える」が落ち、TranscriptRow.tsx の ActivityHeader の `row.failed > 0 && …activity-failed…` を外すと、TranscriptTree.fold.test.tsx の「畳みを開くと、失敗した活動の行に失敗数を出す」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "畳みを開いたときは、途中の発言が最終回答と同じ字の色で（思考とは別の色で）、人以外の吹き出しが外にいたときと同じ見た目で出る。ストリームで届いたこれらは、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "途中の発言は思考・コマンドと一緒に1つの畳みに入り、最終回答だけが外に残る。開くと最終回答と同じ字の色で出る" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "ストリームで届いた途中の発言は、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "他セッションからの吹き出しは、見せた後に畳みへしまわれ、開くと外にいたときと同じ見た目で出る" },
+]
+breaks_when = "transcriptFold.ts の midTalkIds の途中判定に `&& false` を足し、isFoldedBubble の名乗りを常に human にして画面を組み直すと、名指しの3本が落ちる（「途中の発言は思考・コマンドと一緒に…」は「expect(page.locator(fold)).toHaveCount(1)」で Expected: 1・Received: 3、「ストリームで届いた途中の発言は…」は「expect(mid).toHaveCount(0)」で Expected: 0・Received: 1、「他セッションからの吹き出しは…」は「expect(peer).toHaveCount(0)」で Expected: 0・Received: 1。途中の発言も吹き出しも畳みへしまわれず外に残る）"
 verified    = true
 
 [[entry]]

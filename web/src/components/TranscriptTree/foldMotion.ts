@@ -49,14 +49,14 @@ function slots(target?: HTMLElement) {
   return positions
 }
 
-function summary(card: string, ids: string[]) {
+export function summary(card: string, ids: string[]) {
   const tally = emptyFoldCounts()
   let added = 0, removed = 0
   for (const id of ids) {
     const item = getNode(card, id)
     if (!item) continue
     const { node } = item
-    const kind = toolKindOf(node) ?? (node.kind === 'thinking' ? 'thinking' : 'subagent')
+    const kind = toolKindOf(node) ?? (node.kind === 'thinking' ? 'thinking' : node.kind === 'assistant_text' ? 'remark' : node.kind === 'user_message' ? 'bubble' : 'subagent')
     tally[kind]++
     const patch = changesOf(item)
     if (patch) {

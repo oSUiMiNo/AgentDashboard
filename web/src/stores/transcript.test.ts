@@ -9,8 +9,11 @@ import type { ActivityRow } from './transcript'
 import {
   ACTIVITY_ROW_PREFIX,
   appendNodes,
+  beginTranscriptEpoch,
   buildFoldRuns,
   clearAllTranscripts,
+  commitFoldBatch,
+  foldEpoch,
   getNode,
   getRows,
   resetTranscript,
@@ -24,6 +27,7 @@ import {
   toggleRewound,
 } from './transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
+import { remarkMsFor } from '@/lib/foldReveal'
 
 /**
  * 構造化ビューのストア（テスト計画フェーズ5「ストア」「TranscriptTree」）。
@@ -293,7 +297,7 @@ describe('本文の折りたたみ', () => {
     // 同じ集合で持つと、`▸▾` を押した瞬間に本文まで畳まれる（＝操作を2つに分けた意味が消える）
     appendNodes(CARD, [
       node('a1', null, { kind: 'assistant_text', text: long }),
-      node('t1', 'a1', tool('ok')),
+      node('k1', 'a1', { kind: 'thinking', text: '考え' }),
     ])
     expect(rowOf('a1')).toMatchObject({ expanded: true, bodyOpen: false })
 
@@ -351,14 +355,14 @@ describe('開閉の判定は動かしていない', () => {
    * で開くようになったので、記号が出すものは子だけになった——`subagent` と同じ並びになる。
    * 活動の子しか持たない思考でも「子あり」は真のまま（本文を持つ2種別の側には入れていない）。
    */
-  const EXPECTED: Record<string, { expandable: [boolean, boolean]; expanded: boolean }> = {
-    // [子なし, 子あり]
-    user_message: { expandable: [false, false], expanded: true },
-    assistant_text: { expandable: [false, false], expanded: true },
-    thinking: { expandable: [false, true], expanded: false },
-    tool_call: { expandable: [true, true], expanded: false },
-    subagent: { expandable: [false, true], expanded: false },
-    unknown: { expandable: [true, true], expanded: false },
+  const EXPECTED: Record<string, { expandable: [boolean, boolean]; expanded: [boolean, boolean] }> = {
+    // [子なし, 子あり]。assistant_text の子ありは途中の発言になり、畳みの中で開閉の無い行になる
+    user_message: { expandable: [false, false], expanded: [true, true] },
+    assistant_text: { expandable: [false, false], expanded: [true, false] },
+    thinking: { expandable: [false, true], expanded: [false, false] },
+    tool_call: { expandable: [true, true], expanded: [false, false] },
+    subagent: { expandable: [false, true], expanded: [false, false] },
+    unknown: { expandable: [true, true], expanded: [false, false] },
   }
 
   it.each(KINDS)('%s の答えが、子の有無にかかわらず変わっていない', (name, inner) => {
@@ -387,7 +391,9 @@ describe('開閉の判定は動かしていない', () => {
       expect(row.expandable, `${name} / 子${withChild ? 'あり' : 'なし'}`).toBe(
         EXPECTED[name].expandable[index],
       )
-      expect(row.expanded, `${name} の既定`).toBe(EXPECTED[name].expanded)
+      expect(row.expanded, `${name} / 子${withChild ? 'あり' : 'なし'}の既定`).toBe(
+        EXPECTED[name].expanded[index],
+      )
     }
   })
 })
@@ -953,7 +959,7 @@ describe('作業の記録の畳み', () => {
   }
 
   describe('並びと区切り', () => {
-    it('回答 → 子のRead → 根の思考 → 編集 → 回答 で、畳み1行になる', () => {
+    it('途中の発言 → 子のRead → 根の思考 → 編集 → 最終回答 で、最終回答だけが外に残り、畳み1行になる', () => {
       appendNodes(CARD, [
         said('a1'),
         node('t1', 'a1', tool('ok')),
@@ -964,12 +970,11 @@ describe('作業の記録の畳み', () => {
 
       const rows = rowsOf(CARD)
       expect(rows.map((row) => (row.kind === 'node' ? row.id : row.kind))).toEqual([
-        'a1',
         'fold',
         'a2',
       ])
-      expect(foldOf().counts).toMatchObject({ ran: 1, thinking: 1, edited: 1 })
-      expect(foldOf().filedCount).toBe(3)
+      expect(foldOf().counts).toMatchObject({ remark: 1, ran: 1, thinking: 1, edited: 1 })
+      expect(foldOf().filedCount).toBe(4)
       expect(foldOf().diff).toEqual({ added: 2, removed: 1 })
     })
 
@@ -985,7 +990,8 @@ describe('作業の記録の畳み', () => {
 
       expect(folds()).toHaveLength(1)
       expect(foldOf().counts.ran).toBe(3)
-      expect(foldOf().filedCount).toBe(3)
+      expect(foldOf().counts.remark).toBe(1)
+      expect(foldOf().filedCount).toBe(4)
     })
 
     it('発言・画像は区切る', () => {
@@ -1014,10 +1020,14 @@ describe('作業の記録の畳み', () => {
     })
 
     it('最後が作業でも、畳みが最後に残る', () => {
-      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      appendNodes(CARD, [
+        node('u1', null, { kind: 'user_message', text: 'お願い' }),
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+      ])
       const rows = rowsOf(CARD)
       expect(rows.map((row) => (row.kind === 'node' ? row.id : row.kind))).toEqual([
-        'a1',
+        'u1',
         'fold',
       ])
     })
@@ -1038,20 +1048,27 @@ describe('作業の記録の畳み', () => {
 
   describe('IDの安定', () => {
     it('後ろへの追加・丸ごとの再送で、同じ区間のIDが変わらない', () => {
-      appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
+      appendNodes(CARD, [
+        node('u1', null, { kind: 'user_message', text: 'お願い' }),
+        said('a1'),
+        node('t1', 'a1', tool('ok')),
+      ])
       const before = foldOf().id
       // 同じIDの再送（結果が届いて上書きされる形）
       appendNodes(CARD, [node('t1', 'a1', tool('ok'))])
       expect(foldOf().id).toBe(before)
       appendNodes(CARD, [node('t2', 'a1', tool('ok')), node('t3', 'a1', tool('ok'))])
       expect(foldOf().id).toBe(before)
-      expect(foldOf().filedCount).toBe(3)
+      expect(foldOf().filedCount).toBe(4)
     })
 
     it('先頭の単位がしまわれても（回収されても）、IDが変わらない', () => {
-      appendNodes(CARD, [said('a1'), node('k1', null, { kind: 'thinking', text: '考え' })])
+      appendNodes(CARD, [
+        node('u1', null, { kind: 'user_message', text: 'お願い' }),
+        node('k1', null, { kind: 'thinking', text: '考え' }),
+      ])
       const before = foldOf().id
-      // 先頭だった思考と同じ区間に、別の作業が加わる。左隣（a1）は動かない
+      // 先頭だった思考と同じ区間に、別の作業が加わる。左隣（u1）は動かない
       appendNodes(CARD, [node('t1', null, tool('ok'))])
       expect(foldOf().id).toBe(before)
       expect(foldOf().counts).toMatchObject({ thinking: 1, ran: 1 })
@@ -1126,7 +1143,7 @@ describe('作業の記録の畳み', () => {
         node('t1', 'a1', tool('ok')),
         node('t2', 'a1', tool('pending')),
       ])
-      expect(buildFoldRuns(CARD).get(foldOf().id)).toEqual(['t1', 't2'])
+      expect(buildFoldRuns(CARD).get(foldOf().id)).toEqual(['a1', 't1', 't2'])
     })
 
     it('カードが違えば、同じIDでも畳みの開閉は混ざらない', () => {
@@ -1155,7 +1172,7 @@ describe('作業の記録の畳み', () => {
 
     it('試験から showing／filing を注入でき、reset で既定へ戻る', () => {
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
-      expect(foldOf().filedCount).toBe(1)
+      expect(foldOf().filedCount).toBe(2)
       setFoldPhaseForTests(CARD, () => 'showing')
       // 見せている途中は外に出て、要約には入らない。
       // **着地点の見出しは先に置く**（数字は0のまま。設計§3）
@@ -1167,7 +1184,7 @@ describe('作業の記録の畳み', () => {
       ).toEqual(['t1'])
       resetTranscript(CARD)
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
-      expect(foldOf().filedCount).toBe(1)
+      expect(foldOf().filedCount).toBe(2)
     })
   })
 
@@ -1235,6 +1252,289 @@ describe('作業の記録の畳み', () => {
     })
   })
 
+  describe('途中の発言と最終回答', () => {
+    const user = (id: string) => node(id, null, { kind: 'user_message', text: 'お願い' })
+    const think = (id: string) => node(id, null, { kind: 'thinking', text: '考え中' })
+    const shape = () =>
+      rowsOf(CARD).map((row) => (row.kind === 'node' ? row.id : row.kind === 'activity' ? row.id : row.kind))
+
+    it('自分の子にツールがある発言は畳みに入り、最後の最終回答だけが外に残る', () => {
+      appendNodes(CARD, [user('u1'), said('a1', '調べます'), node('t1', 'a1', tool('ok')), said('a2', '終わりました')])
+      expect(shape()).toEqual(['u1', 'fold', 'a2'])
+      expect(foldOf().counts).toMatchObject({ remark: 1, ran: 1 })
+    })
+
+    it('後ろの兄弟にツールがある発言も畳みに入る', () => {
+      appendNodes(CARD, [user('u1'), said('a1', '調べます'), node('t1', null, tool('ok')), said('a2', '終わりました')])
+      expect(shape()).toEqual(['u1', 'fold', 'a2'])
+      expect(foldOf().counts).toMatchObject({ remark: 1, ran: 1 })
+    })
+
+    it('利用者の発言の後ろにしかツールが無い発言は、最終回答のまま', () => {
+      appendNodes(CARD, [user('u1'), said('a1', '答えです'), user('u2'), node('t1', null, tool('ok'))])
+      expect(shape()).toEqual(['u1', 'a1', 'u2', 'fold'])
+      expect(foldOf().counts.remark).toBe(0)
+    })
+
+    it('後ろに未知のレコードだけがあっても、最終回答は外に残る', () => {
+      appendNodes(CARD, [
+        user('u1'),
+        said('a1', '答えです'),
+        node('x1', null, { kind: 'unknown', record_type: 'mystery', raw: {} }),
+      ])
+      expect(shape()).toEqual(['u1', 'a1', 'fold'])
+      expect(foldOf().counts).toMatchObject({ remark: 0, unknown: 1 })
+    })
+
+    it('利用者 → 思考 → A（ツール）→ 思考 → B（ツール）→ C は、畳み1つと C になり、開くと元の順で二重なく出る', () => {
+      appendNodes(CARD, [
+        user('u1'),
+        think('k1'),
+        said('A', 'Aです'),
+        node('tA', 'A', tool('ok')),
+        think('k2'),
+        said('B', 'Bです'),
+        node('tB', 'B', tool('ok')),
+        said('C', '最終回答です'),
+      ])
+      expect(shape()).toEqual(['u1', 'fold', 'C'])
+      expect(foldOf().counts).toMatchObject({ thinking: 2, remark: 2, ran: 2 })
+      expect(foldOf().filedCount).toBe(6)
+
+      toggleFold(CARD, foldOf().id)
+      expect(shape()).toEqual([
+        'u1',
+        'fold',
+        'k1',
+        'A',
+        `${ACTIVITY_ROW_PREFIX}tA`,
+        'k2',
+        'B',
+        `${ACTIVITY_ROW_PREFIX}tB`,
+        'C',
+      ])
+      const activities = rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
+      expect(activities.flatMap((row) => row.members)).toEqual(['tA', 'tB'])
+      const remark = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'A')
+      expect(remark?.kind === 'node' && remark.expanded).toBe(false)
+      expect(remark?.kind === 'node' && remark.expandable).toBe(false)
+      const last = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'C')
+      expect(last?.kind === 'node' && last.expanded).toBe(true)
+    })
+
+    it('結果待ちのツールを持つ発言は、畳みの外に残る', () => {
+      appendNodes(CARD, [
+        user('u1'),
+        said('a1', '先に済んだ話'),
+        node('t1', 'a1', tool('ok')),
+        said('a2', 'いま実行します'),
+        node('t2', 'a2', tool('pending')),
+      ])
+      expect(shape()).toEqual(['u1', 'fold', 'a2', `${ACTIVITY_ROW_PREFIX}t2`])
+      expect(foldOf().counts).toMatchObject({ remark: 1, ran: 1 })
+    })
+
+    it('サブエージェントの中の途中の発言にも同じ規則が当たる', () => {
+      appendNodes(CARD, [
+        node('s1', null, { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+        said('b1', 'やります', 's1'),
+        node('t2', 'b1', tool('ok')),
+        said('b2', '終わりました', 's1'),
+      ])
+      toggleFold(CARD, foldOf().id)
+      toggleNode(CARD, 's1')
+      expect(foldOf(1).counts.remark).toBe(1)
+      expect(
+        rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'b2'),
+      ).toBe(true)
+      expect(
+        rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'b1'),
+      ).toBe(false)
+    })
+  })
+
+  describe('人以外が入れた吹き出し', () => {
+    const user = (id: string) => node(id, null, { kind: 'user_message', text: 'お願い' })
+    const bubble = (id: string, origin: Extract<Node, { kind: 'user_message' }>['origin'], parent: string | null = null) =>
+      node(id, parent, { kind: 'user_message', text: '吹き出し', origin })
+    const shape = () =>
+      rowsOf(CARD).map((row) => (row.kind === 'node' ? row.id : row.kind === 'activity' ? row.id : row.kind))
+
+    it.each([
+      ['peer', { kind: 'peer', name: 'other' }],
+      ['task_notification', { kind: 'task_notification' }],
+      ['injected', { kind: 'injected' }],
+      ['compact_summary', { kind: 'compact_summary' }],
+      ['other', { kind: 'other', name: 'unknown-origin' }],
+    ] as const)('名乗りが %s の吹き出しは畳みに入る', (_name, origin) => {
+      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), bubble('b1', origin), said('g1', '本文G')])
+      expect(shape()).toEqual(['u1', 'f1', 'fold', 'g1'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, remark: 0 })
+      expect(foldOf().filedCount).toBe(1)
+    })
+
+    it.each([
+      ['human', { kind: 'human' }],
+      ['unmarked', { kind: 'unmarked' }],
+      ['sdk', { kind: 'sdk' }],
+      ['subagent_prompt', { kind: 'subagent_prompt' }],
+      ['interrupted', { kind: 'interrupted' }],
+    ] as const)('名乗りが %s の吹き出しは外に残って区切りになる', (_name, origin) => {
+      appendNodes(CARD, [said('f1', '最終回答F'), bubble('b1', origin), said('g1', '本文G')])
+      expect(shape()).toEqual(['f1', 'b1', 'g1'])
+    })
+
+    it('スラッシュコマンドは、名乗りが機械でも外に残る', () => {
+      appendNodes(CARD, [
+        said('f1', '最終回答F'),
+        node('c1', null, {
+          kind: 'user_message',
+          text: '/context',
+          origin: { kind: 'injected' },
+          command: { typed: '/context' },
+        }),
+        said('g1', '本文G'),
+      ])
+      expect(shape()).toEqual(['f1', 'c1', 'g1'])
+    })
+
+    it('本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる', () => {
+      appendNodes(CARD, [
+        user('u1'),
+        said('a1', '調べます'),
+        node('t1', 'a1', tool('ok')),
+        bubble('c1', { kind: 'compact_summary' }),
+        node('t2', null, tool('ok')),
+      ])
+      expect(shape()).toEqual(['u1', 'fold'])
+      expect(foldOf().counts).toMatchObject({ remark: 1, bubble: 1, ran: 2 })
+      expect(foldOf().filedCount).toBe(4)
+    })
+
+    it('吹き出しの子のツールも同じ畳みに入り、開くと吹き出しは開閉の無い行で二重に出ない', () => {
+      appendNodes(CARD, [
+        user('u1'),
+        bubble('b1', { kind: 'peer', name: null }),
+        node('t1', 'b1', tool('ok')),
+        said('g1', '終わりました'),
+      ])
+      expect(shape()).toEqual(['u1', 'fold', 'g1'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, ran: 1 })
+      toggleFold(CARD, foldOf().id)
+      expect(shape()).toEqual(['u1', 'fold', 'b1', `${ACTIVITY_ROW_PREFIX}t1`, 'g1'])
+      const row = rowsOf(CARD).find((candidate) => candidate.kind === 'node' && candidate.id === 'b1')
+      expect(row?.kind === 'node' && row.expanded).toBe(false)
+      expect(row?.kind === 'node' && row.expandable).toBe(false)
+    })
+
+    it('吹き出しは後ろの作業に数えず、区切りのままなので、前の本文は最終回答として残る', () => {
+      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), bubble('b1', { kind: 'task_notification' }), node('t1', null, tool('ok'))])
+      expect(shape()).toEqual(['u1', 'f1', 'fold'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, ran: 1, remark: 0 })
+    })
+  })
+
+  describe('途中の発言を見せてからしまう', () => {
+    const at = (id: string, parent: string | null, inner: Node): TreeNode => ({
+      id,
+      parent,
+      node: inner,
+      ts: 10,
+      branch: 0,
+    })
+    const text = 'あ'.repeat(100)
+
+    function stream(nodes: TreeNode[]) {
+      const epoch = foldEpoch(CARD)!.epoch
+      appendNodes(CARD, nodes, { source: 'stream', epoch })
+    }
+
+    beforeEach(() => {
+      beginTranscriptEpoch(CARD, 1)
+    })
+
+    it('先に届いた発言に後からツールが届くと、入場済みの途中の発言の控えになり、結果待ちの間は外に残る', () => {
+      stream([at('u1', null, { kind: 'user_message', text: 'お願い' }), at('a1', null, { kind: 'assistant_text', text })])
+      expect(foldEpoch(CARD)!.entries.size).toBe(0)
+      stream([at('t1', 'a1', tool('pending'))])
+      const entry = foldEpoch(CARD)!.entries.get('a1')
+      expect(entry).toMatchObject({ phase: 'held', remark: true, eligible: true, entered: true })
+      expect(entry?.blockers.has('outside')).toBe(true)
+      expect(
+        rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'a1'),
+      ).toBe(true)
+    })
+
+    it('同じ届きでツールが付いた発言は、まだ入場していない', () => {
+      stream([at('a1', null, { kind: 'assistant_text', text }), at('t1', 'a1', tool('pending'))])
+      expect(foldEpoch(CARD)!.entries.get('a1')).toMatchObject({ remark: true, entered: false })
+    })
+
+    it('ツールの結果が届くと、本文の長さに応じた時間だけ見せる状態へ移る', () => {
+      stream([at('a1', null, { kind: 'assistant_text', text }), at('t1', 'a1', tool('pending'))])
+      stream([at('t1', 'a1', tool('ok'))])
+      const entry = foldEpoch(CARD)!.entries.get('a1')
+      expect(entry?.phase).toBe('showing')
+      expect(entry?.remainingMs).toBe(remarkMsFor(text))
+      expect(entry?.remainingMs).toBe(8000)
+    })
+
+    it('履歴として読んだ発言には控えを作らず、最初から畳んだ形のまま', () => {
+      appendNodes(CARD, [
+        at('u1', null, { kind: 'user_message', text: 'お願い' }),
+        at('a1', null, { kind: 'assistant_text', text }),
+        at('t1', 'a1', tool('ok')),
+        at('a2', null, { kind: 'assistant_text', text: '最終回答' }),
+      ])
+      expect(foldEpoch(CARD)!.entries.size).toBe(0)
+      expect(shape()).toEqual(['u1', 'fold', 'a2'])
+    })
+
+
+    it('ストリームで届いた他セッションの吹き出しは、入場する控えを作り、見せてから畳みへしまわれる', () => {
+      stream([
+        at('b1', null, { kind: 'user_message', text, origin: { kind: 'peer', name: null } }),
+      ])
+      const entry = foldEpoch(CARD)!.entries.get('b1')
+      expect(entry).toMatchObject({ remark: true, eligible: true, entered: false })
+      expect(entry?.blockers.has('outside')).toBe(true)
+      expect(entry?.phase).toBe('showing')
+      expect(entry?.remainingMs).toBe(remarkMsFor(text))
+      expect(shape()).toEqual(['fold', 'b1'])
+      commitFoldBatch(CARD, foldEpoch(CARD)!.epoch, ['b1'], 'timeout')
+      expect(foldEpoch(CARD)!.entries.has('b1')).toBe(false)
+      expect(shape()).toEqual(['fold'])
+    })
+
+    it('吹き出しの子のツールが結果待ちの間は、吹き出しも外に残る', () => {
+      stream([
+        at('b1', null, { kind: 'user_message', text, origin: { kind: 'injected' } }),
+        at('t1', 'b1', tool('pending')),
+      ])
+      expect(foldEpoch(CARD)!.entries.get('b1')?.phase).toBe('held')
+      stream([at('t1', 'b1', tool('ok'))])
+      expect(foldEpoch(CARD)!.entries.get('b1')?.phase).toBe('showing')
+    })
+
+    it('人が打った吹き出しには控えを作らない', () => {
+      stream([at('u1', null, { kind: 'user_message', text, origin: { kind: 'human' } })])
+      expect(foldEpoch(CARD)!.entries.size).toBe(0)
+    })
+
+    it('履歴として読んだ吹き出しは、最初から畳んだ形のまま', () => {
+      appendNodes(CARD, [
+        at('b1', null, { kind: 'user_message', text, origin: { kind: 'compact_summary' } }),
+        at('a1', null, { kind: 'assistant_text', text: '本文' }),
+      ])
+      expect(foldEpoch(CARD)!.entries.size).toBe(0)
+      expect(shape()).toEqual(['fold', 'a1'])
+    })
+
+    function shape() {
+      return rowsOf(CARD).map((row) => (row.kind === 'node' ? row.id : row.kind))
+    }
+  })
+
   describe('畳みの行の深さ', () => {
     it('回答の子のツールをまとめた畳みは、回答と同じ深さ0になる', () => {
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok')), said('a2', '終わりました')])
@@ -1264,6 +1564,7 @@ describe('作業の記録の畳み', () => {
       ])
       toggleFold(CARD, foldOf().id)
       toggleNode(CARD, 's1')
+      toggleFold(CARD, foldOf(1).id)
       const b1 = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'b1')
       expect(b1?.kind === 'node' ? b1.depth : undefined).toBe(1)
       expect(folds()).toHaveLength(2)

@@ -556,7 +556,7 @@ describe('二重が消えて、全文が読める', () => {
     expect(rowByKind('assistant_text').textContent).toContain('子のいない報告')
   })
 
-  it('子を持つ本文でも全文が読める', async () => {
+  it('子を持つ本文（途中の発言）でも、畳みを開けば全文が読める', async () => {
     appendNodes(CARD, [
       node('a1', null, { kind: 'assistant_text', text: '子のいる前置き' }),
       node('t1', 'a1', {
@@ -567,9 +567,11 @@ describe('二重が消えて、全文が読める', () => {
         status: 'ok',
         subagent: null,
       }),
+      node('a2', null, { kind: 'assistant_text', text: '最終回答' }),
     ])
     renderTree()
     await waitForRows(2)
+    await openFolds()
     expect(rowByKind('assistant_text').textContent).toContain('子のいる前置き')
   })
 })
@@ -608,6 +610,7 @@ describe('子の開け閉めと「続きを読む」は別の操作', () => {
         status: 'ok',
         subagent: null,
       }),
+      node('a2', null, { kind: 'assistant_text', text: '最終回答' }),
     ])
     renderTree()
     await waitForRows(2)
@@ -634,9 +637,11 @@ describe('子の開け閉めと「続きを読む」は別の操作', () => {
         status: 'ok',
         subagent: null,
       }),
+      node('a2', null, { kind: 'assistant_text', text: '最終回答' }),
     ])
     renderTree()
     await waitForRows(2)
+    await openFolds()
     expect(見出しのボタン(rowByKind('assistant_text'))).toHaveLength(0)
   })
 
@@ -1025,7 +1030,9 @@ describe('誰が入れたか', () => {
   async function 出す(inner: Node) {
     appendNodes(CARD, [node('n1', null, inner)])
     renderTree()
-    await waitForRows(1)
+    await waitFor(() => expect(rowsOf().length).toBeGreaterThan(0))
+    await openFolds()
+    await waitFor(() => expect(rowsOf('user_message')).toHaveLength(1))
     return within(rowsOf('user_message')[0])
   }
 

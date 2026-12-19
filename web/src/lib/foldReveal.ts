@@ -1,8 +1,11 @@
 import type { NodeId, SessionStatus, TreeNode } from './protocol'
 import { diffForTool } from './diff'
-import { isFoldHeld, toolKindOf } from './transcriptFold'
+import { isFoldHeld, isFoldedBubble, toolKindOf } from './transcriptFold'
 
 export const REVEAL_DEFAULTS = { normalMs: 4000, diffMs: 6000, maxReady: 4 }
+export function remarkMsFor(text: string): number {
+  return Math.min(15000, Math.max(6000, text.length * 80))
+}
 export type Source = 'stream' | 'snapshot' | 'legacy-first'
 export type Blocker = 'outside' | 'hidden' | 'pointer' | 'focus' | 'selection' | 'detail'
 export interface RevealEntry {
@@ -15,6 +18,7 @@ export interface RevealEntry {
   epoch: number
   eligible: boolean
   diff: boolean
+  remark?: boolean
 }
 
 export interface FoldEpoch {
@@ -24,6 +28,7 @@ export interface FoldEpoch {
   branch: number
   order: number
   entries: Map<NodeId, RevealEntry>
+  texts: Map<NodeId, boolean>
   finished: Set<NodeId>
   previousIds?: ReadonlySet<NodeId>
   uncertain: boolean
@@ -33,7 +38,7 @@ export interface FoldEpoch {
 
 export function newFoldEpoch(epoch: number, watermark = 0): FoldEpoch {
   return {
-    epoch, watermark, maxTs: watermark, branch: 0, order: 0, entries: new Map(),
+    epoch, watermark, maxTs: watermark, branch: 0, order: 0, entries: new Map(), texts: new Map(),
     finished: new Set(), uncertain: false, active: 0,
   }
 }
@@ -72,8 +77,9 @@ export function startFiling(entry: RevealEntry, now: number, duration: number) {
 }
 
 export function limitReady(entries: FoldEpoch['entries'], limit = REVEAL_DEFAULTS.maxReady) {
-  if (entries.size <= limit) return []
-  const ready = [...entries].filter(([, e]) => e.phase === 'showing' &&
+  const own = [...entries].filter(([, e]) => !e.remark)
+  if (own.length <= limit) return []
+  const ready = own.filter(([, e]) => e.phase === 'showing' &&
     !e.blockers.has('pointer') && !e.blockers.has('focus') &&
     !e.blockers.has('selection') && !e.blockers.has('detail'))
   return ready.sort((a, b) => b[1].readyOrder - a[1].readyOrder).slice(limit).map(([id]) => id)
@@ -109,6 +115,7 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
   if (branch > r.branch) {
     r.branch = branch
     for (const key of r.entries.keys()) if ((tree.byId.get(key)?.branch ?? 0) < branch) r.entries.delete(key)
+    for (const key of r.texts.keys()) if ((tree.byId.get(key)?.branch ?? 0) < branch) r.texts.delete(key)
   }
   if (branch < r.branch) return
   const done = finishedAgent(item)
@@ -116,6 +123,19 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
   const fresh = !old && source === 'stream' && valid && ts > r.watermark && !r.previousIds?.has(id)
   if (r.uncertain && fresh && node.kind === 'user_message' &&
     (node.origin?.kind === 'human' || node.origin?.kind === 'unmarked' || !node.origin)) r.uncertain = false
+  if (node.kind === 'assistant_text') {
+    if (fresh && !r.uncertain) r.texts.set(id, false)
+    return
+  }
+  if (isFoldedBubble(node)) {
+    if (fresh && !r.uncertain) {
+      r.entries.set(id, {
+        phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0, entered: false,
+        blockers: new Set(['outside']), epoch: r.epoch, eligible: true, diff: false, remark: true,
+      })
+    }
+    return
+  }
   if (!toolKindOf(node) && node.kind !== 'subagent' && !(node.kind === 'thinking' && node.text.trim())) return
   const entry = r.entries.get(id)
   const pending = node.kind === 'tool_call' && node.status === 'pending'
@@ -133,6 +153,12 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
 
 export function held(tree: FoldTree, item: TreeNode): boolean {
   const r = tree.reveal
+  if (item.node.kind === 'assistant_text' || isFoldedBubble(item.node)) {
+    return (tree.children.get(item.id) ?? []).some(childId => {
+      const child = tree.byId.get(childId)
+      return !!child && (child.node.kind === 'tool_call' || child.node.kind === 'subagent') && held(tree, child)
+    })
+  }
   if (item.node.kind !== 'tool_call' && item.node.kind !== 'subagent') return false
   const candidate = r.entries.has(item.id)
   return isFoldHeld({ byId: tree.byId, children: tree.children, node: item, status: candidate ? r.status : undefined,
@@ -165,7 +191,8 @@ export function resolveHeld(tree: FoldTree) {
       (node.kind === 'subagent' || (node.kind === 'tool_call' && ['Agent', 'Task'].includes(node.name)))) r.finished.add(id)
     entry.diff = node.kind === 'tool_call' && diffForTool(node)?.kind === 'changes'
     entry.phase = 'showing'
-    entry.remainingMs = entry.diff ? REVEAL_DEFAULTS.diffMs : REVEAL_DEFAULTS.normalMs
+    entry.remainingMs = node.kind === 'assistant_text' || node.kind === 'user_message' ? remarkMsFor(node.text)
+      : entry.diff ? REVEAL_DEFAULTS.diffMs : REVEAL_DEFAULTS.normalMs
     entry.readyOrder = ++r.order
   }
   return changed

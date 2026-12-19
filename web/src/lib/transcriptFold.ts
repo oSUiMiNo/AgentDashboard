@@ -17,6 +17,8 @@
  */
 
 import type { Node, NodeId, SessionStatus, TreeNode } from '@/lib/protocol'
+import { machineShapeOf } from './machineMessage'
+import { originOf } from './messageOrigin'
 
 /** 行の段階（設計§2）。土台は `held` と `filed` だけを使う。 */
 export type FoldPhase = 'held' | 'showing' | 'filing' | 'filed'
@@ -30,6 +32,8 @@ export interface ChangeCount {
 /** 畳みの一行に出す内訳。**件数は元ノード数**（ファイル数ではない）。 */
 export interface FoldCounts {
   thinking: number
+  remark: number
+  bubble: number
   ran: number
   read: number
   edited: number
@@ -46,7 +50,7 @@ export interface FoldCounts {
  * 記録の並びが1単位。`members` は**フィルタ前**の全IDで、表示するときだけ段階で絞る。
  */
 export interface FoldUnit {
-  kind: 'thinking' | 'subagent' | 'activity'
+  kind: 'thinking' | 'remark' | 'bubble' | 'subagent' | 'activity'
   id: string
   branch: number
   depth: number
@@ -126,7 +130,7 @@ export const DIFF_PREVIEW_PREFIX = '#diff:'
 
 /** 空の内訳。 */
 export function emptyFoldCounts(): FoldCounts {
-  return { thinking: 0, ran: 0, read: 0, edited: 0, used: 0, unknown: 0, subagent: 0, failed: 0 }
+  return { thinking: 0, remark: 0, bubble: 0, ran: 0, read: 0, edited: 0, used: 0, unknown: 0, subagent: 0, failed: 0 }
 }
 
 /**
@@ -164,6 +168,14 @@ function addCount(counts: FoldCounts, node: Node): void {
     counts.thinking += 1
     return
   }
+  if (node.kind === 'assistant_text') {
+    counts.remark += 1
+    return
+  }
+  if (node.kind === 'user_message') {
+    counts.bubble += 1
+    return
+  }
   if (node.kind === 'subagent') {
     counts.subagent += 1
     return
@@ -187,6 +199,8 @@ export interface FoldSummaryPart {
 /** 語順は固定（設計§3）。0件の種類は省く。 */
 const FOLD_WORDS: { kind: Exclude<keyof FoldCounts, 'failed'>; label: string }[] = [
   { kind: 'thinking', label: '思考' },
+  { kind: 'remark', label: '発言' },
+  { kind: 'bubble', label: '吹き出し' },
   { kind: 'ran', label: 'コマンド' },
   { kind: 'read', label: '読み取り' },
   { kind: 'edited', label: '編集' },
@@ -291,6 +305,50 @@ export function projectFoldRun(
     : null
 
   return { header, visible }
+}
+
+export function isFoldedBubble(node: Node): boolean {
+  if (node.kind !== 'user_message' || node.command) {
+    return false
+  }
+  const kind = originOf(node).kind
+  if (kind === 'injected') {
+    const shape = machineShapeOf(node.text)
+    if (shape === 'context_usage' || shape === 'local_command_stdout') {
+      return false
+    }
+  }
+  return kind === 'peer' || kind === 'task_notification' || kind === 'injected' || kind === 'compact_summary' || kind === 'other'
+}
+
+export function midTalkIds(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, TreeNode>,
+  children: ReadonlyMap<string, readonly string[]>,
+): Set<string> {
+  const found = new Set<string>()
+  const isWork = (id: string): boolean => {
+    const kind = byId.get(id)?.node.kind
+    return kind === 'tool_call' || kind === 'subagent'
+  }
+  const hasWorkChild = (id: string): boolean => (children.get(id) ?? []).some(isWork)
+  let later = false
+  for (let index = ids.length - 1; index >= 0; index -= 1) {
+    const id = ids[index]!
+    const kind = byId.get(id)?.node.kind
+    if (kind === 'user_message' || kind === 'image') {
+      later = false
+      continue
+    }
+    const own = hasWorkChild(id)
+    if (kind === 'assistant_text' && (own || later)) {
+      found.add(id)
+    }
+    if (own || kind === 'tool_call' || kind === 'subagent') {
+      later = true
+    }
+  }
+  return found
 }
 
 /** まだ終わっていない物を外に残すための材料（設計§5・§10）。 */

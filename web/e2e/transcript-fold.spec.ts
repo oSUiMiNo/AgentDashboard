@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -87,7 +87,7 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   await shot(page, '01-差分のプレビュー')
   await page.waitForTimeout(4500)
   await expect(page.locator(preview)).toBeVisible()
-  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', { timeout: 4000 })
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3', { timeout: 4000 })
   await page.waitForTimeout(550)
   await expect(page.locator(fold)).toContainText('編集 1')
   await expect(page.locator(fold)).toContainText('+1 −1')
@@ -98,7 +98,7 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   for (const name of ['enter', 'travel', 'condense']) expect(animations.filter(a => a.name === `fold-${name}`)).toHaveLength(2)
   expect(animations.filter(a => a.name === 'fold-unveil').map(a => a.duration)).toEqual([104])
   expect(animations.filter(a => a.name === 'fold-highlight').map(a => a.duration)).toEqual([188, 188])
-  expect(animations.filter(a => a.name === 'fold-gather').map(a => a.duration)).toEqual([128, 128, 128])
+  expect(animations.filter(a => a.name === 'fold-gather').map(a => a.duration)).toEqual([128, 128, 128, 128])
   expect(animations.filter(a => a.name === 'fold-travel').map(a => a.duration)).toEqual([200, 200])
   expect(animations.some(a => a.name === 'fold-receive')).toBeTruthy()
   await page.locator(fold).getByRole('button').press('Enter')
@@ -108,7 +108,7 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   await expect(page.locator(preview)).toHaveCount(0)
   await page.reload()
   await showTranscript(page)
-  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', arrived)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3', arrived)
   await expect(page.locator(preview)).toHaveCount(0)
   await page.waitForTimeout(450)
   expect(await page.evaluate(() => window.foldAnimations)).toEqual([])
@@ -168,7 +168,7 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   })
   for (const [i, expected] of [22, 22, 0, 0].entries()) expect(closed[i]).toBeCloseTo(expected, 1)
   await page.clock.runFor(119)
-  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3')
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '4')
   await expect(page.locator(preview)).toHaveCount(0)
   await seek(128)
   await seek(268)
@@ -178,7 +178,7 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   const geometry = await page.evaluate(() => {
     const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON()
     return { trail: rect('[data-fold-ghost]'), layer: rect('[data-fold-layer]'),
-      answer: document.querySelectorAll('[data-kind="assistant_text"]')[1].getBoundingClientRect().toJSON(),
+      answer: Array.from(document.querySelectorAll('[data-kind="assistant_text"]')).at(-1)!.getBoundingClientRect().toJSON(),
       destination: rect('[data-fold-count="edited"]') }
   })
   expect(geometry.trail.x).toBeGreaterThanOrEqual(geometry.layer.x)
@@ -186,7 +186,7 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   expect(geometry.trail.bottom).toBeLessThanOrEqual(geometry.answer.top + 1)
   const gaps = await page.evaluate(() => {
     const copy = document.querySelector('[data-fold-ghost]')!
-    const reply = document.querySelectorAll('[data-kind="assistant_text"]')[1]
+    const reply = Array.from(document.querySelectorAll('[data-kind="assistant_text"]')).at(-1)!
     const gaps = []
     for (let t = 0; t <= 200; t += 5) {
       for (const a of window.foldPaused) if (a.id === 'fold-travel' || a.id === 'fold-shift') a.currentTime = t
@@ -265,7 +265,7 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   input.push([result('last')], edit(changes))
   await input.send()
   await expect(page.locator(preview)).toBeVisible(arrived)
-  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '302', arrived)
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '303', arrived)
   await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 400)))
   const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 6000 - performance.now()))
@@ -273,7 +273,7 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   const positions = () => page.evaluate(() => ['[data-fold-count="used"]', '.fold-header .chevron-mark'].map(s => document.querySelector(s)!.getBoundingClientRect().left))
   const start = await positions()
   await page.clock.runFor(119)
-  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '303')
+  await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '304')
   const seek = (ms: number) => page.evaluate(t => {
     for (const a of window.foldPaused) a.currentTime = ['fold-condense', 'fold-gather'].includes(a.id) ? 128 : t
   }, ms)
@@ -307,11 +307,14 @@ test('失敗した作業は、畳みを開いた先の行にも見出しと同�
   input.push([answer('1つ目を確かめました。')], undefined, past)
   input.push([use('ok-1', 'Bash')], undefined, past)
   input.push([result('ok-1')], {}, past)
+  input.push([answer('1つ目は問題ありませんでした。')], undefined, past)
+  input.push([answer('2つ目もお願い。')], undefined, past, true)
   input.push([answer('2つ目を確かめています。')], undefined, past)
   input.push([use('bad-1', 'Bash')], undefined, past)
   input.push([failure('bad-1')], {}, past)
   input.push([use('bad-2', 'Read', 'src/missing.ts')], undefined, past)
   input.push([failure('bad-2', 'File does not exist')], {}, past)
+  input.push([answer('2つ目は失敗しました。')], undefined, past)
   await input.send()
   await expect(page.locator(fold)).toHaveCount(2, arrived)
   await expect(page.locator(fold).last().locator('[data-fold-count="failed"]')).toHaveText('失敗 2')
@@ -604,6 +607,92 @@ test('再接続でも枝分かれ後の再読でも動かさず、その後の�
   await send()
   await expect(pane.locator(thinking)).toBeVisible(arrived)
   await expect.poll(() => page.evaluate(() => window.foldAnimations.filter(a => a.name === 'fold-enter').length)).toBe(1)
+})
+
+const spoken = '[data-kind="assistant_text"]'
+const bubble = '[data-kind="user_message"]'
+
+async function colorOf(page: Page, text: string) {
+  return page.getByText(text, { exact: true }).first().evaluate(el => getComputedStyle(el).color)
+}
+
+test('途中の発言は思考・コマンドと一緒に1つの畳みに入り、最終回答だけが外に残る。開くと最終回答と同じ字の色で出る', async ({ page }, info) => {
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  input.push([thought('手順を考えます。')], undefined, past)
+  input.push([answer('まず合計の関数を確認します。'), use('look', 'Read')], undefined, past)
+  input.push([result('look')], {}, past)
+  input.push([thought('次は直し方です。')], undefined, past)
+  input.push([answer('数量を掛ける形に直します。'), use('fix', 'Bash')], undefined, past)
+  input.push([result('fix')], {}, past)
+  input.push([answer('結論です。数量を掛けて合算するように直しました。')], undefined, past)
+  await input.send()
+  await expect(page.locator(fold)).toHaveCount(1, arrived)
+  await expect(page.locator(fold)).toContainText('思考 2')
+  await expect(page.locator(fold)).toContainText('発言 2')
+  await expect(page.locator(fold)).toContainText('コマンド 1')
+  await expect(page.locator(fold)).toContainText('読み取り 1')
+  await expect(page.locator(spoken)).toHaveCount(1)
+  await expect(page.locator(spoken)).toContainText('結論です')
+  await expect(page.locator(thinking)).toHaveCount(0)
+  await shot(page, '06-途中の発言-閉じた畳み')
+  await page.locator(fold).getByRole('button').click()
+  await expect(page.locator(spoken)).toHaveCount(3)
+  await expect(page.locator(thinking)).toHaveCount(2)
+  await expect(page.locator(activity)).toHaveCount(2)
+  const order = await page.locator(record).evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.kind))
+  expect(order.slice(order.indexOf('fold'))).toEqual(['fold', 'thinking', 'assistant_text', 'activity', 'thinking', 'assistant_text', 'activity', 'assistant_text'])
+  await expect(page.locator(spoken).first().locator('[data-expandable="true"], button:not([data-testid="copy-message"])')).toHaveCount(0)
+  const midColor = await colorOf(page, 'まず合計の関数を確認します。')
+  expect(midColor).toBe(await colorOf(page, '結論です。数量を掛けて合算するように直しました。'))
+  expect(midColor).not.toBe(await colorOf(page, '手順を考えます。'))
+  await shot(page, '06-途中の発言-開いた畳み')
+})
+
+test('ストリームで届いた途中の発言は、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る', async ({ page }, info) => {
+  const input = await live(page, info)
+  input.push([answer('先に中身を確認します。'), use('look', 'Read')])
+  input.push([result('look')], {})
+  input.push([answer('確認できました。これが最終回答です。')])
+  await input.send()
+  const mid = page.locator(spoken).filter({ hasText: '先に中身を確認します。' })
+  await expect(mid).toBeVisible(arrived)
+  await expect(page.locator(spoken).filter({ hasText: 'これが最終回答です' })).toBeVisible()
+  await shot(page, '07-ストリーム-見せている間')
+  await page.waitForTimeout(3000)
+  await expect(mid).toBeVisible()
+  await expect(mid).toHaveCount(0, { timeout: 9000 })
+  await expect(page.locator(fold)).toContainText('発言 1')
+  await expect(page.locator(spoken)).toHaveCount(1)
+  await expect(page.locator(spoken)).toContainText('これが最終回答です')
+  await shot(page, '07-ストリーム-しまった後')
+})
+
+test('他セッションからの吹き出しは、見せた後に畳みへしまわれ、開くと外にいたときと同じ見た目で出る', async ({ page }, info) => {
+  const input = await live(page, info)
+  const note = '別のセッションからの連絡です。ビルドが終わりました。'
+  input.push([answer(note)], undefined, Date.now(), true, { origin: { kind: 'peer', name: 'sample-peer' }, promptSource: 'system', isMeta: true })
+  input.push([answer('連絡を受け取りました。')])
+  await input.send()
+  const peer = page.locator(bubble).filter({ hasText: note })
+  await expect(peer).toBeVisible(arrived)
+  const look = (row: Locator) => row.evaluate(el => {
+    const surfaces = [el, ...el.querySelectorAll('*')].map(node => {
+      const style = getComputedStyle(node)
+      return [style.backgroundColor, style.borderTopColor, style.borderTopWidth, style.color, style.fontSize, style.borderTopLeftRadius].join('|')
+    })
+    return [...new Set(surfaces)].sort()
+  })
+  const outside = await look(peer)
+  await shot(page, '08-吹き出し-見せている間')
+  await expect(peer).toHaveCount(0, { timeout: 12000 })
+  await expect(page.locator(fold)).toContainText('吹き出し 1')
+  await shot(page, '08-吹き出し-しまった後')
+  await page.locator(fold).getByRole('button').click()
+  await expect(peer).toBeVisible()
+  expect(await look(peer)).toEqual(outside)
+  await expect(peer.locator('button:not([data-testid="copy-message"])')).toHaveCount(0)
+  await shot(page, '08-吹き出し-開いた畳み')
 })
 
 test('横並びの外の時計は止まり、見える位置に戻った後だけ進む', async ({ page }, info) => {

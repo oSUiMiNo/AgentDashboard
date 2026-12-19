@@ -18,11 +18,11 @@ export const edit = (lines: string[], filePath = 'src/total.ts') => ({
 export function records() {
   const lines: string[] = []
   let parentUuid: string | null = null
-  function push(content: { type: string }[], toolUseResult?: unknown, time = Date.now(), human = false) {
+  function push(content: { type: string }[], toolUseResult?: unknown, time = Date.now(), human = false, extra: object = {}) {
     const uuid = randomUUID()
     const type = human || content[0]?.type === 'tool_result' ? 'user' : 'assistant'
     lines.push(JSON.stringify({ type, uuid, parentUuid, timestamp: new Date(time).toISOString(),
-      message: { role: type, content }, toolUseResult }))
+      message: { role: type, content }, toolUseResult, ...extra }))
     parentUuid = uuid
     return uuid
   }

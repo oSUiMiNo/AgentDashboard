@@ -38,6 +38,8 @@ import type {
 } from '@/lib/transcriptFold'
 import {
   foldIdOf,
+  isFoldedBubble,
+  midTalkIds,
   projectFoldRun,
   toolKindOf,
 } from '@/lib/transcriptFold'
@@ -601,7 +603,7 @@ export function setFoldPhaseForTests(
 }
 
 /** 単位のID。畳みのIDの種には使わない（設計§2）ので、種別と元IDだけでよい。 */
-function unitIdOf(kind: 'thinking' | 'subagent', id: string): string {
+function unitIdOf(kind: 'thinking' | 'remark' | 'bubble' | 'subagent', id: string): string {
   return `#unit:${kind}:${id}`
 }
 
@@ -794,11 +796,11 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     }
     const only = unit.members[0]
     if (only !== undefined) {
-      emitNode(only, unit.depth, scope, { foldId, ownerIds: [only] })
+      emitNode(only, unit.depth, scope, { foldId, ownerIds: [only] }, unit.kind === 'remark' || unit.kind === 'bubble')
     }
   }
 
-  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding): void {
+  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding, remark = false): void {
     const node = state.byId.get(id)
     if (!node) {
       return
@@ -826,7 +828,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           return child === undefined || !isActivity(child.node)
         })
       : hasChildren
-    const expanded = state.expanded.has(id)
+    const expanded = !remark && state.expanded.has(id)
     const foldable = foldsByLength(node.node) && shouldFoldBodyOf(node.node)
     const row: NodeRow = {
       kind: 'node',
@@ -835,7 +837,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       ts: node.ts,
       branch: branchOf(state, id),
       depth,
-      expandable: isExpandable(node.node, ownChildren),
+      expandable: !remark && isExpandable(node.node, ownChildren),
       expanded,
       hasChildren,
       foldable,
@@ -871,6 +873,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const ids = alive.filter((id) => !isQueued(id))
     const queued = alive.filter((id) => isQueued(id))
     const imageAt = (i: number): boolean => state.byId.get(ids[i])?.node.kind === 'image'
+    const midTalk = midTalkIds(ids, state.byId, state.children)
     /** 子を持つか。**束ねると子の行が行き場を失う**ので、束ねる側が見る */
     const 子がある = (id: string): boolean => (state.children.get(id) ?? []).length > 0
     const activityAt = (i: number): boolean => {
@@ -939,6 +942,32 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           scopeFor(id),
           anchor,
         )
+        index += 1
+        continue
+      }
+      const folded =
+        node.node.kind === 'assistant_text' && midTalk.has(id)
+          ? 'remark'
+          : isFoldedBubble(node.node)
+            ? 'bubble'
+            : null
+      if (folded) {
+        const scope = scopeFor(id)
+        pushUnit(
+          {
+            kind: folded,
+            id: unitIdOf(folded, id),
+            branch: branchOf(state, id),
+            depth,
+            members: [id],
+          },
+          scope,
+          anchor,
+        )
+        const childIds = (state.children.get(id) ?? []).filter((childId) => !droppable(state, childId))
+        if (childIds.length > 0) {
+          walkSiblings(childIds, depth + 1, () => scope, depth)
+        }
         index += 1
         continue
       }
@@ -1089,6 +1118,33 @@ export function resumeTranscriptView(cardId: CardId) {
   notify(cardId)
 }
 
+function promoteRemarks(state: CardState) {
+  const r = state.reveal
+  if (r.texts.size === 0) return
+  const parents = new Set<string>()
+  for (const id of [...r.texts.keys()]) {
+    const item = state.byId.get(id)
+    if (item) parents.add(item.parent ?? ROOT)
+    else r.texts.delete(id)
+  }
+  for (const parent of parents) {
+    const ids = (state.children.get(parent) ?? []).filter(
+      (id) => !droppable(state, id) && state.byId.get(id)?.node.kind !== 'queued_message',
+    )
+    const mid = midTalkIds(ids, state.byId, state.children)
+    for (const id of ids) {
+      const shown = r.texts.get(id)
+      if (shown === undefined || !mid.has(id)) continue
+      r.entries.set(id, {
+        phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0, entered: shown,
+        blockers: new Set(['outside']), epoch: r.epoch, eligible: true, diff: false, remark: true,
+      })
+      r.texts.delete(id)
+    }
+  }
+  for (const id of r.texts.keys()) r.texts.set(id, true)
+}
+
 function flush() {
   scheduled = false
   const batch = new Map(pending)
@@ -1109,6 +1165,7 @@ function flush() {
       }
     }
     if (!changed) continue
+    promoteRemarks(state)
     resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
       let parent = state.byId.get(id)?.parent
