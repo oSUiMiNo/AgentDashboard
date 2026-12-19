@@ -2843,7 +2843,7 @@ breaks_when = "gateway.rs の deliver_command で、約束のレーンの知ら�
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "3区画が同時に動いているとき、または遅いフレームが続いたときは、新しく始める収納を 100ms の薄れへ落とす"
 gate        = "unit"
 tests       = [
@@ -2854,7 +2854,7 @@ breaks_when = "foldMotion.ts の enter で、予算の判定（budget.request �
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "しまうとき、札は要約の増える種類の件数へ着地し、要約が長くて件数が横に遠い場合でも退避せずに届き、既存の語は跳ばずに横へ滑る"
 gate        = "e2e"
 tests       = [
@@ -2865,7 +2865,7 @@ breaks_when = "foldMotion.ts の playReceipt で、既存の語を横へ滑ら�
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "スクロールの外・裏のタブ・横並びの外・入力欄の下にいた間は見せる時間を消費せず、見える位置に戻ったあとで進む"
 gate        = "e2e"
 tests       = [
@@ -2877,7 +2877,7 @@ breaks_when = "useFoldReveal.ts の check で `const hidden = outside || disable
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "上端の長い差分をしまったあとでも、次の回答の位置が跳ばず、末尾で読んでいるときも走る人が入力欄に潜らない"
 gate        = "e2e"
 tests       = [
@@ -2888,7 +2888,7 @@ breaks_when = "useFoldReveal.ts の restore で、位置を合わせる基準の
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "作業中に新着が届いたとき、思考は4秒・編集の差分は6秒見せてから畳みへ一度だけしまい、終わっていない物は残す"
 gate        = "e2e"
 tests       = [
@@ -2898,7 +2898,7 @@ breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.normalMs を 4000 から 8000 �
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "作業中の印が動いているときでも、上下のぼかしは送れる側の端 32px だけに掛け、本文全体を mask しない"
 gate        = "e2e"
 tests       = [
@@ -2908,7 +2908,7 @@ breaks_when = "index.css の `.transcript-edges::before/::after` の `height: va
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "再接続のあとや枝分かれの後の再読でも、過去の作業は最初から畳んだ形で出し、動かさない"
 gate        = "e2e"
 tests       = [
@@ -2918,7 +2918,7 @@ breaks_when = "foldReveal.ts の reconcileReveal で、fresh の条件から `so
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "動きを減らす設定（OS の設定・calm・still）のときは、時計でしまう振る舞いだけ残し、移動と縮小を省く"
 gate        = "e2e"
 tests       = [
@@ -2930,7 +2930,7 @@ breaks_when = "foldMotion.ts の playGather で、静けさの長さを `quiet =
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "幅で切れた1行でも全文を開け、新規書き込みの16行はプレビューと詳細に重複しない／差分を見せている最中に動きの設定を変えても収納できる"
 gate        = "e2e"
 tests       = [
@@ -2941,7 +2941,7 @@ breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にす
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "文字を選んでいる最中・焦点がある間・触れている間・ターミナルへ切り替えている間は、読んでいた行をしまわない"
 gate        = "e2e"
 tests       = [
@@ -2952,7 +2952,7 @@ breaks_when = "foldReveal.ts の setBlocker で、塞ぐ物が外れたときに
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "横に隠れた区画で新着が溜まったときは、戻ると最新4件だけを見せる"
 gate        = "e2e"
 tests       = [
@@ -2962,7 +2962,7 @@ breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変�
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "畳みの行は、まとめた中身の先頭が思考でもツールでも、挟む回答・発言の行と同じ深さ（同じ左端）に置く。中身の行は元の深さのまま"
 gate        = "unit"
 tests       = [
@@ -2975,7 +2975,7 @@ breaks_when = "transcript.ts の flatten の pushUnit で `runDepth = anchor` �
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "畳みを開いたとき、失敗した作業を含む活動の行には、畳みの見出しと同じ赤い「失敗 N」を出す。失敗の無い行・実行中の行には出さない"
 gate        = "unit"
 tests       = [
@@ -2989,7 +2989,7 @@ breaks_when = "transcript.ts の flatten で活動の行の failed を数える 
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "編集のツールが届いたとき、行を開かずに行番号つき・赤緑の差分を出し、長い差分は16行で切る"
 gate        = "unit"
 tests       = [
@@ -3000,7 +3000,7 @@ breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にす
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "要約が幅に収まらず省略されるときでも、失敗の数は省略されない札で出す"
 gate        = "unit"
 tests       = [
@@ -3010,7 +3010,7 @@ breaks_when = "FoldHeader.tsx で失敗を省略される要約の中へ戻す�
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "要約を作るとき、語順は固定で 0件の種類を省き、失敗は種類の数へ二重に数えない／結果待ちのツールは終わるまでしまわない"
 gate        = "unit"
 tests       = [
@@ -3022,7 +3022,7 @@ breaks_when = "transcriptFold.ts の foldSummaryParts で、0件の種類を省�
 verified    = true
 
 [[entry]]
-issue       = "構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）"
+issue       = "構造化ビュー強化"
 behavior    = "見出しの一部だけをしまうときでも、最初のコマから札を出す"
 gate        = "e2e"
 tests       = [
