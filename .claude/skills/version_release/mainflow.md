@@ -119,11 +119,12 @@ git -C /home/osuim/Dev/AgentDashboard show --name-only --format= HEAD
 
 ## 1. 配るものの確かめと、門1（テスト）
 ### 1-1. HEAD が渡された値と同じか
+40桁を目で見比べない（読み違えて先へ進んだことがある。2026-12-20）。次の1行が「同じ」か「違う」を言う。
 ```
-git -C /home/osuim/Dev/AgentDashboard rev-parse HEAD
+h=$(git -C /home/osuim/Dev/AgentDashboard rev-parse HEAD); [ "$h" = "<HEAD>" ] && echo "HEAD：同じ" || echo "HEAD：違う 実際=$h"
 ```
-- 出力が `<HEAD>` と同じ → 1-2 へ
-- 違う → 【止まる】（段1。red は「HEAD が動いた：期待 <HEAD>／実際 <出力>」）。呼び出し側が測る物を決め直す
+- `HEAD：同じ` → 1-2 へ
+- `HEAD：違う` → 【止まる】（段1。red は「HEAD が動いた：期待 <HEAD>／実際 <出力の実際=の後ろ>」）。呼び出し側が測る物を決め直す。1-2 以降（とくに 1-3 の門1）は流さない
 
 ### 1-2. 前のタグからの差分
 ```
