@@ -1409,6 +1409,171 @@ breaks_when = "待ち行列から取り出すときの、同じ本文を畳む�
 verified    = false
 
 [[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "claude が端末へ流したコピーの合図（OSC 52）を、リモートで開いた画面でもブラウザのクリップボードへ写し、読み出しの問い合わせには何も返さない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/terminal.spec.ts", name = "claude が流したコピーの合図（OSC 52）で、ブラウザのクリップボードへ写る（修正ラッシュ_2026-1206-0342 要望9）" },
+]
+breaks_when = "（実装から書いた推定）web/src/lib/osc52.ts で、取り出した文を返す処理を `return null` にすると、名指しの E2E が「expect.poll … toBe('端末で選んだ文字')」で落ちる。壊して確かめていない"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "コンテキストのゲージの右には、割合が自動圧縮の窓に対する値のとき、モデルの最大（1M）ではなく窓を逆算して出し、使用量が少なくても最大へ戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/contextUsage.test.ts", name = "割合が自動圧縮の窓に対する値なら、その窓を逆算する" },
+  { file = "web/src/lib/contextUsage.test.ts", name = "使用量が少なくても、最大へ戻さない" },
+  { file = "web/src/lib/contextUsage.test.ts", name = "報告が割合と釣り合わなければ使わない（古い報告）" },
+]
+breaks_when = "contextUsage.ts の windowForGauge の最後の `return max > 0 ? Math.min(derived, max) : derived` を `return max` にすると、3本が「expected 1000000 to be 550000」「…to be 446081」「…to be 445814」で落ちる（窓が 1M と出る嘘に戻る）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "セッションの居る PJT 枠をゴミ箱で外すときも、その場で確かめてから、中のセッションごと外せる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/tile.spec.ts", name = "セッションの居る PJT 枠も、ゴミ箱からその場で確かめて、中のセッションごと外せる（修正ラッシュ_2026-1206-0342 要望10）" },
+]
+breaks_when = "（実装から書いた推定）web/src/lib/projectRemove.ts で、中のセッションを外してから枠を消す順を逆にすると、サーバがセッションの居る枠を断り、E2E が枠の消えるのを待って落ちる。壊して確かめていない"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "ブランチを作っている最中は、セッションの区画を幕で覆って押せなくし、作業の終わりを待っている間だけ幕を外す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionView/SessionView.test.tsx", name = "ブランチを作っている間は、操作の行から入力欄までを幕で覆って押せなくする（修正ラッシュ_2026-1206-0342 要望34）" },
+  { file = "web/src/components/SessionView/SessionView.test.tsx", name = "作業の終わりを待っている間だけ、幕を外して操作できる。枝分かれを撃つ段に進むと幕が戻る（修正ラッシュ_2026-1206-0342 要望34 のレビュー対応）" },
+]
+breaks_when = "SessionView.tsx の `const 幕 = branching && !(待つ間は幕を外す && ターンを待っている)` を `const 幕 = false` にすると、2本が「Unable to find an element by: [data-testid=\"branch-overlay\"]」ほかで落ちる（幕が出ない）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "メモを書いている最中の Esc は、1回目で書く欄から抜けて書きかけを残し、2回目で欄そのものを閉じる（全体のメモもセッションのメモも）"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/memo.spec.ts", name = "Esc の1回目で書く欄から抜け、2回目で欄を閉じる（全体のメモ・セッションのメモ。修正ラッシュ_2026-1206-0342 要望7・8）" },
+]
+breaks_when = "（実装から書いた推定）MemoPane の Esc の処理で、1回目から欄を閉じる形にすると、名指しの E2E が「欄は開いたまま」の確かめで落ちる。壊して確かめていない"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "モデル選択欄は、設定 modelPicker が行を持ち replaceBuiltInOptions が true のときも既定を残し、設定の行だけを後ろへ続ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/models.test.ts", name = "replaceBuiltInOptions が true でも、既定は残り、設定の行が続く" },
+  { file = "web/src/lib/models.test.ts", name = "設定 modelPicker の行が、組み込みの後ろへ設定の順で続く" },
+]
+breaks_when = "models.ts の modelChoices の `const replace = picker?.replaceBuiltInOptions === true && custom.length > 0` を `const replace = false` にすると、「replaceBuiltInOptions が true でも、既定は残り、設定の行が続く」が「expected [ 'default', 'opus', 'fable', …(3) ] to deeply equal [ 'default', 'sol' ]」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "一覧のカードと PJT の枠は、ダブルクリックや素の Enter を押したとき、いまのタブを遷移させず新しいタブで開く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "小窓をダブルクリックすると、専用画面を新しいタブで開く（要望68）" },
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "素の Enter も、新しいタブで開く（要望68）" },
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "余白をダブルクリックすると、プロジェクトの画面を新しいタブで開く（要望68）" },
+]
+breaks_when = "SessionTile.tsx の `onOpen: () => window.open(sessionPath(cardId), '_blank', 'noopener')` を `void 0` にすると、SessionTile の3本が落ちる。ProjectGroup.tsx の同じ行（`window.open(projectPath(host, project), …)`）を `void 0` にすると、ProjectGroup の「余白をダブルクリックすると…」ほか6本が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "作業中のセッションの構造化ビューには、履歴のいちばん下に走る人と「作業中」を出し、作業が終わったときと履歴が1件も無いときは出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "作業中は、履歴のいちばん下に走る人と「作業中」が出る" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "作業が終わると消える" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "履歴が1件も無いときは出さない（「まだ履歴がありません」と並べない）" },
+]
+breaks_when = "TranscriptWorking.tsx の showsWorking の `return motion === 'spin-fast' || motion === 'spin-slow'` を `return false` にすると、4本（「作業中は…」「停滞はゆっくり走る」「作業が終わると消える」ほか）が「expected null not to be null」などで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "入力欄の Esc ボタンは、1.5 秒押し続けたときだけ Esc を送り、その前に離した場合や押している途中でセッションが終わった場合は送らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/InputDock/EscHoldButton.test.tsx", name = "1.5 秒に届く前に離すと、何も送らず鳴らさない" },
+  { file = "web/src/components/InputDock/EscHoldButton.test.tsx", name = "押している途中でセッションが終わったら、1.5 秒に届いても送らない" },
+  { file = "web/src/components/InputDock/EscHoldButton.test.tsx", name = "iPhone 用の隠したスイッチは、満ちる前に離した click では切り替えない（鳴らさない）" },
+]
+breaks_when = "EscHoldButton.tsx の `ESC_HOLD_MS = 1500` を 0 にすると、3本が落ちる（「Negative ticks are not supported」・「expected true to be false」・「expected vi.fn() to not be called at all, but actually been called 1 times」。離した直後・終了後でも送ってしまう）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "吹き出しの送られた時刻は、今日のものは時と分だけ、今年の別の日は月日を添え、去年より前は年も添えて出し、分からない時刻のときは出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/time.test.ts", name = "今日のものは時と分だけ" },
+  { file = "web/src/lib/time.test.ts", name = "今年の別の日は月日を添える" },
+  { file = "web/src/lib/time.test.ts", name = "去年より前は年も添える" },
+  { file = "web/src/lib/time.test.ts", name = "時刻が分からないもの（0・非数）は出さない" },
+]
+breaks_when = "time.ts の formatSentAt で、今年の別の日の分岐（`return `${at.getMonth() + 1}/${at.getDate()} ${時刻}``）を `return 時刻` にすると、「今年の別の日は月日を添える」が「expected '23:59' to be '12/4 23:59'」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "圧縮の回数は、自動と手動を分けて数え、記録のファイルへ追記されたあとも、アプリを起こし直したあとも控えた場所から数え続ける"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/compactions.rs", name = "自動と手動を分けて数え追記にも追いつく" },
+  { file = "server/crates/core/tests/compactions.rs", name = "起こし直した後も控えた場所から数えられる" },
+]
+breaks_when = "（実装から書いた推定）session-host-core の compactions.rs で、数える種類（auto／manual）の振り分けを1つにまとめると、「自動と手動を分けて数え追記にも追いつく」が落ちる。壊して確かめていない（cargo は共有ツリーで重いので当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "整形の待ちの知らせに出すファイルの大きさが1 MB 未満のときも、バイト数ではなく MB（小数1桁）で出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/format.test.ts", name = "1 MB 未満も MB で出す（整形の待ちの知らせ。修正ラッシュ_2026-1206-0342 要望2）" },
+]
+breaks_when = "format.ts の formatMegabytes で `bytes > 0 ? bytes / 1024 / 1024 : 0` を `bytes >= 1024 * 1024 ? bytes / 1024 / 1024 : 0` にすると、名指しの試験が「expected '0.0 MB' to be '0.5 MB'」で落ちる（1 MB 未満が 0.0 MB と出る）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "時刻とコピーの組は、右から出る吹き出しの場合は吹き出しの左下、左から出る吹き出しと回答の本文の場合は右下に置き、吹き出し・本文と重ならない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "時刻とコピーは、右の吹き出しは左下・左の吹き出しは右下・回答は右下に置かれる" },
+]
+breaks_when = "（実装から書いた推定）TranscriptRow.tsx で利用者の吹き出しの時刻とコピーの並びを吹き出しの右側へ戻すと、名指しの E2E が実寸の位置の比べ（吹き出しの左外にあること）で落ちる。壊して確かめていない"
+verified    = false
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "構造化ビューで末尾から離れて上を読んでいるときだけ「最新へ」を出し、押すと滑らかに末尾へ送って、着いたら消す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "上を読んでいる間だけ出て、末尾へ戻すと消える" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "押すと滑らかに末尾へ送り、末尾へ着いたら消える" },
+]
+breaks_when = "TranscriptTree.tsx の `set続きがある(box.scrollHeight - box.clientHeight - box.scrollTop > END_THRESHOLD)` のしきい値を 100000000 にすると、2本が「Unable to find an element by: [data-testid=\"transcript-to-latest\"]」で落ちる（上を読んでもボタンが出ない）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/修正ラッシュ_2026-1206-0342"
+behavior    = "追加シートのフォルダ検索は、名前の一部や道の区切りをまたぐ打ち方でも当たる（曖昧でも拾う）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/folderSearch.test.ts", name = "道の区切りをまたぐ問いでも当たる" },
+]
+breaks_when = "folderSearch.ts の fuzzyScore の最後の `return best` を `return best !== null && hay.includes(needle) ? best : null`（飛び飛びの一致を落とす）にすると、「道の区切りをまたぐ問いでも当たる」が「Cannot read properties of undefined (reading 'path')」で落ちる"
+verified    = true
+
+[[entry]]
 issue       = "クローズ/入れ替えのあとフックの宛先が消えたパスのまま固まる"
 behavior    = "渡されたフックの入口が実在しないときだけ、入れる側の入口へ入れ替える"
 gate        = "unit"
