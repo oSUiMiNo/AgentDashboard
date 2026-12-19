@@ -8,6 +8,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps } from "react";
+import { webcrypto } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { FileView } from "@/components/FileView/FileView";
@@ -750,6 +751,39 @@ function CtrlF(): boolean {
  * 効いている証拠**であって、直すべき不具合ではない。
  */
 describe("外で書き換わったとき", () => {
+  function 画像を並べる(版: Uint8Array[]) {
+    let 何回目 = 0;
+    const fetcher = vi.fn(async () => {
+      const bytes = 版[Math.min(何回目, 版.length - 1)]!;
+      何回目 += 1;
+      return new Response(bytes.slice().buffer as ArrayBuffer, {
+        headers: { "content-type": "image/png" },
+      });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    return fetcher;
+  }
+
+  function 画像URLを記録する() {
+    made.length = 0;
+    revoked.length = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn((blob: Blob) => {
+        const url = `blob:偽物/${made.length}`;
+        made.push({ url, size: blob.size });
+        return url;
+      }),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn((url: string) => {
+        revoked.push(url);
+      }),
+    });
+    vi.stubGlobal("crypto", webcrypto);
+  }
+
   function 版を並べる(版: { text: string; stamp: string }[]) {
     let 何回目 = 0;
     vi.stubGlobal(
@@ -764,11 +798,75 @@ describe("外で書き換わったとき", () => {
 
   beforeEach(() => {
     globalThis.localStorage.clear();
+    画像URLを記録する();
   });
 
   afterEach(() => {
     vi.useRealTimers();
     globalThis.localStorage.clear();
+  });
+
+  it("画像が外で書き換わったら、新しい絵に差し替えて知らせる", async () => {
+    const fetcher = 画像を並べる([
+      new Uint8Array([1, 2, 3]),
+      new Uint8Array([1, 2, 4]),
+    ]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const view = render(<Viewer host="local" root={ROOT} path={`${ROOT}/撮った.png`} />);
+    const image = await screen.findByTestId("file-image");
+    expect(image).toHaveAttribute("src", "blob:偽物/0");
+
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 640 });
+    Object.defineProperty(image, "naturalHeight", { configurable: true, value: 480 });
+    fireEvent.load(image);
+    await waitFor(() => expect(screen.getByTestId("file-meta")).toHaveTextContent("640 × 480 px"));
+    await userEvent.click(screen.getByTestId("file-image-fit"));
+    expect(image).toHaveAttribute("data-fit", "natural");
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+    await waitFor(() => expect(screen.getByTestId("file-image")).toHaveAttribute("src", "blob:偽物/1"));
+    expect(screen.getByTestId("file-external-reload")).toHaveTextContent("外で書き換わったので、読み直しました");
+    expect(screen.getByTestId("file-image")).toHaveAttribute("data-fit", "contain");
+    expect(screen.getByTestId("file-image")).not.toHaveAttribute("data-measured");
+    expect(screen.getByTestId("file-meta")).not.toHaveTextContent("640 × 480 px");
+    expect(revoked).toContain("blob:偽物/0");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 320 });
+    Object.defineProperty(image, "naturalHeight", { configurable: true, value: 240 });
+    fireEvent.load(image);
+    await waitFor(() => expect(screen.getByTestId("file-meta")).toHaveTextContent("320 × 240 px"));
+    view.unmount();
+    expect(revoked).toEqual(["blob:偽物/0", "blob:偽物/1"]);
+  });
+
+  it("同じ画像なら URL を変えず、知らせず、新しく作った URL を捨てる", async () => {
+    const fetcher = 画像を並べる([
+      new Uint8Array([1, 2, 3]),
+      new Uint8Array([1, 2, 3]),
+    ]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(`${ROOT}/撮った.png`);
+    const image = await screen.findByTestId("file-image");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+    await waitFor(() => expect(revoked).toEqual(["blob:偽物/1"]));
+
+    expect(image).toHaveAttribute("src", "blob:偽物/0");
+    expect(screen.queryByTestId("file-external-reload")).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("2 MiB を超える画像は定期的に取り直さない", async () => {
+    const fetcher = 画像を並べる([
+      new Uint8Array(2 * 1024 * 1024 + 1),
+    ]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(`${ROOT}/大きい.png`);
+    await screen.findByTestId("file-image");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("file-external-reload")).toBeNull();
   });
 
   it("書きかけが無ければ、見に行った時に新しい中身へ差し替えて知らせる", async () => {
@@ -943,6 +1041,34 @@ describe("中を探す", () => {
     expect(screen.getByTestId("file-find")).toBeInTheDocument();
     expect(screen.queryByTestId("file-find-switched")).toBeNull();
     expect(screen.queryByTestId("file-find-confirm")).toBeNull();
+  });
+
+  it("外で書き換わったら、プレビューの箱は新しい版の宛先で取り直す", async () => {
+    // **宛先が同じ文字列のままだと `<iframe>` は読み込み直さない**（利用者の報告・2026-12-19）
+    let 何回目 = 0;
+    const 版 = [
+      { text: "<p>古い</p>", stamp: "s1" },
+      { text: "<p>新しい</p>", stamp: "s2" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const いま = 版[Math.min(何回目, 版.length - 1)]!;
+        何回目 += 1;
+        return new Response(JSON.stringify({ path: `${ROOT}/理解.html`, text: いま.text, truncated: false, bytes: いま.text.length, writable: true, stamp: いま.stamp }));
+      }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      show(`${ROOT}/理解.html`);
+      const 箱 = await screen.findByTestId("file-frame");
+      await waitFor(() => expect(箱).toHaveAttribute("src", previewUrl("local", `${ROOT}/理解.html`, "s1")));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+      await waitFor(() => expect(screen.getByTestId("file-frame")).toHaveAttribute("src", previewUrl("local", `${ROOT}/理解.html`, "s2")));
+      expect(screen.getByTestId("file-external-reload")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("プレビューの宛先には、探す係が足された姿を頼む", async () => {
@@ -1950,7 +2076,7 @@ describe("大きいファイル（窓で読む面と上限の導線）", () => {
       大きいのを出す(path, { bytes: 5 * MIB });
       show(path);
 
-      expect(await screen.findByTestId("file-frame")).toHaveAttribute("src", previewUrl("local", path));
+      expect(await screen.findByTestId("file-frame")).toHaveAttribute("src", previewUrl("local", path, "s"));
       // **描いた形は全部届いているので「途中まで」とは言わない**
       expect(screen.queryByTestId("file-truncated")).toBeNull();
       const 切替 = screen.getByTestId("file-toggle-mode");

@@ -326,9 +326,16 @@ export function rawUrl(host: string, path: string): string {
  *
  * **「ブラウザで開く」（[`rawUrl`]）には1バイトも足さない。** あちらは利用者が
  * ファイルそのものを見に行く道なので、こちらの都合で中身を変えない。
+ *
+ * # 版の印（`stamp`）を宛先に混ぜる
+ *
+ * `<iframe>` は `src` が同じ文字列のままだと読み込み直さない。外で書き換わって
+ * 読み直しても、**宛先が変わらなければ箱は古い文書のまま**（利用者の報告・2026-12-19）。
+ * 印が変わったら宛先も変わるようにして、箱ごと取り直させる。
  */
-export function previewUrl(host: string, path: string): string {
-  return `/api/hosts/${encodeURIComponent(host)}/file?path=${encodeURIComponent(path)}&as=preview`
+export function previewUrl(host: string, path: string, stamp?: string): string {
+  const base = `/api/hosts/${encodeURIComponent(host)}/file?path=${encodeURIComponent(path)}&as=preview`
+  return stamp ? `${base}&v=${encodeURIComponent(stamp)}` : base
 }
 
 /**
@@ -338,13 +345,13 @@ export function previewUrl(host: string, path: string): string {
  * 断られたのか壊れているのかを画面が言えなくなる。ここで状態を見て、
  * **断り文はそのまま持ち上げる**。
  *
- * 返すのは `blob:` の URL。**使い終わったら呼ぶ側が捨てる**
+ * 返すのは `blob:` の URL と取得した `Blob`。**使い終わった URL は呼ぶ側が捨てる**
  * （`URL.revokeObjectURL`）——忘れると、開くたびにブラウザの中で溜まる。
  */
 export async function readBlob(
   host: string,
   path: string,
-): Promise<{ url: string; bytes: number; mediaType: string }> {
+): Promise<{ url: string; bytes: number; mediaType: string; blob?: Blob }> {
   const response = await fetch(rawUrl(host, path))
   if (!response.ok) {
     // **フォルダの話にしない。** ここを既定のままにすると、履歴の画像が本文なしで
@@ -359,6 +366,7 @@ export async function readBlob(
     url: URL.createObjectURL(blob),
     bytes: blob.size,
     mediaType: response.headers.get('content-type') ?? blob.type,
+    blob,
   }
 }
 

@@ -180,6 +180,12 @@ interface Picture {
   url: string
   bytes: number
   mediaType: string
+  hash: string | null
+}
+
+async function 画像のハッシュ(blob: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 interface FileEditSession {
@@ -269,6 +275,7 @@ export function FileView({
   知らせ先.current = onUnreadable
   const [content, setContent] = useState<FileContent | null>(null)
   const [picture, setPicture] = useState<Picture | null>(null)
+  const 画像URLの所有者 = useRef<Set<string> | null>(null)
   /** 拡張子は画像なのに、中身が画像として読めなかった（設計§7-2） */
   const [broken, setBroken] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -444,7 +451,8 @@ export function FileView({
     pendingMarkdownSave.current = false
     const 読込依頼 = 対象.request
     const 読込中か = () => 現在の文書か(対象) && 対象.request === 読込依頼
-    let made: string | null = null
+    const made = new Set<string>()
+    画像URLの所有者.current = made
     setLoading(true)
     setError(null)
     set上限で断られた(false)
@@ -475,13 +483,17 @@ export function FileView({
           // **画像はテキストの口を1回も叩かない。** 二度運ぶ意味が無いうえ、
           // あちらは UTF-8 として読めないものを断るので、必ず失敗する
           const found = await readBlob(host, path)
-          made = found.url
+          let hash: string | null = null
+          if (found.bytes <= 外を見る上限) {
+            try {
+              hash = await 画像のハッシュ(found.blob!)
+            } catch {}
+          }
           if (読込中か()) {
-            setPicture(found)
+            made.add(found.url)
+            setPicture({ url: found.url, bytes: found.bytes, mediaType: found.mediaType, hash })
           } else {
-            // 外れたあとに届いたぶんも捨てる（下の後始末は `made` を見る）
             URL.revokeObjectURL(found.url)
-            made = null
           }
         } else {
           // **HTML と SVG も、まずここを通る**（設計§7-3）。断りの理由と
@@ -564,9 +576,9 @@ export function FileView({
       globalThis.removeEventListener('pagehide', 離れる)
       書きかけを確定する(対象)
       // **作った URL は必ず捨てる。** 忘れると、開くたびにブラウザの中で溜まる
-      if (made !== null) {
-        URL.revokeObjectURL(made)
-      }
+      for (const url of made) URL.revokeObjectURL(url)
+      made.clear()
+      if (画像URLの所有者.current === made) 画像URLの所有者.current = null
     }
   }, [host, path, kind, account, 現在の文書か, 書きかけを確定する])
 
@@ -888,9 +900,50 @@ export function FileView({
     return () => clearTimeout(待ち)
   }, [外で読み直した])
 
+  const 画像の変更を見る = useCallback(async (対象: FileEditSession) => {
+    const いまの画像 = picture
+    if (いまの画像 === null || いまの画像.hash === null || いまの画像.bytes > 外を見る上限) return
+    const この画像のままか = () =>
+      kind === 'image' && 現在の文書か(対象) && 対象.generation === 読込世代 &&
+      対象.request === null && picture === いまの画像
+    let 最新: Awaited<ReturnType<typeof readBlob>> | null = null
+    let 保持する = false
+    try {
+      最新 = await readBlob(対象.host, 対象.path)
+      if (!この画像のままか()) return
+      const hash = await 画像のハッシュ(最新.blob!)
+      if (!この画像のままか()) return
+      if (
+        最新.bytes === いまの画像.bytes &&
+        最新.mediaType === いまの画像.mediaType &&
+        hash === いまの画像.hash
+      ) return
+      const made = 画像URLの所有者.current
+      if (!made?.has(いまの画像.url)) return
+      URL.revokeObjectURL(いまの画像.url)
+      made.delete(いまの画像.url)
+      made.add(最新.url)
+      保持する = true
+      setPicture({ url: 最新.url, bytes: 最新.bytes, mediaType: 最新.mediaType, hash })
+      setBroken(false)
+      set原寸(false)
+      set画像の幅(null)
+      set画像の高さ(null)
+      set外で読み直した(true)
+    } catch {
+      return
+    } finally {
+      if (最新 !== null && !保持する) URL.revokeObjectURL(最新.url)
+    }
+  }, [kind, picture, 読込世代, 現在の文書か])
+
   const 外の変更を見る = useCallback(async () => {
     const 対象 = 文書.current
     if (対象 === null || 対象.generation !== 読込世代 || 対象.request !== null || 対象.conflict) return
+    if (kind === 'image') {
+      await 画像の変更を見る(対象)
+      return
+    }
     const いまの中身 = 対象.content
     if (いまの中身 === null || いまの中身.truncated === true || いまの中身.bytes > 外を見る上限) return
     let 最新: FileContent
@@ -925,7 +978,7 @@ export function FileView({
       書きかけを確定する(対象)
     }
     set外で読み直した(true)
-  }, [読込世代, 書き出しを取り消す, 書きかけを確定する])
+  }, [kind, 読込世代, 画像の変更を見る, 書き出しを取り消す, 書きかけを確定する])
   usePoll(外の変更を見る, 外を見る間隔)
 
   const 編集を捨てる = useCallback(() => {
@@ -1669,7 +1722,7 @@ export function FileView({
                 sandbox="allow-scripts"
                 /* **`as=preview`。** 中を探すための係が末尾に足された姿で返る
                    （「ブラウザで開く」の `as=raw` には1バイトも足さない） */
-                src={previewUrl(host, path)}
+                src={previewUrl(host, path, content.stamp)}
                 /*
                   **HTML の箱の地は塗らない**（`bg-white` を外した・2026-12-03）。箱の地は
                   スクロールバーの溝にも回り込むので、溝を透明にしていると**白い帯**が
