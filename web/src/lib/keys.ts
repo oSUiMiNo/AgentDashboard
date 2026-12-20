@@ -676,6 +676,22 @@ export type TerminalKey =
   | 'esc'
   | 'ctrl-x'
   | 'ctrl-s'
+  | 'tab'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+
+/**
+ * 画面の中継（操作の強化 設計§4-5）が出す数字キー。**選択肢の番号を、そのまま1打で押す**ための
+ * もので、`TerminalKey` の数字の腕と同じ並びに保つ。
+ */
+export const RELAY_DIGIT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
 /** 矢印の終端バイト。前置きが `ESC [` か `ESC O` かはモードで決まる。 */
 const CURSOR_FINAL: Record<'up' | 'down' | 'right' | 'left', string> = {
@@ -717,8 +733,14 @@ export function sequenceFor(
   if (key === 'ctrl-s') {
     return '\x13'
   }
-  const prefix = applicationCursorKeys === true ? '\x1bO' : '\x1b['
-  return prefix + CURSOR_FINAL[key]
+  if (key === 'tab') {
+    return '\t'
+  }
+  if (key === 'up' || key === 'down' || key === 'left' || key === 'right') {
+    const prefix = applicationCursorKeys === true ? '\x1bO' : '\x1b['
+    return prefix + CURSOR_FINAL[key]
+  }
+  return key
 }
 
 /**

@@ -225,6 +225,66 @@ export interface SessionMeta {
    * いる（`effort` と同じ理由。読む側は `undefined` を `null` と同じに扱う）。
    */
   pending_prompt?: PendingPrompt | null
+  /**
+   * **質問・許可・計画の確認のどれにも当たらない、ターミナルの選択ダイアログ**
+   * （操作の強化 設計§4-5）。画面の末尾の文字をそのまま運ぶ安全網で、`pending_prompt` が無く、
+   * 巻き戻しの実行中でもないときだけ届く。`null` と欄が無いのは同じ意味（待っているものは無い）。
+   *
+   * **`pending_prompt` と同じ理由で `?` を付ける**（欄ごと省かれる・古いサーバとの組み合わせ）。
+   */
+  screen_relay?: ScreenRelay | null
+}
+
+/**
+ * 画面の中継（操作の強化 設計§4-5）。TUI に出ている選択のダイアログを、**画面の文字のまま**見せる。
+ *
+ * 文字が合ったことを許可の根拠にしない——利用者が自分の目で読んでキーを押すための安全網である。
+ */
+export interface ScreenRelay {
+  /** 画面の末尾（最大24行）。折り返しはサーバが済ませた形のまま等幅で出す */
+  text: string
+  /** ミリ秒（他の時刻欄と同じ単位） */
+  requested_at: number
+}
+
+/**
+ * 巻き戻しの操作（操作の強化 設計§4-4）。TUI の選択肢の並びとは別に、**意味で持つ**。
+ *
+ * | 値 | TUI の選択肢 |
+ * |---|---|
+ * | `restore_both` | Restore code and conversation |
+ * | `restore_conversation` | Restore conversation |
+ * | `restore_code` | Restore code |
+ * | `summarize_from` | Summarize from here |
+ * | `summarize_up_to` | Summarize up to here |
+ */
+export type RewindAction =
+  | 'restore_both'
+  | 'restore_conversation'
+  | 'restore_code'
+  | 'summarize_from'
+  | 'summarize_up_to'
+
+/**
+ * 巻き戻す先の発言。**TUI の発言の一覧と、画面の履歴を突き合わせるための2つの手がかり**。
+ *
+ * `nth_from_latest` は TUI の一覧の最新を 0 とした順番、`text_head` は本文の先頭 60 文字まで。
+ * 画面側が人の発言を数え違えても、サーバが `text_head` で確かめられる。
+ */
+export interface RewindTarget {
+  nth_from_latest: number
+  text_head: string
+}
+
+/** 巻き戻しの結果（操作の強化 設計§4-4）。 */
+export interface RewindOutcome {
+  ok: boolean
+  /** 利用者向けの短い説明。そのまま出す */
+  message: string
+  /** 入力欄へ戻る本文。無ければ `null` */
+  restored_text: string | null
+  /** 想定と違う画面で**確定せずに止めた**とき、止めた画面の末尾。無ければ `null` */
+  stopped_screen: string | null
 }
 
 /**
@@ -711,6 +771,13 @@ export type ClientMessage =
    * 画面は答えを送ったあとも、`prompt` の便が `null` を運んでくるまで台を消さない。
    */
   | { t: 'answer_prompt'; card_id: CardId; request_id: string; answer: PromptAnswer }
+  /**
+   * 会話・コードを、ある発言の時点へ巻き戻す／その点で要約する（操作の強化 設計§4-4）。
+   *
+   * **サーバが1キーごとに画面を確かめて実行する**ので、結果は `rewind_outcome` で返る。
+   * 画面は送ったあと、その便が届くまで「巻き戻しています…」を出す。
+   */
+  | { t: 'rewind'; card_id: CardId; target: RewindTarget; action: RewindAction }
 
 /** サーバ → ブラウザ。 */
 export type ServerMessage =
@@ -834,6 +901,13 @@ export type ServerMessage =
    * 消える向きも運ぶ——答えた・ターミナルで答えた・待ちが上限に達した、のどれでも `null` が来る。
    */
   | { t: 'prompt'; card_id: CardId; prompt: PendingPrompt | null }
+  /**
+   * 画面の中継が出た・消えた（設計§4-5）。`relay: null` が「消えた」。`prompt` と同じ軽い便で、
+   * 正本は `SessionMeta.screen_relay`。
+   */
+  | { t: 'screen_relay'; card_id: CardId; relay: ScreenRelay | null }
+  /** 巻き戻しの結果（設計§4-4）。成功も失敗も、実行を頼んだ画面のカードへ届く */
+  | { t: 'rewind_outcome'; card_id: CardId; outcome: RewindOutcome }
 
 /**
  * アプリ全体の知らせ1件（トーストとベル設計§4-1・§6-1）。
@@ -1326,7 +1400,15 @@ export function promptStatusLabel(kind: PromptKind): string {
   }
 }
 
-type WithPrompt = Pick<SessionMeta, 'status' | 'pending_prompt'>
+type WithPrompt = Pick<SessionMeta, 'status' | 'pending_prompt' | 'screen_relay'>
+
+/**
+ * 画面の中継が出ているあいだの、状態の欄の言葉（設計§4-5）。
+ *
+ * 質問・許可・計画のどれでもない選択を、ターミナルが待っている。**何に答えるかは画面の文字を
+ * 読まないと分からない**ので、種類は名指ししない。
+ */
+export const SCREEN_RELAY_STATUS_LABEL = '選択待ち'
 
 /**
  * カードに出す状態の言葉。**答えを待つものがあるあいだは、その種類の言葉に差し替える。**
@@ -1335,6 +1417,9 @@ type WithPrompt = Pick<SessionMeta, 'status' | 'pending_prompt'>
 export function statusLabelOf(meta: WithPrompt): string {
   if (meta.pending_prompt && meta.status.kind !== 'ended') {
     return promptStatusLabel(meta.pending_prompt.kind)
+  }
+  if (meta.screen_relay && meta.status.kind !== 'ended') {
+    return SCREEN_RELAY_STATUS_LABEL
   }
   return statusLabel(meta.status)
 }
@@ -1347,7 +1432,7 @@ export function statusLabelOf(meta: WithPrompt): string {
  * ——便の着く順が前後しても、色が「作業中」のまま質問の言葉だけが出る時間を作らない。
  */
 export function effectiveStatus(meta: WithPrompt): SessionStatus {
-  if (meta.pending_prompt && meta.status.kind !== 'ended') {
+  if ((meta.pending_prompt || meta.screen_relay) && meta.status.kind !== 'ended') {
     return { kind: 'waiting_permission' }
   }
   return meta.status

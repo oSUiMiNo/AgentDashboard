@@ -742,3 +742,27 @@ export function SubagentGlyph({ className }: { className?: string }) {
     </svg>
   )
 }
+
+/**
+ * 巻き戻し（操作の強化 設計§4-4）。**反時計回りの矢印**で「前の時点へ戻る」を言う。
+ *
+ * **矢じりを円弧の端に付ける**（`ArrowUpGlyph` の直線の軸とは別の形）。コピーの重なった2枚の
+ * 四角・枝分かれの分かれ道とは、外形（開いた輪と角の付いた矢じり）で見分ける。
+ */
+export function RewindGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+      <path d="M3.5 4.5v5h5" />
+    </svg>
+  )
+}

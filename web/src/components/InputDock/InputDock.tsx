@@ -40,6 +40,7 @@ import { Dpad } from '@/components/Dpad/Dpad'
 import { requestEscRestore } from '@/lib/composerBridge'
 import { EscHoldButton } from '@/components/InputDock/EscHoldButton'
 import { PromptDock } from '@/components/PromptDock/PromptDock'
+import { ScreenRelayDock } from '@/components/ScreenRelay/ScreenRelayDock'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { useCoarsePointer, useLandscape } from '@/lib/pointer'
@@ -115,6 +116,12 @@ export function InputDock({
         端末を見ているときも、横並びでも同じ台が出る（`compact` で分岐しない）。
       */}
       <PromptDock cardId={cardId} />
+      {/*
+        **質問・許可・計画のどれにも当たらないターミナルの選択**（画面の中継）と、巻き戻しの
+        実行中・結果をここに出す（操作の強化 設計§4-4・§4-5）。応答の台と同じ場所・同じ作りで、
+        `PromptDock` が出ているあいだは中継を出さない（応答の台を優先）。
+      */}
+      <ScreenRelayDock cardId={cardId} />
       {/*
         出入りを支援技術へ伝える。**空のまま先に DOM へ置く**——支援技術は
         動的な変化しか読まないので、あとから領域ごと現れても読まれない。

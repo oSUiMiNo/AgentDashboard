@@ -1,0 +1,418 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import {
+  archiveAll,
+  fireHook,
+  keyPayload,
+  openDashboard,
+  openSession,
+  showTerminal,
+  showTranscript,
+  spawnSession,
+  takeSentFrames,
+  watchSentFrames,
+  writeTranscript,
+} from './helpers'
+
+const 届くまで = { timeout: 30_000 }
+const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/rewind-relay-shots'
+const 見本の先頭 = '直してほしいファイルがあります'
+const 二つ目 = 'ふたつ目の質問です'
+
+function 見本を書く(): string {
+  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-rewind-'))
+  const 見本 = join(置き場, 'session.jsonl')
+  const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000cc', version: '2.1.220' }
+  let n = 0
+  let 前: string | null = null
+  const 行: object[] = []
+  const 足す = (type: 'user' | 'assistant', message: object, extra: object = {}) => {
+    n += 1
+    const id = `eeeeeeee-0000-4000-8000-${String(n).padStart(12, '0')}`
+    行.push({
+      type,
+      uuid: id,
+      parentUuid: 前,
+      ...共通,
+      timestamp: `2026-12-20T00:00:${String(n).padStart(2, '0')}.000Z`,
+      message,
+      ...extra,
+    })
+    前 = id
+  }
+  足す('user', { role: 'user', content: `${見本の先頭}。README を1行直してください` }, { origin: { kind: 'human' } })
+  足す('assistant', {
+    role: 'assistant',
+    content: [{ type: 'tool_use', id: 'toolu_e1', name: 'Edit', input: { file_path: '/work/README.md', old_string: 'a', new_string: 'b' } }],
+  })
+  足す('user', {
+    role: 'user',
+    content: [{ type: 'tool_result', tool_use_id: 'toolu_e1', content: 'edited' }],
+  })
+  足す('assistant', { role: 'assistant', content: [{ type: 'text', text: '直しました' }] })
+  足す('user', { role: 'user', content: 二つ目 }, { origin: { kind: 'human' } })
+  足す('assistant', { role: 'assistant', content: [{ type: 'text', text: 'お答えします' }] })
+  writeFileSync(見本, 行.map((one) => JSON.stringify(one)).join('\n') + '\n')
+  return 見本
+}
+
+async function 撮る(page: Page, name: string) {
+  mkdirSync(撮影先, { recursive: true })
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: join(撮影先, `${name}.png`) })
+}
+
+async function installRewindTap(page: Page) {
+  await page.addInitScript(() => {
+    const box: { rewinds: string[]; sockets: WebSocket[] } = { rewinds: [], sockets: [] }
+    ;(window as unknown as { __rewindTap: typeof box }).__rewindTap = box
+    const send = WebSocket.prototype.send
+    WebSocket.prototype.send = function (this: WebSocket, data) {
+      if (typeof data === 'string' && data.includes('"t":"rewind"')) {
+        box.rewinds.push(data)
+        return undefined
+      }
+      if (!box.sockets.includes(this)) {
+        box.sockets.push(this)
+      }
+      return send.call(this, data)
+    }
+  })
+}
+
+async function deliver(page: Page, message: unknown) {
+  await page.evaluate((body) => {
+    const box = (window as unknown as { __rewindTap: { sockets: WebSocket[] } }).__rewindTap
+    const socket = box.sockets.find((entry) => entry.readyState === WebSocket.OPEN)
+    if (!socket) {
+      throw new Error('開いている線が無い')
+    }
+    socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(body) }))
+  }, message)
+}
+
+async function deliverUntil(page: Page, messages: unknown[], check: () => Promise<void>) {
+  await expect(async () => {
+    for (const message of messages) {
+      await deliver(page, message)
+    }
+    await check()
+  }).toPass({ timeout: 30_000 })
+}
+
+async function showRelay(page: Page, cardId: string) {
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: RELAY }], () =>
+    expect(page.getByTestId('screen-relay').first()).toBeVisible({ timeout: 3000 }),
+  )
+}
+
+async function pressRelayKey(page: Page, cardId: string, key: string) {
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: RELAY })
+  await page.getByTestId('screen-relay').locator(`[data-key="${key}"]`).click()
+}
+
+async function rewinds(page: Page): Promise<unknown[]> {
+  const raw = await page.evaluate(
+    () => (window as unknown as { __rewindTap: { rewinds: string[] } }).__rewindTap.rewinds,
+  )
+  return raw.map((line) => JSON.parse(line))
+}
+
+const RELAY = {
+  text: ' Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit',
+  requested_at: 1,
+}
+
+async function startSession(page: Page) {
+  await installRewindTap(page)
+  await watchSentFrames(page)
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  return cardId
+}
+
+async function 履歴を作る(page: Page) {
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 見本を書く())
+  await fireHook(page, 'Stop')
+  await showTranscript(page)
+  await expect(page.getByTestId('rewind-open')).toHaveCount(2, 届くまで)
+}
+
+async function openMenu(page: Page, index: number): Promise<Locator> {
+  await page.getByTestId('rewind-open').nth(index).click()
+  const menu = page.getByTestId('rewind-menu')
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+test.afterEach(async ({ page }) => {
+  await archiveAll(page)
+})
+
+test('単独画面：編集のある発言から巻き戻し、頼みが rewind で出て、結果が入力欄へ戻る', async ({ page }) => {
+  const cardId = await startSession(page)
+  await 履歴を作る(page)
+
+  const menu = await openMenu(page, 0)
+  await expect(menu.getByRole('radio')).toHaveCount(5)
+  await expect(menu.getByTestId('rewind-run')).toBeDisabled()
+  await 撮る(page, 'single-menu-with-edits')
+
+  await menu.getByRole('radio', { name: /会話もコードも戻す/ }).click()
+  await 撮る(page, 'single-menu-picked')
+  await menu.getByTestId('rewind-run').click()
+
+  await expect.poll(async () => (await rewinds(page)).length).toBe(1)
+  expect((await rewinds(page))[0]).toEqual({
+    t: 'rewind',
+    card_id: cardId,
+    target: { nth_from_latest: 1, text_head: expect.stringContaining(見本の先頭) },
+    action: 'restore_both',
+  })
+  await expect(page.getByTestId('rewind-running')).toHaveText('巻き戻しています…')
+  await 撮る(page, 'single-running')
+
+  await deliver(page, {
+    t: 'rewind_outcome',
+    card_id: cardId,
+    outcome: { ok: true, message: '会話とコードを戻しました', restored_text: 'もとの発言', stopped_screen: null },
+  })
+  await expect(page.getByTestId('rewind-running')).toHaveCount(0)
+  await expect(page.getByTestId('composer-input')).toHaveValue('もとの発言')
+  await expect(page.getByTestId('rewind-outcome-message')).toHaveText('会話とコードを戻しました')
+  await 撮る(page, 'single-outcome-restored')
+})
+
+test('単独画面：編集の無い発言は3択で理由が出る。入力欄が使用中なら上書きしない', async ({ page }) => {
+  const cardId = await startSession(page)
+  await 履歴を作る(page)
+
+  const menu = await openMenu(page, 1)
+  await expect(menu.getByRole('radio')).toHaveCount(3)
+  await expect(menu.getByTestId('rewind-no-code')).toBeVisible()
+  await 撮る(page, 'single-menu-no-edits')
+  await menu.getByRole('radio', { name: /ここより前を要約/ }).click()
+  await expect(menu.getByTestId('rewind-run')).toHaveText('要約する')
+  await menu.getByTestId('rewind-run').click()
+  await expect.poll(async () => (await rewinds(page)).length).toBe(1)
+  expect((await rewinds(page))[0]).toMatchObject({
+    target: { nth_from_latest: 0, text_head: 二つ目 },
+    action: 'summarize_up_to',
+  })
+
+  await page.getByTestId('composer-input').fill('いま打っている途中')
+  await deliver(page, {
+    t: 'rewind_outcome',
+    card_id: cardId,
+    outcome: { ok: true, message: '戻しました', restored_text: '戻る本文', stopped_screen: null },
+  })
+  await expect(page.getByTestId('rewind-kept-note')).toHaveText('入力欄は使用中なので、戻していません')
+  await expect(page.getByTestId('composer-input')).toHaveValue('いま打っている途中')
+  await expect(page.getByTestId('rewind-copy-text')).toBeVisible()
+  await 撮る(page, 'single-outcome-kept')
+})
+
+test('単独画面：中継の台が出ているあいだは巻き戻せず理由が出る', async ({ page }) => {
+  const cardId = await startSession(page)
+  await 履歴を作る(page)
+  const menu = await openMenu(page, 0)
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: RELAY }], () =>
+    expect(menu.getByTestId('rewind-blocked')).toBeVisible({ timeout: 3000 }),
+  )
+  await expect(menu.getByTestId('rewind-run')).toBeDisabled()
+  await 撮る(page, 'single-menu-blocked')
+})
+
+test('単独画面：画面の中継の台が出て、キーが端末へ送られる（構造化ビューでもターミナル表示でも）', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+
+  await showRelay(page, cardId)
+  const dock = page.getByTestId('screen-relay')
+  await expect(dock).toBeVisible()
+  await expect(dock.getByTestId('relay-title')).toHaveText('ターミナルが選択を待っています')
+  await expect(dock.getByTestId('relay-screen')).toContainText('Yes, proceed')
+  await expect(page.getByTestId('tile-tag')).toHaveCount(0)
+
+  const composer = (await page.getByTestId('composer-input').boundingBox())!
+  const box = (await dock.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual(composer.y + 1)
+  await page.waitForTimeout(400)
+  await showRelay(page, cardId)
+  await expect(dock).toBeVisible()
+  await 撮る(page, 'single-relay')
+
+  await takeSentFrames(page)
+  for (const key of ['up', 'tab', 'enter', 'esc', '2']) {
+    await pressRelayKey(page, cardId, key)
+  }
+  await expect
+    .poll(async () => (await takeSentFrames(page)).keys.length, 届くまで)
+    .toBeGreaterThan(0)
+
+  await showTerminal(page)
+  await expect(page.getByTestId('screen-relay')).toBeVisible()
+  await takeSentFrames(page)
+  await pressRelayKey(page, cardId, '3')
+  await expect
+    .poll(async () => {
+      const sent = await takeSentFrames(page)
+      return sent.keys.map((key) => keyPayload(key).join())
+    })
+    .toEqual(['51'])
+
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
+  await expect(page.getByTestId('screen-relay')).toHaveCount(0)
+})
+
+test('単独画面：キーの並びは矢印・Tab・Enter・Esc が、バイト列どおりに端末へ出る', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showRelay(page, cardId)
+  const dock = page.getByTestId('screen-relay')
+  await expect(dock).toBeVisible()
+  await takeSentFrames(page)
+  for (const key of ['up', 'down', 'tab', 'enter', 'esc', '1', '9']) {
+    await pressRelayKey(page, cardId, key)
+  }
+  const sent: string[] = []
+  await expect
+    .poll(async () => {
+      sent.push(...(await takeSentFrames(page)).keys.map((key) => keyPayload(key).join(',')))
+      return sent.length
+    }, 届くまで)
+    .toBe(7)
+  expect(sent).toEqual(['27,91,65', '27,91,66', '9', '13', '27', '49', '57'])
+})
+
+test('応答の台の待ちが優先で、中継の台は同時には出ない', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  const relay = { t: 'screen_relay', card_id: cardId, relay: RELAY }
+  const prompt = {
+    t: 'prompt',
+    card_id: cardId,
+    prompt: {
+      request_id: 'req-1',
+      kind: 'permission',
+      tool_name: 'Bash',
+      tool_input: { command: 'ls' },
+      suggestions: [],
+      requested_at: 1,
+    },
+  }
+  await deliverUntil(page, [relay], () =>
+    expect(page.getByTestId('screen-relay')).toBeVisible({ timeout: 3000 }),
+  )
+  await deliverUntil(page, [relay, prompt], () =>
+    expect(page.getByTestId('prompt-dock')).toBeVisible({ timeout: 3000 }),
+  )
+  await expect(page.getByTestId('screen-relay')).toHaveCount(0)
+  await deliver(page, { t: 'prompt', card_id: cardId, prompt: null })
+  await deliverUntil(page, [relay], () =>
+    expect(page.getByTestId('screen-relay')).toBeVisible({ timeout: 3000 }),
+  )
+})
+
+test('状態の言葉：中継のあいだは「選択待ち」', async ({ page }) => {
+  const cardId = await startSession(page)
+  await page.getByRole('link', { name: 'AgentDashboard' }).click()
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: RELAY }], () =>
+    expect(page.getByTestId('tile-tag').first()).toContainText('選択待ち', { timeout: 3000 }),
+  )
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
+  await expect(page.getByTestId('tile-tag').first()).not.toContainText('選択待ち')
+})
+
+test('途中で止まった巻き戻しは、中継と同じ見た目で画面を出し、キーで続けられる', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  await deliver(page, {
+    t: 'rewind_outcome',
+    card_id: cardId,
+    outcome: {
+      ok: false,
+      message: '想定と違う画面だったので、途中で止めました',
+      restored_text: null,
+      stopped_screen: ' Rewind\n ❯ 1. Restore conversation\n   2. Never mind',
+    },
+  })
+  const dock = page.getByTestId('screen-relay-stopped')
+  await expect(dock).toBeVisible()
+  await expect(dock.getByTestId('relay-note')).toContainText('想定と違う画面')
+  await 撮る(page, 'single-stopped')
+  await takeSentFrames(page)
+  await dock.locator('[data-key="esc"]').click()
+  await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBeGreaterThan(0)
+  await dock.getByTestId('relay-close').click()
+  await expect(dock).toHaveCount(0)
+})
+
+test('PJT 専用画面の横並び：区画ごとに入口と台が出る', async ({ page }) => {
+  await installRewindTap(page)
+  await watchSentFrames(page)
+  await openDashboard(page)
+  const first = await spawnSession(page)
+  await spawnSession(page)
+  const cardId = (await first.getAttribute('data-card-id'))!
+
+  const group = page.getByTestId('project-group').first()
+  const project = await group.getAttribute('data-project')
+  const host = await group.getAttribute('data-host')
+  await page.goto(`/p/${encodeURIComponent(host ?? 'local')}/${encodeURIComponent(project ?? '')}`)
+  const views = page.getByTestId('session-view')
+  await expect(views).toHaveCount(2)
+
+  await showRelay(page, cardId)
+  await expect(page.getByTestId('screen-relay')).toHaveCount(1)
+  await expect(views.locator('[data-testid="screen-relay"]')).toHaveCount(1)
+  await showRelay(page, cardId)
+  await expect(page.getByTestId('screen-relay')).toHaveCount(1)
+  await page.waitForTimeout(400)
+  await 撮る(page, 'compact-relay')
+
+  await takeSentFrames(page)
+  await pressRelayKey(page, cardId, 'enter')
+  await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBeGreaterThan(0)
+})
+
+test('390px：入口のメニューも中継の台も横にはみ出さない', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  const cardId = await startSession(page)
+  await 履歴を作る(page)
+
+  const menu = await openMenu(page, 0)
+  const menuBox = (await menu.boundingBox())!
+  expect(menuBox.x).toBeGreaterThanOrEqual(0)
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390)
+  await 撮る(page, 'narrow-menu')
+  await page.keyboard.press('Escape')
+
+  await showRelay(page, cardId)
+  const dock = page.getByTestId('screen-relay')
+  await expect(dock).toBeVisible()
+  const box = (await dock.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
+  const keys = await dock.getByTestId('relay-key').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect()
+      return { x: rect.x, w: rect.width, h: rect.height }
+    }),
+  )
+  for (const key of keys) {
+    expect(key.x).toBeGreaterThanOrEqual(0)
+    expect(key.x + key.w).toBeLessThanOrEqual(390)
+    expect(key.h).toBeGreaterThanOrEqual(40)
+  }
+  await showRelay(page, cardId)
+  await expect(dock).toBeVisible()
+  await page.waitForTimeout(400)
+  await 撮る(page, 'narrow-relay')
+})

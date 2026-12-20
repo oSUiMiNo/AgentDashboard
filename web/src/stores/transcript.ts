@@ -25,6 +25,7 @@ import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
 import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
+import { computeRewindTargets, type RewindTargetInfo } from '@/lib/rewind'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { hasContextUsageHead } from '@/lib/machineMessage'
 import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
@@ -291,6 +292,7 @@ interface CardState {
   singleFolds: WeakMap<TreeNode, FoldRow>
   subagents: SubagentEntry[] | null
   todos: TodoSummary | null
+  rewindTargets: Map<NodeId, RewindTargetInfo> | null
 }
 
 const cards = new Map<string, CardState>()
@@ -329,6 +331,7 @@ function stateOf(cardId: CardId): CardState {
       foldOwners: new Map(),
       subagents: null,
       todos: null,
+      rewindTargets: null,
     }
     cards.set(cardId, state)
   }
@@ -1173,6 +1176,7 @@ function flush() {
     if (!changed) continue
     state.subagents = null
     state.todos = null
+    state.rewindTargets = null
     promoteRemarks(state)
     resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
@@ -1245,6 +1249,7 @@ export function suspendTranscript(cardId: CardId) {
 export function resetTranscript(cardId: CardId) {
   pending.delete(cardId)
   cards.delete(cardId)
+  rewindKept.delete(cardId)
   phaseOverrides.delete(cardId)
   disposeEpoch(cardId)
   notify(cardId)
@@ -1414,6 +1419,7 @@ export function toggleDiff(cardId: CardId, nodeId: NodeId) {
 export function clearAllTranscripts() {
   const ids = [...cards.keys()]
   cards.clear()
+  rewindKept.clear()
   for (const id of ids) disposeEpoch(id)
   pending.clear()
   phaseOverrides.clear()
@@ -1538,6 +1544,49 @@ function todosOf(cardId: CardId): TodoSummary {
 
 export function getTodos(cardId: CardId): TodoSummary {
   return todosOf(cardId)
+}
+
+const NO_REWIND_TARGETS: ReadonlyMap<NodeId, RewindTargetInfo> = new Map()
+
+function sameTargetInfo(a: RewindTargetInfo, b: RewindTargetInfo): boolean {
+  return (
+    a.nodeId === b.nodeId &&
+    a.hasEdits === b.hasEdits &&
+    a.target.nth_from_latest === b.target.nth_from_latest &&
+    a.target.text_head === b.target.text_head
+  )
+}
+
+function rewindTargetsOf(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> {
+  const state = cards.get(cardId)
+  if (!state) {
+    return NO_REWIND_TARGETS
+  }
+  if (state.rewindTargets === null) {
+    const fresh = computeRewindTargets({ byId: state.byId })
+    const kept = new Map<NodeId, RewindTargetInfo>()
+    for (const [id, info] of fresh) {
+      const before = rewindKept.get(cardId)?.get(id)
+      kept.set(id, before && sameTargetInfo(before, info) ? before : info)
+    }
+    rewindKept.set(cardId, kept)
+    state.rewindTargets = kept
+  }
+  return state.rewindTargets
+}
+
+const rewindKept = new Map<CardId, Map<NodeId, RewindTargetInfo>>()
+
+export function getRewindTargets(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> {
+  return rewindTargetsOf(cardId)
+}
+
+export function useRewindTarget(cardId: CardId, nodeId: NodeId): RewindTargetInfo | undefined {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => rewindTargetsOf(cardId).get(nodeId),
+    () => undefined,
+  )
 }
 
 const lastTodos = new Map<CardId, { signature: string; summary: TodoSummary }>()

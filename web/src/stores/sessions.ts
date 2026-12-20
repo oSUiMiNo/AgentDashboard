@@ -31,6 +31,7 @@ import type {
   ContextUsage,
   ErrorKind,
   PendingPrompt,
+  ScreenRelay,
   ProjectKind,
   SessionCost,
   SessionMeta,
@@ -80,6 +81,8 @@ type Op =
   | { kind: 'effort'; cardId: CardId; effort: string | null }
   /** 答えを待つものの出入り。`null` が「消えた」（設計§2-2）。**`null` を落とさず運ぶ** */
   | { kind: 'pending_prompt'; cardId: CardId; prompt: PendingPrompt | null }
+  /** 画面の中継の出入り（操作の強化 設計§4-5）。`null` が「消えた」。**`null` を落とさず運ぶ** */
+  | { kind: 'screen_relay'; cardId: CardId; relay: ScreenRelay | null }
   /**
    * **`| null` を付けない。** 便が運ぶのは素の値で、**消える向きが無い**
    * （status 設計「便」。フェーズ2 で判定済み）。コンテキスト残量は `/compact` で
@@ -511,6 +514,15 @@ function flush() {
         touched.add(op.cardId)
         break
       }
+      case 'screen_relay': {
+        const known = metas.get(op.cardId)
+        if (!known) {
+          break
+        }
+        metas.set(op.cardId, { ...known, screen_relay: op.relay })
+        touched.add(op.cardId)
+        break
+      }
       case 'session_cost': {
         const known = metas.get(op.cardId)
         if (!known) {
@@ -666,6 +678,14 @@ export function patchSessionEffort(cardId: CardId, effort: string | null) {
  */
 export function patchSessionPrompt(cardId: CardId, prompt: PendingPrompt | null) {
   enqueue({ kind: 'pending_prompt', cardId, prompt })
+}
+
+/**
+ * 画面の中継の出入りだけを当てる（操作の強化 設計§4-5）。**`null` も運ぶ**——消える向きを落とすと、
+ * 終わった選択のカードが居座り、押したキーが別の画面へ飛ぶ。
+ */
+export function patchSessionRelay(cardId: CardId, relay: ScreenRelay | null) {
+  enqueue({ kind: 'screen_relay', cardId, relay })
 }
 
 /**
@@ -1100,6 +1120,21 @@ export function useSessionPrompt(cardId: CardId): PendingPrompt | null | undefin
     () => {
       const meta = metas.get(cardId)
       return meta === undefined ? undefined : (meta.pending_prompt ?? null)
+    },
+    () => undefined,
+  )
+}
+
+/**
+ * カード1枚の**画面の中継**を購読する。`useSessionPrompt` と同じく、同じ中身のあいだは同じ参照が返る。
+ * `undefined` はカードを知らない、`null` は中継が無い。
+ */
+export function useSessionRelay(cardId: CardId): ScreenRelay | null | undefined {
+  return useSyncExternalStore(
+    (listener) => subscribeCard(cardId, listener),
+    () => {
+      const meta = metas.get(cardId)
+      return meta === undefined ? undefined : (meta.screen_relay ?? null)
     },
     () => undefined,
   )

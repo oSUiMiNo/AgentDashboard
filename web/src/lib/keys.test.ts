@@ -18,6 +18,7 @@ import {
   looksSelecting,
   NEWLINE,
   rowInRange,
+  RELAY_DIGIT_KEYS,
   sequenceFor,
   isPlainEscape,
   SUBMIT,
@@ -1255,5 +1256,24 @@ describe('探す窓が開いている間', () => {
   it('関係の無いキーは null', () => {
     expect(findKeyAction(探すキー({ key: 'a' }))).toBeNull()
     expect(findKeyAction(探すキー({ key: 'ArrowDown' }))).toBeNull()
+  })
+})
+
+describe('画面の中継が出すキー（操作の強化 設計§4-5）', () => {
+  it('Tab は水平タブ、数字はその字そのもの', () => {
+    expect(sequenceFor('tab', false)).toBe('\t')
+    for (const digit of ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const) {
+      expect(sequenceFor(digit, false)).toBe(digit)
+    }
+  })
+
+  it('矢印・Enter・Esc は今までどおり', () => {
+    expect(sequenceFor('up', false)).toBe('\x1b[A')
+    expect(sequenceFor('left', true)).toBe('\x1bOD')
+    expect(sequenceFor('esc', false)).toBe('\x1b')
+  })
+
+  it('画面の中継の数字キーは 1 から 9 まで', () => {
+    expect([...RELAY_DIGIT_KEYS]).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
   })
 })

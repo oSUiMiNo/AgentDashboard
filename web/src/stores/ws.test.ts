@@ -15,6 +15,7 @@ import {
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
+import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
 import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
 import type { TreeNode } from '@/lib/protocol'
 import { agentOf, useSettingsStore, type Settings } from './settings'
@@ -1198,6 +1199,94 @@ describe('答えを待つものの便', () => {
       'その質問はもう終わっています',
     )
     expect(getSession(CARD)?.pending_prompt?.request_id).toBe(REQUEST)
+  })
+})
+
+describe('画面の中継・巻き戻しの便', () => {
+  async function カードを1枚立てる() {
+    await useWsStore.getState().connect()
+    latest().accept()
+    latest().deliver({
+      t: 'session_upsert',
+      session: {
+        card_id: CARD,
+        project: '/tmp/x',
+        claude_session_id: null,
+        resumed_from: null,
+        permission_mode: null,
+        model: null,
+        model_label: null,
+        model_requested: null,
+        status: { kind: 'waiting_input' },
+        subagent_active: 0,
+        last_activity_at: 0,
+        last_assistant_message: null,
+        created_at: 0,
+        hooks_seen: false,
+        agent_id: null,
+        agent_connected: true,
+        account: null,
+        toml_account: null,
+        session_title: null,
+        position: 0,
+        nickname: null,
+        branched_from: null,
+        context_usage: null,
+        rate_limits: null,
+        cost: null,
+      },
+    })
+  }
+
+  const 中継 = { text: '  選択のダイアログ\n  ❯ 1. はい', requested_at: 1 }
+
+  it('screen_relay の便でカードの中継が入り、null の便で消える', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'screen_relay', card_id: CARD, relay: 中継 })
+    expect(getSession(CARD)?.screen_relay?.text).toBe(中継.text)
+
+    latest().deliver({ t: 'screen_relay', card_id: CARD, relay: null })
+    expect(getSession(CARD)?.screen_relay).toBeNull()
+  })
+
+  it('screen_relay の便は他の欄を動かさず、知らないカードの便は捨てる', async () => {
+    await カードを1枚立てる()
+    const before = getSession(CARD)
+    latest().deliver({ t: 'screen_relay', card_id: CARD, relay: 中継 })
+    expect(getSession(CARD)?.status).toEqual(before?.status)
+    latest().deliver({
+      t: 'screen_relay',
+      card_id: 'ffffffff-0000-0000-0000-00000000ffff',
+      relay: 中継,
+    })
+    expect(getSessions()).toHaveLength(1)
+  })
+
+  it('rewind は rewind の1通を送り、送れたかを返す', async () => {
+    await カードを1枚立てる()
+    const sent = useWsStore
+      .getState()
+      .rewind(CARD, { nth_from_latest: 1, text_head: '先頭' }, 'restore_conversation')
+    expect(sent).toBe(true)
+    expect(latest().requests().at(-1)).toEqual({
+      t: 'rewind',
+      card_id: CARD,
+      target: { nth_from_latest: 1, text_head: '先頭' },
+      action: 'restore_conversation',
+    })
+  })
+
+  it('rewind_outcome の便は、巻き戻しの結果として画面の状態に入る', async () => {
+    await カードを1枚立てる()
+    markRewindRunning(CARD)
+    latest().deliver({
+      t: 'rewind_outcome',
+      card_id: CARD,
+      outcome: { ok: false, message: '止めました', restored_text: null, stopped_screen: '画面の末尾' },
+    })
+    expect(getRewindView(CARD).running).toBe(false)
+    expect(getRewindView(CARD).outcome?.stopped_screen).toBe('画面の末尾')
+    resetRewindViews()
   })
 })
 

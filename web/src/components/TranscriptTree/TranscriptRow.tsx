@@ -83,6 +83,7 @@ import { SlashCommandLine } from './SlashCommandLine'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { useToday } from '@/lib/sessions'
 import { CopyMessageButton } from './CopyMessageButton'
+import { RewindControl } from './RewindControl'
 import { RecordFields } from './RecordFields'
 
 interface Props {
@@ -810,6 +811,11 @@ function RowBody({
           error={isApiError(node)}
           // **スラッシュコマンドのときだけ部品を作る。** 作らない行でも `useSessionCard`
           // を呼ばずに済むよう、hook は [`SlashCommandHead`] の中に閉じてある
+          rewind={
+            node.kind === 'user_message' ? (
+              <RewindControl cardId={cardId} nodeId={row.id} />
+            ) : undefined
+          }
           head={
             node.kind === 'user_message' && node.command ? (
               <SlashCommandHead cardId={cardId} row={row} typed={node.command.typed} />
@@ -959,6 +965,7 @@ function MarkdownBody({
   tone,
   error = false,
   head,
+  rewind,
   onToggleBody,
 }: {
   text: string
@@ -989,6 +996,11 @@ function MarkdownBody({
    * **本文の外なので、畳みの行数には数えない**——`origin-label` と同じ扱いである。
    */
   head?: React.ReactNode
+  /**
+   * 「ここへ巻き戻す…」の入口（操作の強化 設計§4-4）。**右から出る吹き出しの左下**、コピーの
+   * すぐ右に置く（`DESIGN.md` §60）。人の発言にだけ渡す。
+   */
+  rewind?: React.ReactNode
   onToggleBody: () => void
 }) {
   // 畳んでいる行だけを持つ。**種別を引くために行そのものが要る**——1段目は器ごとに
@@ -1135,6 +1147,7 @@ function MarkdownBody({
           <div className="mr-1 mb-2 flex items-center gap-1.5 self-end">
             <SentAt ts={row.ts} />
             {copyText !== undefined && <CopyMessageButton text={copyText} />}
+            {rewind}
           </div>
         )}
         <div

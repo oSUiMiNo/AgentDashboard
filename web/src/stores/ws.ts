@@ -53,11 +53,14 @@ import type {
   ModelId,
   PermissionMode,
   PromptAnswer,
+  RewindAction,
+  RewindTarget,
   ServerMessage,
   SessionMeta,
   SessionStatus,
 } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
+import { applyRewindOutcome } from '@/stores/rewind'
 import { useSettingsStore } from '@/stores/settings'
 import {
   applySessionSnapshot,
@@ -69,6 +72,7 @@ import {
   patchSessionEffort,
   patchSessionCost,
   patchSessionPrompt,
+  patchSessionRelay,
   patchSessionStatus,
   removeSession,
   setCardError,
@@ -220,6 +224,13 @@ interface WsState {
    * 断られた答え（古い `requestId`）に気づけない。**送れたら真**（線が切れているときは偽）。
    */
   answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer) => boolean
+  /**
+   * ある発言の時点へ巻き戻す／その点で要約する（操作の強化 設計§4-4）。
+   *
+   * **楽観更新しない。** 結果は `rewind_outcome` の便で届く（成功も失敗も）。**送れたら真**
+   * （線が切れているときは偽）。「巻き戻しています…」の印は呼ぶ側が `markRewindRunning` で立てる。
+   */
+  rewind: (cardId: CardId, target: RewindTarget, action: RewindAction) => boolean
   /**
    * 過去の CLI セッションを指定して、新しいカードで起こす（名前付け設計§9-4）。
    *
@@ -722,6 +733,8 @@ export const useWsStore = create<WsState>((set) => ({
   answerPrompt: (cardId, requestId, answer) =>
     send({ t: 'answer_prompt', card_id: cardId, request_id: requestId, answer }),
 
+  rewind: (cardId, target, action) => send({ t: 'rewind', card_id: cardId, target, action }),
+
   recall: (claudeSessionId, mode = null, agentId = null) =>
     // 宛先は**選ばれているときだけ**載せる（`spawn` と同じ形）。null のときは
     // キーごと省く——`protocol.test.ts` がその形を固定している
@@ -841,6 +854,14 @@ function handleJson(raw: string, set: SetState) {
     case 'prompt':
       // **出る向きも消える向きも運ぶ**（設計§2-2）。`null` を落とすと、答え済みの台が居座る
       patchSessionPrompt(message.card_id, message.prompt)
+      break
+    case 'screen_relay':
+      // **`prompt` と同じ。** 消える向き（`relay: null`）も運ぶ
+      patchSessionRelay(message.card_id, message.relay)
+      break
+    case 'rewind_outcome':
+      // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ
+      applyRewindOutcome(message.card_id, message.outcome)
       break
     case 'rate_limits':
       // **宛先はカードではなくアカウント内の全ブラウザ**（status設計「便」）。

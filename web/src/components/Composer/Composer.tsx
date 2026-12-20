@@ -299,13 +299,23 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     inputRef.current?.focus()
   }
 
-  const 手元の操作 = useRef({ Escで戻す, 待ちの本文を入れる })
-  手元の操作.current = { Escで戻す, 待ちの本文を入れる }
+  const 巻き戻した本文を入れる = (restored: string): boolean => {
+    if (text !== '' || attachments.length > 0) {
+      return false
+    }
+    setText(restored)
+    inputRef.current?.focus()
+    return true
+  }
+
+  const 手元の操作 = useRef({ Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる })
+  手元の操作.current = { Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる }
   useEffect(
     () =>
       registerComposer(cardId, {
         restoreOnEsc: () => 手元の操作.current.Escで戻す(),
         appendQueued: (texts) => 手元の操作.current.待ちの本文を入れる(texts),
+        restoreRewound: (restored) => 手元の操作.current.巻き戻した本文を入れる(restored),
       }),
     [cardId],
   )
