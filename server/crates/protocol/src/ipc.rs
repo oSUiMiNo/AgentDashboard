@@ -203,6 +203,7 @@ mod tests {
                     origin: crate::MessageOrigin::Human,
                     command: None,
                     cancelled: false,
+                    supersedes: None,
                 },
                 ts: 1_700_000_000_000,
                 branch: 0,

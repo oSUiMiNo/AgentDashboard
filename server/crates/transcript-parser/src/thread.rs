@@ -183,6 +183,7 @@ struct FileState {
     ///
     /// **人の発言だけ入れる。** 機械が入れた文は人が取り消す相手ではない。
     pending_human: Option<(String, TreeNode)>,
+    human_children: HashMap<String, (String, NodeId)>,
     /// まだ読まれていない追加メッセージ（設計§4）。`(ノードID, 本文)` を入った順に持つ。
     ///
     /// # 育たないことを、型ではなく数で言う
@@ -201,6 +202,12 @@ struct FileState {
     /// 番号がずれる**。こちらはファイル内に閉じており、読む経路3つ（通常の追尾・再開時の
     /// `catch_up`・`read_range`）が**すべて先頭から食わせる**ので、読み直しても同じ ID になる。
     queue_seq: u64,
+}
+
+#[derive(Debug, Default)]
+struct HumanFork {
+    key: Option<(String, String)>,
+    supersedes: Option<NodeId>,
 }
 
 /// `history-suppression` のうち、**枝が親から引き継いだ履歴**を指す `cause`。
@@ -561,6 +568,7 @@ impl SessionThreader {
             file.branch = file.roots_seen.saturating_sub(1);
         }
         let branch = self.branch_of(source);
+        let fork = self.human_fork_of(source, record, &origin, &blocks, root.is_none());
 
         for (index, block) in blocks.into_iter().enumerate() {
             // 区切りに `#` を使わない。ノードIDは履歴の遡り（`?before=<id>`）で URL に
@@ -583,6 +591,7 @@ impl SessionThreader {
                                 expansion: None,
                             }),
                             cancelled: false,
+                            supersedes: fork.supersedes.clone(),
                         },
                         ts,
                         branch,
@@ -623,6 +632,7 @@ impl SessionThreader {
                             origin: origin.clone(),
                             command: None,
                             cancelled: false,
+                            supersedes: fork.supersedes.clone(),
                         },
                         ts,
                         branch,
@@ -770,7 +780,54 @@ impl SessionThreader {
             let resolved = last_emitted.or(root);
             self.file(source).resolved.insert(uuid.clone(), resolved);
         }
+        self.remember_human_child(source, &fork, &emitted);
         emitted
+    }
+
+    fn human_fork_of(
+        &mut self,
+        source: &str,
+        record: &Record,
+        origin: &protocol::MessageOrigin,
+        blocks: &[Block],
+        main_file: bool,
+    ) -> HumanFork {
+        let prompt = blocks
+            .iter()
+            .any(|block| matches!(block, Block::UserText(_) | Block::SlashCommand { .. }));
+        if !main_file || record.is_sidechain || !prompt || *origin != protocol::MessageOrigin::Human
+        {
+            return HumanFork::default();
+        }
+        let (Some(parent), Some(uuid)) = (record.parent_uuid.clone(), record.uuid.clone()) else {
+            return HumanFork::default();
+        };
+        let known = self.file(source).human_children.get(&parent);
+        let supersedes = match known {
+            Some((first, node)) if *first != uuid => Some(node.clone()),
+            _ => None,
+        };
+        HumanFork {
+            key: Some((parent, uuid)),
+            supersedes,
+        }
+    }
+
+    fn remember_human_child(&mut self, source: &str, fork: &HumanFork, emitted: &[TreeNode]) {
+        let Some((parent, uuid)) = &fork.key else {
+            return;
+        };
+        if self.file(source).human_children.contains_key(parent) {
+            return;
+        }
+        let prefix = format!("{uuid}.");
+        let Some(first) = emitted.iter().find(|node| node.id.0.starts_with(&prefix)) else {
+            return;
+        };
+        let first = first.id.clone();
+        self.file(source)
+            .human_children
+            .insert(parent.clone(), (uuid.clone(), first));
     }
 
     fn feed_unknown(&mut self, source: &str, record: &Record, ts: i64) -> Vec<TreeNode> {
@@ -2410,5 +2467,313 @@ mod 読まれる前の取り消し {
             )),
             "中断の印そのものも出ること"
         );
+    }
+}
+
+#[cfg(test)]
+mod 巻き戻しの分かれ目 {
+    #![allow(non_snake_case)]
+    use super::*;
+    use crate::parse::parse_line;
+
+    fn feed(threader: &mut SessionThreader, line: &str) -> Vec<TreeNode> {
+        threader.feed_record("/p/s.jsonl", None, &parse_line(line))
+    }
+
+    fn 流す(lines: &[String]) -> Vec<TreeNode> {
+        let mut threader = SessionThreader::new();
+        let mut out = Vec::new();
+        for line in lines {
+            out.extend(feed(&mut threader, line));
+        }
+        out
+    }
+
+    fn 中断(uuid: &str, parent: &str, id: Option<&str>) -> String {
+        let 欄 = id
+            .map(|v| format!(r#","interruptedMessageId":"{v}""#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"type":"user","uuid":"{uuid}","parentUuid":"{parent}"{欄},"message":{{"role":"user","content":"[Request interrupted by user]"}}}}"#
+        )
+    }
+
+    fn 発言(uuid: &str, parent: &str, text: &str) -> String {
+        format!(
+            r#"{{"type":"user","uuid":"{uuid}","parentUuid":"{parent}","origin":{{"kind":"human"}},"message":{{"role":"user","content":{}}}}}"#,
+            serde_json::to_string(text).unwrap()
+        )
+    }
+
+    fn 根の発言(uuid: &str, text: &str) -> String {
+        format!(
+            r#"{{"type":"user","uuid":"{uuid}","parentUuid":null,"origin":{{"kind":"human"}},"message":{{"role":"user","content":{}}}}}"#,
+            serde_json::to_string(text).unwrap()
+        )
+    }
+
+    fn 返答(uuid: &str, parent: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","uuid":"{uuid}","parentUuid":"{parent}","message":{{"role":"assistant","content":[{{"type":"text","text":"返答 {uuid}"}}]}}}}"#
+        )
+    }
+
+    fn ターン終わり(uuid: &str, parent: &str) -> String {
+        format!(
+            r#"{{"type":"system","subtype":"turn_duration","uuid":"{uuid}","parentUuid":"{parent}"}}"#
+        )
+    }
+
+    fn 印の行き先(nodes: &[TreeNode], uuid: &str) -> Option<String> {
+        let id = format!("{uuid}.0");
+        let node = nodes.iter().find(|node| node.id.0 == id)?;
+        match &node.node {
+            Node::UserMessage { supersedes, .. } => {
+                supersedes.as_ref().map(|target| target.0.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn 全部の印(nodes: &[TreeNode]) -> Vec<(String, String)> {
+        nodes
+            .iter()
+            .filter_map(|node| match &node.node {
+                Node::UserMessage {
+                    supersedes: Some(target),
+                    ..
+                } => Some((node.id.0.clone(), target.0.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn 同じ親の2つ目の人の発言に最初の子の先頭ノードを書く() {
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            返答("a1", "u1"),
+            ターン終わり("t1", "a1"),
+            発言("u2", "t1", "古い言い方"),
+            返答("a2", "u2"),
+            発言("u3", "t1", "言い直し"),
+            返答("a3", "u3"),
+        ]);
+        assert_eq!(印の行き先(&out, "u1"), None, "根は巻き戻しではない");
+        assert_eq!(印の行き先(&out, "u2"), None, "最初の子は印を持たない");
+        assert_eq!(
+            印の行き先(&out, "u3"),
+            Some("u2.0".to_string()),
+            "2つ目の子は、最初の子の先頭を指す"
+        );
+        assert!(
+            out.iter().all(|node| node.branch == 0),
+            "番号は動かさない：分かれ目の前も後も同じ枝"
+        );
+    }
+
+    #[test]
+    fn 子が三つ以上でもどれも最初の子を指す() {
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            返答("a1", "u1"),
+            ターン終わり("t1", "a1"),
+            発言("u2", "t1", "1つ目"),
+            返答("a2", "u2"),
+            発言("u3", "t1", "2つ目"),
+            返答("a3", "u3"),
+            発言("u4", "t1", "3つ目"),
+        ]);
+        assert_eq!(
+            全部の印(&out),
+            vec![
+                ("u3.0".to_string(), "u2.0".to_string()),
+                ("u4.0".to_string(), "u2.0".to_string()),
+            ],
+            "2つ目も3つ目も先頭は最初の子（間の兄弟ごと畳める）"
+        );
+    }
+
+    #[test]
+    fn 分かれ目の中の分かれ目も別々に印を持つ() {
+        let out = 流す(&[
+            根の発言("u0", "前置き"),
+            返答("a0", "u0"),
+            ターン終わり("p", "a0"),
+            発言("c1", "p", "外の古い枝"),
+            返答("a1", "c1"),
+            ターン終わり("q", "a1"),
+            発言("d1", "q", "内の古い枝"),
+            発言("d2", "q", "内の言い直し"),
+            返答("a2", "d2"),
+            発言("c2", "p", "外の言い直し"),
+            返答("a3", "c2"),
+        ]);
+        assert_eq!(
+            全部の印(&out),
+            vec![
+                ("d2.0".to_string(), "d1.0".to_string()),
+                ("c2.0".to_string(), "c1.0".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn 同じ記録をもう一度読んでも自分自身を巻き戻したことにしない() {
+        let mut threader = SessionThreader::new();
+        let line = 発言("u2", "t1", "同じ記録");
+        feed(&mut threader, &根の発言("u1", "最初"));
+        feed(&mut threader, &ターン終わり("t1", "u1"));
+        let first = feed(&mut threader, &line);
+        let again = feed(&mut threader, &line);
+        assert_eq!(印の行き先(&first, "u2"), None);
+        assert_eq!(印の行き先(&again, "u2"), None);
+    }
+
+    #[test]
+    fn 人の発言でない子は巻き戻しに数えない() {
+        let 他人の行 = [
+            (
+                "ツールの結果だけの行",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","origin":{"kind":"external"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_x","content":"ok"}]}}"#,
+            ),
+            (
+                "フックなどが入れた文",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","isMeta":true,"message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+            ),
+            (
+                "中断の印",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","message":{"role":"user","content":"[Request interrupted by user]"}}"#,
+            ),
+            (
+                "サブエージェントの行",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","isSidechain":true,"origin":{"kind":"human"},"message":{"role":"user","content":"子への指示"}}"#,
+            ),
+            (
+                "名乗りの無い発言",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","message":{"role":"user","content":"印なし"}}"#,
+            ),
+            (
+                "他セッションからの連絡",
+                r#"{"type":"user","uuid":"x2","parentUuid":"t1","origin":{"kind":"peer","name":"p"},"message":{"role":"user","content":"連絡"}}"#,
+            ),
+        ];
+        for (名前, 行) in 他人の行 {
+            let out = 流す(&[
+                根の発言("u1", "最初"),
+                ターン終わり("t1", "u1"),
+                発言("u2", "t1", "人の発言"),
+                行.to_string(),
+            ]);
+            assert_eq!(全部の印(&out), vec![], "{名前}は巻き戻しに数えない");
+        }
+    }
+
+    #[test]
+    fn 人でない子が先にあっても人の2つ目から印を付ける() {
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            ターン終わり("t1", "u1"),
+            r#"{"type":"user","uuid":"m1","parentUuid":"t1","isMeta":true,"message":{"role":"user","content":"機械の文"}}"#.to_string(),
+            発言("u2", "t1", "1つ目"),
+            発言("u3", "t1", "2つ目"),
+        ]);
+        assert_eq!(
+            全部の印(&out),
+            vec![("u3.0".to_string(), "u2.0".to_string())]
+        );
+    }
+
+    #[test]
+    fn 要約の根の枝分かれと混ざっても番号と印が矛盾しない() {
+        let out = 流す(&[
+            根の発言("r1", "1つ目の根"),
+            返答("a1", "r1"),
+            根の発言("r2", "2つ目の根"),
+            返答("b1", "r2"),
+            ターン終わり("t2", "b1"),
+            発言("c1", "t2", "古い言い方"),
+            返答("b2", "c1"),
+            発言("c2", "t2", "言い直し"),
+        ]);
+        let 番号 = |id: &str| out.iter().find(|n| n.id.0 == id).map(|n| n.branch);
+        assert_eq!(番号("r1.0"), Some(0));
+        assert_eq!(番号("r2.0"), Some(1), "根の枝分かれは従来どおり番号が進む");
+        assert_eq!(番号("c1.0"), Some(1));
+        assert_eq!(番号("c2.0"), Some(1), "巻き戻しでは番号を進めない");
+        assert_eq!(
+            全部の印(&out),
+            vec![("c2.0".to_string(), "c1.0".to_string())]
+        );
+    }
+
+    #[test]
+    fn スラッシュコマンドの言い直しにも印が付く() {
+        let コマンド = r#"{"type":"user","uuid":"u3","parentUuid":"t1","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>compact</command-message>\n<command-name>/compact</command-name>"}}"#;
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            ターン終わり("t1", "u1"),
+            発言("u2", "t1", "古い言い方"),
+            コマンド.to_string(),
+        ]);
+        assert_eq!(印の行き先(&out, "u3"), Some("u2.0".to_string()));
+    }
+
+    #[test]
+    fn 画像が先に出る発言も先頭のノードから畳む() {
+        let 画像つき = r#"{"type":"user","uuid":"u2","parentUuid":"t1","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"x"}},{"type":"text","text":"これを見て"}]}}"#;
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            ターン終わり("t1", "u1"),
+            画像つき.to_string(),
+            発言("u3", "t1", "言い直し"),
+        ]);
+        assert_eq!(
+            印の行き先(&out, "u3"),
+            Some("u2.0".to_string()),
+            "先頭は本文ではなく、その記録が最初に出したノード（画像）"
+        );
+    }
+
+    #[test]
+    fn 途中から読み直しても同じ印になる() {
+        let lines = [
+            根の発言("u1", "最初"),
+            ターン終わり("t1", "u1"),
+            発言("u2", "t1", "古い言い方"),
+            返答("a2", "u2"),
+            発言("u3", "t1", "言い直し"),
+        ];
+        let mut threader = SessionThreader::new();
+        for line in &lines[..4] {
+            let _ = feed(&mut threader, line);
+        }
+        let last = feed(&mut threader, &lines[4]);
+        assert_eq!(印の行き先(&last, "u3"), Some("u2.0".to_string()));
+    }
+
+    #[test]
+    fn 印を持つ発言はツールの結果などで送り直されても印を保つ() {
+        let out = 流す(&[
+            根の発言("u1", "最初"),
+            ターン終わり("t1", "u1"),
+            発言("u2", "t1", "古い言い方"),
+            発言("u3", "t1", "言い直し"),
+            中断("i1", "u3", None),
+        ]);
+        let u3: Vec<_> = out.iter().filter(|n| n.id.0 == "u3.0").collect();
+        assert_eq!(u3.len(), 2, "取り消しで送り直される");
+        for node in u3 {
+            assert!(
+                matches!(
+                    &node.node,
+                    Node::UserMessage {
+                        supersedes: Some(_),
+                        ..
+                    }
+                ),
+                "送り直しでも印が残る"
+            );
+        }
     }
 }

@@ -622,6 +622,76 @@ fn すべてのフィクスチャが不明なイベントを出さずに読め�
 }
 
 #[test]
+fn 巻き戻しの跡のフィクスチャで言い直した側に印が付く() {
+    let parsed = Parsed::of(fixture("synthetic/rewound-sibling/session.jsonl"));
+
+    assert_eq!(
+        parsed.count("user"),
+        5,
+        "人の発言は5件（最初・外の古い枝・内の2つ・外の言い直し）"
+    );
+    assert_eq!(parsed.resets, 0, "巻き戻しで履歴を捨て直さない");
+    assert_eq!(parsed.orphans(), 0);
+    assert!(
+        parsed.nodes.values().all(|node| node.branch == 0),
+        "根は1つだけなので、番号は全部0のまま"
+    );
+
+    let 印: BTreeMap<String, String> = parsed
+        .nodes
+        .values()
+        .filter_map(|node| match &node.node {
+            Node::UserMessage {
+                supersedes: Some(target),
+                ..
+            } => Some((node.id.0.clone(), target.0.clone())),
+            _ => None,
+        })
+        .collect();
+    let id = |n: u32| format!("33333333-0000-4000-8000-{n:012}.0");
+    assert_eq!(
+        印,
+        BTreeMap::from([(id(12), id(11)), (id(15), id(6)),]),
+        "内側（11→12）と外側（6→15）の分かれ目が別々に印を持つ"
+    );
+}
+
+#[test]
+fn 巻き戻しの印は巻き戻しの無いフィクスチャには出ない() {
+    let 許す = "synthetic/rewound-sibling";
+    for session in discover() {
+        let name = session
+            .strip_prefix(fixture(""))
+            .unwrap_or(&session)
+            .display()
+            .to_string();
+        if name.starts_with(許す) {
+            continue;
+        }
+        let parsed = Parsed::of(session);
+        let marked: Vec<_> = parsed
+            .nodes
+            .values()
+            .filter(|node| {
+                matches!(
+                    &node.node,
+                    Node::UserMessage {
+                        supersedes: Some(_),
+                        ..
+                    }
+                )
+            })
+            .map(|node| node.id.0.clone())
+            .collect();
+        assert_eq!(
+            marked,
+            Vec::<String>::new(),
+            "{name}: 巻き戻しでない発言に印が付いた"
+        );
+    }
+}
+
+#[test]
 fn 実物のフィクスチャから題を1回だけ拾える() {
     // **これを置くことで、名前を運ぶ経路が自己修復のゲートに入る。** 修復されたパーサが
     // `ai-title` を捨てる側へ戻したら、ここが止める。

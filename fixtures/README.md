@@ -35,6 +35,7 @@ fixtures/
 │      └ resize.cast
 └ synthetic/                        手書き（下記）
    ├ rewound/
+   ├ rewound-sibling/
    ├ interactive-only/
    ├ markdown-bodies/
    ├ long-unbreakable-text/
@@ -54,6 +55,7 @@ fixtures/
 | ラベル | 何を表すか |
 |---|---|
 | `rewound/` | `/rewind` で会話が分岐した状態（同じファイルに `parentUuid: null` の根が2つある）を最小の形で |
+| `rewound-sibling/` | 実機 2.1.353 の `/rewind` の跡：根は増えず、**同じ親から人の発言が2つ生える**（外側の分かれ目の古い枝の中に、内側の分かれ目がある）。言い直した側の `supersedes` の行き先を固定する |
 | `interactive-only/` | **対話モードでしか現れないレコード種別**（`file-history-snapshot` / `file-history-delta` / `mode` / `permission-mode` / `summary`）が本文の間に挟まった状態 |
 | `markdown-bodies/` | 整形と折りたたみの材料。**切れ目が記法の途中（囲みコード・表の区切り行）へ来るように長さを合わせてある**——実物では境目を狙って作れない |
 | `long-unbreakable-text/` | **折り返す場所の無い長い文字**（長いパス・長い URL・箇条書きの中のそれ・普通の文字のパス）に、表と囲みコードを添えたもの。会話の箱に横スクロールバーが出ないことと、囲みコードだけは自分の横スクロールを持つことを確かめる材料。パスと URL は中立の名前（`example`）にしてある |

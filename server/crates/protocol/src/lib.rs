@@ -1380,6 +1380,8 @@ pub enum Node {
         /// 欄に `#[serde(default)]` を付ける理由は [`Node::AssistantText::error`] と同じ。
         #[serde(default)]
         cancelled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supersedes: Option<NodeId>,
     },
     AssistantText {
         text: String,
@@ -2057,10 +2059,42 @@ mod tests {
             },
             command: None,
             cancelled: false,
+            supersedes: None,
         };
         let text = serde_json::to_string(&node).expect("書けること");
         let back: Node = serde_json::from_str(&text).expect("読めること");
         assert_eq!(back, node, "知らない名前がそのまま戻ること");
+    }
+
+    #[test]
+    fn 巻き戻しの印は無いとき書き出さず_欄を知らない行も読める() {
+        let plain = Node::UserMessage {
+            text: "やって".to_string(),
+            origin: MessageOrigin::Human,
+            command: None,
+            cancelled: false,
+            supersedes: None,
+        };
+        let text = serde_json::to_string(&plain).expect("書けること");
+        assert!(
+            !text.contains("supersedes"),
+            "巻き戻していない発言の JSON は従来のまま: {text}"
+        );
+
+        let old_row = r#"{"kind":"user_message","text":"やって","origin":{"kind":"human"}}"#;
+        let back: Node = serde_json::from_str(old_row).expect("欄を知らない版の行も読めること");
+        assert_eq!(back, plain);
+
+        let marked = Node::UserMessage {
+            text: "言い直し".to_string(),
+            origin: MessageOrigin::Human,
+            command: None,
+            cancelled: false,
+            supersedes: Some(NodeId("11111111-0000-4000-8000-000000000001.0".to_string())),
+        };
+        let text = serde_json::to_string(&marked).expect("書けること");
+        let back: Node = serde_json::from_str(&text).expect("読めること");
+        assert_eq!(back, marked, "印が往復すること");
     }
 
     #[test]
@@ -2351,6 +2385,7 @@ mod tests {
                 origin: MessageOrigin::Human,
                 command: None,
                 cancelled: false,
+                supersedes: None,
             },
             // 名乗りとコマンドを持つ形も往復させる。**画面はこちらを読む**
             Node::UserMessage {
@@ -2363,6 +2398,7 @@ mod tests {
                     expansion: Some("このPJTの仕様を把握せよ".to_string()),
                 }),
                 cancelled: false,
+                supersedes: None,
             },
             Node::AssistantText {
                 text: "了解しました".to_string(),
