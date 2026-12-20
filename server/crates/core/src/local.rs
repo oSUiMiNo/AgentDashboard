@@ -424,6 +424,18 @@ impl SessionHost for LocalSessionHost {
         self.manager.answer_prompt(card_id, &request_id, &answer)
     }
 
+    async fn rewind(
+        &self,
+        card_id: CardId,
+        target: protocol::RewindTarget,
+        action: protocol::RewindAction,
+    ) -> Result<(), String> {
+        if self.manager.get(card_id).is_none() {
+            return Err(self.absent(card_id, Attempt::Rewind));
+        }
+        self.manager.start_rewind(card_id, target, action)
+    }
+
     async fn list_dir(
         &self,
         request: server_core::session_host::HostAskRequest,

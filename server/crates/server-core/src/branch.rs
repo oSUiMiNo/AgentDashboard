@@ -964,6 +964,7 @@ mod tests {
                 context_usage: None,
                 effort: None,
                 pending_prompt: None,
+                screen_relay: None,
                 rate_limits: None,
                 cost: None,
             }),

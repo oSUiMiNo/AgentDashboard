@@ -1758,6 +1758,20 @@ impl SessionRegistry {
                     },
                 );
             }
+            if !live && meta.screen_relay.is_some() {
+                record
+                    .meta
+                    .lock()
+                    .expect("ロックが壊れていない")
+                    .screen_relay = None;
+                self.publish(
+                    record.account_id,
+                    ServerMessage::ScreenRelay {
+                        card_id: record.card_id,
+                        relay: None,
+                    },
+                );
+            }
             record.live.store(live, Ordering::Relaxed);
             self.publish(
                 record.account_id,
@@ -2320,6 +2334,18 @@ impl SessionRegistry {
                 self.publish_local(account_id, ServerMessage::Prompt { card_id, prompt });
             }
 
+            ServerMessage::ScreenRelay { card_id, relay } => {
+                let Some(record) = self.owned(account_id, card_id) else {
+                    return;
+                };
+                {
+                    let mut meta = record.meta.lock().expect("ロックが壊れていない");
+                    meta.screen_relay = relay.clone();
+                }
+                record.live.store(true, Ordering::Relaxed);
+                self.publish_local(account_id, ServerMessage::ScreenRelay { card_id, relay });
+            }
+
             // **こちらにも明示の腕が要る**（上と同じ理由）。バスから来た使用上限を
             // 素通しにすると、**PC を抱えていないインスタンスに繋いだブラウザ**が
             // REST で空を受け取る（サーバを2台以上並べたときだけ出る欠落）。
@@ -2700,6 +2726,10 @@ impl SessionRegistry {
             // 手元の控えが更新されず、後から繋いだブラウザの初期スナップショットに確認が乗らない
             ServerMessage::Prompt { card_id, prompt } => {
                 self.prompt(origin, card_id, prompt);
+                Ok(())
+            }
+            ServerMessage::ScreenRelay { card_id, relay } => {
+                self.screen_relay(origin, card_id, relay);
                 Ok(())
             }
             // **セッションホストからメモは来ない**（メモ設計§1-2。記録はサーバだけで
@@ -3348,6 +3378,27 @@ impl SessionRegistry {
         self.publish(record.account_id, ServerMessage::Prompt { card_id, prompt });
     }
 
+    /// 画面の中継の軽い便。**記録（DB）を触らない**（[`SessionRegistry::prompt`] と同じ）。
+    fn screen_relay(
+        &self,
+        origin: &ReportOrigin,
+        card_id: CardId,
+        relay: Option<protocol::ScreenRelay>,
+    ) {
+        let Some(record) = self.owned(origin.account_id, card_id) else {
+            return;
+        };
+        {
+            let mut meta = record.meta.lock().expect("ロックが壊れていない");
+            meta.screen_relay = relay.clone();
+        }
+        record.live.store(true, Ordering::Relaxed);
+        self.publish(
+            record.account_id,
+            ServerMessage::ScreenRelay { card_id, relay },
+        );
+    }
+
     /// 使用上限の軽い便。**記録（DB）を触らない**（status設計「保管」）。
     ///
     /// # 署名は [`SessionRegistry::context_usage`] と同じ理由で `async` でも `Result` でもない
@@ -3986,6 +4037,7 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
         context_usage: None,
         effort: None,
         pending_prompt: None,
+        screen_relay: None,
         rate_limits: None,
         cost: None,
     }
@@ -4020,6 +4072,7 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         context_usage: None,
         effort: None,
         pending_prompt: None,
+        screen_relay: None,
         rate_limits: None,
         cost: None,
     }

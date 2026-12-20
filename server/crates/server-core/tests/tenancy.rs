@@ -10,7 +10,7 @@
 //! |---|---|
 //! | REST 全エンドポイント | 他人のカードの一覧・履歴を要求する／**他人の枠を一覧・削除し、他人の PC へ枠を作る** |
 //! | WS 購読 | `SubTranscript` / `SubPty` を他人のカードへ出す |
-//! | WS 操作 | `Kill` / `Archive` / `SetModel` / `SetEffort` / **`AnswerPrompt`** / `SetPermissionMode` / `SendInput` / `Resize` / `PtyFlow` / **`SetNickname`** / **`BranchSession`** / 生の入力 / `Spawn`（他人の PC 宛て）を出す |
+//! | WS 操作 | `Kill` / `Archive` / `SetModel` / `SetEffort` / **`AnswerPrompt`** / **`Rewind`** / `SetPermissionMode` / `SendInput` / `Resize` / `PtyFlow` / **`SetNickname`** / **`BranchSession`** / 生の入力 / `Spawn`（他人の PC 宛て）を出す |
 //! | **カードIDを運ばない口** | **他人の CLI セッションを名指しして `RecallSession` を出す**（名前付け設計§11-4）。`target_card` の門が効かないので、記録を引くところで絞れていないと素通りする |
 //! | **カードIDを運ばない口（3件目）** | **使用上限**（status設計「保管」）。PC に属する値なので `card_id` を運ばず、`target_card` も `owned()` も効かない。**鍵の `account_id` で絞れていないと、他人の PC の使用率が読める** |
 //! | **カードIDを運ばない口（4件目）** | **PC の在否の便**（`AgentPresence`）。`card_id` を運ばず、購読で絞る道も無い。**配るときにアカウントで絞れていないと、他人の PC が繋がった・切れたが分かる** |
@@ -442,6 +442,18 @@ async fn 他人のカードへの購読と操作は全部断られる() {
                     card_id,
                     request_id: "x".to_string(),
                     answer: protocol::PromptAnswer::Allow { suggestion: None },
+                },
+            ),
+            // 巻き戻しは**他人のセッションの会話・コードを巻き戻せる**口（操作の強化 設計§4-4）
+            (
+                "巻き戻し",
+                ClientMessage::Rewind {
+                    card_id,
+                    target: protocol::RewindTarget {
+                        nth_from_latest: 0,
+                        text_head: "こっそり".to_string(),
+                    },
+                    action: protocol::RewindAction::RestoreBoth,
                 },
             ),
             (
@@ -3367,6 +3379,18 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                         card_id,
                         request_id: "x".to_string(),
                         answer: protocol::PromptAnswer::Allow { suggestion: None },
+                    },
+                    ErrorKind::Other,
+                ),
+                (
+                    "巻き戻し",
+                    ClientMessage::Rewind {
+                        card_id,
+                        target: protocol::RewindTarget {
+                            nth_from_latest: 0,
+                            text_head: "こんにちは".to_string(),
+                        },
+                        action: protocol::RewindAction::RestoreBoth,
                     },
                     ErrorKind::Other,
                 ),

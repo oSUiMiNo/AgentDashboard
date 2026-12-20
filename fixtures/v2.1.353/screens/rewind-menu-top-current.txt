@@ -1,0 +1,40 @@
+
+✻ Worked for 2s · done 3:19 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    ↑ 13 more
+    hello.txt の末尾に「!」を足す小さな作業の計画を立てて、ExitPlanMode で承認を求めて。
+    2 files changed +12 -1
+
+    Bash ツールで sleep 15 を実行して、終わったら「完了」と言って。
+    No code changes
+
+    Bash ツールで sleep 15 を実行して、終わったら「完了」と言って。
+    No code changes
+
+    終わったら、1+1 の答えも教えて
+    ⚠ No code restore
+
+    1から80までの数を、1行に1つずつ、テキストだけで書いて（ツールは使わない）。
+    No code changes
+
+    キューA：「了解」と言って
+    No code changes
+
+    1から600までの数を、1行に1つずつ、テキストだけで書いて（ツールは使わない）。
+    No code changes
+
+    1から900までの数を、1行に1つずつ、テキストだけで書いて（ツールは使わない）。
+    No code changes
+
+    キューC：「了解C」と言って
+    No code changes
+
+  ❯ (current)
+
+
+
+  ↑/↓ to navigate · enter to continue · esc to cancel

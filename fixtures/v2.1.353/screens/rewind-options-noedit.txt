@@ -1,0 +1,40 @@
+  hello world
+
+  2行目は空です。
+
+✻ Worked for 4s · done 3:16 PM
+
+❯ https://example.com を WebFetch ツールで取得して、一文で要約して。
+
+● Fetch(https://example.com)
+  ⎿  Received 577 bytes (200 OK)
+
+● このページは、文書やサンプルで自由に使えるよう用意された「Example
+  Domain」のページで、実在のサービスではないため、テストや監視には使わないよう注意書きがあります。
+
+  出典：https://example.com（WebFetch で取得。原文は確かめていない要約の結果です）
+
+✻ Cogitated for 4s · done 3:16 PM
+
+❯ こんにちは、とだけ答えて
+
+● こんにちは
+
+✻ Worked for 3s · done 3:20 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ こんにちは、とだけ答えて
+  │ (18s ago)
+
+  The conversation goes back to before this message.
+  The code will be unchanged.
+
+  ❯ 1. Restore conversation
+    2. Summarize from here
+    3. Summarize up to here
+    4. Never mind
+
+  enter to confirm · esc to go back

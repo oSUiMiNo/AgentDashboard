@@ -14,8 +14,8 @@
 
 use crate::{
     AgentId, AnnotationTarget, CardId, ClaudeLoginFingerprint, ContextUsage, MemoId, ModelId,
-    PendingPrompt, PermissionMode, PromptAnswer, RateLimits, SessionCost, SessionMeta,
-    SessionStatus, Timestamp, TreeNode,
+    PendingPrompt, PermissionMode, PromptAnswer, RateLimits, RewindAction, RewindOutcome,
+    RewindTarget, ScreenRelay, SessionCost, SessionMeta, SessionStatus, Timestamp, TreeNode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -268,6 +268,17 @@ pub enum ClientMessage {
         card_id: CardId,
         request_id: String,
         answer: PromptAnswer,
+    },
+    /// 会話・コードを巻き戻す（操作の強化 rewind）。
+    ///
+    /// 実体は、TUI の `/rewind` の画面を1キーずつ読みながら操作する状態機械
+    /// （セッションホスト側）。**結果は [`ServerMessage::RewindOutcome`] で返る**——前提を
+    /// 満たさない（応答中・ダイアログが出ている・発言が見つからない）ときも `ok: false` の
+    /// 結果で返り、[`ServerMessage::Error`] にはならない。
+    Rewind {
+        card_id: CardId,
+        target: RewindTarget,
+        action: RewindAction,
     },
     /// Composer からの指示送信。
     ///
@@ -565,6 +576,20 @@ pub enum ServerMessage {
     Prompt {
         card_id: CardId,
         prompt: Option<PendingPrompt>,
+    },
+    /// 画面の中継だけの差分更新（操作の強化 画面の中継）。
+    ///
+    /// [`ServerMessage::Prompt`] と同じ「軽い便」で、**記録を1行も書き換えずに配る**。
+    /// `relay` が `None`（線の上では `null`）のときは「ダイアログが消えた」。正本は
+    /// [`SessionMeta::screen_relay`]。
+    ScreenRelay {
+        card_id: CardId,
+        relay: Option<ScreenRelay>,
+    },
+    /// rewind の結果（[`ClientMessage::Rewind`] への答え）。揮発で、記録には残さない。
+    RewindOutcome {
+        card_id: CardId,
+        outcome: RewindOutcome,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -934,6 +959,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         }
@@ -1011,6 +1037,14 @@ mod tests {
                 answer: PromptAnswer::PlanRevise {
                     message: "直して".to_string(),
                 },
+            },
+            ClientMessage::Rewind {
+                card_id,
+                target: crate::RewindTarget {
+                    nth_from_latest: 2,
+                    text_head: "巻き戻す発言".to_string(),
+                },
+                action: crate::RewindAction::RestoreBoth,
             },
             ClientMessage::SendInput {
                 card_id,
@@ -1379,6 +1413,26 @@ mod tests {
             ServerMessage::Prompt {
                 card_id,
                 prompt: None,
+            },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: Some(ScreenRelay {
+                    text: "Trust this folder?".to_string(),
+                    requested_at: 1_766_200_000_000,
+                }),
+            },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: None,
+            },
+            ServerMessage::RewindOutcome {
+                card_id,
+                outcome: RewindOutcome {
+                    ok: true,
+                    message: "巻き戻しました".to_string(),
+                    restored_text: Some("戻った本文".to_string()),
+                    stopped_screen: None,
+                },
             },
             ServerMessage::ParserStatus {
                 state: ParserState::Degraded,
@@ -1888,6 +1942,46 @@ mod tests {
         assert_eq!(
             text,
             format!(r#"{{"t":"prompt","card_id":"{card_id}","prompt":null}}"#)
+        );
+        let text = serde_json::to_string(&ServerMessage::ScreenRelay {
+            card_id,
+            relay: None,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"screen_relay","card_id":"{card_id}","relay":null}}"#)
+        );
+        let text = serde_json::to_string(&ServerMessage::RewindOutcome {
+            card_id,
+            outcome: RewindOutcome {
+                ok: false,
+                message: "止めました".to_string(),
+                restored_text: None,
+                stopped_screen: Some("画面".to_string()),
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"rewind_outcome","card_id":"{card_id}","outcome":{{"ok":false,"message":"止めました","restored_text":null,"stopped_screen":"画面"}}}}"#
+            )
+        );
+        let text = serde_json::to_string(&ClientMessage::Rewind {
+            card_id,
+            target: crate::RewindTarget {
+                nth_from_latest: 3,
+                text_head: "先頭".to_string(),
+            },
+            action: crate::RewindAction::SummarizeFrom,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"rewind","card_id":"{card_id}","target":{{"nth_from_latest":3,"text_head":"先頭"}},"action":"summarize_from"}}"#
+            )
         );
         let text = serde_json::to_string(&ClientMessage::AnswerPrompt {
             card_id,

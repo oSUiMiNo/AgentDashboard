@@ -303,6 +303,18 @@ pub trait SessionHost: Send + Sync + 'static {
         answer: protocol::PromptAnswer,
     ) -> Result<(), String>;
 
+    /// 会話・コードの巻き戻し（操作の強化 rewind）。
+    ///
+    /// **`Err` は「頼みを向こう側へ渡せなかった」ときだけ**（名乗らない古い PC・実体が居ない）。
+    /// 渡せたあとの結果は、前提を満たさない断りも含めて `ServerMessage::RewindOutcome` で返る。
+    /// 画面を1キーずつ読む長い作業なので、ここでは終わりを待たない。
+    async fn rewind(
+        &self,
+        card_id: CardId,
+        target: protocol::RewindTarget,
+        action: protocol::RewindAction,
+    ) -> Result<(), String>;
+
     // --- ファイルシステム -----------------------------------------------------
 
     /// フォルダ1つの中身（イシューグループ_2026_0805_0514 設計§5・§8）。

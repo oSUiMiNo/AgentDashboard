@@ -520,6 +520,12 @@ pub struct Capabilities {
     /// **投げる前にここを見る。** 名乗らない PC へ投げると、答えたつもりで何も起きない。
     #[serde(default)]
     pub supports_prompt_answer: bool,
+    /// **巻き戻し**に応じられるか（[`ServerToAgent::Rewind`]）。
+    ///
+    /// 上の15個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると、結果が返らないまま待たされる。
+    #[serde(default)]
+    pub supports_rewind: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1626,6 +1632,14 @@ const PROMPT_ANSWER_UNSUPPORTED: &str = "この PC のセッションホスト�
 const PROMPT_ANSWER_UNKNOWN: &str = "この PC が確認への答えに対応しているか確かめられませんでした。\
 少し待ってからもう一度お試しください";
 
+/// 巻き戻しを、名乗らない古い PC へ投げずに断る言葉。**結果が返らないまま待たされる形にしない**。
+const REWIND_UNSUPPORTED: &str = "この PC のセッションホストが古く、巻き戻しを受け付けません。\
+セッションホストを新しい版へ更新してください。ターミナルの /rewind からは巻き戻せます";
+
+/// 名乗りを読めなかった（記録の失敗）ときの言葉。**古いとは言い切れない**ので別にする。
+const REWIND_UNKNOWN: &str = "この PC が巻き戻しに対応しているか確かめられませんでした。\
+少し待ってからもう一度お試しください";
+
 /// 知らないカードを指されたときの説明。**他人のカードにも同じ言葉**（設計§18）。
 const NOT_FOUND: &str = "セッションが見つかりません";
 
@@ -2079,6 +2093,37 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
                 card_id,
                 request_id,
                 answer,
+            },
+        )
+    }
+
+    async fn rewind(
+        &self,
+        card_id: CardId,
+        target: protocol::RewindTarget,
+        action: protocol::RewindAction,
+    ) -> Result<(), String> {
+        let record = self
+            .hub
+            .registry
+            .get(card_id)
+            .ok_or_else(|| NOT_CONNECTED.to_string())?;
+        if let Some(agent_id) = record.meta().agent_id {
+            match self
+                .advertised(Need::Rewind, record.account_id, agent_id)
+                .await
+            {
+                Some(true) => {}
+                Some(false) => return Err(REWIND_UNSUPPORTED.to_string()),
+                None => return Err(REWIND_UNKNOWN.to_string()),
+            }
+        }
+        self.relay(
+            card_id,
+            ServerToAgent::Rewind {
+                card_id,
+                target,
+                action,
             },
         )
     }
@@ -2598,6 +2643,9 @@ enum Need {
     /// **答えを待っている確認に答えられる**か。答えを返さない種別なので、
     /// [`RemoteSessionHost::answer_prompt`] が名乗りを直に見る。
     PromptAnswer,
+    /// **巻き戻しに応じられる**か。結果を `RewindOutcome` の便で返す種別なので、`route` ではなく
+    /// [`RemoteSessionHost::rewind`] が名乗りを直に見る。
+    Rewind,
 }
 
 /// 答えを待つ上限（設計§23-3 の実測で決めた値）。
@@ -2763,6 +2811,7 @@ impl RemoteSessionHost {
             Need::FsSearch => capabilities.supports_fs_search,
             Need::Effort => capabilities.supports_effort,
             Need::PromptAnswer => capabilities.supports_prompt_answer,
+            Need::Rewind => capabilities.supports_rewind,
         }))
     }
 }
@@ -2934,6 +2983,7 @@ async fn agent_loop(
         supports_fs_search,
         supports_effort,
         supports_prompt_answer,
+        supports_rewind,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -2980,6 +3030,7 @@ async fn agent_loop(
         supports_fs_search,
         supports_effort,
         supports_prompt_answer,
+        supports_rewind,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {
@@ -3417,6 +3468,20 @@ async fn handle_report(
         AgentMessage::Prompt { card_id, prompt } => {
             hub.registry
                 .apply(origin, ServerMessage::Prompt { card_id, prompt })
+                .await;
+        }
+
+        // 画面の中継の出現・消滅。確認と同じく、**記録を触らない受け口**へ振り分けられる
+        AgentMessage::ScreenRelay { card_id, relay } => {
+            hub.registry
+                .apply(origin, ServerMessage::ScreenRelay { card_id, relay })
+                .await;
+        }
+
+        // 巻き戻しの結果。揮発で、そのまま配るだけ（`apply` の素通しの腕）
+        AgentMessage::RewindOutcome { card_id, outcome } => {
+            hub.registry
+                .apply(origin, ServerMessage::RewindOutcome { card_id, outcome })
                 .await;
         }
 

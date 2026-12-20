@@ -377,6 +377,11 @@ command = "session revive"
 
 [[entry]]
 kind = "ws"
+target = "ClientMessage::Rewind"
+command = "session rewind"
+
+[[entry]]
+kind = "ws"
 target = "ClientMessage::SendInput"
 command = "session send"
 

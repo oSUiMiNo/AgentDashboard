@@ -29,6 +29,8 @@ pub mod model;
 pub mod permission;
 pub mod prompt;
 pub mod pty;
+pub mod relay;
+pub mod rewind;
 pub mod screen;
 
 use crate::{
@@ -1321,6 +1323,19 @@ pub struct Session {
     /// ので、2本が重なると本文が2つ並んでから確定が2回走り、**1つのプロンプトとして
     /// 送信される**。重なる頼みはその場で断る（[`EffortSwitchError::Busy`]）。
     effort_switching: AtomicBool,
+    rewinding: AtomicBool,
+    relay: relay::RelayCell,
+    relay_sync: Mutex<()>,
+}
+
+struct RewindInFlight<'a> {
+    session: &'a Session,
+}
+
+impl Drop for RewindInFlight<'_> {
+    fn drop(&mut self) {
+        self.session.rewinding.store(false, Ordering::SeqCst);
+    }
 }
 
 /// エフォート切替が走っていることの印。落ちると印も下りる。
@@ -1762,6 +1777,96 @@ impl Session {
         false
     }
 
+    fn refuse_while_rewinding(&self) -> anyhow::Result<()> {
+        if self.rewinding.load(Ordering::SeqCst) {
+            anyhow::bail!("巻き戻しの最中なので、指示は送れません（終わってからもう一度どうぞ）");
+        }
+        Ok(())
+    }
+
+    pub fn is_rewinding(&self) -> bool {
+        self.rewinding.load(Ordering::SeqCst)
+    }
+
+    pub async fn rewind(
+        &self,
+        target: &protocol::RewindTarget,
+        action: protocol::RewindAction,
+    ) -> protocol::RewindOutcome {
+        self.rewind_with(target, action, &rewind::Timing::default())
+            .await
+    }
+
+    pub async fn rewind_with(
+        &self,
+        target: &protocol::RewindTarget,
+        action: protocol::RewindAction,
+        timing: &rewind::Timing,
+    ) -> protocol::RewindOutcome {
+        let refused = |message: &str| protocol::RewindOutcome {
+            ok: false,
+            message: message.to_string(),
+            restored_text: None,
+            stopped_screen: None,
+        };
+        let (status, has_prompt) = {
+            let meta = self.meta.lock().expect("ロックが壊れていない");
+            (meta.status, meta.pending_prompt.is_some())
+        };
+        if status != SessionStatus::WaitingInput {
+            return refused(
+                "入力待ちのときだけ巻き戻せます。Claude の作業や確認が終わってからもう一度どうぞ",
+            );
+        }
+        if has_prompt {
+            return refused("答えを待っている確認があるので、巻き戻しは始められません");
+        }
+        let Some(_in_flight) = self.begin_rewind() else {
+            return refused("ほかの巻き戻しが進んでいる最中です");
+        };
+        rewind::run(self, target, action, timing).await
+    }
+
+    fn begin_rewind(&self) -> Option<RewindInFlight<'_>> {
+        self.rewinding
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| RewindInFlight { session: self })
+    }
+
+    pub fn sync_screen_relay(&self, now: Timestamp) -> Option<Option<protocol::ScreenRelay>> {
+        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
+        let (status, has_prompt) = {
+            let meta = self.meta.lock().expect("ロックが壊れていない");
+            (meta.status, meta.pending_prompt.is_some())
+        };
+        let allowed =
+            !has_prompt && !self.is_rewinding() && !matches!(status, SessionStatus::Ended { .. });
+        let observation = relay::Observation {
+            now,
+            mark: self.scrollback_mark(),
+            allowed,
+            working: status == SessionStatus::Working,
+        };
+        let verdict = self.relay.observe(&observation, || self.rendered_screen());
+        match verdict {
+            relay::Verdict::Unchanged => None,
+            relay::Verdict::Changed(relay) => {
+                self.meta.lock().expect("ロックが壊れていない").screen_relay = relay.clone();
+                Some(relay)
+            }
+        }
+    }
+
+    pub fn drop_screen_relay(&self) -> bool {
+        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
+        let was_published = self.relay.clear();
+        if was_published {
+            self.meta.lock().expect("ロックが壊れていない").screen_relay = None;
+        }
+        was_published
+    }
+
     /// 会話が進んだ状態で出る「Switch model?」に答える（設計§11）。
     ///
     /// **画面を読んでから送る。** 既定のカーソルは「はい」の側にあるが、決め打ちで
@@ -2115,6 +2220,7 @@ impl Session {
         text: &str,
         attachments: &[String],
     ) -> anyhow::Result<()> {
+        self.refuse_while_rewinding()?;
         let (body, submit) = input::encode_parts_with(text, attachments);
         // 印を数えるのは**書いたあとに届いたぶんだけ**にする。末尾から探すと、前回の
         // 送信で出た印に当たって「もう出ている」と誤って進む（`answer_switch_confirmation`
@@ -2165,6 +2271,7 @@ impl Session {
     /// **確かめられないまま確定しない。** 確定だけが通ると、**本文の無い空の送信**に
     /// なって相手のターンを1つ消費する（`await_image_marks` が確定を送らないのと同じ筋）。
     pub async fn send_command_confirmed(&self, text: &str) -> anyhow::Result<()> {
+        self.refuse_while_rewinding()?;
         let (body, submit) = input::encode_parts(text);
         // 探す相手は**送る文そのもの**。TUI は入力欄を描き直すので、書いた直後の
         // 目盛りより後ろに必ず現れる
@@ -2796,6 +2903,20 @@ impl Session {
     fn status_snapshot(&self) -> (SessionStatus, u32, Timestamp) {
         let meta = self.meta.lock().expect("ロックが壊れていない");
         (meta.status, meta.subagent_active, meta.last_activity_at)
+    }
+}
+
+impl rewind::Terminal for Session {
+    fn screen(&self) -> String {
+        self.rendered_screen()
+    }
+
+    fn columns(&self) -> u16 {
+        self.terminal_size.lock().expect("ロックが壊れていない").0
+    }
+
+    fn press(&self, bytes: &[u8]) -> anyhow::Result<()> {
+        self.write_input(bytes)
     }
 }
 
@@ -4251,6 +4372,7 @@ impl SessionManager {
                 context_usage: None,
                 effort: None,
                 pending_prompt: None,
+                screen_relay: None,
                 rate_limits: None,
                 cost: None,
             }),
@@ -4281,6 +4403,9 @@ impl SessionManager {
             model_alias: Mutex::new(initial_alias),
             model_switching: AtomicBool::new(false),
             effort_switching: AtomicBool::new(false),
+            rewinding: AtomicBool::new(false),
+            relay: relay::RelayCell::default(),
+            relay_sync: Mutex::new(()),
             // 画面を作るかどうかは**報告先が決める**（設計§7-2・§22 読み替え2）
             screen: self.events.screens_enabled().then(|| {
                 screen::TermEmulator::new(
@@ -5415,12 +5540,75 @@ impl SessionManager {
             "確認が出ました（答えを待ちます）"
         );
         session.sync_prompt_meta(self.events.as_ref());
+        if session.drop_screen_relay() {
+            self.emit_screen_relay(session, None);
+        }
         Some(prompt::PromptWaiter::new(
             Arc::clone(self),
             Arc::clone(session),
             request_id,
             receiver,
         ))
+    }
+
+    fn emit_screen_relay(&self, session: &Session, relay: Option<protocol::ScreenRelay>) {
+        tracing::info!(
+            card_id = %session.card_id,
+            shown = relay.is_some(),
+            lines = relay.as_ref().map_or(0, |relay| relay.text.lines().count()),
+            "画面の中継が変わりました"
+        );
+        self.events.emit(ServerMessage::ScreenRelay {
+            card_id: session.card_id,
+            relay,
+        });
+    }
+
+    pub fn start_rewind(
+        self: &Arc<Self>,
+        card_id: CardId,
+        target: protocol::RewindTarget,
+        action: protocol::RewindAction,
+    ) -> Result<(), String> {
+        let session = self
+            .get(card_id)
+            .ok_or_else(|| "セッションが見つかりません".to_string())?;
+        let manager = Arc::clone(self);
+        tracing::info!(
+            %card_id,
+            nth_from_latest = target.nth_from_latest,
+            action = action.as_str(),
+            "巻き戻しを始めます"
+        );
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let outcome = session.rewind(&target, action).await;
+            if outcome.ok {
+                tracing::info!(
+                    %card_id,
+                    action = action.as_str(),
+                    restored = outcome.restored_text.is_some(),
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "巻き戻しが終わりました"
+                );
+            } else {
+                tracing::warn!(
+                    %card_id,
+                    action = action.as_str(),
+                    reason = %outcome.message,
+                    stopped_screen_lines = outcome
+                        .stopped_screen
+                        .as_ref()
+                        .map_or(0, |screen| screen.lines().count()),
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "巻き戻しを止めました"
+                );
+            }
+            manager
+                .events
+                .emit(ServerMessage::RewindOutcome { card_id, outcome });
+        });
+        Ok(())
     }
 
     /// 答えを待つ確認を消す。**消したときだけ `true`**（無ければ何も配らない）。
@@ -5964,6 +6152,9 @@ impl SessionManager {
             let changed = session.sweep(&input);
             if changed.any() {
                 self.publish(session, changed);
+            }
+            if let Some(relay) = session.sync_screen_relay(now_ms()) {
+                self.emit_screen_relay(session, relay);
             }
         }
         self.sweep_auto_sleep(&sessions);
@@ -6587,6 +6778,9 @@ mod tests {
             // 呼び手へ返り、`local.rs` / `link.rs` が `ServerMessage::Error` へ
             // 移して画面まで運ぶ（`send_instruction_with` と同じ道）
             "self.write_input(&submit)?;", // send_command_confirmed
+            // 巻き戻しの状態機械が1手ずつ送る口。失敗は呼び手（`rewind::run`）が
+            // 結果の `ok:false` へ移して画面まで運ぶ
+            "self.write_input(bytes)", // rewind::Terminal::press
         ];
 
         // **試験の側は数えない。** この検査自身が許した綴りを並べているので、
@@ -6902,6 +7096,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         }

@@ -74,6 +74,33 @@ enum Mode {
     Server,
 }
 
+/// `session rewind --action` の値。
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum RewindActionArg {
+    /// 会話とコードを、その発言の前へ戻す
+    RestoreBoth,
+    /// 会話だけを、その発言の前へ戻す
+    RestoreConversation,
+    /// コードだけを、その発言の前へ戻す
+    RestoreCode,
+    /// その発言以降の会話を要約する
+    SummarizeFrom,
+    /// その発言より前の会話を要約する
+    SummarizeUpTo,
+}
+
+impl RewindActionArg {
+    fn into_protocol(self) -> protocol::RewindAction {
+        match self {
+            Self::RestoreBoth => protocol::RewindAction::RestoreBoth,
+            Self::RestoreConversation => protocol::RewindAction::RestoreConversation,
+            Self::RestoreCode => protocol::RewindAction::RestoreCode,
+            Self::SummarizeFrom => protocol::RewindAction::SummarizeFrom,
+            Self::SummarizeUpTo => protocol::RewindAction::SummarizeUpTo,
+        }
+    }
+}
+
 /// `session answer --approve-plan` の値。
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum PlanModeArg {
@@ -446,6 +473,26 @@ enum SessionCmd {
         /// 段階（low / medium / high / xhigh / max）
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(protocol::EFFORT_LEVELS))]
         level: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// 会話・コードを、指定した発言の前へ巻き戻す（結果が返るまで待つ）
+    ///
+    /// 実体は、本物の TUI の `/rewind` を画面を読みながら操作すること。入力待ちのときだけ
+    /// 始められ、発言の本文が合わなければ確定せずに止まる（終了コード1。止めた画面を添える）。
+    /// `--nth` は一覧の並びで、いちばん新しい発言が 0。要約は数十秒〜2分かかる。
+    Rewind {
+        /// カードID。先頭の数文字で足りる
+        id: String,
+        /// 最新の発言から数えた番号（いちばん新しい発言が 0）
+        #[arg(long, value_name = "N")]
+        nth: u32,
+        /// 巻き戻す発言の先頭（60文字まで。一覧の表示と食い違えば止まる）
+        #[arg(long, value_name = "文")]
+        head: String,
+        /// 巻き戻しの種類
+        #[arg(long, value_enum)]
+        action: RewindActionArg,
         #[command(flatten)]
         out: OutputArgs,
     },
@@ -1493,6 +1540,16 @@ async fn client_session(
             let outcome = client::answer_prompt(target, &id, request_id.as_deref(), &spec).await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
         }
+        SessionCmd::Rewind {
+            id,
+            nth,
+            head,
+            action,
+            out,
+        } => {
+            let outcome = client::rewind(target, &id, nth, &head, action.into_protocol()).await?;
+            println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
+        }
         SessionCmd::Mode { id, mode, out } => {
             let outcome = client::set_mode(target, &id, &mode).await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
@@ -2378,6 +2435,10 @@ mod tests {
                 // **生バイトは1つも運ばない**——運ぶのはカードIDだけで、材料は
                 // サーバ側の記録が持っている
                 "revive",
+                // 発言を選んで巻き戻す（構造化ビューの巻き戻し）。**運ぶのはカードID・
+                // 発言の位置と先頭・巻き戻しの種類だけ**で、キーはセッションホストが
+                // 画面を読みながら1つずつ送る。生バイトは1つも通らない
+                "rewind",
                 "rm",
                 "screen",
                 "send",

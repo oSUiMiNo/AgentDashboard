@@ -30,6 +30,8 @@ pub enum Attempt {
     Effort,
     /// 答えを待っている確認に答える
     Answer,
+    /// 会話・コードを巻き戻す
+    Rewind,
     /// 端末を開く
     Terminal,
 }
@@ -42,6 +44,7 @@ impl Attempt {
             Self::Model => "モデルを切り替えて",
             Self::Effort => "エフォートを切り替えて",
             Self::Answer => "確認に答えて",
+            Self::Rewind => "巻き戻して",
             Self::Terminal => "端末を開いて",
         }
     }

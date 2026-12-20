@@ -19,8 +19,8 @@
 
 use crate::{
     AgentId, CardId, ClaudeLoginFingerprint, ContextUsage, ModelId, PendingPrompt, PermissionMode,
-    PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, Timestamp, TreeNode,
-    ws::ErrorKind,
+    PromptAnswer, RateLimits, RewindAction, RewindOutcome, RewindTarget, ScreenRelay, SessionCost,
+    SessionMeta, SessionStatus, Timestamp, TreeNode, ws::ErrorKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -459,6 +459,13 @@ pub enum AgentMessage {
         /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
         #[serde(default)]
         supports_prompt_answer: bool,
+        /// **rewind**（[`ServerToAgent::Rewind`]）を実行できるか。上の15個とまったく同じ形で、
+        /// 名乗らない PC へは投げない（古い PC は知らない種別を無視するので、押しても何も
+        /// 返らないまま待たされる）。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_rewind: bool,
     },
     /// カード1枚の最新（意味は [`crate::ws::ServerMessage::SessionUpsert`] と同じ）。
     ///
@@ -521,6 +528,22 @@ pub enum AgentMessage {
     Prompt {
         card_id: CardId,
         prompt: Option<PendingPrompt>,
+    },
+    /// 画面の中継だけの差分更新（意味は [`crate::ws::ServerMessage::ScreenRelay`] と同じ）。
+    ///
+    /// [`AgentMessage::Prompt`] と同じ「軽い便」。`None` は「ダイアログが消えた」で、
+    /// **消える向きも運ぶ**。正本は [`SessionMeta::screen_relay`]。
+    ///
+    /// **足しても [`A2S_VERSION`] は上げない。** 古いサーバは知らない種別を受けても
+    /// 接続を保つ。
+    ScreenRelay {
+        card_id: CardId,
+        relay: Option<ScreenRelay>,
+    },
+    /// rewind の結果（意味は [`crate::ws::ServerMessage::RewindOutcome`] と同じ）。揮発。
+    RewindOutcome {
+        card_id: CardId,
+        outcome: RewindOutcome,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -874,6 +897,15 @@ pub enum ServerToAgent {
         request_id: String,
         answer: PromptAnswer,
     },
+    /// 会話・コードを巻き戻す（意味は [`crate::ws::ClientMessage::Rewind`] と同じ）。
+    ///
+    /// **結果は [`AgentMessage::RewindOutcome`] で返る**（前提を満たさないときも `ok: false`）。
+    /// 投げる前に**名乗り**（`supports_rewind`）を見ること。
+    Rewind {
+        card_id: CardId,
+        target: RewindTarget,
+        action: RewindAction,
+    },
     Resize {
         card_id: CardId,
         cols: u16,
@@ -1179,6 +1211,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         }
@@ -1262,6 +1295,7 @@ mod tests {
                 supports_fs_search: true,
                 supports_effort: true,
                 supports_prompt_answer: true,
+                supports_rewind: true,
             },
             AgentMessage::SessionUpsert {
                 session: Box::new(sample_meta()),
@@ -1311,6 +1345,26 @@ mod tests {
             AgentMessage::Prompt {
                 card_id,
                 prompt: None,
+            },
+            AgentMessage::ScreenRelay {
+                card_id,
+                relay: Some(ScreenRelay {
+                    text: "Trust this folder?".to_string(),
+                    requested_at: 1_766_200_000_000,
+                }),
+            },
+            AgentMessage::ScreenRelay {
+                card_id,
+                relay: None,
+            },
+            AgentMessage::RewindOutcome {
+                card_id,
+                outcome: RewindOutcome {
+                    ok: true,
+                    message: "巻き戻しました".to_string(),
+                    restored_text: Some("本文".to_string()),
+                    stopped_screen: None,
+                },
             },
             // **窓を2本入れる。** 1本だけ置くと、並びが本当に並びとして往復するのか
             // （本数を固定していないか）を誰も見ていないことになる
@@ -1488,6 +1542,14 @@ mod tests {
                 card_id,
                 request_id: "9f2c".to_string(),
                 answer: PromptAnswer::Allow { suggestion: None },
+            },
+            ServerToAgent::Rewind {
+                card_id,
+                target: RewindTarget {
+                    nth_from_latest: 1,
+                    text_head: "先頭".to_string(),
+                },
+                action: RewindAction::RestoreConversation,
             },
             ServerToAgent::Resize {
                 card_id,
@@ -1951,6 +2013,7 @@ mod tests {
             supports_fs_search,
             supports_effort,
             supports_prompt_answer,
+            supports_rewind,
             agent_version,
             ..
         } = parsed
@@ -1984,6 +2047,8 @@ mod tests {
         assert!(!supports_effort);
         // 確認への答えも同じ。名乗らないホストへ投げると、答えたつもりで何も起きない
         assert!(!supports_prompt_answer);
+        // rewind も同じ。名乗らないホストへ投げると、結果が返らないまま待たされる
+        assert!(!supports_rewind);
         assert_eq!(agent_version, "0.1.5");
     }
 

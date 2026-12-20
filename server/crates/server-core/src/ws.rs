@@ -786,6 +786,30 @@ async fn handle_request(
             }
         }
 
+        // 会話・コードの巻き戻し（操作の強化 rewind）。結果は `RewindOutcome` で返る。
+        //
+        // **渡せなかったときだけ `Error`**。前提を満たさない断り（応答中・ダイアログ中・
+        // 発言が見つからない）は、向こう側が `ok: false` の結果で返す
+        ClientMessage::Rewind {
+            card_id,
+            target,
+            action,
+        } => {
+            if !state.agent.exists(card_id) {
+                send_error(
+                    outbound,
+                    Some(card_id),
+                    bodiless_reason(state, identity, card_id, Attempt::Rewind),
+                    ErrorKind::Other,
+                )
+                .await;
+                return;
+            }
+            if let Err(message) = state.agent.rewind(card_id, target, action).await {
+                send_error(outbound, Some(card_id), message, ErrorKind::Other).await;
+            }
+        }
+
         // 抜け殻のカードを、元の CLI セッションで起こし直す
         // （接続断のカードを復旧ボタンで戻す 設計§3-5・§4-2）。
         //
@@ -1293,6 +1317,7 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::SetModel { card_id, .. }
         | ClientMessage::SetEffort { card_id, .. }
         | ClientMessage::AnswerPrompt { card_id, .. }
+        | ClientMessage::Rewind { card_id, .. }
         | ClientMessage::SendInput { card_id, .. }
         | ClientMessage::Resize { card_id, .. }
         | ClientMessage::PtyFlow { card_id, .. }
@@ -1785,6 +1810,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         };

@@ -911,6 +911,95 @@ pub struct SessionMeta {
     /// 線に何も乗らない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_prompt: Option<PendingPrompt>,
+    /// **フックの確認でも rewind でもない、TUI の選択のダイアログ**が出ているときの画面の末尾
+    /// （操作の強化 画面の中継）。
+    ///
+    /// 質問・権限確認・プラン承認はフックで答えられる（[`SessionMeta::pending_prompt`]）。
+    /// それ以外のダイアログ（信頼の確認・MCP の入力要求・アンケートなど）は構造化ビューでは
+    /// 読めないので、画面の文字をそのまま渡し、キーを押せるようにする安全網。
+    ///
+    /// [`SessionMeta::pending_prompt`] と同じ流儀：**DB へ書かない**・無いときは欄ごと省く・
+    /// 軽い便（[`crate::ws::ServerMessage::ScreenRelay`]）でも運ぶが正本はこちら。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_relay: Option<ScreenRelay>,
+}
+
+/// 画面の中継で運ぶ、TUI の画面の末尾（[`SessionMeta::screen_relay`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenRelay {
+    /// 画面の末尾（最大24行。各行の末尾の空白は削ってある）
+    pub text: String,
+    /// この画面が出ていると見なした時刻（他の `Timestamp` と同じミリ秒）
+    pub requested_at: Timestamp,
+}
+
+/// rewind で選ぶ操作（TUI の選択肢の1つに当たる）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RewindAction {
+    /// `Restore code and conversation`
+    RestoreBoth,
+    /// `Restore conversation`
+    RestoreConversation,
+    /// `Restore code`（ファイルの編集が無い発言には無い選択肢）
+    RestoreCode,
+    /// `Summarize from here`
+    SummarizeFrom,
+    /// `Summarize up to here`
+    SummarizeUpTo,
+}
+
+impl RewindAction {
+    /// 記録に書く綴り。**JSON の綴りと同じ。**
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RestoreBoth => "restore_both",
+            Self::RestoreConversation => "restore_conversation",
+            Self::RestoreCode => "restore_code",
+            Self::SummarizeFrom => "summarize_from",
+            Self::SummarizeUpTo => "summarize_up_to",
+        }
+    }
+
+    /// TUI の選択肢に出る文言。**画面の行をこの文言で探す**（番号の位置には頼らない）。
+    pub fn tui_label(self) -> &'static str {
+        match self {
+            Self::RestoreBoth => "Restore code and conversation",
+            Self::RestoreConversation => "Restore conversation",
+            Self::RestoreCode => "Restore code",
+            Self::SummarizeFrom => "Summarize from here",
+            Self::SummarizeUpTo => "Summarize up to here",
+        }
+    }
+
+    /// コードの巻き戻しに関わる（ファイルの編集が無い発言には選択肢が無い）。
+    pub fn touches_code(self) -> bool {
+        matches!(self, Self::RestoreBoth | Self::RestoreCode)
+    }
+}
+
+/// 巻き戻す発言の指定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewindTarget {
+    /// TUI のメニュー（発言の一覧）の**最新を 0** とした順番
+    pub nth_from_latest: u32,
+    /// 突き合わせ用の、発言の本文の先頭（60文字まで）。**画面の一覧の該当行がこれで
+    /// 始まらなければ、確定せずに止める**（別の発言を巻き戻さないため）
+    pub text_head: String,
+}
+
+/// rewind の結果（利用者へそのまま見せられる形）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewindOutcome {
+    pub ok: bool,
+    /// 利用者向けの短い説明（日本語）
+    pub message: String,
+    /// 入力欄へ戻った本文
+    #[serde(default)]
+    pub restored_text: Option<String>,
+    /// 止めたときの画面の末尾の文字
+    #[serde(default)]
+    pub stopped_screen: Option<String>,
 }
 
 /// 答えを待っている確認の種類（[`PendingPrompt::kind`]）。**ツール名から決める。**
@@ -1529,6 +1618,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         }
@@ -1613,6 +1703,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         };
@@ -1650,6 +1741,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         };
@@ -2037,6 +2129,7 @@ mod tests {
                 context_usage: None,
                 effort: None,
                 pending_prompt: None,
+                screen_relay: None,
                 rate_limits: None,
                 cost: None,
             }
@@ -2101,6 +2194,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         };
@@ -2143,6 +2237,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         };

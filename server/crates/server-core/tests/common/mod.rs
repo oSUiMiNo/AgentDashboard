@@ -370,6 +370,7 @@ pub fn hello(name: &str) -> AgentMessage {
         supports_fs_search: true,
         supports_effort: true,
         supports_prompt_answer: true,
+        supports_rewind: true,
     }
 }
 
@@ -401,6 +402,7 @@ pub fn meta(card_id: CardId) -> SessionMeta {
         context_usage: None,
         effort: None,
         pending_prompt: None,
+        screen_relay: None,
         rate_limits: None,
         cost: None,
     }

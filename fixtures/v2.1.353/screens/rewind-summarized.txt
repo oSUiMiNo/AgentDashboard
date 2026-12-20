@@ -1,0 +1,40 @@
+
+
+✻ Crunched for 2s · done 3:15 PM
+
+❯ 1つ目を選ぶ。hello.txt を作って。Bash ツールで echo hello > hello.txt を今すぐ実行して。
+
+●hello.txtを作成しました。作業フォルダ/home/dashboard-user/.cache/AgentDashboard-work/tui-captures/playの直下に、中身h
+  の1行で入っています。
+
+✻ Baked for 2s · done 3:15 PM
+
+❯ Edit ツールで hello.txt の内容 hello を「hello world」に書き換えて。
+
+❯ 編集したら、ファイルの中身を教えて
+
+● hello.txt の中身は次の1行です。
+
+  hello world
+
+  2行目は空です。
+
+✻ Worked for 4s · done 3:16 PM
+
+❯ https://example.com を WebFetch ツールで取得して、一文で要約して。
+
+● このページは、文書やサンプルで自由に使えるよう用意された「Example
+  Domain」のページで、実在のサービスではないため、テストや監視には使わないよう注意書きがあります。
+
+  出典：https://example.com（WebFetch で取得。原文は確かめていない要約の結果です）
+
+✻ Cogitated for 4s · done 3:16 PM
+
+● Summarized conversation
+    ⎿  Summarized 8 messages from this point
+       (ctrl+o to expand history)
+                                                                       Conversation summarized (ctrl+o to see history)
+─────────────────────────────────────────────────────────────────────────────────────────── append-question-mark-hello ─
+❯ こんにちは、とだけ答えて
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

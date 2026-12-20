@@ -125,6 +125,9 @@ pub const MODE_CAP: Duration = Duration::from_secs(60);
 pub const EFFORT_CAP: Duration = Duration::from_secs(30);
 /// 確認への答え。答えを渡してから確認が消えた知らせが届くまでは1往復ぶん
 pub const PROMPT_CAP: Duration = Duration::from_secs(30);
+/// 巻き戻し。画面を1キーずつ読む作業で、**要約は数十秒〜2分かかる**（セッションホスト側の
+/// 上限 150 秒に、メニューを開く・選ぶ時間を足した）。先に CLI が諦めないこと
+pub const REWIND_CAP: Duration = Duration::from_secs(200);
 /// 名前を付ける（名前付け設計§11-2）。**記録へ書くだけ**なので PTY を待たない
 pub const NICKNAME_CAP: Duration = Duration::from_secs(30);
 /// メモの反映。**記録へ書いてから配られる**（設計§9-1）ので、待つのは1往復ぶん。
@@ -251,6 +254,9 @@ pub enum Goal {
     /// **`SessionUpsert` の写しでは決めない。** 接続直後の写しは、答えが断られる前に
     /// 「確認が無い」と見えることがあり、断られたのに満ちてしまう。断りは `Error` が決める
     PromptAnswered { card: CardId, request_id: String },
+    /// `rewind`：そのカードの `RewindOutcome` が来る。**`ok: false` はその場で断り**として落ちる
+    /// （止めた画面を添える）。結果は1回きりの知らせなので、写しでは決めない
+    Rewound { card: CardId },
 }
 
 impl Goal {
@@ -508,6 +514,30 @@ impl Goal {
                 }
                 _ => Step::Continue,
             },
+            Self::Rewound { card } => match message {
+                ServerMessage::RewindOutcome { card_id, outcome } if card_id == card => {
+                    if outcome.ok {
+                        let human = match &outcome.restored_text {
+                            Some(text) => format!("{}\n戻った本文：{text}", outcome.message),
+                            None => outcome.message.clone(),
+                        };
+                        return done(human, message);
+                    }
+                    let screen = outcome
+                        .stopped_screen
+                        .as_deref()
+                        .map(|screen| format!("\n--- 止めたときの画面 ---\n{screen}"))
+                        .unwrap_or_default();
+                    Step::Fail(format!("{}{screen}", outcome.message))
+                }
+                ServerMessage::SessionUpsert { session } if session.card_id == *card => {
+                    if let SessionStatus::Ended { .. } = session.status {
+                        return Step::Fail("待っている間にセッションが終了しました".to_string());
+                    }
+                    Step::Continue
+                }
+                _ => Step::Continue,
+            },
             Self::ModeApplied { card, mode } => {
                 if let ServerMessage::SessionUpsert { session } = message
                     && session.card_id == *card
@@ -550,7 +580,8 @@ impl Goal {
             | Self::ModelApplied { card, .. }
             | Self::ModeApplied { card, .. }
             | Self::EffortApplied { card, .. }
-            | Self::PromptAnswered { card, .. } => Some(card),
+            | Self::PromptAnswered { card, .. }
+            | Self::Rewound { card } => Some(card),
             // **メモはカードに紐づかない**（宛先はアカウントか CLI セッション）
             Self::MemosSeen { .. } => None,
         }
@@ -790,6 +821,7 @@ mod tests {
             context_usage: None,
             effort: None,
             pending_prompt: None,
+            screen_relay: None,
             rate_limits: None,
             cost: None,
         }

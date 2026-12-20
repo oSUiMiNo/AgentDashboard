@@ -1541,6 +1541,40 @@ pub async fn answer_prompt(
     outcome
 }
 
+/// `session rewind`。巻き戻しの結果（`RewindOutcome`）が返るまで待つ。
+///
+/// **断り（応答中・発言が一覧に無い・本文が合わない）は終了コード1**で、止めたときの画面を
+/// 添える。時間切れ（終了コード3）は「結果を確かめられなかった」で、**巻き戻しが済んでいる
+/// かもしれない**——送り直す前に `session screen` で確かめること。
+pub async fn rewind(
+    target: &Target,
+    prefix: &str,
+    nth_from_latest: u32,
+    text_head: &str,
+    action: protocol::RewindAction,
+) -> Result<Outcome, ClientError> {
+    let card = resolve_card_id(target, prefix).await?;
+    let mut ws = ws::Ws::connect(target).await?;
+    ws.send(&ClientMessage::Rewind {
+        card_id: card,
+        target: protocol::RewindTarget {
+            nth_from_latest,
+            text_head: text_head.to_string(),
+        },
+        action,
+    })
+    .await?;
+    let outcome = wait::run(
+        &mut ws,
+        Goal::Rewound { card },
+        "巻き戻し",
+        wait::REWIND_CAP,
+    )
+    .await;
+    ws.close().await;
+    outcome
+}
+
 /// `session mode`。`permission_mode` が要求した値になるまで待つ。
 pub async fn set_mode(target: &Target, prefix: &str, mode: &str) -> Result<Outcome, ClientError> {
     let card = resolve_card_id(target, prefix).await?;

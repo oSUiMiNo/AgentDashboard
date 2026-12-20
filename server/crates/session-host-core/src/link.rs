@@ -381,6 +381,14 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
             card_id: *card_id,
             prompt: prompt.clone(),
         },
+        ServerMessage::ScreenRelay { card_id, relay } => AgentMessage::ScreenRelay {
+            card_id: *card_id,
+            relay: relay.clone(),
+        },
+        ServerMessage::RewindOutcome { card_id, outcome } => AgentMessage::RewindOutcome {
+            card_id: *card_id,
+            outcome: outcome.clone(),
+        },
         // **`agent_id` はここで落とす。** ブラウザ向けの便は「どの PC のものか」を
         // 持つが、PC に名乗らせてはいけない——帰属を決めるのはサーバの仕事であり
         // （`ReportOrigin`）、名乗れる形にすると他人の PC を騙る道ができる。
@@ -1126,6 +1134,7 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // 投げる前に断る（押しても何も起きないままにしない）
         supports_effort: true,
         supports_prompt_answer: true,
+        supports_rewind: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1868,6 +1877,18 @@ fn apply_command(
             }
         }
 
+        // 巻き戻し。画面を1キーずつ読む長い作業なので別のタスクで走り、結果は
+        // `RewindOutcome` の便で上へ返る（前提を満たさないときも `ok: false` の結果）
+        ServerToAgent::Rewind {
+            card_id,
+            target,
+            action,
+        } => {
+            if let Err(reason) = manager.start_rewind(card_id, target, action) {
+                report_error(manager, card_id, reason, ErrorKind::NotFound);
+            }
+        }
+
         // 画面の配信（§7-4）。視聴者が現れた・居なくなった、の2つしか来ない
         ServerToAgent::SubScreen {
             card_id,
@@ -2296,6 +2317,26 @@ mod tests {
                 card_id,
                 prompt: None,
             },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: Some(protocol::ScreenRelay {
+                    text: "Trust this folder?".to_string(),
+                    requested_at: 1,
+                }),
+            },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: None,
+            },
+            ServerMessage::RewindOutcome {
+                card_id,
+                outcome: protocol::RewindOutcome {
+                    ok: true,
+                    message: "巻き戻しました".to_string(),
+                    restored_text: Some("本文".to_string()),
+                    stopped_screen: None,
+                },
+            },
         ];
 
         for event in &運ぶと決めたもの {
@@ -2314,6 +2355,14 @@ mod tests {
                 (
                     ServerMessage::Prompt { prompt: 元, .. },
                     AgentMessage::Prompt { prompt: 写, .. },
+                ) => assert_eq!(元, 写, "写しで値が変わっている"),
+                (
+                    ServerMessage::ScreenRelay { relay: 元, .. },
+                    AgentMessage::ScreenRelay { relay: 写, .. },
+                ) => assert_eq!(元, 写, "写しで値が変わっている"),
+                (
+                    ServerMessage::RewindOutcome { outcome: 元, .. },
+                    AgentMessage::RewindOutcome { outcome: 写, .. },
                 ) => assert_eq!(元, 写, "写しで値が変わっている"),
                 _ => panic!("{event:?} が別の種別へ写っている"),
             }

@@ -176,6 +176,9 @@ impl AskingCell {
 
 impl Session {
     pub(super) fn sync_asking(&self, now: Timestamp) -> bool {
+        if self.is_rewinding() {
+            return false;
+        }
         let cell = &self.asking;
         let (status, owned) = {
             let meta = self.meta.lock().expect("ロックが壊れていない");

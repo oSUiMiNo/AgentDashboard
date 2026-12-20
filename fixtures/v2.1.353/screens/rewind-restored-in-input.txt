@@ -1,0 +1,40 @@
+
+✻ Baked for 2s · done 3:15 PM
+
+❯ Edit ツールで hello.txt の内容 hello を「hello world」に書き換えて。
+
+  Read 1 file
+
+● Update(hello.txt)
+  ⎿  Added 1 line, removed 1 line
+      1 -hello
+      1 +hello world
+
+❯ 編集したら、ファイルの中身を教えて
+
+  Read 1 file
+
+● hello.txt の中身は次の1行です。
+
+  hello world
+
+  2行目は空です。
+
+✻ Worked for 4s · done 3:16 PM
+
+❯ https://example.com を WebFetch ツールで取得して、一文で要約して。
+
+● Fetch(https://example.com)
+  ⎿  Received 577 bytes (200 OK)
+
+● このページは、文書やサンプルで自由に使えるよう用意された「Example
+  Domain」のページで、実在のサービスではないため、テストや監視には使わないよう注意書きがあります。
+
+  出典：https://example.com（WebFetch で取得。原文は確かめていない要約の結果です）
+
+✻ Cogitated for 4s · done 3:16 PM
+
+─────────────────────────────────────────────────────────────────────────────────────────── append-question-mark-hello ─
+❯ hello.txt の末尾に「!」を足す小さな作業の計画を立てて、ExitPlanMode で承認を求めて。
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

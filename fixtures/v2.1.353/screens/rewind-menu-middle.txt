@@ -1,0 +1,40 @@
+
+✻ Worked for 2s · done 3:19 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ scroll wheel is sending arrow keys · pageup/pagedown to scroll ▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    ↑ 5 more
+    AskUserQuestion で、好きな果物を3つの選択肢（りんご・バナナ・みかん、短い説明つき）から1つ選ぶ質問を1問だけし…
+    No code changes
+
+    AskUserQuestion の選択肢に preview（markdown の短い ASCII 図）を付けて、2つのレイアウト案（A: 左サイドバー、B…
+    No code changes
+
+    Bash ツールで echo hello > hello.txt を実行して。
+    No code changes
+
+    Bash ツールで echo hello > hello.txt を実行して。
+    No code changes
+
+    Bash ツールで echo hello > hello.txt を実行して。
+    No code changes
+
+    1つ目を選ぶ。hello.txt を作って。Bash ツールで echo hello > hello.txt を今すぐ実行して。
+    Code changes unknown
+
+    Edit ツールで hello.txt の内容 hello を「hello world」に書き換えて。
+    hello.txt +1 -1
+
+    https://example.com を WebFetch ツールで取得して、一文で要約して。
+    No code changes
+
+  ❯ hello.txt の末尾に「!」を足す小さな作業の計画を立てて、ExitPlanMode で承認を求めて。
+    2 files changed +12 -1
+
+
+
+    ↓ 9 more
+
+  ↑/↓ to navigate · enter to continue · esc to cancel
