@@ -37,7 +37,9 @@ import { Button } from '@/components/ui/button'
 import { KeyboardGlyph } from '@/components/ui/glyphs'
 import { Composer } from '@/components/Composer/Composer'
 import { Dpad } from '@/components/Dpad/Dpad'
+import { requestEscRestore } from '@/lib/composerBridge'
 import { EscHoldButton } from '@/components/InputDock/EscHoldButton'
+import { PromptDock } from '@/components/PromptDock/PromptDock'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { useCoarsePointer, useLandscape } from '@/lib/pointer'
@@ -107,6 +109,12 @@ export function InputDock({
 
   return (
     <div data-testid="input-dock" className="flex shrink-0 flex-col gap-2">
+      {/*
+        **答えを待つ質問・許可・計画の確認は、入力欄の真上に出す**（操作の強化 設計§3-1）。
+        購読は `PromptDock` の中に閉じる——待ちの出入りで入力欄や十字を再描画しない。
+        端末を見ているときも、横並びでも同じ台が出る（`compact` で分岐しない）。
+      */}
+      <PromptDock cardId={cardId} />
       {/*
         出入りを支援技術へ伝える。**空のまま先に DOM へ置く**——支援技術は
         動的な変化しか読まないので、あとから領域ごと現れても読まれない。
@@ -197,7 +205,10 @@ export function InputDock({
                 ref={escRef}
                 disabled={ended}
                 touch={coarse}
-                onFire={() => sendTerminalKey(cardId, 'esc')}
+                onFire={() => {
+                  sendTerminalKey(cardId, 'esc')
+                  requestEscRestore(cardId)
+                }}
               />
 
               {/*

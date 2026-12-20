@@ -216,7 +216,67 @@ export interface SessionMeta {
    * タブと古いサーバの組み合わせ）。読む側は `undefined` を `null` と同じに扱う。
    */
   effort?: string | null
+  /**
+   * **いま答えを待っている1件**（構造化ビューの操作の強化 設計§2-2）。選択式の質問・権限確認・
+   * プラン承認のどれか。`null` と欄が無いのは**同じ意味**で「待っているものは無い」。
+   *
+   * サーバは DB へ書かない（再起動で消えてよい）。新しく繋いだ画面には `session_upsert` のこの欄で
+   * 現状が届き、出入りは軽い便 `prompt` が運ぶ。**欄ごと省かれることがある**ので `?` を付けて
+   * いる（`effort` と同じ理由。読む側は `undefined` を `null` と同じに扱う）。
+   */
+  pending_prompt?: PendingPrompt | null
 }
+
+/**
+ * 答えを待っているものの種類（設計§2-1）。サーバが `tool_name` から決める：
+ * `AskUserQuestion` → `question`、`ExitPlanMode` → `plan`、それ以外 → `permission`。
+ */
+export type PromptKind = 'question' | 'permission' | 'plan'
+
+/**
+ * 答えを待っている1件（設計§2-1）。フックが受け取った入力をほぼそのまま運ぶ。
+ *
+ * `tool_input` と `suggestions` の中身は**道具ごとに違い、Claude Code の版でも変わる**ので、
+ * 型を決め打たない。読む側（`components/PromptDock/promptModel.ts`）が1か所で、知らない形でも
+ * 落ちずに読む。
+ */
+export interface PendingPrompt {
+  /** フックの1回ごとに採番。**答えにこれを添える**（古い画面の答えで別の確認を許可しないため） */
+  request_id: string
+  kind: PromptKind
+  tool_name: string
+  tool_input: unknown
+  /** フックの `permission_suggestions` の要素そのまま。無ければ空の配列 */
+  suggestions: unknown[]
+  /** フックが名乗った権限モードのまま。無ければ欄ごと省かれる */
+  permission_mode?: string
+  /** ミリ秒（他の時刻欄と同じ単位） */
+  requested_at: number
+}
+
+/** 質問1つへの答え。`values` が複数なら複数選択、自由入力は書いた文を1つだけ入れる。 */
+export interface QuestionAnswer {
+  question: string
+  values: string[]
+}
+
+/**
+ * 画面からサーバへ返す答え（設計§2-3）。`kind` で見分ける。
+ *
+ * | `kind` | 意味 |
+ * |---|---|
+ * | `question` | 質問ごとの答え |
+ * | `allow` | 許可。`suggestion` があれば `suggestions[n]` つきで許可（このセッションの間など） |
+ * | `deny` | 拒否。`message` は Claude へそのまま届く |
+ * | `plan_approve` | プランの承認。`auto`＝自動で進める、`manual`＝1つずつ確認 |
+ * | `plan_revise` | 計画の直しの依頼 |
+ */
+export type PromptAnswer =
+  | { kind: 'question'; answers: QuestionAnswer[] }
+  | { kind: 'allow'; suggestion: number | null }
+  | { kind: 'deny'; message: string | null; interrupt: boolean }
+  | { kind: 'plan_approve'; mode: 'auto' | 'manual' }
+  | { kind: 'plan_revise'; message: string }
 
 /**
  * エフォートとして受け付ける5つの段階（`/effort` の引数。弱い順）。
@@ -644,6 +704,13 @@ export type ClientMessage =
   | { t: 'memo_check'; id: string; checked: boolean }
   /** チェックは「片付ける」であって「消す」ではないので、別の口にしてある。 */
   | { t: 'memo_remove'; id: string }
+  /**
+   * いま待っている質問・権限確認・プラン承認に答える（構造化ビューの操作の強化 設計§2-3）。
+   *
+   * **`request_id` を必ず添える。** 合わない・もう消えている答えは、サーバが捨てて `error` を返す。
+   * 画面は答えを送ったあとも、`prompt` の便が `null` を運んでくるまで台を消さない。
+   */
+  | { t: 'answer_prompt'; card_id: CardId; request_id: string; answer: PromptAnswer }
 
 /** サーバ → ブラウザ。 */
 export type ServerMessage =
@@ -760,6 +827,13 @@ export type ServerMessage =
    * 受け手が並べ直すことになり、並びを決める場所が2つに割れる。
    */
   | { t: 'memos'; target: AnnotationTarget; memos: MemoView[] }
+  /**
+   * 答えを待つものが出た・消えた（構造化ビューの操作の強化 設計§2-2）。`prompt: null` が「消えた」。
+   *
+   * `effort` と同じ「軽い便」で、記録を1行も書き換えずに配る。正本は `SessionMeta.pending_prompt`。
+   * 消える向きも運ぶ——答えた・ターミナルで答えた・待ちが上限に達した、のどれでも `null` が来る。
+   */
+  | { t: 'prompt'; card_id: CardId; prompt: PendingPrompt | null }
 
 /**
  * アプリ全体の知らせ1件（トーストとベル設計§4-1・§6-1）。
@@ -1233,6 +1307,50 @@ export function statusDetail(status: SessionStatus): string | undefined {
     return undefined
   }
   return status.ok ? '終了コード 0 で終わりました' : '異常終了しました'
+}
+
+/**
+ * 答えを待っているものの、状態の欄に出す言葉（構造化ビューの操作の強化 設計§3-5）。
+ *
+ * 「権限確認待ち」の1語だと、質問にもプラン承認にも当たってしまい、**何に答えればよいかが
+ * 一覧から読めない**。種類ごとに1語ずつ持つ。
+ */
+export function promptStatusLabel(kind: PromptKind): string {
+  switch (kind) {
+    case 'question':
+      return '質問待ち'
+    case 'permission':
+      return '許可待ち'
+    case 'plan':
+      return '計画の確認待ち'
+  }
+}
+
+type WithPrompt = Pick<SessionMeta, 'status' | 'pending_prompt'>
+
+/**
+ * カードに出す状態の言葉。**答えを待つものがあるあいだは、その種類の言葉に差し替える。**
+ * 終わったカードは対象外（終わったあとに待ちが残っていても、読ませるのは「終わった」）。
+ */
+export function statusLabelOf(meta: WithPrompt): string {
+  if (meta.pending_prompt && meta.status.kind !== 'ended') {
+    return promptStatusLabel(meta.pending_prompt.kind)
+  }
+  return statusLabel(meta.status)
+}
+
+/**
+ * 色・記号・動きを決めるための状態。**答えを待つものがあれば、既存の「回答待ち」
+ * （`waiting_permission`）と同じ系統へ寄せる。**
+ *
+ * サーバが先に状態を `waiting_permission` へ寄せていても、後から寄せても、同じ見た目になる
+ * ——便の着く順が前後しても、色が「作業中」のまま質問の言葉だけが出る時間を作らない。
+ */
+export function effectiveStatus(meta: WithPrompt): SessionStatus {
+  if (meta.pending_prompt && meta.status.kind !== 'ended') {
+    return { kind: 'waiting_permission' }
+  }
+  return meta.status
 }
 
 /**

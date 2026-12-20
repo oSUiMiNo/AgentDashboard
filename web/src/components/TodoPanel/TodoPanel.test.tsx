@@ -1,0 +1,110 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Node, TreeNode } from '@/lib/protocol'
+import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
+import { TodoPanel } from './TodoPanel'
+
+const CARD = '11111111-2222-3333-4444-555555555555'
+
+function call(id: string, parent: string | null, name: string, input: unknown, result: unknown = null): TreeNode {
+  const inner: Node = { kind: 'tool_call', name, input, result, status: 'ok', subagent: null }
+  return { id, parent, node: inner, ts: 1, branch: 0 }
+}
+
+const 作る = (id: string, subject: string, activeForm: string) =>
+  call(id, null, 'TaskCreate', { subject, description: subject, activeForm })
+
+beforeEach(() => {
+  clearAllTranscripts()
+})
+
+afterEach(() => {
+  clearAllTranscripts()
+})
+
+describe('固定の「やること」（構造化ビュー強化 設計§4-3）', () => {
+  it('やることが無ければ何も出ない', () => {
+    render(<TodoPanel cardId={CARD} />)
+    expect(screen.queryByTestId('todo-panel')).toBeNull()
+  })
+
+  it('畳んだ状態では、いまの作業と完了の数だけを出す', async () => {
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [
+      作る('c1', '調べる', '調べています'),
+      作る('c2', '書く', '書いています'),
+      作る('c3', '確かめる', '確かめています'),
+      call('s1', null, 'TaskUpdate', { taskId: '1', status: 'completed' }),
+      call('s2', null, 'TaskUpdate', { taskId: '2', status: 'in_progress' }),
+    ])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('書いています'))
+    expect(screen.getByTestId('todo-count')).toHaveTextContent('1/3 完了')
+    expect(screen.queryByTestId('todo-list')).toBeNull()
+  })
+
+  it('押すと全部（未着手・作業中・完了）が出て、もう一度押すと閉じる', async () => {
+    const user = userEvent.setup()
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [
+      作る('c1', '調べる', '調べています'),
+      作る('c2', '書く', '書いています'),
+      作る('c3', '確かめる', '確かめています'),
+      call('s1', null, 'TaskUpdate', { taskId: '1', status: 'completed' }),
+      call('s2', null, 'TaskUpdate', { taskId: '2', status: 'in_progress' }),
+    ])
+    await waitFor(() => expect(screen.getByTestId('todo-toggle')).toBeInTheDocument())
+    await user.click(screen.getByTestId('todo-toggle'))
+    const 一覧 = screen.getByTestId('todo-list')
+    const 行 = within(一覧).getAllByTestId('todo-item')
+    expect(行.map((one) => one.dataset.status)).toEqual(['completed', 'in_progress', 'pending'])
+    expect(行.map((one) => one.textContent)).toEqual(['調べる', '書く', '確かめる'])
+    await user.click(screen.getByTestId('todo-toggle'))
+    expect(screen.queryByTestId('todo-list')).toBeNull()
+  })
+
+  it('外を押すか Esc で閉じる', async () => {
+    const user = userEvent.setup()
+    render(
+      <div>
+        <button type="button" data-testid="outside">外</button>
+        <TodoPanel cardId={CARD} />
+      </div>,
+    )
+    appendNodes(CARD, [作る('c1', '調べる', '調べています')])
+    await waitFor(() => expect(screen.getByTestId('todo-toggle')).toBeInTheDocument())
+    await user.click(screen.getByTestId('todo-toggle'))
+    await user.click(screen.getByTestId('outside'))
+    expect(screen.queryByTestId('todo-list')).toBeNull()
+    await user.click(screen.getByTestId('todo-toggle'))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByTestId('todo-list')).toBeNull()
+  })
+
+  it('TodoWrite でも同じように出る', async () => {
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [
+      call('w1', null, 'TodoWrite', {
+        todos: [
+          { content: '直す', activeForm: '直しています', status: 'in_progress' },
+          { content: '流す', activeForm: '流しています', status: 'pending' },
+        ],
+      }),
+    ])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('直しています'))
+    expect(screen.getByTestId('todo-count')).toHaveTextContent('0/2 完了')
+  })
+
+  it('サブエージェントの中の TodoWrite は混ぜない', async () => {
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [
+      call('t2', null, 'Agent', { description: '子' }),
+      { id: 'agent:a1', parent: 't2', node: { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 }, ts: 2, branch: 0 },
+      call('inner', 'agent:a1', 'TodoWrite', {
+        todos: [{ content: '子のやること', activeForm: '子がやっています', status: 'in_progress' }],
+      }),
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(screen.queryByTestId('todo-panel')).toBeNull()
+  })
+})

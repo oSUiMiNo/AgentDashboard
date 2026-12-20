@@ -49,6 +49,8 @@ import { HostFsError, readBlob } from '@/lib/hostfs'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
 import { diffForTool } from '@/lib/diff'
+import { AskAnswerBody } from '@/components/PromptDock/AskAnswerBody'
+import { askSummary } from '@/components/PromptDock/askAnswer'
 import {
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
@@ -67,11 +69,13 @@ import {
   originOf,
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
-import { getNode, toggleCommand, toggleRaw } from '@/stores/transcript'
+import { getNode, ownerCardOf, toggleCommand, toggleRaw } from '@/stores/transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
+import { QueuedActions } from './QueuedActions'
+import { useOpenSubagent } from '@/lib/subagentSheetContext'
 import { DiffPreview } from './DiffPreview'
 import { DiffView } from './DiffView'
 import { FoldHeader } from './FoldHeader'
@@ -117,7 +121,7 @@ function heading(node: Node): { label: string; tone: string } {
       return { label: '思考', tone: 'text-muted-foreground' }
     case 'tool_call':
       // **活動の行は暗く**（要望1・設計§12-1）。発言との主従を、明度でさらに開ける
-      return { label: node.name, tone: 'text-violet-300/60' }
+      return { label: node.name === 'AskUserQuestion' ? '質問' : node.name, tone: 'text-violet-300/60' }
     case 'subagent':
       return { label: `サブエージェント ${node.agent_type}`, tone: 'text-amber-300' }
     case 'image':
@@ -227,7 +231,7 @@ function summary(node: Node): string {
     case 'queued_message':
       return ''
     case 'tool_call':
-      return summarizeInput(node.input)
+      return node.name === 'AskUserQuestion' ? askSummary(node) : summarizeInput(node.input)
     case 'subagent':
       return `深さ ${node.spawn_depth}`
     case 'image':
@@ -291,7 +295,7 @@ export const TranscriptRow = memo(function TranscriptRow({
   // 最後が `NodeRowView` へ落ちるので、**型検査では捕まらない**（新しい行が
   // `row.node` の無いまま流れ込む）
   if (row.kind === 'queued-more') {
-    return <QueuedMore row={row} />
+    return <QueuedMore cardId={cardId} row={row} />
   }
   if (row.kind === 'images') {
     // **束ねた並びから、画像のノードを引き直す。** 行はIDだけを持つ
@@ -330,15 +334,16 @@ export const TranscriptRow = memo(function TranscriptRow({
  * **置き場所は待ちの塊の中**（`stores/transcript.ts` の `pushQueued`）。塊ごと画面の
  * いちばん下へ回るので、**この行だけが届いた順の位置に取り残されることは無い**。
  */
-function QueuedMore({ row }: { row: QueuedMoreRow }) {
+function QueuedMore({ cardId, row }: { cardId: CardId; row: QueuedMoreRow }) {
   return (
     <div
       data-testid="transcript-row"
       data-kind="queued-more"
       data-count={row.count}
-      className="text-muted-foreground py-1 pl-1 text-sm"
+      className="py-1 pl-1 text-sm"
     >
-      ほか {row.count} 件が待っています
+      <div className="text-muted-foreground">ほか {row.count} 件が待っています</div>
+      <QueuedActions cardId={cardId} rowId={row.id} />
     </div>
   )
 }
@@ -494,6 +499,18 @@ function NodeRowView({
     <RowBody node={row.node} cardId={cardId} row={row} onToggleBody={onToggleBody} />
   )
 
+  const openSubagent = useOpenSubagent()
+  const openButton = row.node.kind === 'subagent' && openSubagent !== null && (
+    <button
+      type="button"
+      data-testid="subagent-open"
+      onClick={() => openSubagent(row.id)}
+      className="bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground ml-1 shrink-0 rounded-full px-2.5 py-0.5 text-xs"
+    >
+      開く
+    </button>
+  )
+
   return (
     <div
       data-testid="transcript-row"
@@ -517,8 +534,18 @@ function NodeRowView({
         </div>
       ) : (
         <>
-          {head}
+          {openButton ? (
+            <div className="flex min-w-0 items-center">
+              <div className="min-w-0 flex-1">{head}</div>
+              {openButton}
+            </div>
+          ) : (
+            head
+          )}
           {body}
+          {row.node.kind === 'queued_message' && (
+            <QueuedActions cardId={cardId} rowId={row.id} />
+          )}
         </>
       )}
     </div>
@@ -558,7 +585,7 @@ function SlashCommandHead({
   row: NodeRow
   typed: string
 }) {
-  const session = useSessionCard(cardId)
+  const session = useSessionCard(ownerCardOf(cardId))
   return (
     <SlashCommandLine
       typed={typed}
@@ -603,7 +630,7 @@ type ImageNode = Extract<Node, { kind: 'image' }>
  * **束ねた行では、この札を横に並べて折り返す。** 絵の読み込みは1枚ずつ行う。
  */
 function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: CardId }) {
-  const session = useSessionCard(cardId)
+  const session = useSessionCard(ownerCardOf(cardId))
   const host = hostOf(session?.agent_id)
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -1309,8 +1336,12 @@ function ToolCallBody({
   // **差分の読み出しは `diffForTool` 1か所**（設計§7）。プレビューと同じ結果を使う
   const diff = diffForTool(node)
 
+  const ask = node.name === 'AskUserQuestion'
+
   return (
     <div className="row-shell mt-1 ml-6 space-y-2">
+      {ask && <AskAnswerBody node={node} />}
+      {!ask && (
       <div className="record-scope">
         <div className="text-muted-foreground text-xs">入力</div>
         {showsAsFields(input) ? (
@@ -1321,8 +1352,9 @@ function ToolCallBody({
           <PlainValue value={input} />
         )}
       </div>
+      )}
 
-      {diff?.kind === 'changes' ? (
+      {ask ? null : diff?.kind === 'changes' ? (
         <DiffView diff={diff.source} />
       ) : diff?.kind === 'empty-create' ? (
         <p className="text-muted-foreground text-xs">空のファイルを作成</p>

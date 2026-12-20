@@ -80,10 +80,17 @@ import {
   type Attachment,
 } from '@/lib/attachments'
 import { report } from '@/lib/clientLogs'
+import { registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
 import { listDir, readWholeFile, uploadAttachment } from '@/lib/hostfs'
-import { isCandidateAccept, isCandidateMove, isComposerSubmit } from '@/lib/keys'
+import {
+  appendQueuedToDraft,
+  READ_HOLD_MS,
+  shouldRestoreOnEsc,
+  turnRunning,
+} from '@/lib/escRestore'
+import { isCandidateAccept, isCandidateMove, isComposerSubmit, isPlainEscape } from '@/lib/keys'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { 控えを持つ長さ } from '@/lib/sendRestoreWindow'
@@ -131,6 +138,9 @@ interface 控え {
    * 「**読まれたから、もう取り消せない**」を知る本筋である。
    */
   見張りを外す: () => void
+  読まれた: boolean
+  稼働を見た: boolean
+  送った時刻: number
 }
 
 interface Props {
@@ -230,10 +240,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
    * **文も添付も同じ経路で戻る。** 添付の実体はサーバ側に残っている（掃除される
    * のはセッションを畳むときで、送信では消えない）ので、戻したらそのまま送り直せる。
    */
-  const 控えを戻す = () => {
+  const 控えを戻す = (経路: '断り' | '↑' | 'Esc' = '断り'): boolean => {
     const held = 控え中.current
     if (held === null) {
-      return
+      return false
+    }
+    if (held.読まれた && 経路 !== 'Esc') {
+      return false
     }
     控え中.current = null
     clearTimeout(held.timer)
@@ -243,11 +256,73 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       for (const one of held.attachments) {
         releasePreview(one)
       }
-      return
+      return false
     }
     setText(held.text)
     setAttachments(held.attachments)
+    return true
   }
+
+  const statusRef = useRef(status)
+  statusRef.current = status
+
+  const Escで戻せるか = (): boolean => {
+    const held = 控え中.current
+    return (
+      !ended &&
+      shouldRestoreOnEsc({
+        held: held !== null,
+        read: held?.読まれた ?? false,
+        composerEmpty: text === '' && attachments.length === 0,
+        statusKind: status.kind,
+        sinceSentMs: held === null ? Number.POSITIVE_INFINITY : Date.now() - held.送った時刻,
+      })
+    )
+  }
+
+  const Escで戻す = (): boolean => Escで戻せるか() && 控えを戻す('Esc')
+
+  const 読まれたことにする = () => {
+    const held = 控え中.current
+    if (held === null) {
+      return
+    }
+    held.読まれた = true
+    held.見張りを外す = () => {}
+    clearTimeout(held.timer)
+    held.timer = setTimeout(控えを捨てる, READ_HOLD_MS)
+    held.稼働を見た = turnRunning(statusRef.current.kind)
+  }
+
+  const 待ちの本文を入れる = (texts: readonly string[]) => {
+    setText(appendQueuedToDraft(text, texts))
+    inputRef.current?.focus()
+  }
+
+  const 手元の操作 = useRef({ Escで戻す, 待ちの本文を入れる })
+  手元の操作.current = { Escで戻す, 待ちの本文を入れる }
+  useEffect(
+    () =>
+      registerComposer(cardId, {
+        restoreOnEsc: () => 手元の操作.current.Escで戻す(),
+        appendQueued: (texts) => 手元の操作.current.待ちの本文を入れる(texts),
+      }),
+    [cardId],
+  )
+
+  useEffect(() => {
+    const held = 控え中.current
+    if (held === null || !held.読まれた) {
+      return
+    }
+    if (turnRunning(status.kind)) {
+      held.稼働を見た = true
+      return
+    }
+    if (held.稼働を見た || status.kind === 'ended') {
+      控えを捨てる()
+    }
+  }, [status.kind])
 
   // 断りが届いたら、送ったものを戻す（設計§7-2）。**文言は出さない**——
   // `SessionView` が `card-error` として既に出しているので、再掲すると2つ並ぶ
@@ -504,11 +579,14 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
         ),
       ),
       見張りを外す: () => {},
+      読まれた: false,
+      稼働を見た: false,
+      送った時刻: Date.now(),
     }
     控え中.current = held
     // 読まれたら畳む（取り消し 設計§4）。**時間の窓は保険として残す**——
     // 記録が届かない経路（線が切れた等）で永久に開いたままにしないため
-    held.見張りを外す = watchUserMessage(cardId, text, 控えを捨てる)
+    held.見張りを外す = watchUserMessage(cardId, text, 読まれたことにする)
 
     setText('')
     set拡大中(null)
@@ -797,6 +875,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               !event.shiftKey &&
               !event.nativeEvent.isComposing &&
               控え中.current !== null &&
+              !控え中.current.読まれた &&
               text === '' &&
               attachments.length === 0
             ) {
@@ -806,7 +885,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               sendTerminalKey(cardId, 'up')
               // **先に端末へ回してから戻す。** 取り消しには締切があるので、
               // こちらの描画を待たせない
-              控えを戻す()
+              控えを戻す('↑')
+              return
+            }
+            if (isPlainEscape(押し分けの材料) && Escで戻せるか()) {
+              event.preventDefault()
+              sendTerminalKey(cardId, 'esc')
+              控えを戻す('Esc')
               return
             }
             // 送信でないキーは何もせず通す。素の Enter は textarea の既定が改行にする

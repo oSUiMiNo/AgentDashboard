@@ -1,0 +1,267 @@
+import { toDiffSource, type DiffSource } from '@/lib/diff'
+import type { PendingPrompt, QuestionAnswer } from '@/lib/protocol'
+
+export interface QuestionOption {
+  label: string
+  description: string
+}
+
+export interface QuestionItem {
+  question: string
+  header: string
+  multiSelect: boolean
+  options: QuestionOption[]
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+export function parseQuestions(input: unknown): QuestionItem[] {
+  const list = asRecord(input)?.questions
+  if (!Array.isArray(list)) {
+    return []
+  }
+  const items: QuestionItem[] = []
+  for (const entry of list) {
+    const record = asRecord(entry)
+    const question = asString(record?.question)
+    if (record === null || question === null) {
+      continue
+    }
+    const options: QuestionOption[] = []
+    if (Array.isArray(record.options)) {
+      for (const option of record.options) {
+        const optionRecord = asRecord(option)
+        const label = asString(optionRecord?.label)
+        if (optionRecord !== null && label !== null) {
+          options.push({ label, description: asString(optionRecord.description) ?? '' })
+        }
+      }
+    }
+    items.push({
+      question,
+      header: asString(record.header) ?? '',
+      multiSelect: record.multiSelect === true,
+      options,
+    })
+  }
+  return items
+}
+
+export interface QuestionDraft {
+  picked: string[]
+  otherOn: boolean
+  otherText: string
+}
+
+export const EMPTY_DRAFT: QuestionDraft = { picked: [], otherOn: false, otherText: '' }
+
+export function draftValues(item: QuestionItem, draft: QuestionDraft): string[] {
+  const values = item.options.map((option) => option.label).filter((label) => draft.picked.includes(label))
+  const other = draft.otherText.trim()
+  if (draft.otherOn && other !== '') {
+    if (item.multiSelect) {
+      values.push(other)
+    } else {
+      return [other]
+    }
+  }
+  return values
+}
+
+export function isAnswered(item: QuestionItem, draft: QuestionDraft): boolean {
+  return draftValues(item, draft).length > 0
+}
+
+export function buildQuestionAnswers(
+  items: readonly QuestionItem[],
+  drafts: readonly QuestionDraft[],
+): QuestionAnswer[] {
+  return items.map((item, index) => ({
+    question: item.question,
+    values: draftValues(item, drafts[index] ?? EMPTY_DRAFT),
+  }))
+}
+
+export function displayToolName(toolName: string): string {
+  if (!toolName.startsWith('mcp__')) {
+    return toolName
+  }
+  const parts = toolName.split('__').filter((part) => part !== '')
+  return parts.length >= 3 ? `${parts[1]} › ${parts.slice(2).join('__')}` : toolName
+}
+
+export type PermissionBody =
+  | { kind: 'command'; command: string; description: string | null }
+  | { kind: 'diff'; source: DiffSource; replaceAll: boolean }
+  | { kind: 'url'; url: string; prompt: string | null }
+  | { kind: 'json'; text: string }
+
+const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
+
+function linesOf(text: string): string[] {
+  if (text === '') {
+    return []
+  }
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const lines = normalized.split('\n')
+  if (lines[lines.length - 1] === '') {
+    lines.pop()
+  }
+  return lines
+}
+
+function hunkOf(oldText: string, newText: string) {
+  const oldLines = linesOf(oldText)
+  const newLines = linesOf(newText)
+  return {
+    oldStart: 1,
+    oldLines: oldLines.length,
+    newStart: 1,
+    newLines: newLines.length,
+    lines: [...oldLines.map((line) => `-${line}`), ...newLines.map((line) => `+${line}`)],
+  }
+}
+
+function diffBody(toolName: string, input: Record<string, unknown>): PermissionBody | null {
+  if (!EDIT_TOOLS.has(toolName)) {
+    return null
+  }
+  const filePath = asString(input.file_path) ?? asString(input.notebook_path) ?? ''
+  if (toolName === 'Write') {
+    const content = asString(input.content)
+    if (content === null) {
+      return null
+    }
+    const source = toDiffSource({
+      filePath,
+      originalFile: '',
+      structuredPatch: [hunkOf('', content)],
+    })
+    return source === null ? null : { kind: 'diff', source, replaceAll: false }
+  }
+  const pairs: { oldText: string; newText: string }[] = []
+  if (Array.isArray(input.edits)) {
+    for (const entry of input.edits) {
+      const record = asRecord(entry)
+      const oldText = asString(record?.old_string)
+      const newText = asString(record?.new_string)
+      if (oldText !== null && newText !== null) {
+        pairs.push({ oldText, newText })
+      }
+    }
+  } else {
+    const oldText = asString(input.old_string)
+    const newText = asString(input.new_string)
+    if (oldText !== null && newText !== null) {
+      pairs.push({ oldText, newText })
+    }
+  }
+  if (pairs.length === 0) {
+    return null
+  }
+  const source = toDiffSource({
+    filePath,
+    originalFile: 'edit',
+    structuredPatch: pairs.map((pair) => hunkOf(pair.oldText, pair.newText)),
+  })
+  return source === null ? null : { kind: 'diff', source, replaceAll: input.replace_all === true }
+}
+
+export function permissionBody(toolName: string, toolInput: unknown): PermissionBody {
+  const input = asRecord(toolInput)
+  if (input !== null) {
+    const command = asString(input.command)
+    if (command !== null) {
+      return { kind: 'command', command, description: asString(input.description) }
+    }
+    const diff = diffBody(toolName, input)
+    if (diff !== null) {
+      return diff
+    }
+    const url = asString(input.url)
+    if (url !== null) {
+      return { kind: 'url', url, prompt: asString(input.prompt) }
+    }
+  }
+  return { kind: 'json', text: JSON.stringify(toolInput ?? null, null, 2) }
+}
+
+const DESTINATIONS: Record<string, string> = {
+  session: 'このセッションの間',
+  localSettings: 'このプロジェクト（自分用の設定）',
+  projectSettings: 'このプロジェクト（共有の設定）',
+  userSettings: 'すべてのプロジェクト',
+  cliArg: 'この起動の間',
+}
+
+export interface SuggestionView {
+  label: string
+  detail: string | null
+}
+
+function summarizeJson(value: unknown): string {
+  const text = JSON.stringify(value) ?? ''
+  return text.length > 120 ? `${text.slice(0, 120)}…` : text
+}
+
+function ruleText(rule: unknown): string | null {
+  const record = asRecord(rule)
+  const toolName = asString(record?.toolName)
+  if (record === null || toolName === null) {
+    return null
+  }
+  const content = asString(record.ruleContent)
+  return content === null || content === '' ? toolName : `${toolName}(${content})`
+}
+
+export function suggestionView(suggestion: unknown): SuggestionView {
+  const record = asRecord(suggestion)
+  const destinationKey = asString(record?.destination)
+  const destination =
+    destinationKey === null ? null : (DESTINATIONS[destinationKey] ?? destinationKey)
+  const withDestination = (head: string) => (destination === null ? head : `${head}（${destination}）`)
+  if (record === null) {
+    return { label: '許可（候補）', detail: summarizeJson(suggestion) }
+  }
+  const type = asString(record.type)
+  if (type === 'addRules' && record.behavior !== 'deny') {
+    const rules = Array.isArray(record.rules)
+      ? record.rules.map(ruleText).filter((text): text is string => text !== null)
+      : []
+    return { label: withDestination('許可'), detail: rules.length > 0 ? rules.join('、') : null }
+  }
+  if (type === 'setMode') {
+    const mode = asString(record.mode)
+    return {
+      label: withDestination('許可して権限モードを変える'),
+      detail: mode === null ? null : `権限モード：${mode}`,
+    }
+  }
+  if (type === 'addDirectories') {
+    const directories = Array.isArray(record.directories)
+      ? record.directories.filter((entry): entry is string => typeof entry === 'string')
+      : []
+    return {
+      label: withDestination('許可して作業フォルダを足す'),
+      detail: directories.length > 0 ? directories.join('、') : null,
+    }
+  }
+  return { label: withDestination('許可'), detail: summarizeJson(suggestion) }
+}
+
+export function planTextOf(prompt: PendingPrompt): string {
+  const plan = asRecord(prompt.tool_input)?.plan
+  return typeof plan === 'string' ? plan : ''
+}
+
+export function suggestionsOf(prompt: PendingPrompt): unknown[] {
+  return Array.isArray(prompt.suggestions) ? prompt.suggestions : []
+}

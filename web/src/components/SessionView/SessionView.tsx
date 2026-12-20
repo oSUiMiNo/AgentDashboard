@@ -28,12 +28,21 @@ import {
 import { useLocation, useNavigate } from 'react-router'
 import { sessionTarget } from '@/lib/annotationTarget'
 import { Button } from '@/components/ui/button'
-import { BranchGlyph, CloseGlyph, NoteGlyph, PencilGlyph, TrashGlyph } from '@/components/ui/glyphs'
+import {
+  BranchGlyph,
+  CloseGlyph,
+  NoteGlyph,
+  PencilGlyph,
+  SubagentGlyph,
+  TrashGlyph,
+} from '@/components/ui/glyphs'
 import { NoticeBell } from '@/components/NoticeBell/NoticeBell'
 import { PowerButton } from '@/components/ui/power-button'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { InputDock } from '@/components/InputDock/InputDock'
 import { MemoPane } from '@/components/MemoPane/MemoPane'
+import { SubagentSheet } from '@/components/SubagentSheet/SubagentSheet'
+import { TodoPanel } from '@/components/TodoPanel/TodoPanel'
 import { EffortPicker } from '@/components/EffortPicker/EffortPicker'
 import { ModelPicker } from '@/components/ModelPicker/ModelPicker'
 import { PermissionModePicker } from '@/components/PermissionModePicker/PermissionModePicker'
@@ -57,7 +66,8 @@ import {
   reviveReason,
   reviveState,
   statusDetail,
-  statusLabel,
+  statusLabelOf,
+  effectiveStatus,
   statusTone,
 } from '@/lib/protocol'
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
@@ -83,6 +93,8 @@ import {
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useProjects } from '@/stores/projects'
 import { useWsStore } from '@/stores/ws'
+import { useRunningSubagentCount } from '@/stores/transcript'
+import { SubagentSheetContext } from '@/lib/subagentSheetContext'
 
 type View = 'transcript' | 'terminal'
 
@@ -147,6 +159,10 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
+  const [サブエージェントを開いている, setサブエージェントを開いている] = useState(false)
+  const [開いているサブエージェント, set開いているサブエージェント] = useState<string | null>(null)
+  const 実行中のサブエージェント = useRunningSubagentCount(cardId)
+  const サブエージェントの入口 = useRef<HTMLButtonElement>(null)
   const メモの入口 = useRef<HTMLButtonElement>(null)
   // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
@@ -501,7 +517,7 @@ export function SessionView({
             {handle}
             <span
               aria-hidden
-              className={`size-2.5 shrink-0 rounded-full ${statusTone(session.status)}`}
+              className={`size-2.5 shrink-0 rounded-full ${statusTone(effectiveStatus(session))}`}
             />
             {/*
               `ended` は「消息不明」1本（設計§6）。**正常に終わったのか落ちたのかは
@@ -511,7 +527,7 @@ export function SessionView({
               className="text-muted-foreground shrink-0"
               title={statusDetail(session.status)}
             >
-              {statusLabel(session.status)}
+              {statusLabelOf(session)}
             </span>
             {/*
               **セッションの名前**（名前付け設計§9-1）。**カードの小窓と同じ見せ方**に
@@ -647,7 +663,7 @@ export function SessionView({
                 置き場所は §39.6 の並びに従い、**見せ方を変える群と始末する群の間**へ
                 1つの群として挟む——枝を作るのはどちらでもなく「増やす」操作である
               */}
-              {(compact || session.claude_session_id !== null) && (
+              {
                 <div className="ml-3 flex shrink-0 items-center gap-2">
                   {session.claude_session_id !== null && (
                     <Button
@@ -665,6 +681,31 @@ export function SessionView({
                       <NoteGlyph className="size-3.5" />
                     </Button>
                   )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    ref={サブエージェントの入口}
+                    data-testid="subagent-toggle"
+                    title="このセッションのサブエージェント"
+                    aria-label="このセッションのサブエージェント"
+                    aria-expanded={サブエージェントを開いている}
+                    onClick={() => {
+                      setサブエージェントを開いている((前) => !前)
+                      set開いているサブエージェント(null)
+                    }}
+                    className="ops-raised relative shrink-0"
+                  >
+                    <SubagentGlyph className="size-3.5" />
+                    {実行中のサブエージェント > 0 && (
+                      <span
+                        data-testid="subagent-running-count"
+                        className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-300 px-1 text-[10px] leading-none font-semibold text-black"
+                      >
+                        {実行中のサブエージェント}
+                      </span>
+                    )}
+                  </Button>
                   {compact && (
                     <BranchButton
                       busy={branching}
@@ -675,7 +716,7 @@ export function SessionView({
                     />
                   )}
                 </div>
-              )}
+              }
               <div className="ml-3 flex shrink-0 items-center gap-2">
                 <PowerButton
                   on={revivable.kind === 'live'}
@@ -806,9 +847,33 @@ export function SessionView({
           </div>
         </div>
         {/* 表示していない側もマウントしたまま隠す（作り直さないため） */}
-        <div inert={幕} className={`flex min-h-0 flex-1 flex-col ${view === 'transcript' ? '' : 'hidden'}`}>
-          <TranscriptTree key={session.card_id} cardId={session.card_id} />
-        </div>
+        <SubagentSheetContext.Provider
+          value={(nodeId) => {
+            setサブエージェントを開いている(true)
+            set開いているサブエージェント(nodeId)
+          }}
+        >
+          <div
+            inert={幕}
+            className={`@container relative flex min-h-0 flex-1 gap-3 ${view === 'transcript' ? '' : 'hidden'}`}
+          >
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <TranscriptTree key={session.card_id} cardId={session.card_id} />
+            </div>
+            {サブエージェントを開いている && (
+              <SubagentSheet
+                cardId={session.card_id}
+                selected={開いているサブエージェント}
+                onSelect={set開いているサブエージェント}
+                onClose={() => {
+                  setサブエージェントを開いている(false)
+                  set開いているサブエージェント(null)
+                  サブエージェントの入口.current?.focus()
+                }}
+              />
+            )}
+          </div>
+        </SubagentSheetContext.Provider>
         <div
           inert={幕}
           className={`flex min-h-0 min-w-0 flex-1 flex-col ${view === 'terminal' ? '' : 'hidden'}`}
@@ -880,6 +945,7 @@ export function SessionView({
           data-dock-layer=""
           className={浮かせる ? 'session-dock-float' : 'shrink-0'}
         >
+          {view === 'transcript' && <TodoPanel cardId={session.card_id} />}
           <InputDock
             cardId={session.card_id}
             status={session.status}

@@ -52,6 +52,7 @@ import type {
   FlowState,
   ModelId,
   PermissionMode,
+  PromptAnswer,
   ServerMessage,
   SessionMeta,
   SessionStatus,
@@ -67,6 +68,7 @@ import {
   patchSessionContextUsage,
   patchSessionEffort,
   patchSessionCost,
+  patchSessionPrompt,
   patchSessionStatus,
   removeSession,
   setCardError,
@@ -211,6 +213,13 @@ interface WsState {
    * `nickname` が `null` なら消す。
    */
   setNickname: (cardId: CardId, nickname: string | null) => void
+  /**
+   * いま待っている質問・権限確認・プラン承認に答える（構造化ビューの操作の強化 設計§2-3）。
+   *
+   * **楽観更新しない。** 台を畳むのは、サーバが配る `prompt: null` を受けたとき——先に畳むと、
+   * 断られた答え（古い `requestId`）に気づけない。**送れたら真**（線が切れているときは偽）。
+   */
+  answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer) => boolean
   /**
    * 過去の CLI セッションを指定して、新しいカードで起こす（名前付け設計§9-4）。
    *
@@ -710,6 +719,9 @@ export const useWsStore = create<WsState>((set) => ({
     send({ t: 'set_nickname', card_id: cardId, nickname })
   },
 
+  answerPrompt: (cardId, requestId, answer) =>
+    send({ t: 'answer_prompt', card_id: cardId, request_id: requestId, answer }),
+
   recall: (claudeSessionId, mode = null, agentId = null) =>
     // 宛先は**選ばれているときだけ**載せる（`spawn` と同じ形）。null のときは
     // キーごと省く——`protocol.test.ts` がその形を固定している
@@ -825,6 +837,10 @@ function handleJson(raw: string, set: SetState) {
     case 'effort':
       // **一部だけを当てる近道**。`statusLine` が3秒ごとに告げ、変わったときだけ飛ぶ
       patchSessionEffort(message.card_id, message.effort)
+      break
+    case 'prompt':
+      // **出る向きも消える向きも運ぶ**（設計§2-2）。`null` を落とすと、答え済みの台が居座る
+      patchSessionPrompt(message.card_id, message.prompt)
       break
     case 'rate_limits':
       // **宛先はカードではなくアカウント内の全ブラウザ**（status設計「便」）。

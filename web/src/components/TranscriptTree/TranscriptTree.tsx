@@ -25,7 +25,17 @@ import {
 } from '@/lib/tailAnchor'
 import type { CardId } from '@/lib/protocol'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
-import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound, useTranscript } from '@/stores/transcript'
+import {
+  isSubagentView,
+  ownerCardOf,
+  toggleActivity,
+  toggleBody,
+  toggleDiff,
+  toggleFold,
+  toggleNode,
+  toggleRewound,
+  useTranscript,
+} from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
@@ -71,12 +81,15 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
-  const sessionStatus = useSessionCard(cardId)?.status
+  const sessionStatus = useSessionCard(ownerCardOf(cardId))?.status
   const working = showsWorking(sessionStatus) && rows.length > 0
   const footer = working ? WORKING_FOOTER_PX : 0
 
   // 開いている間だけ購読する。閉じたカードの履歴を受け取り続けない
-  useEffect(() => subscribeTranscript(cardId), [cardId, subscribeTranscript])
+  useEffect(
+    () => (isSubagentView(cardId) ? undefined : subscribeTranscript(cardId)),
+    [cardId, subscribeTranscript],
+  )
 
   /*
     行へ渡す手は**同一性を保つ**。`TranscriptRow` は `memo` で包んであるが、ここで

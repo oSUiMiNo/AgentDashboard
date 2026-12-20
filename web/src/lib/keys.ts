@@ -649,6 +649,17 @@ export function isCandidateMove(
   return null
 }
 
+export function isPlainEscape(event: CandidateKeyState): boolean {
+  return (
+    event.key === 'Escape' &&
+    !event.isComposing &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  )
+}
+
 /**
  * 端末へ頼めるキー。**意味であって、バイト列ではない**（設計§5）。
  *
@@ -656,7 +667,15 @@ export function isCandidateMove(
  * 組み立てる余地が構造的に無いので、「Enter の扱いを直したのに十字ボタンだけ
  * 取り残される」という、このファイルがまさに防ごうとしている失敗を型で消せる。
  */
-export type TerminalKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'esc'
+export type TerminalKey =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'enter'
+  | 'esc'
+  | 'ctrl-x'
+  | 'ctrl-s'
 
 /** 矢印の終端バイト。前置きが `ESC [` か `ESC O` かはモードで決まる。 */
 const CURSOR_FINAL: Record<'up' | 'down' | 'right' | 'left', string> = {
@@ -691,6 +710,12 @@ export function sequenceFor(
   }
   if (key === 'esc') {
     return '\x1b'
+  }
+  if (key === 'ctrl-x') {
+    return '\x18'
+  }
+  if (key === 'ctrl-s') {
+    return '\x13'
   }
   const prefix = applicationCursorKeys === true ? '\x1bO' : '\x1b['
   return prefix + CURSOR_FINAL[key]

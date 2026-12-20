@@ -24,6 +24,8 @@ import type { CardId, Node, NodeId, SessionStatus, TreeNode } from '@/lib/protoc
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
+import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
+import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { hasContextUsageHead } from '@/lib/machineMessage'
 import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
 import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
@@ -287,6 +289,8 @@ interface CardState {
   foldOwners: Map<string, NodeId[]>
   immutableRows: WeakMap<TreeNode, NodeRow>
   singleFolds: WeakMap<TreeNode, FoldRow>
+  subagents: SubagentEntry[] | null
+  todos: TodoSummary | null
 }
 
 const cards = new Map<string, CardState>()
@@ -323,6 +327,8 @@ function stateOf(cardId: CardId): CardState {
       immutableRows: new WeakMap(),
       singleFolds: new WeakMap(),
       foldOwners: new Map(),
+      subagents: null,
+      todos: null,
     }
     cards.set(cardId, state)
   }
@@ -1165,6 +1171,8 @@ function flush() {
       }
     }
     if (!changed) continue
+    state.subagents = null
+    state.todos = null
     promoteRemarks(state)
     resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
@@ -1456,6 +1464,191 @@ function subscribe(cardId: CardId, listener: () => void): () => void {
 /** いまの行の並びを取る（購読しない読み取り）。 */
 export function getRows(cardId: CardId): FlatRow[] {
   return snapshot(cardId)
+}
+
+const NO_SUBAGENTS: SubagentEntry[] = []
+
+function subagentsOf(cardId: CardId): SubagentEntry[] {
+  const state = cards.get(cardId)
+  if (!state) {
+    return NO_SUBAGENTS
+  }
+  if (state.subagents === null) {
+    const next = deriveSubagents(state.byId, state.children)
+    state.subagents = next.length === 0 ? NO_SUBAGENTS : next
+  }
+  return state.subagents
+}
+
+export function getSubagents(cardId: CardId): SubagentEntry[] {
+  return subagentsOf(cardId)
+}
+
+export function useSubagents(cardId: CardId): SubagentEntry[] {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => subagentsOf(cardId),
+    () => NO_SUBAGENTS,
+  )
+}
+
+export function useRunningSubagentCount(cardId: CardId): number {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => subagentsOf(cardId).filter((entry) => entry.running).length,
+    () => 0,
+  )
+}
+
+const NO_TODOS: TodoSummary = { items: [], done: 0, current: null }
+
+function insideSubagent(state: CardState, item: TreeNode): boolean {
+  const seen = new Set<NodeId>()
+  let parent = item.parent
+  while (parent !== null && !seen.has(parent)) {
+    seen.add(parent)
+    const up = state.byId.get(parent)
+    if (!up) {
+      return false
+    }
+    if (up.node.kind === 'subagent') {
+      return true
+    }
+    parent = up.parent
+  }
+  return false
+}
+
+function todosOf(cardId: CardId): TodoSummary {
+  const state = cards.get(cardId)
+  if (!state) {
+    return NO_TODOS
+  }
+  if (state.todos === null) {
+    const calls = []
+    for (const item of state.byId.values()) {
+      if (isTodoCall(item.node) && !insideSubagent(state, item)) {
+        calls.push(item.node)
+      }
+    }
+    state.todos = calls.length === 0 ? NO_TODOS : summarizeTodos(calls)
+  }
+  return state.todos
+}
+
+export function getTodos(cardId: CardId): TodoSummary {
+  return todosOf(cardId)
+}
+
+const lastTodos = new Map<CardId, { signature: string; summary: TodoSummary }>()
+
+function stableTodosOf(cardId: CardId): TodoSummary {
+  const next = todosOf(cardId)
+  if (next === NO_TODOS) {
+    lastTodos.delete(cardId)
+    return NO_TODOS
+  }
+  const signature = JSON.stringify(next.items)
+  const kept = lastTodos.get(cardId)
+  if (kept && kept.signature === signature) {
+    return kept.summary
+  }
+  lastTodos.set(cardId, { signature, summary: next })
+  return next
+}
+
+export function useTodos(cardId: CardId): TodoSummary {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => stableTodosOf(cardId),
+    () => NO_TODOS,
+  )
+}
+
+export const SUBAGENT_VIEW_PREFIX = '#subagent-view:'
+
+export function subagentViewId(cardId: CardId, nodeId: NodeId): CardId {
+  return `${SUBAGENT_VIEW_PREFIX}${cardId}|${nodeId}`
+}
+
+export function isSubagentView(id: CardId): boolean {
+  return id.startsWith(SUBAGENT_VIEW_PREFIX)
+}
+
+export function ownerCardOf(id: CardId): CardId {
+  if (!id.startsWith(SUBAGENT_VIEW_PREFIX)) {
+    return id
+  }
+  const rest = id.slice(SUBAGENT_VIEW_PREFIX.length)
+  return rest.slice(0, rest.indexOf('|'))
+}
+
+export function mountSubagentView(cardId: CardId, nodeId: NodeId): () => void {
+  const viewId = subagentViewId(cardId, nodeId)
+  let known = new Map<NodeId, TreeNode>()
+  let source: CardState | undefined
+  const sync = () => {
+    const now = cards.get(cardId)
+    if (now !== source) {
+      known = new Map()
+      source = now
+      resetTranscript(viewId)
+    }
+    if (!now) {
+      return
+    }
+    const fresh: TreeNode[] = []
+    for (const id of descendantIds(now.children, nodeId)) {
+      const item = now.byId.get(id)
+      if (!item || known.get(id) === item) {
+        continue
+      }
+      known.set(id, item)
+      fresh.push(item.parent === nodeId ? { ...item, parent: null } : item)
+    }
+    if (fresh.length > 0) {
+      appendNodes(viewId, fresh)
+    }
+  }
+  const stop = subscribe(cardId, sync)
+  sync()
+  return () => {
+    stop()
+    resetTranscript(viewId)
+  }
+}
+
+export function queuedTexts(cardId: CardId): string[] {
+  const state = cards.get(cardId)
+  if (!state) {
+    return []
+  }
+  const texts: string[] = []
+  for (const item of state.byId.values()) {
+    if (item.node.kind === 'queued_message' && !item.node.taken) {
+      texts.push(item.node.text)
+    }
+  }
+  return texts
+}
+
+export function queuedTailIdOf(rows: readonly FlatRow[]): string | null {
+  const last = rows[rows.length - 1]
+  if (!last) {
+    return null
+  }
+  if (last.kind === 'queued-more') {
+    return last.id
+  }
+  return last.kind === 'node' && last.node.kind === 'queued_message' ? last.id : null
+}
+
+export function useQueuedTail(cardId: CardId): string | null {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => queuedTailIdOf(foldViewport(cardId)?.deferredRows?.() ?? snapshot(cardId)),
+    () => null,
+  )
 }
 
 /** 平らにした履歴を購読する。 */

@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_DRAFT,
+  buildQuestionAnswers,
+  displayToolName,
+  draftValues,
+  isAnswered,
+  parseQuestions,
+  permissionBody,
+  suggestionView,
+} from './promptModel'
+
+const item = (multiSelect: boolean) => ({
+  question: 'Q',
+  header: 'H',
+  multiSelect,
+  options: [
+    { label: 'a', description: '' },
+    { label: 'b', description: '' },
+    { label: 'c', description: '' },
+  ],
+})
+
+describe('質問の読み取り', () => {
+  it('壊れた入力でも落ちず、読める分だけ返す', () => {
+    expect(parseQuestions(null)).toEqual([])
+    expect(parseQuestions({ questions: 3 })).toEqual([])
+    expect(parseQuestions({ questions: [{ header: 'x' }, { question: 'Q', options: 'z' }] })).toEqual([
+      { question: 'Q', header: '', multiSelect: false, options: [] },
+    ])
+  })
+
+  it('options[].preview は読まない', () => {
+    const [first] = parseQuestions({
+      questions: [
+        { question: 'Q', options: [{ label: 'a', description: 'd', preview: '<b>x</b>' }] },
+      ],
+    })
+    expect(first.options[0]).toEqual({ label: 'a', description: 'd' })
+  })
+})
+
+describe('下書きから答えを作る', () => {
+  it('未選択は未回答、選べば回答済み', () => {
+    expect(isAnswered(item(false), EMPTY_DRAFT)).toBe(false)
+    expect(isAnswered(item(false), { ...EMPTY_DRAFT, picked: ['a'] })).toBe(true)
+  })
+
+  it('自由入力を選んでも空文字なら未回答', () => {
+    expect(isAnswered(item(false), { picked: [], otherOn: true, otherText: '  ' })).toBe(false)
+    expect(isAnswered(item(false), { picked: [], otherOn: true, otherText: 'x' })).toBe(true)
+  })
+
+  it('複数選択は選択肢の順に並び、自由入力が最後に付く', () => {
+    expect(
+      draftValues(item(true), { picked: ['c', 'a'], otherOn: true, otherText: 'zzz' }),
+    ).toEqual(['a', 'c', 'zzz'])
+  })
+
+  it('単一選択で自由入力を選んだら、それだけが答えになる', () => {
+    expect(draftValues(item(false), { picked: ['a'], otherOn: true, otherText: 'zzz' })).toEqual([
+      'zzz',
+    ])
+  })
+
+  it('answers は質問の順に、質問文と値の組で出る', () => {
+    expect(
+      buildQuestionAnswers([item(false), item(true)], [
+        { ...EMPTY_DRAFT, picked: ['b'] },
+        { ...EMPTY_DRAFT, picked: ['a', 'b'] },
+      ]),
+    ).toEqual([
+      { question: 'Q', values: ['b'] },
+      { question: 'Q', values: ['a', 'b'] },
+    ])
+  })
+})
+
+describe('権限確認の本文', () => {
+  it('Bash は命令をそのまま', () => {
+    expect(permissionBody('Bash', { command: 'ls\npwd', description: 'd' })).toMatchObject({
+      kind: 'command',
+      command: 'ls\npwd',
+    })
+  })
+
+  it('Write は差分に、WebFetch は URL に、それ以外は JSON になる', () => {
+    expect(
+      permissionBody('Write', { file_path: '/a.txt', content: 'hi' }).kind,
+    ).toBe('diff')
+    expect(permissionBody('WebFetch', { url: 'https://x.test' }).kind).toBe('url')
+    expect(permissionBody('Foo', { a: 1 })).toMatchObject({ kind: 'json' })
+  })
+
+  it('MCP のツール名は「サーバ › ツール」に直す', () => {
+    expect(displayToolName('mcp__srv__do_it')).toBe('srv › do_it')
+    expect(displayToolName('Bash')).toBe('Bash')
+  })
+})
+
+describe('許可の候補の言い方', () => {
+  it('保存先から「許可（…）」の言葉を作る', () => {
+    const view = suggestionView({
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'session',
+    })
+    expect(view.label).toBe('許可（このセッションの間）')
+    expect(view.detail).toContain('npm test:*')
+  })
+
+  it('知らない形は JSON の要約で出し、落ちない', () => {
+    const view = suggestionView({ type: 'somethingNew', x: 1 })
+    expect(view.label.startsWith('許可')).toBe(true)
+    expect(view.detail).toContain('somethingNew')
+  })
+})

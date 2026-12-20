@@ -11,9 +11,12 @@
  * 「両方の画面に出る」ことの根拠**なので、ここで分岐を試すと、あとから分岐を足しても
  * 気づけない試験を書くことになる（設計§9-2）。
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
 import { Composer } from './Composer'
+import { dropDraft } from '@/lib/drafts'
+import { requestEscRestore, requestQueueFill } from '@/lib/composerBridge'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -757,6 +760,145 @@ describe('送った直後の ↑', () => {
     await waitFor(() => expect(anyComposerBusy()).toBe(false))
     上を押す()
     await waitFor(() => expect(anyComposerBusy()).toBe(true))
+  })
+})
+
+describe('Esc で入力欄へ戻す（構造化ビュー強化 設計§4-1）', () => {
+  let 端末へ: ReturnType<typeof vi.fn<typeof terminalBridge.sendTerminalKey>>
+
+  beforeEach(() => {
+    cleanup()
+    dropDraft(CARD, null)
+    端末へ = vi.fn()
+    vi.spyOn(terminalBridge, 'sendTerminalKey').mockImplementation(端末へ)
+  })
+
+  function 状態つきで置く(status: ComponentProps<typeof Composer>['status']) {
+    render(<Composer cardId={CARD} status={status} host={HOST} />)
+  }
+
+  async function 送る(text = 'とりけしたい') {
+    fireEvent.change(screen.getByTestId('composer-input'), { target: { value: text } })
+    fireEvent.submit(screen.getByTestId('composer'))
+    await waitFor(() => expect(sendInput).toHaveBeenCalled())
+  }
+
+  function Escを押す(init: Record<string, unknown> = {}) {
+    return fireEvent.keyDown(screen.getByTestId('composer-input'), { key: 'Escape', ...init })
+  }
+
+  function 入力欄の字() {
+    return (screen.getByTestId('composer-input') as HTMLTextAreaElement).value
+  }
+
+  it('送った直後で入力欄が空なら、端末へ Esc を送り、文を入力欄へ戻す', async () => {
+    状態つきで置く(動いている)
+    await 送る('戻ってきてほしい')
+    expect(Escを押す()).toBe(false)
+    expect(端末へ).toHaveBeenCalledWith(CARD, 'esc')
+    await waitFor(() => expect(入力欄の字()).toBe('戻ってきてほしい'))
+  })
+
+  it('控えが無ければ、Esc を奪わず端末へも送らない', () => {
+    状態つきで置く(動いている)
+    expect(Escを押す()).toBe(true)
+    expect(端末へ).not.toHaveBeenCalled()
+  })
+
+  it('入力欄に字があれば戻さない', async () => {
+    状態つきで置く(動いている)
+    await 送る()
+    fireEvent.change(screen.getByTestId('composer-input'), { target: { value: '打ち直し中' } })
+    expect(Escを押す()).toBe(true)
+    expect(端末へ).not.toHaveBeenCalled()
+    expect(入力欄の字()).toBe('打ち直し中')
+  })
+
+  it('修飾キーつきの Esc と変換中の Esc は奪わない', async () => {
+    状態つきで置く(動いている)
+    await 送る()
+    expect(Escを押す({ shiftKey: true })).toBe(true)
+    expect(Escを押す({ isComposing: true })).toBe(true)
+    expect(端末へ).not.toHaveBeenCalled()
+  })
+
+  it('読まれたあとでも、作業が走っている間は Esc で戻る（中断が発言を取り消し済みに変える場面）', async () => {
+    状態つきで置く({ kind: 'working' })
+    await 送る('途中で止める')
+    読まれたことにする('途中で止める')
+    expect(Escを押す()).toBe(false)
+    expect(端末へ).toHaveBeenCalledWith(CARD, 'esc')
+    await waitFor(() => expect(入力欄の字()).toBe('途中で止める'))
+  })
+
+  it('読まれていて、送った直後（3秒以内）なら、作業の状態が静かでも Esc で戻る', async () => {
+    状態つきで置く(動いている)
+    await 送る('すぐ押した')
+    読まれたことにする('すぐ押した')
+    expect(Escを押す()).toBe(false)
+    await waitFor(() => expect(入力欄の字()).toBe('すぐ押した'))
+  })
+
+  it('読まれていて、作業が走っておらず3秒を過ぎたら、Esc は奪わない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      状態つきで置く(動いている)
+      await 送る('もう終わった')
+      読まれたことにする('もう終わった')
+      vi.setSystemTime(Date.now() + 4_000)
+      expect(Escを押す()).toBe(true)
+      expect(端末へ).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('読まれたあとの ↑ は戻さない（↑ の意味は変えない）', async () => {
+    状態つきで置く({ kind: 'working' })
+    await 送る('読まれた')
+    読まれたことにする('読まれた')
+    expect(fireEvent.keyDown(screen.getByTestId('composer-input'), { key: 'ArrowUp' })).toBe(true)
+    expect(端末へ).not.toHaveBeenCalled()
+    expect(入力欄の字()).toBe('')
+  })
+
+  it('終了したカードでは Esc で戻さない', async () => {
+    状態つきで置く({ kind: 'ended' } as never)
+    expect(Escを押す()).toBe(true)
+    expect(端末へ).not.toHaveBeenCalled()
+  })
+
+  it('帯の Esc ボタンからの依頼（requestEscRestore）でも、同じ条件で戻る', async () => {
+    状態つきで置く(動いている)
+    await 送る('ボタンから')
+    let 戻った = false
+    act(() => {
+      戻った = requestEscRestore(CARD)
+    })
+    expect(戻った).toBe(true)
+    await waitFor(() => expect(入力欄の字()).toBe('ボタンから'))
+  })
+
+  it('帯の Esc ボタンからの依頼は、控えが無ければ何もしない', () => {
+    状態つきで置く(動いている)
+    let 戻った = true
+    act(() => {
+      戻った = requestEscRestore(CARD)
+    })
+    expect(戻った).toBe(false)
+    expect(入力欄の字()).toBe('')
+  })
+
+  it('待っている指示を入力欄へ入れる依頼は、空なら入れ、字があれば後ろへ足す', async () => {
+    状態つきで置く(動いている)
+    act(() => {
+      requestQueueFill(CARD, ['一つ目', '二つ目'])
+    })
+    await waitFor(() => expect(入力欄の字()).toBe('一つ目\n二つ目'))
+    act(() => {
+      requestQueueFill(CARD, ['三つ目'])
+    })
+    await waitFor(() => expect(入力欄の字()).toBe('一つ目\n二つ目\n三つ目'))
   })
 })
 

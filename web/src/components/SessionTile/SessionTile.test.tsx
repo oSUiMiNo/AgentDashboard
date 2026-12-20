@@ -136,6 +136,34 @@ describe('SessionTile', () => {
     )
   })
 
+  it.each<['question' | 'permission' | 'plan', string]>([
+    ['question', '質問待ち'],
+    ['permission', '許可待ち'],
+    ['plan', '計画の確認待ち'],
+  ])('答えを待つもの（%s）があれば、状態の言葉が「%s」に変わり、回答待ちと同じ色になる', (kind, label) => {
+    const waiting = renderTile(meta({ status: { kind: 'waiting_permission' } }))
+    const waitingColor = screen.getByTestId('tile-shell').style.getPropertyValue('--tile-accent')
+    waiting.unmount()
+
+    renderTile(
+      meta({
+        status: { kind: 'working' },
+        pending_prompt: {
+          request_id: 'r1',
+          kind,
+          tool_name: 'Bash',
+          tool_input: {},
+          suggestions: [],
+          requested_at: 1,
+        },
+      }),
+    )
+
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0)
+    expect(screen.queryByText('作業中')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tile-shell').style.getPropertyValue('--tile-accent')).toBe(waitingColor)
+  })
+
   it('状態ごとに輪の色が変わる', () => {
     // ●をやめ、カード全体の枠線で状態を表す（カード設計§8）。色は器の変数に入り、
     // CSS はそれを読むだけ——**対応表を2箇所に分けないため**

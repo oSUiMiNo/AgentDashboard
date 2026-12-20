@@ -1,0 +1,85 @@
+.prompt-dock {
+  animation: prompt-dock-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+
+@keyframes prompt-dock-in {
+  from {
+    transform: translateY(14px);
+    clip-path: inset(100% 0 0 0 round 12px);
+  }
+  to {
+    transform: translateY(0);
+    clip-path: inset(0 0 0 0 round 12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-dock {
+    animation: none;
+  }
+}
+
+.prompt-face {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--popover));
+  transition: background-color 120ms;
+}
+
+.prompt-face:hover {
+  background: color-mix(in srgb, var(--foreground) 11%, var(--popover));
+}
+
+.prompt-face:active {
+  background: color-mix(in srgb, var(--foreground) 15%, var(--popover));
+}
+
+.prompt-face[data-on='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+}
+
+.prompt-face[data-on='true']:hover {
+  background: color-mix(in srgb, var(--accent-solid) 26%, var(--popover));
+}
+
+.prompt-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  background: color-mix(in srgb, var(--foreground) 22%, var(--popover));
+}
+
+.prompt-mark[data-shape='round'] {
+  border-radius: 9999px;
+}
+
+.prompt-mark[data-shape='square'] {
+  border-radius: 0.25rem;
+}
+
+.prompt-mark[data-on='true'] {
+  background: var(--accent-solid);
+}
+
+.prompt-mark[data-shape='round'][data-on='true']::after {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: var(--popover);
+}
+
+.prompt-mark[data-shape='square'][data-on='true']::after {
+  content: '';
+  width: 0.4rem;
+  height: 0.65rem;
+  margin-top: -0.1rem;
+  border-right: 2px solid var(--popover);
+  border-bottom: 2px solid var(--popover);
+  transform: rotate(40deg);
+}
+
+.prompt-tab[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+}

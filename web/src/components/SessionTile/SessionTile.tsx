@@ -70,7 +70,8 @@ import {
   reviveState,
   statusAccent,
   statusGlyph,
-  statusLabel,
+  statusLabelOf,
+  effectiveStatus,
   statusMotion,
 } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
@@ -381,7 +382,8 @@ export function SessionTile({
   // 推測させることになる）
   const revivable = reviveState(session, agentOf(agents, session.agent_id))
   const reviveWhy = reviveReason(revivable)
-  const motionKind = statusMotion(session.status)
+  const status = effectiveStatus(session)
+  const motionKind = statusMotion(status)
   /*
     右下に走る人を描くのは、作業中と停滞（フェーズ17）。**`statusMotion` は触らない**
     ——あちらを変えると枠線の回転まで巻き込む（設計§22-5）。停滞だけ「休み」の印を
@@ -395,7 +397,7 @@ export function SessionTile({
    * 作業中と停滞が「札ではなく人が走る」のと同じ扱いで、**止めたら札へ戻す**ところまで
    * 停滞に合わせてある——止めた画面でも状態が読めることが、要件の完了条件だった。
    */
-  const sleeping = session.status.kind === 'ended'
+  const sleeping = status.kind === 'ended'
 
 
   return (
@@ -474,7 +476,7 @@ export function SessionTile({
       onLostPointerCapture={掴み.handlers.onLostPointerCapture}
       // **運んだ直後の `click` を捨てる。** 捨てないと並べ替えるたびに選択が入れ替わる
       onClickCapture={掴み.handlers.onClickCapture}
-      style={statusAccent(session.status)}
+      style={statusAccent(status)}
     >
       {/*
         **左上だけ角丸を外す。** ここは `clip-path` で斜めに切る角なので（`tile.css`）、
@@ -836,7 +838,7 @@ export function SessionTile({
           切る枠は左上しか切っていないので、右下は `clip-path` に届かない。中身の**後ろ**へ
           置いて、いちばん下の行へ軽く重ねる。
         */}
-        {session.status.kind === 'waiting_permission' && (
+        {status.kind === 'waiting_permission' && (
           <span className="tile-sticker" data-testid="tile-sticker" aria-hidden>
             ANSWER
           </span>
@@ -865,7 +867,7 @@ export function SessionTile({
             className={`tile-run${resting ? ' tile-run-rest' : ''}`}
             data-testid="tile-run"
             role="img"
-            aria-label={statusLabel(session.status)}
+            aria-label={statusLabelOf(session)}
           >
             {/*
               3コマ。**素材は形だけ**をマスクとして使い、塗るのは状態の色（`tile.css`）。
@@ -879,8 +881,8 @@ export function SessionTile({
               通常の見た目は変わらない
             */}
             <span className="tile-run-fallback" aria-hidden>
-              <span className="tile-glyph">{statusGlyph(session.status)}</span>
-              {statusLabel(session.status)}
+              <span className="tile-glyph">{statusGlyph(status)}</span>
+              {statusLabelOf(session)}
             </span>
           </span>
         )}
@@ -900,14 +902,14 @@ export function SessionTile({
             className="tile-zzz"
             data-testid="tile-zzz"
             role="img"
-            aria-label={statusLabel(session.status)}
+            aria-label={statusLabelOf(session)}
           >
             <i aria-hidden>z</i>
             <i aria-hidden>z</i>
             <i aria-hidden>z</i>
             <span className="tile-run-fallback" aria-hidden>
-              <span className="tile-glyph">{statusGlyph(session.status)}</span>
-              {statusLabel(session.status)}
+              <span className="tile-glyph">{statusGlyph(status)}</span>
+              {statusLabelOf(session)}
             </span>
           </span>
         )}
@@ -929,7 +931,7 @@ export function SessionTile({
         {(!running || resting) && (
           <span
             className={`tile-tag${
-              session.status.kind === 'waiting_permission'
+              status.kind === 'waiting_permission'
                 ? ' tile-tag-raised'
                 : ''
             }${resting || sleeping ? ' tile-tag-rest' : ''}`}
@@ -937,9 +939,9 @@ export function SessionTile({
             aria-hidden={resting ? true : undefined}
           >
             <span className="tile-glyph" aria-hidden>
-              {statusGlyph(session.status)}
+              {statusGlyph(status)}
             </span>
-            {statusLabel(session.status)}
+            {statusLabelOf(session)}
           </span>
         )}
       </div>

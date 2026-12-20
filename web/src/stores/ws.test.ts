@@ -5,6 +5,7 @@ import type { ClientMessage, ServerMessage, SessionMeta, SessionStatus } from '@
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import {
   clearSessions,
+  getCardNotices,
   getSession,
   getSessions,
   hasSessionSnapshotArrived,
@@ -1094,6 +1095,109 @@ describe('コンテキストの使い具合が、軽い便で届く', () => {
       card_id: CARD,
       level: 'high',
     })
+  })
+})
+
+describe('答えを待つものの便', () => {
+  async function カードを1枚立てる() {
+    await useWsStore.getState().connect()
+    latest().accept()
+    latest().deliver({
+      t: 'session_upsert',
+      session: {
+        card_id: CARD,
+        project: '/tmp/x',
+        claude_session_id: null,
+        resumed_from: null,
+        permission_mode: null,
+        model: null,
+        model_label: null,
+        model_requested: null,
+        status: { kind: 'waiting_permission' },
+        subagent_active: 0,
+        last_activity_at: 0,
+        last_assistant_message: null,
+        created_at: 0,
+        hooks_seen: false,
+        agent_id: null,
+        agent_connected: true,
+        account: null,
+        toml_account: null,
+        session_title: null,
+        position: 0,
+        nickname: null,
+        branched_from: null,
+        context_usage: null,
+        rate_limits: null,
+        cost: null,
+      },
+    })
+  }
+
+  const REQUEST = '9f2c0000000000000000000000000001'
+  const 待ち = {
+    request_id: REQUEST,
+    kind: 'permission' as const,
+    tool_name: 'Bash',
+    tool_input: { command: 'ls' },
+    suggestions: [],
+    requested_at: 1,
+  }
+
+  it('prompt の便でカードの待つものが入り、null の便で消える', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe(REQUEST)
+
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null })
+    expect(getSession(CARD)?.pending_prompt).toBeNull()
+  })
+
+  it('prompt の便は他の欄を動かさない', async () => {
+    await カードを1枚立てる()
+    const before = getSession(CARD)
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    expect(getSession(CARD)?.status).toEqual(before?.status)
+    expect(getSession(CARD)?.last_activity_at).toBe(before?.last_activity_at)
+  })
+
+  it('知らないカードの prompt の便は捨てる', async () => {
+    await カードを1枚立てる()
+    latest().deliver({
+      t: 'prompt',
+      card_id: 'ffffffff-0000-0000-0000-00000000ffff',
+      prompt: 待ち,
+    })
+    expect(getSessions()).toHaveLength(1)
+  })
+
+  it('answerPrompt は answer_prompt の1通を送り、送れたかを返す', async () => {
+    await カードを1枚立てる()
+    const sent = useWsStore.getState().answerPrompt(CARD, REQUEST, { kind: 'allow', suggestion: null })
+    expect(sent).toBe(true)
+    expect(latest().requests().at(-1)).toEqual({
+      t: 'answer_prompt',
+      card_id: CARD,
+      request_id: REQUEST,
+      answer: { kind: 'allow', suggestion: null },
+    })
+  })
+
+  it('答えを送っただけでは、台を閉じない（待つものはサーバの便でだけ消える）', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    useWsStore.getState().answerPrompt(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe(REQUEST)
+  })
+
+  it('断られた答えは、カードの知らせ（error の便）として戻る', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    latest().deliver({ t: 'error', card_id: CARD, message: 'その質問はもう終わっています' } as ServerMessage)
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(
+      'その質問はもう終わっています',
+    )
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe(REQUEST)
   })
 })
 

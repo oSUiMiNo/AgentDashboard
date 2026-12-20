@@ -19,6 +19,7 @@ import {
   NEWLINE,
   rowInRange,
   sequenceFor,
+  isPlainEscape,
   SUBMIT,
   terminalKeyOverride,
   type CandidateKeyState,
@@ -786,6 +787,20 @@ describe('sequenceFor', () => {
   it('Esc は 1 バイト', () => {
     expect(sequenceFor('esc', false)).toBe('\x1b')
     expect(sequenceFor('esc', true)).toBe('\x1b')
+  })
+
+  it('Ctrl+X は 0x18、Ctrl+S は 0x13（待ちの行の「今すぐ送る」が使う）', () => {
+    expect(sequenceFor('ctrl-x', false)).toBe('\x18')
+    expect(sequenceFor('ctrl-s', true)).toBe('\x13')
+  })
+
+  it('素の Esc だけを判定する（修飾キー・変換中は偽）', () => {
+    const base = { key: 'Escape', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, isComposing: false }
+    expect(isPlainEscape(base)).toBe(true)
+    expect(isPlainEscape({ ...base, shiftKey: true })).toBe(false)
+    expect(isPlainEscape({ ...base, ctrlKey: true })).toBe(false)
+    expect(isPlainEscape({ ...base, isComposing: true })).toBe(false)
+    expect(isPlainEscape({ ...base, key: 'a' })).toBe(false)
   })
 
   it('改行の並びは送らない', () => {

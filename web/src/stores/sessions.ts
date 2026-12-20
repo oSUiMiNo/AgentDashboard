@@ -30,6 +30,7 @@ import type {
   CardId,
   ContextUsage,
   ErrorKind,
+  PendingPrompt,
   ProjectKind,
   SessionCost,
   SessionMeta,
@@ -77,6 +78,8 @@ type Op =
   | { kind: 'status'; patch: StatusPatch }
   | { kind: 'context_usage'; cardId: CardId; usage: ContextUsage | null }
   | { kind: 'effort'; cardId: CardId; effort: string | null }
+  /** 答えを待つものの出入り。`null` が「消えた」（設計§2-2）。**`null` を落とさず運ぶ** */
+  | { kind: 'pending_prompt'; cardId: CardId; prompt: PendingPrompt | null }
   /**
    * **`| null` を付けない。** 便が運ぶのは素の値で、**消える向きが無い**
    * （status 設計「便」。フェーズ2 で判定済み）。コンテキスト残量は `/compact` で
@@ -498,6 +501,16 @@ function flush() {
         touched.add(op.cardId)
         break
       }
+      case 'pending_prompt': {
+        const known = metas.get(op.cardId)
+        if (!known) {
+          // `effort` と同じ。`session_upsert` が後から来て、現状は欄で届く
+          break
+        }
+        metas.set(op.cardId, { ...known, pending_prompt: op.prompt })
+        touched.add(op.cardId)
+        break
+      }
       case 'session_cost': {
         const known = metas.get(op.cardId)
         if (!known) {
@@ -643,6 +656,16 @@ export function patchSessionContextUsage(cardId: CardId, usage: ContextUsage | n
  */
 export function patchSessionEffort(cardId: CardId, effort: string | null) {
   enqueue({ kind: 'effort', cardId, effort })
+}
+
+/**
+ * 答えを待つものの出入りだけを当てる（構造化ビューの操作の強化 設計§2-2）。
+ *
+ * **`null` も運ぶ**（答えた・ターミナルで答えた・待ちが上限に達した、のどれでも消える）。
+ * 消える向きを落とすと、答え済みの台が居座って、古い `request_id` で答えを送り続ける。
+ */
+export function patchSessionPrompt(cardId: CardId, prompt: PendingPrompt | null) {
+  enqueue({ kind: 'pending_prompt', cardId, prompt })
 }
 
 /**
@@ -1060,6 +1083,23 @@ export function useSessionEffort(cardId: CardId): string | null | undefined {
     () => {
       const meta = metas.get(cardId)
       return meta === undefined ? undefined : (meta.effort ?? null)
+    },
+    () => undefined,
+  )
+}
+
+/**
+ * カード1枚の**いま答えを待っているもの**を購読する。要求ごとに別のオブジェクトで来るので、
+ * **同じ要求のあいだは同じ参照が返る**（他の欄が動いても呼び出し側は再描画されない）。
+ *
+ * `undefined` はカードを知らない、`null` は待っているものが無い。
+ */
+export function useSessionPrompt(cardId: CardId): PendingPrompt | null | undefined {
+  return useSyncExternalStore(
+    (listener) => subscribeCard(cardId, listener),
+    () => {
+      const meta = metas.get(cardId)
+      return meta === undefined ? undefined : (meta.pending_prompt ?? null)
     },
     () => undefined,
   )

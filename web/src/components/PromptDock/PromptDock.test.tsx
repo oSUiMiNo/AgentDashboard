@@ -1,0 +1,377 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Mock } from 'vitest'
+import { PromptDock } from './PromptDock'
+import type { PendingPrompt, PromptAnswer, SessionMeta } from '@/lib/protocol'
+import { applySessionSnapshot, clearSessions, patchSessionPrompt, pushCardNotice } from '@/stores/sessions'
+import { useWsStore } from '@/stores/ws'
+
+const CARD = '11111111-2222-3333-4444-555555555555'
+const REQUEST = '9f2c0000000000000000000000000001'
+
+function baseMeta(prompt: PendingPrompt | null): SessionMeta {
+  return {
+    card_id: CARD,
+    project: { host: 'local', cwd: '/work/p', name: 'p' },
+    claude_session_id: null,
+    resumed_from: null,
+    permission_mode: null,
+    model: null,
+    model_label: null,
+    model_requested: null,
+    status: { kind: 'waiting_permission' },
+    subagent_active: 0,
+    last_activity_at: 1_700_000_000_000,
+    last_assistant_message: null,
+    created_at: 1_700_000_000_000,
+    hooks_seen: true,
+    agent_id: null,
+    agent_connected: true,
+    account: null,
+    toml_account: null,
+    session_title: null,
+    position: 0,
+    nickname: null,
+    branched_from: null,
+    context_usage: null,
+    rate_limits: null,
+    cost: null,
+    pending_prompt: prompt,
+  } as unknown as SessionMeta
+}
+
+const singleQuestion: PendingPrompt = {
+  request_id: REQUEST,
+  kind: 'question',
+  tool_name: 'AskUserQuestion',
+  tool_input: {
+    questions: [
+      {
+        question: '好きな果物を1つ選んでください。',
+        header: '好きな果物',
+        multiSelect: false,
+        options: [
+          { label: 'りんご', description: '赤い' },
+          { label: 'みかん', description: '橙' },
+        ],
+      },
+    ],
+  },
+  suggestions: [],
+  requested_at: 1,
+}
+
+const multiQuestions: PendingPrompt = {
+  ...singleQuestion,
+  tool_input: {
+    questions: [
+      {
+        question: '果物は？',
+        header: '果物',
+        multiSelect: false,
+        options: [
+          { label: 'りんご', description: '' },
+          { label: 'みかん', description: '' },
+        ],
+      },
+      {
+        question: '色は？（いくつでも）',
+        header: '色',
+        multiSelect: true,
+        options: [
+          { label: '赤', description: '' },
+          { label: '緑', description: '' },
+        ],
+      },
+    ],
+  },
+}
+
+const bashPermission: PendingPrompt = {
+  request_id: REQUEST,
+  kind: 'permission',
+  tool_name: 'Bash',
+  tool_input: { command: 'npm test\nnpm run build', description: 'テストを流す' },
+  suggestions: [
+    {
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'session',
+    },
+  ],
+  requested_at: 1,
+}
+
+const plan: PendingPrompt = {
+  request_id: REQUEST,
+  kind: 'plan',
+  tool_name: 'ExitPlanMode',
+  tool_input: { plan: '# 計画\n\n- 手順1\n- 手順2' },
+  suggestions: [],
+  requested_at: 1,
+}
+
+let answerPrompt: Mock<(cardId: string, requestId: string, answer: PromptAnswer) => boolean>
+
+async function show(prompt: PendingPrompt | null) {
+  act(() => applySessionSnapshot([baseMeta(prompt)]))
+  render(<PromptDock cardId={CARD} />)
+  if (prompt !== null) {
+    await screen.findByTestId('prompt-dock')
+  }
+}
+
+beforeEach(() => {
+  answerPrompt = vi.fn(() => true)
+  useWsStore.setState({ answerPrompt })
+})
+
+afterEach(() => {
+  clearSessions()
+})
+
+describe('台の出入り', () => {
+  it('待つものが無いときは何も描かない', async () => {
+    await show(null)
+    expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
+  })
+
+  it('待つものが届くと現れ、消える向きの便で消える', async () => {
+    await show(null)
+    act(() => patchSessionPrompt(CARD, bashPermission))
+    await screen.findByTestId('prompt-dock')
+    act(() => patchSessionPrompt(CARD, null))
+    await waitFor(() => expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument())
+  })
+})
+
+describe('質問のカード', () => {
+  it('選択肢と自由入力が同じ大きさの面で並ぶ', async () => {
+    await show(singleQuestion)
+    const faces = screen.getAllByRole('radio')
+    expect(faces.map((face) => face.textContent)).toEqual([
+      expect.stringContaining('りんご'),
+      expect.stringContaining('みかん'),
+      expect.stringContaining('自由入力'),
+    ])
+  })
+
+  it('選んで「送る」を押すと、選んだラベルだけが答えとして出る', async () => {
+    await show(singleQuestion)
+    const send = screen.getByTestId('prompt-submit')
+    expect(send).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: '好きな果物を1つ選んでください。', values: ['みかん'] }],
+    })
+  })
+
+  it('選び直すと前の選択は外れる（単一選択）', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
+    expect(screen.getByRole('radio', { name: /りんご/ })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('radio', { name: /みかん/ })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('自由入力を選ぶと入力欄が現れ、書いた文が答えになる', async () => {
+    await show(singleQuestion)
+    expect(screen.queryByTestId('prompt-free-input')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('prompt-free-toggle'))
+    const input = await screen.findByTestId('prompt-free-input')
+    fireEvent.change(input, { target: { value: 'ぶどう' } })
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: '好きな果物を1つ選んでください。', values: ['ぶどう'] }],
+    })
+  })
+
+  it('送ったあとは「送っています」を出し、二重には送らない', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(await screen.findByTestId('prompt-sending')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('断られた（カードの知らせが届いた）ら、もう一度送れる', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    await screen.findByTestId('prompt-sending')
+    act(() => pushCardNotice(CARD, 'その質問はもう終わっています'))
+    await waitFor(() => expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument())
+    expect(screen.getByTestId('prompt-submit')).toBeEnabled()
+  })
+
+  it('送れなかったときは「送っています」にならない', async () => {
+    answerPrompt.mockReturnValue(false)
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument()
+  })
+
+  it('2問以上はタブになり、全部答えるまで「まとめて送る」を押せない', async () => {
+    await show(multiQuestions)
+    expect(screen.getAllByTestId('prompt-tab')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    expect(screen.getAllByTestId('prompt-tab')[0]).toHaveAttribute('data-answered', 'true')
+    expect(screen.getAllByTestId('prompt-tab')[1]).toHaveAttribute('data-answered', 'false')
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
+    expect(screen.getByTestId('prompt-unanswered')).toHaveTextContent('色')
+  })
+
+  it('複数選択は選んだ順でなく選択肢の順で、まとめて送る', async () => {
+    await show(multiQuestions)
+    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
+    fireEvent.click(screen.getAllByTestId('prompt-tab')[1])
+    fireEvent.click(screen.getByRole('checkbox', { name: /緑/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /赤/ }))
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    expect(within(screen.getByTestId('prompt-summary')).getByText('赤、緑')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [
+        { question: '果物は？', values: ['みかん'] },
+        { question: '色は？（いくつでも）', values: ['赤', '緑'] },
+      ],
+    })
+  })
+})
+
+describe('権限確認のカード', () => {
+  it('見出しはツール名、本文は実行する命令を等幅の複数行で出す', async () => {
+    await show(bashPermission)
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('Bash')
+    expect(screen.getByTestId('prompt-command').textContent).toBe('npm test\nnpm run build')
+  })
+
+  it('「許可」「拒否」は同じ大きさの2つで、どちらも最初は選ばれていない', async () => {
+    await show(bashPermission)
+    const allow = screen.getByTestId('prompt-allow')
+    const deny = screen.getByTestId('prompt-deny')
+    expect(allow.className).toBe(deny.className)
+    expect(allow).not.toHaveFocus()
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('Enter だけでは何も決まらない', async () => {
+    await show(bashPermission)
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('「許可」で suggestion なしの許可を送る', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: null })
+  })
+
+  it('候補は「許可（このセッションの間）」の形で並び、番号つきで送る', async () => {
+    await show(bashPermission)
+    const suggestion = screen.getByTestId('prompt-allow-suggestion')
+    expect(suggestion).toHaveTextContent('許可（このセッションの間）')
+    fireEvent.click(suggestion)
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: 0 })
+  })
+
+  it('「拒否」は理由なし、「理由をつけて拒否」は欄を開いて理由つきで送る', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-deny'))
+    expect(answerPrompt).toHaveBeenLastCalledWith(CARD, REQUEST, {
+      kind: 'deny',
+      message: null,
+      interrupt: false,
+    })
+  })
+
+  it('理由つきの拒否は、欄を開いて書いてから送る', async () => {
+    await show(bashPermission)
+    expect(screen.queryByTestId('prompt-deny-reason')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
+    const reason = await screen.findByTestId('prompt-deny-reason')
+    expect(screen.getByTestId('prompt-deny-reason-send')).toBeDisabled()
+    fireEvent.change(reason, { target: { value: '本番では流さないで' } })
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-send'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'deny',
+      message: '本番では流さないで',
+      interrupt: false,
+    })
+  })
+
+  it('Edit は差分、WebFetch は URL、そのほかは整形した JSON を出す', async () => {
+    const edit: PendingPrompt = {
+      ...bashPermission,
+      tool_name: 'Edit',
+      tool_input: { file_path: '/work/a.txt', old_string: 'aaa', new_string: 'bbb' },
+      suggestions: [],
+    }
+    await show(edit)
+    expect(screen.getByTestId('prompt-diff')).toBeInTheDocument()
+  })
+
+  it('WebFetch は URL を出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'WebFetch',
+      tool_input: { url: 'https://example.com/a', prompt: '要約して' },
+      suggestions: [],
+    })
+    expect(screen.getByTestId('prompt-url')).toHaveTextContent('https://example.com/a')
+  })
+
+  it('知らないツールは整形した JSON のまま出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'mcp__srv__do',
+      tool_input: { a: 1 },
+      suggestions: [],
+    })
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('srv')
+    expect(screen.getByTestId('prompt-json').textContent).toContain('"a": 1')
+  })
+})
+
+describe('計画のカード', () => {
+  it('計画を Markdown として描く', async () => {
+    await show(plan)
+    const body = screen.getByTestId('prompt-plan')
+    expect(within(body).getByRole('heading', { name: '計画' })).toBeInTheDocument()
+    expect(within(body).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('2つの承認はそれぞれの mode で送る', async () => {
+    await show(plan)
+    fireEvent.click(screen.getByTestId('prompt-plan-manual'))
+    expect(answerPrompt).toHaveBeenLastCalledWith(CARD, REQUEST, { kind: 'plan_approve', mode: 'manual' })
+  })
+
+  it('自動の承認', async () => {
+    await show(plan)
+    fireEvent.click(screen.getByTestId('prompt-plan-auto'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'plan_approve', mode: 'auto' })
+  })
+
+  it('「修正を依頼」は欄を開き、書いた文を送る', async () => {
+    await show(plan)
+    fireEvent.click(screen.getByTestId('prompt-plan-revise-toggle'))
+    const message = await screen.findByTestId('prompt-plan-revise-message')
+    expect(screen.getByTestId('prompt-plan-revise-send')).toBeDisabled()
+    fireEvent.change(message, { target: { value: '手順2を先に' } })
+    fireEvent.click(screen.getByTestId('prompt-plan-revise-send'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'plan_revise',
+      message: '手順2を先に',
+    })
+  })
+})

@@ -720,3 +720,25 @@ export function EditorOutGlyph({ className }: { className?: string }) {
     </svg>
   )
 }
+
+export function SubagentGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="5" r="2.2" />
+      <circle cx="6" cy="19" r="2.2" />
+      <circle cx="18" cy="19" r="2.2" />
+      <path d="M12 7.2v4.3" />
+      <path d="M12 11.5H6v5.3" />
+      <path d="M12 11.5h6v5.3" />
+    </svg>
+  )
+}

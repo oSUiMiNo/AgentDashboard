@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import type { Node, NodeId, TreeNode } from '@/lib/protocol'
+import { deriveSubagents, elapsedMs, formatElapsedShort } from './subagents'
+
+function item(id: string, parent: string | null, node: Node, ts: number): TreeNode {
+  return { id: id as NodeId, parent: parent as NodeId | null, node, ts, branch: 0 }
+}
+
+function build(items: TreeNode[]) {
+  const nodes = new Map(items.map((one) => [one.id, one]))
+  const children = new Map<string, string[]>()
+  for (const one of items) {
+    const key = one.parent ?? '#root'
+    children.set(key, [...(children.get(key) ?? []), one.id])
+  }
+  return { nodes, children }
+}
+
+const launcher = (status: 'pending' | 'ok', description: string | undefined) =>
+  ({
+    kind: 'tool_call',
+    name: 'Agent',
+    input: description === undefined ? {} : { description },
+    result: null,
+    status,
+    subagent: null,
+  }) as Node
+
+const tool = (name: string): Node => ({
+  kind: 'tool_call',
+  name,
+  input: {},
+  result: null,
+  status: 'ok',
+  subagent: null,
+})
+
+describe('deriveSubagents', () => {
+  const items = [
+    item('t1', null, launcher('pending', '調べ物'), 1_000),
+    item('agent:a1', 't1', { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 }, 1_500),
+    item('a1-x', 'agent:a1', tool('Read'), 2_500),
+    item('a1-y', 'agent:a1', tool('Grep'), 4_000),
+    item('a1-z', 'agent:a1', { kind: 'assistant_text', text: 'ok' }, 5_000),
+    item('t2', null, launcher('ok', undefined), 6_000),
+    item('agent:a2', 't2', { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 6_100),
+    item('a2-x', 'agent:a2', tool('Bash'), 7_000),
+  ]
+
+  it('サブエージェントごとに、種類・名前・ツールの数・最後の動きを引く', () => {
+    const { nodes, children } = build(items)
+    const found = deriveSubagents(nodes, children)
+    expect(found.map((one) => one.id)).toEqual(['agent:a1', 'agent:a2'])
+    expect(found[0]).toMatchObject({
+      agentType: 'Explore',
+      name: '調べ物',
+      toolCount: 2,
+      startedAt: 1_500,
+      lastAt: 5_000,
+      depth: 1,
+    })
+    expect(found[1]).toMatchObject({ agentType: 'Plan', name: null, toolCount: 1 })
+  })
+
+  it('起こした側のツールコールが走っている間だけ「実行中」', () => {
+    const { nodes, children } = build(items)
+    const [first, second] = deriveSubagents(nodes, children)
+    expect(first.running).toBe(true)
+    expect(second.running).toBe(false)
+  })
+
+  it('持っていない値は作らない（名前が無ければ null のまま）', () => {
+    const { nodes, children } = build(items)
+    expect(deriveSubagents(nodes, children)[1].name).toBeNull()
+  })
+
+  it('子の子（入れ子のサブエージェント）のツールも数える', () => {
+    const nested = [
+      ...items,
+      item('t3', 'agent:a1', launcher('ok', '孫'), 4_500),
+      item('agent:a3', 't3', { kind: 'subagent', agent_type: 'Explore', spawn_depth: 2 }, 4_600),
+      item('a3-x', 'agent:a3', tool('Read'), 4_700),
+    ]
+    const { nodes, children } = build(nested)
+    const found = deriveSubagents(nodes, children)
+    expect(found.find((one) => one.id === 'agent:a1')?.toolCount).toBe(4)
+    expect(found.find((one) => one.id === 'agent:a3')?.depth).toBe(2)
+  })
+
+  it('サブエージェントが無ければ空', () => {
+    const { nodes, children } = build([item('u', null, { kind: 'user_message', text: 'a' }, 1)])
+    expect(deriveSubagents(nodes, children)).toEqual([])
+  })
+})
+
+describe('経過の表示', () => {
+  it('実行中は今まで、終わったものは最後の動きまで', () => {
+    const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0 }
+    expect(elapsedMs({ ...base, running: true }, 11_000)).toBe(10_000)
+    expect(elapsedMs({ ...base, running: false }, 11_000)).toBe(5_000)
+  })
+
+  it('秒・分・時間で短く書く', () => {
+    expect(formatElapsedShort(4_000)).toBe('4秒')
+    expect(formatElapsedShort(65_000)).toBe('1分05秒')
+    expect(formatElapsedShort(3_660_000)).toBe('1時間01分')
+  })
+})

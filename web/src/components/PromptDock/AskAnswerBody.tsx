@@ -1,0 +1,28 @@
+import type { Node } from '@/lib/protocol'
+import { askOutcomeLabel, readAskUserQuestion } from './askAnswer'
+
+export function AskAnswerBody({ node }: { node: Extract<Node, { kind: 'tool_call' }> }) {
+  const reading = readAskUserQuestion(node)
+  const outcomeLabel = askOutcomeLabel(reading.outcome)
+  return (
+    <ul data-testid="ask-answer" data-outcome={reading.outcome} className="flex flex-col gap-2">
+      {reading.lines.map((line) => (
+        <li key={line.question} data-testid="ask-answer-line" className="flex flex-col gap-0.5">
+          {line.header !== '' && (
+            <span className="text-muted-foreground text-xs">{line.header}</span>
+          )}
+          <span className="text-sm break-words whitespace-pre-wrap">{line.question}</span>
+          <span
+            data-testid="ask-answer-value"
+            className={`text-sm font-medium break-words ${line.answer === null ? 'text-muted-foreground' : 'text-[var(--accent-solid)]'}`}
+          >
+            {line.answer ?? outcomeLabel ?? '未回答'}
+          </span>
+        </li>
+      ))}
+      {reading.lines.length === 0 && (
+        <li className="text-muted-foreground text-xs">{outcomeLabel ?? '質問の中身を読み取れませんでした'}</li>
+      )}
+    </ul>
+  )
+}
