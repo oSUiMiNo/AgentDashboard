@@ -577,6 +577,7 @@ export type Node =
        * 有無）はレコードにしか無く、画面の木からは辿れない。
        */
       cancelled?: boolean
+      supersedes?: NodeId | null
     }
   /**
    * アシスタントの本文。`error` は**記録が自分で名乗った印**（`isApiErrorMessage`）だけ

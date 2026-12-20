@@ -30,9 +30,11 @@ import { sessionTarget } from '@/lib/annotationTarget'
 import { Button } from '@/components/ui/button'
 import {
   BranchGlyph,
+  ChangedFilesGlyph,
   CloseGlyph,
   NoteGlyph,
   PencilGlyph,
+  SearchGlyph,
   SubagentGlyph,
   TrashGlyph,
 } from '@/components/ui/glyphs'
@@ -41,13 +43,15 @@ import { PowerButton } from '@/components/ui/power-button'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { InputDock } from '@/components/InputDock/InputDock'
 import { MemoPane } from '@/components/MemoPane/MemoPane'
+import { ChangedFilesSheet } from '@/components/ChangedFilesSheet/ChangedFilesSheet'
+import { HistorySearch } from '@/components/HistorySearch/HistorySearch'
 import { SubagentSheet } from '@/components/SubagentSheet/SubagentSheet'
 import { TodoPanel } from '@/components/TodoPanel/TodoPanel'
 import { EffortPicker } from '@/components/EffortPicker/EffortPicker'
 import { ModelPicker } from '@/components/ModelPicker/ModelPicker'
 import { PermissionModePicker } from '@/components/PermissionModePicker/PermissionModePicker'
 import { TerminalPane } from '@/components/TerminalPane/TerminalPane'
-import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
+import { TranscriptTree, type TranscriptJump } from '@/components/TranscriptTree/TranscriptTree'
 import { SessionInfo } from '@/components/SessionView/SessionInfo'
 import { useContextWindow } from '@/components/SessionView/useContextWindow'
 import { tokenText } from '@/lib/sessionInfo'
@@ -94,6 +98,9 @@ import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useProjects } from '@/stores/projects'
 import { useWsStore } from '@/stores/ws'
 import { useRunningSubagentCount } from '@/stores/transcript'
+import { revealNode } from '@/stores/historyReveal'
+import { nextJumpNonce } from '@/lib/historySearch'
+import { useNarrowViewport } from '@/lib/pointer'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
 
 type View = 'transcript' | 'terminal'
@@ -161,6 +168,16 @@ export function SessionView({
   const [メモを開いている, setメモを開いている] = useState(false)
   const [サブエージェントを開いている, setサブエージェントを開いている] = useState(false)
   const [開いているサブエージェント, set開いているサブエージェント] = useState<string | null>(null)
+  const 狭い画面 = useNarrowViewport()
+  const 入口の群を別の行へ = !compact && 狭い画面
+  const [変更ファイルを開いている, set変更ファイルを開いている] = useState(false)
+  const [開いている変更ファイル, set開いている変更ファイル] = useState<string | null>(null)
+  const [検索を開いている, set検索を開いている] = useState(false)
+  const [検索の合図, set検索の合図] = useState(0)
+  const [跳ぶ先, set跳ぶ先] = useState<TranscriptJump | null>(null)
+  const 履歴の枠 = useRef<HTMLDivElement>(null)
+  const 検索の入口 = useRef<HTMLButtonElement>(null)
+  const 変更ファイルの入口 = useRef<HTMLButtonElement>(null)
   const 実行中のサブエージェント = useRunningSubagentCount(cardId)
   const サブエージェントの入口 = useRef<HTMLButtonElement>(null)
   const メモの入口 = useRef<HTMLButtonElement>(null)
@@ -269,6 +286,104 @@ export function SessionView({
   // **名前だけを出す**（設計§14-5）。同じ名前が複数あるときだけ番号が付く。
   // フルパスは `title` に残すので、確かめたいときは乗せれば読める
   const 名前 = projectDisplayName(session.project, projects)
+
+  const 入口の群 = (
+                <div className={入口の群を別の行へ ? 'flex shrink-0 items-center gap-2' : 'ml-3 flex shrink-0 items-center gap-2'}>
+                  {session.claude_session_id !== null && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      ref={メモの入口}
+                      data-testid="memo-toggle"
+                      title="このセッションのメモ"
+                      aria-label="このセッションのメモ"
+                      aria-expanded={メモを開いている}
+                      onClick={() => setメモを開いている((前) => !前)}
+                      className="ops-raised shrink-0"
+                    >
+                      <NoteGlyph className="size-3.5" />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    ref={検索の入口}
+                    data-testid="history-search-toggle"
+                    title="履歴を探す（Ctrl+F）"
+                    aria-label="履歴を探す"
+                    aria-expanded={検索を開いている}
+                    onClick={() => {
+                      if (検索を開いている) {
+                        set検索を開いている(false)
+                        return
+                      }
+                      setView('transcript')
+                      set検索を開いている(true)
+                      set検索の合図((前) => 前 + 1)
+                    }}
+                    className="ops-raised shrink-0"
+                  >
+                    <SearchGlyph className="size-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    ref={変更ファイルの入口}
+                    data-testid="changed-files-toggle"
+                    title="このセッションで変えたファイル"
+                    aria-label="このセッションで変えたファイル"
+                    aria-expanded={変更ファイルを開いている}
+                    onClick={() => {
+                      set変更ファイルを開いている((前) => !前)
+                      set開いている変更ファイル(null)
+                      setサブエージェントを開いている(false)
+                      set開いているサブエージェント(null)
+                    }}
+                    className="ops-raised shrink-0"
+                  >
+                    <ChangedFilesGlyph className="size-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    ref={サブエージェントの入口}
+                    data-testid="subagent-toggle"
+                    title="このセッションのサブエージェント"
+                    aria-label="このセッションのサブエージェント"
+                    aria-expanded={サブエージェントを開いている}
+                    onClick={() => {
+                      setサブエージェントを開いている((前) => !前)
+                      set開いているサブエージェント(null)
+                      set変更ファイルを開いている(false)
+                      set開いている変更ファイル(null)
+                    }}
+                    className="ops-raised relative shrink-0"
+                  >
+                    <SubagentGlyph className="size-3.5" />
+                    {実行中のサブエージェント > 0 && (
+                      <span
+                        data-testid="subagent-running-count"
+                        className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-300 px-1 text-[10px] leading-none font-semibold text-black"
+                      >
+                        {実行中のサブエージェント}
+                      </span>
+                    )}
+                  </Button>
+                  {compact && (
+                    <BranchButton
+                      busy={branching}
+                      why={枝分かれの可否}
+                      onPress={() => {
+                        branch(session.card_id, session.claude_session_id)
+                      }}
+                    />
+                  )}
+                </div>
+  )
 
   return (
     <section
@@ -663,60 +778,7 @@ export function SessionView({
                 置き場所は §39.6 の並びに従い、**見せ方を変える群と始末する群の間**へ
                 1つの群として挟む——枝を作るのはどちらでもなく「増やす」操作である
               */}
-              {
-                <div className="ml-3 flex shrink-0 items-center gap-2">
-                  {session.claude_session_id !== null && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      ref={メモの入口}
-                      data-testid="memo-toggle"
-                      title="このセッションのメモ"
-                      aria-label="このセッションのメモ"
-                      aria-expanded={メモを開いている}
-                      onClick={() => setメモを開いている((前) => !前)}
-                      className="ops-raised shrink-0"
-                    >
-                      <NoteGlyph className="size-3.5" />
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    ref={サブエージェントの入口}
-                    data-testid="subagent-toggle"
-                    title="このセッションのサブエージェント"
-                    aria-label="このセッションのサブエージェント"
-                    aria-expanded={サブエージェントを開いている}
-                    onClick={() => {
-                      setサブエージェントを開いている((前) => !前)
-                      set開いているサブエージェント(null)
-                    }}
-                    className="ops-raised relative shrink-0"
-                  >
-                    <SubagentGlyph className="size-3.5" />
-                    {実行中のサブエージェント > 0 && (
-                      <span
-                        data-testid="subagent-running-count"
-                        className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-300 px-1 text-[10px] leading-none font-semibold text-black"
-                      >
-                        {実行中のサブエージェント}
-                      </span>
-                    )}
-                  </Button>
-                  {compact && (
-                    <BranchButton
-                      busy={branching}
-                      why={枝分かれの可否}
-                      onPress={() => {
-                        branch(session.card_id, session.claude_session_id)
-                      }}
-                    />
-                  )}
-                </div>
-              }
+              {!入口の群を別の行へ && 入口の群}
               <div className="ml-3 flex shrink-0 items-center gap-2">
                 <PowerButton
                   on={revivable.kind === 'live'}
@@ -756,6 +818,12 @@ export function SessionView({
               </div>
             </div>
           </div>
+
+          {入口の群を別の行へ && (
+            <div data-ops-extra="" className="flex items-center justify-end gap-2">
+              {入口の群}
+            </div>
+          )}
 
           {/*
             **3行目は「そのセッションをどう動かすか」の行**（設計§2）。
@@ -849,6 +917,8 @@ export function SessionView({
         {/* 表示していない側もマウントしたまま隠す（作り直さないため） */}
         <SubagentSheetContext.Provider
           value={(nodeId) => {
+            set変更ファイルを開いている(false)
+            set開いている変更ファイル(null)
             setサブエージェントを開いている(true)
             set開いているサブエージェント(nodeId)
           }}
@@ -857,9 +927,42 @@ export function SessionView({
             inert={幕}
             className={`@container relative flex min-h-0 flex-1 gap-3 ${view === 'transcript' ? '' : 'hidden'}`}
           >
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <TranscriptTree key={session.card_id} cardId={session.card_id} />
+            <div ref={履歴の枠} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+              <TranscriptTree key={session.card_id} cardId={session.card_id} jump={跳ぶ先} />
+              <HistorySearch
+                cardId={session.card_id}
+                wrapperRef={履歴の枠}
+                enabled={view === 'transcript'}
+                open={検索を開いている}
+                focusSignal={検索の合図}
+                onOpen={() => {
+                  set検索を開いている(true)
+                  set検索の合図((前) => 前 + 1)
+                }}
+                onClose={() => {
+                  set検索を開いている(false)
+                  検索の入口.current?.focus()
+                }}
+                onJump={set跳ぶ先}
+              />
             </div>
+            {変更ファイルを開いている && (
+              <ChangedFilesSheet
+                cardId={session.card_id}
+                selected={開いている変更ファイル}
+                onSelect={set開いている変更ファイル}
+                onClose={() => {
+                  set変更ファイルを開いている(false)
+                  set開いている変更ファイル(null)
+                  変更ファイルの入口.current?.focus()
+                }}
+                onShowInHistory={(nodeId) => {
+                  if (revealNode(session.card_id, nodeId)) {
+                    set跳ぶ先({ nodeId, nonce: nextJumpNonce() })
+                  }
+                }}
+              />
+            )}
             {サブエージェントを開いている && (
               <SubagentSheet
                 cardId={session.card_id}

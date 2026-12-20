@@ -46,8 +46,11 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
     return null
   }
 
+  const label = currentLabel(todos)
+  const complete = todos.done === todos.items.length
+
   return (
-    <div ref={rootRef} data-testid="todo-panel" className="relative mb-1.5 flex w-fit max-w-full justify-start">
+    <div ref={rootRef} data-testid="todo-panel" className="todo-panel relative mb-1.5 flex w-fit max-w-full justify-start">
       {open && (
         <div
           data-testid="todo-list"
@@ -64,8 +67,10 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
                 role="img"
                 aria-label={STATUS_WORD[item.status]}
                 title={STATUS_WORD[item.status]}
-                className={`mt-1.5 size-2 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
-              />
+                className={`todo-state mt-1 size-3 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
+              >
+                {item.status === 'completed' && <span aria-hidden className="operation-done" />}
+              </span>
               <span
                 className={`min-w-0 flex-1 break-words ${
                   item.status === 'completed'
@@ -85,24 +90,27 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
         type="button"
         data-testid="todo-toggle"
         aria-expanded={open}
-        title="やることの一覧を開く"
+        title={open ? 'やることの一覧を閉じる' : 'やることの一覧を開く'}
         onClick={() => setOpen((前) => !前)}
-        className="bg-muted/70 hover:bg-muted flex max-w-full min-w-0 items-center gap-2 rounded-full px-3 py-1 text-xs"
+        className="todo-toggle prompt-face focus-visible:ring-ring flex max-w-full min-w-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs outline-none focus-visible:ring-2"
       >
         <span
           aria-hidden
-          className={`size-2 shrink-0 rounded-full ${
-            todos.current ? STATUS_DOT.in_progress : STATUS_DOT.pending
+          className={`todo-state size-3 shrink-0 rounded-full ${
+            complete ? STATUS_DOT.completed : todos.current ? STATUS_DOT.in_progress : STATUS_DOT.pending
           }`}
-        />
-        <span data-testid="todo-current" className="min-w-0 truncate">
-          {currentLabel(todos)}
+        >
+          {complete && <span className="operation-done" />}
+        </span>
+        <span key={label} data-testid="todo-current" className="todo-current min-w-0 truncate">
+          {label}
         </span>
         <span
           data-testid="todo-count"
-          className="text-muted-foreground shrink-0 tabular-nums"
+          className="text-muted-foreground relative shrink-0 tabular-nums"
         >
           {todos.done}/{todos.items.length} 完了
+          <span aria-hidden className="todo-progress" style={{ scale: `${todos.done / todos.items.length} 1` }} />
         </span>
       </button>
     </div>

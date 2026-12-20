@@ -76,7 +76,31 @@ function transcriptRange(range: Range) {
   return defaultRangeExtractor({ ...range, startIndex })
 }
 
-export function TranscriptTree({ cardId }: { cardId: CardId }) {
+/**
+ * 履歴の中のある行へ運ぶ依頼（検索の当たり・変更ファイルの一覧からの「履歴で見る」）。
+ *
+ * **`nonce` が変わるたびに1回運ぶ。** 同じ行へ続けて頼んでも動くように、行の番号ではなく
+ * 依頼の回数で見分ける。`refine` は行が見えたあとに毎フレーム呼ばれ、`true` を返したら終わり
+ * （行の中の当たりの位置を合わせる用）。
+ */
+export interface TranscriptJump {
+  nodeId: string
+  nonce: number
+  refine?: (box: HTMLElement) => boolean
+}
+
+const JUMP_FRAME_LIMIT = 90
+
+function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
+  for (const element of box.querySelectorAll<HTMLElement>('[data-row-id]')) {
+    if (element.dataset.rowId === rowId) {
+      return element
+    }
+  }
+  return null
+}
+
+export function TranscriptTree({ cardId, jump = null }: { cardId: CardId; jump?: TranscriptJump | null }) {
   const rows = useTranscript(cardId)
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -226,6 +250,51 @@ export function TranscriptTree({ cardId }: { cardId: CardId }) {
     cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
     resetManual,
   })
+  const 最新の行 = useRef(rows)
+  最新の行.current = rows
+  const 跳び終えた依頼 = useRef(0)
+  useEffect(() => {
+    if (jump === null || 跳び終えた依頼.current === jump.nonce) {
+      return
+    }
+    setAnchorSuppressed(true)
+    let frame = 0
+    let calm = 0
+    let id = 0
+    const step = () => {
+      frame += 1
+      const box = scrollRef.current
+      let settled = false
+      if (box) {
+        const index = 最新の行.current.findIndex((row) => row.id === jump.nodeId)
+        const element = index >= 0 ? rowElementOf(box, jump.nodeId) : null
+        if (element) {
+          const area = box.getBoundingClientRect()
+          const shown = element.getBoundingClientRect()
+          const bottom = area.bottom - (parseFloat(getComputedStyle(box).getPropertyValue('--overlay-scroll-bottom-inset')) || 0)
+          const tall = shown.height > (bottom - area.top) * 0.6
+          const gap = shown.top + shown.height / 2 - (area.top + (bottom - area.top) / 2)
+          settled = tall ? shown.top < bottom && shown.bottom > area.top : Math.abs(gap) < 40
+        }
+        if (!settled && index >= 0) {
+          virtualizer.scrollToIndex(index, { align: 'center' })
+        }
+        calm = settled ? calm + 1 : 0
+        if (calm >= 2 && (jump.refine?.(box) ?? true)) {
+          跳び終えた依頼.current = jump.nonce
+          return
+        }
+      }
+      if (frame >= JUMP_FRAME_LIMIT) {
+        跳び終えた依頼.current = jump.nonce
+        return
+      }
+      id = requestAnimationFrame(step)
+    }
+    id = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(id)
+  }, [jump, virtualizer])
+
   const 最新へ = useCallback(() => {
     /*
       **ここで隠さない。** 滑らかに送っている途中は「まだ末尾ではない」ので、

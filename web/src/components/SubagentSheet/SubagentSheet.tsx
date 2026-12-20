@@ -11,13 +11,16 @@ function entryTitle(entry: SubagentEntry): string {
   return entry.name ?? entry.agentType
 }
 
+function RunningElapsed({ entry }: { entry: SubagentEntry }) {
+  const now = useNow()
+  return formatElapsedShort(elapsedMs(entry, now))
+}
+
 function EntryButton({
   entry,
-  now,
   onPick,
 }: {
   entry: SubagentEntry
-  now: number
   onPick: () => void
 }) {
   return (
@@ -26,22 +29,25 @@ function EntryButton({
       data-testid="subagent-entry"
       data-running={entry.running ? 'true' : 'false'}
       onClick={onPick}
-      className="bg-muted/30 hover:bg-muted/60 flex w-full min-w-0 flex-col gap-1 rounded-lg px-3 py-2 text-left"
+      className="subagent-entry prompt-face focus-visible:ring-ring flex w-full min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
     >
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex w-full min-w-0 items-center gap-2">
         <span
           data-testid="subagent-state"
-          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-            entry.running ? 'bg-amber-300/20 text-amber-200' : 'bg-foreground/10 text-muted-foreground'
+          className={`inline-flex min-w-20 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${
+            entry.running ? 'bg-amber-300/20 text-amber-200' : 'bg-foreground/10 text-foreground'
           }`}
         >
+          <span aria-hidden className={entry.running ? 'operation-pulse' : 'operation-done'} />
           {entry.running ? '実行中' : '完了'}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{entryTitle(entry)}</span>
       </span>
-      <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-        <span data-testid="subagent-kind">{entry.agentType}</span>
-        <span data-testid="subagent-elapsed">経過 {formatElapsedShort(elapsedMs(entry, now))}</span>
+      <span className="text-muted-foreground flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+        <span data-testid="subagent-kind" className="mr-auto min-w-0 wrap-anywhere">{entry.agentType}</span>
+        <span data-testid="subagent-elapsed">
+          経過 {entry.running ? <RunningElapsed entry={entry} /> : formatElapsedShort(elapsedMs(entry, entry.lastAt))}
+        </span>
         <span data-testid="subagent-tools">ツール {entry.toolCount} 回</span>
       </span>
     </button>
@@ -65,7 +71,6 @@ export function SubagentSheet({
   onClose: () => void
 }) {
   const entries = useSubagents(cardId)
-  const now = useNow()
   const rootRef = useRef<HTMLElement>(null)
   const current = selected === null ? undefined : entries.find((entry) => entry.id === selected)
 
@@ -89,7 +94,7 @@ export function SubagentSheet({
           onClose()
         }
       }}
-      className="bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
+      className="subagent-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
     >
       <div className="bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
         {current && (
@@ -140,7 +145,6 @@ export function SubagentSheet({
               <EntryButton
                 key={entry.id}
                 entry={entry}
-                now={now}
                 onPick={() => onSelect(entry.id)}
               />
             ))

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import type { CardId, PendingPrompt } from '@/lib/protocol'
 import {
   EMPTY_DRAFT,
@@ -25,6 +25,7 @@ function FreeFace({
   onEnter: () => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const shortcut = item.options.length < 9 ? String(item.options.length + 1) : undefined
   const on = draft.otherOn
   const toggle = () => {
     const next = !on
@@ -39,7 +40,7 @@ function FreeFace({
   }
   return (
     <div
-      className="prompt-face flex min-h-11 w-full flex-col gap-1.5 rounded-lg px-3 py-2"
+      className="prompt-face flex min-h-11 w-full flex-col rounded-lg"
       data-on={on}
     >
       <button
@@ -49,7 +50,8 @@ function FreeFace({
         data-testid="prompt-free-toggle"
         disabled={disabled}
         onClick={toggle}
-        className="focus-visible:ring-ring flex w-full items-start gap-2.5 rounded text-left outline-none focus-visible:ring-2 disabled:opacity-60"
+        aria-keyshortcuts={shortcut}
+        className="focus-visible:ring-ring flex min-h-11 w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 disabled:opacity-60"
       >
         <span
           aria-hidden
@@ -61,6 +63,7 @@ function FreeFace({
           <span className="text-sm font-medium">自由入力</span>
           {!on && <span className="text-muted-foreground text-xs">選択肢に無い答えを書く</span>}
         </span>
+        {shortcut && <kbd aria-hidden className="prompt-shortcut">{shortcut}</kbd>}
       </button>
       {on && (
         <input
@@ -72,12 +75,12 @@ function FreeFace({
           placeholder="ここに書いて答える"
           onChange={(event) => onChange({ ...draft, otherText: event.target.value })}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && !event.repeat) {
               event.preventDefault()
               onEnter()
             }
           }}
-          className="bg-input/30 focus-visible:ring-ring ml-[1.625rem] rounded-md px-2 py-1 text-sm outline-none focus-visible:ring-2"
+          className="bg-input/30 focus-visible:ring-ring mr-3 mb-2 ml-[2.375rem] min-w-0 rounded-md px-2 py-1 text-sm outline-none focus-visible:ring-2"
         />
       )}
     </div>
@@ -117,11 +120,12 @@ function QuestionPanel({
       <div
         role={item.multiSelect ? 'group' : 'radiogroup'}
         aria-label={item.question}
-        className="flex flex-col gap-1.5"
+        className="prompt-choices flex flex-col gap-1.5"
       >
-        {item.options.map((option) => (
+        {item.options.map((option, index) => (
           <ChoiceFace
             key={option.label}
+            shortcut={index < 9 ? String(index + 1) : undefined}
             role={role}
             on={draft.picked.includes(option.label)}
             label={option.label}
@@ -174,6 +178,32 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
     }
     submit()
   }
+  const handleKey = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target.closest('input, textarea, [contenteditable]')) return
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || sending) return
+    if (event.key === 'Enter') {
+      if (event.repeat) {
+        event.preventDefault()
+        return
+      }
+      if (target !== event.currentTarget && !target.matches('[aria-checked="true"]')) return
+      event.preventDefault()
+      if (onSummary ? allAnswered : answered[active]) {
+        event.currentTarget.focus({ preventScroll: true })
+        advance()
+      }
+      return
+    }
+    if (!/^[1-9]$/.test(event.key) || event.repeat) return
+    const choice = event.currentTarget.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${event.key}"]`)
+    if (!choice) return
+    event.preventDefault()
+    choice.focus()
+    choice.click()
+  }
+
   const update = (index: number, draft: QuestionDraft) =>
     setDrafts((current) => current.map((entry, at) => (at === index ? draft : entry)))
 
@@ -188,6 +218,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
       prompt={prompt}
       title={title}
       sending={sending}
+      onKeyDown={handleKey}
       footer={
         onSummary ? (
           <>
@@ -199,6 +230,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
             <ActionButton
               tone="accent"
               testId="prompt-submit"
+              shortcut="Enter"
               disabled={sending || !allAnswered}
               onClick={submit}
             >
@@ -206,13 +238,14 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
             </ActionButton>
           </>
         ) : multi ? (
-          <ActionButton testId="prompt-next" disabled={sending} onClick={advance}>
+          <ActionButton testId="prompt-next" shortcut={answered[active] ? 'Enter' : undefined} disabled={sending} onClick={advance}>
             次へ
           </ActionButton>
         ) : (
           <ActionButton
             tone="accent"
             testId="prompt-submit"
+            shortcut="Enter"
             disabled={sending || !allAnswered}
             onClick={submit}
           >

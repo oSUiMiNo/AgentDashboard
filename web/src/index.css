@@ -773,6 +773,18 @@
   background-color: var(--primary);
   color: var(--primary-foreground);
 }
+/*
+  履歴の検索の印（操作の強化 設計§4-7）。ファイルビュアの検索と同じ色の役割
+  （全部の当たりは薄く、いま見ている1つだけ濃く）。名前だけを分けて、
+  ファイルビュアを同時に開いていても取り合わない。
+*/
+::highlight(history-find) {
+  background-color: color-mix(in oklch, var(--primary) 30%, transparent);
+}
+::highlight(history-find-current) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
 .prose-dashboard h1,
 .prose-dashboard h2,
 .prose-dashboard h3,

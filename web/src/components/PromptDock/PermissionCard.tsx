@@ -80,15 +80,28 @@ export function PermissionCard({ cardId, prompt }: { cardId: CardId; prompt: Pen
       sending={sending}
       footer={
         <>
-          <div className="grid grid-cols-2 gap-2">
+          <div
+            className="grid grid-cols-2 gap-2"
+            role="group"
+            aria-label="権限の確認"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey ||
+                  event.ctrlKey || event.metaKey || event.shiftKey) return
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+              event.preventDefault()
+              const buttons = event.currentTarget.querySelectorAll('button')
+              buttons[event.key === 'ArrowLeft' ? 0 : 1]?.focus()
+            }}
+          >
             <ActionButton
+              tone="allow"
               testId="prompt-allow"
               disabled={sending}
               onClick={() => send({ kind: 'allow', suggestion: null })}
             >
               許可
             </ActionButton>
-            <ActionButton testId="prompt-deny" disabled={sending} onClick={() => deny(null)}>
+            <ActionButton tone="deny" testId="prompt-deny" disabled={sending} onClick={() => deny(null)}>
               拒否
             </ActionButton>
           </div>

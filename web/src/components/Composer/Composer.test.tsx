@@ -703,11 +703,12 @@ describe('送った直後の ↑', () => {
     // 利用者は取り消せたと誤解する
     await 送る('もう読まれた')
     読まれたことにする('もう読まれた')
-    expect(上を押す()).toBe(true)
+    // 読まれたあとの ↑ は入力履歴（フェーズ15）が取る。端末へは回さず、控えを戻したのでもない
+    expect(上を押す()).toBe(false)
     expect(端末へ).not.toHaveBeenCalled()
     expect(
       (screen.getByTestId('composer-input') as HTMLTextAreaElement).value,
-    ).toBe('')
+    ).toBe('もう読まれた')
   })
 
   it('同じ文を二度送っても、前のぶんで窓が閉じない', async () => {
@@ -857,9 +858,9 @@ describe('Esc で入力欄へ戻す（構造化ビュー強化 設計§4-1）', 
     状態つきで置く({ kind: 'working' })
     await 送る('読まれた')
     読まれたことにする('読まれた')
-    expect(fireEvent.keyDown(screen.getByTestId('composer-input'), { key: 'ArrowUp' })).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId('composer-input'), { key: 'ArrowUp' })).toBe(false)
     expect(端末へ).not.toHaveBeenCalled()
-    expect(入力欄の字()).toBe('')
+    expect(入力欄の字(), '読まれたあとは取り消しでなく入力履歴が取る').toBe('読まれた')
   })
 
   it('終了したカードでは Esc で戻さない', async () => {

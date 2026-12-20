@@ -69,7 +69,7 @@ function RewindMenu({
   return (
     <div data-testid="rewind-menu" className="flex min-h-0 flex-col gap-2">
       <header className="flex min-w-0 shrink-0 flex-col gap-0.5">
-        <span className="text-[var(--accent-solid)] text-xs font-medium">巻き戻す先</span>
+        <span className="prompt-state self-start">巻き戻す先</span>
         <p
           data-testid="rewind-target-head"
           className="text-sm font-medium break-words"
@@ -89,7 +89,7 @@ function RewindMenu({
       <div
         role="radiogroup"
         aria-label="巻き戻しかた"
-        className="flex min-h-0 flex-col gap-1.5 overflow-y-auto"
+        className="prompt-choices flex min-h-0 flex-col gap-1.5 overflow-y-auto"
       >
         {options.map((option) => (
           <ChoiceFace
@@ -135,7 +135,7 @@ export function RewindControl({ cardId, nodeId }: { cardId: CardId; nodeId: Node
           aria-label="ここへ巻き戻す…"
           title="ここへ巻き戻す…"
           onClick={(event) => event.stopPropagation()}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-0.5 after:content-[''] focus-visible:ring-2"
+          className="rewind-trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-0.5 after:content-[''] focus-visible:ring-2"
         >
           <RewindGlyph className="size-3.5" />
         </button>
@@ -144,7 +144,8 @@ export function RewindControl({ cardId, nodeId }: { cardId: CardId; nodeId: Node
         side="top"
         align="start"
         collisionPadding={8}
-        className="flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 overflow-hidden border-0 p-3 shadow-[var(--lift-1)]"
+        inert={!open}
+        className="rewind-popover flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 overflow-hidden border-0 p-3 shadow-[var(--lift-1)]"
       >
         <RewindMenu cardId={cardId} info={info} onDone={() => setOpen(false)} />
       </PopoverContent>

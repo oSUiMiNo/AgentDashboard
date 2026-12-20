@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
+import * as clock from '@/lib/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { SubagentSheet } from './SubagentSheet'
@@ -86,6 +87,21 @@ describe('サブエージェントのシート（構造化ビュー強化 設計
     expect(終わった).toHaveAttribute('data-running', 'false')
     expect(within(終わった).getByTestId('subagent-state')).toHaveTextContent('完了')
     expect(終わった).toHaveTextContent('終わった調べ物')
+  })
+
+  it('実行中の行だけ経過が伸び、完了した行にはチェックが残る', async () => {
+    const now = vi.spyOn(clock, 'useNow').mockReturnValue(7_500)
+    const { rerender } = render(<Harness />)
+    await 入れる()
+    const [running, done] = screen.getAllByTestId('subagent-entry')
+    expect(running.querySelector('.operation-pulse')).toBeInTheDocument()
+    expect(done.querySelector('.operation-done')).toBeInTheDocument()
+    expect(within(running).getByTestId('subagent-elapsed')).toHaveTextContent('経過 5秒')
+    expect(within(done).getByTestId('subagent-elapsed')).toHaveTextContent('経過 0秒')
+    now.mockReturnValue(8_500)
+    rerender(<Harness />)
+    expect(within(running).getByTestId('subagent-elapsed')).toHaveTextContent('経過 6秒')
+    expect(within(done).getByTestId('subagent-elapsed')).toHaveTextContent('経過 0秒')
   })
 
   it('1つ選ぶと、その中の作業だけが構造化ビューのまま出る（親の発言は出ない）', async () => {

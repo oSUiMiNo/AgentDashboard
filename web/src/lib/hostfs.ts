@@ -177,10 +177,12 @@ export class HostFsError extends Error {
 export async function listDir(
   host: string,
   path?: string,
+  signal?: AbortSignal,
 ): Promise<DirListing> {
   const query = path === undefined ? '' : `?path=${encodeURIComponent(path)}`
   const response = await fetch(
     `/api/hosts/${encodeURIComponent(host)}/dir${query}`,
+    { signal },
   )
   if (!response.ok) {
     throw new HostFsError(response.status, await reason(response))

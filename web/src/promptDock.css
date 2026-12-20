@@ -1,4 +1,5 @@
 .prompt-dock {
+  --prompt-height: min(58dvh, 30rem);
   animation: prompt-dock-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 
@@ -19,9 +20,115 @@
   }
 }
 
+.prompt-release {
+  position: absolute;
+  pointer-events: none;
+  translate: 0 calc(-100% - 0.5rem);
+  transform-origin: 1.5rem top;
+  border-radius: 0.75rem;
+}
+
 .prompt-face {
   background: color-mix(in srgb, var(--foreground) 6%, var(--popover));
-  transition: background-color 120ms;
+}
+
+.prompt-face:is(button), .prompt-face > button, .prompt-action {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.prompt-choices > .prompt-face, .prompt-actions > * {
+  flex-shrink: 0;
+}
+
+.prompt-body {
+  min-height: min(4rem, 12dvh);
+  overscroll-behavior: contain;
+}
+
+.prompt-actions {
+  flex: none;
+  max-height: max(2.75rem, calc(var(--prompt-height) - 4rem - min(4rem, 12dvh)));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.prompt-actions button:focus-visible, .prompt-face:focus-visible, .prompt-face > button:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: -2px;
+}
+
+.prompt-dock:focus-visible {
+  outline: none;
+}
+
+.prompt-dock:focus-visible .prompt-state {
+  background: var(--accent-solid);
+  color: var(--popover);
+}
+
+[data-view='terminal'] .prompt-dock {
+  --prompt-height: min(40dvh, 22rem);
+  max-height: var(--prompt-height);
+}
+
+.prompt-dock [data-testid='diff-open-file'] {
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.prompt-state {
+  flex: none;
+  padding: 0.125rem 0.625rem 0.125rem 0.5rem;
+  border-radius: 0.375rem 0.125rem 0.625rem 0.125rem;
+  color: var(--accent-solid);
+  background: color-mix(in srgb, var(--accent-solid) 14%, var(--popover));
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 700;
+}
+
+.prompt-shortcut {
+  display: none;
+  font: 600 0.75rem/1.25rem var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  border-radius: 0.3125rem;
+  padding-inline: 0.375rem;
+  margin-inline-start: auto;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+@media (any-pointer: fine) {
+  .prompt-dock .prompt-shortcut {
+    display: block;
+    visibility: hidden;
+  }
+
+  .prompt-dock:focus-within:not([data-sending='true']) .prompt-shortcut {
+    visibility: visible;
+  }
+}
+
+.prompt-action .prompt-shortcut {
+  position: absolute;
+  right: 0.75rem;
+}
+
+.prompt-action[data-tone='allow'] { --decision: var(--accent-solid); }
+.prompt-action[data-tone='deny'] { --decision: var(--destructive); }
+
+.prompt-action:is([data-tone='allow'], [data-tone='deny']) {
+  background: color-mix(in srgb, var(--decision) 14%, var(--popover));
+}
+
+.prompt-action:is([data-tone='allow'], [data-tone='deny']):hover {
+  background: color-mix(in srgb, var(--decision) 23%, var(--popover));
+}
+
+.prompt-action[aria-expanded='true'], .prompt-face[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 14%, var(--popover));
 }
 
 .prompt-face:hover {
@@ -34,6 +141,10 @@
 
 .prompt-face[data-on='true'] {
   background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+}
+
+.prompt-face[data-on='true'] .text-muted-foreground {
+  color: color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground));
 }
 
 .prompt-face[data-on='true']:hover {
@@ -82,4 +193,170 @@
 
 .prompt-tab[aria-selected='true'] {
   background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+}
+
+.rewind-trigger[data-state='open'] {
+  background: var(--accent-solid);
+  color: var(--popover);
+}
+
+.rewind-popover {
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+
+.operation-busy {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.operation-busy::before, .operation-pulse {
+  content: '';
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.operation-busy::before {
+  background: var(--accent-solid);
+}
+
+.operation-done {
+  display: inline-flex;
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-emerald-400);
+  border-radius: 50%;
+}
+
+.operation-done::after {
+  content: '';
+  width: 55%;
+  height: 31%;
+  border-left: 2px solid var(--popover);
+  border-bottom: 2px solid var(--popover);
+  transform: translateY(-12%) rotate(-45deg);
+}
+
+.todo-state {
+  display: inline-grid;
+  place-items: center;
+}
+
+.todo-state .operation-done {
+  width: 100%;
+  height: 100%;
+}
+
+.todo-progress {
+  position: absolute;
+  inset: auto 0 -0.1875rem;
+  height: 0.125rem;
+  background: var(--color-emerald-400);
+  border-radius: 999px;
+  transform-origin: left;
+}
+
+@media (pointer: coarse) {
+  .todo-toggle, .prompt-dock button:not([data-testid='diff-open-file']), .subagent-sheet > div:first-child button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .prompt-face, .prompt-action, .rewind-trigger {
+    transition: background-color 120ms, color 120ms, scale 100ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .prompt-face:active:not(:disabled), .prompt-action:active:not(:disabled), .rewind-trigger:active {
+    scale: .991 .97;
+    transition-duration: 60ms;
+  }
+
+  .prompt-mark, .todo-state {
+    transition: background-color 120ms;
+  }
+
+  .prompt-mark[data-on='true'], .operation-done {
+    animation: operation-settle 200ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .prompt-choices > .prompt-face {
+    animation: operation-advance 130ms cubic-bezier(.2,.8,.2,1) 110ms backwards;
+  }
+
+  .prompt-choices > .prompt-face:nth-last-child(3) { animation-delay: 90ms; }
+  .prompt-choices > .prompt-face:nth-last-child(2) { animation-delay: 70ms; }
+  .prompt-choices > .prompt-face:last-child { animation-delay: 50ms; }
+
+  .operation-busy::before, .operation-pulse {
+    animation: operation-pulse 1.6s ease-in-out infinite;
+  }
+
+  .rewind-popover[data-state='open'] {
+    animation: rewind-open 180ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .rewind-popover[data-state='closed'] {
+    animation: rewind-close 180ms cubic-bezier(.4,0,.2,1);
+  }
+
+  .subagent-sheet {
+    animation: subagent-reveal 200ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .subagent-sheet [data-testid='subagent-content'], .todo-current {
+    animation: operation-advance 160ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .todo-panel [data-testid='todo-list'] {
+    animation: prompt-dock-in 180ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .todo-progress {
+    transition: scale 220ms cubic-bezier(.2,.8,.2,1);
+  }
+}
+
+[data-quiet] :is(.prompt-dock, .prompt-face, .prompt-mark, .prompt-action, .operation-pulse, .operation-done, .subagent-sheet, .todo-current, .todo-progress, [data-testid='todo-list'], [data-testid='subagent-content']),
+[data-quiet] .operation-busy::before {
+  animation: none;
+  transition: none;
+}
+
+@keyframes operation-settle {
+  from { scale: .74; }
+  62% { scale: 1.16; }
+  to { scale: 1; }
+}
+
+@keyframes operation-advance {
+  from { transform: translateY(5px); }
+  to { transform: none; }
+}
+
+@keyframes operation-pulse {
+  0%, 100% { scale: 1; }
+  50% { scale: .68; }
+}
+
+@keyframes rewind-open {
+  from { transform: scale(.94); clip-path: inset(12% 4% round 10px); }
+  to { transform: none; clip-path: inset(0 round 6px); }
+}
+
+@keyframes rewind-close {
+  from { transform: none; clip-path: inset(0 round 6px); }
+  to { transform: scale(.3); clip-path: inset(50% round 10px); }
+}
+
+@keyframes subagent-reveal {
+  from { clip-path: inset(0 0 0 96% round 10px); }
+  to { clip-path: inset(0 round 0); }
 }

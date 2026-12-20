@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest'
+import type { Node, NodeId, TreeNode } from '@/lib/protocol'
+import {
+  buildSearchEntries,
+  countOccurrences,
+  createEntryCache,
+  findHits,
+  isHistoryFindShortcut,
+  searchableTextOf,
+  stepIndex,
+} from './historySearch'
+
+function node(id: string, inner: Node, ts: number, parent: string | null = null): TreeNode {
+  return { id, parent, node: inner, ts, branch: 0 }
+}
+
+function tool(name: string, input: unknown, result: unknown, status: 'ok' | 'error' | 'pending' = 'ok'): Node {
+  return { kind: 'tool_call', name, input, result, status, subagent: null }
+}
+
+function mapOf(items: TreeNode[]): Map<NodeId, TreeNode> {
+  return new Map(items.map((item) => [item.id, item]))
+}
+
+describe('searchableTextOf', () => {
+  it('発言・返答・思考の本文をそのまま返す', () => {
+    expect(searchableTextOf({ kind: 'user_message', text: 'こんにちは' })).toBe('こんにちは')
+    expect(searchableTextOf({ kind: 'assistant_text', text: '返事です' })).toBe('返事です')
+    expect(searchableTextOf({ kind: 'thinking', text: '考え中' })).toBe('考え中')
+  })
+
+  it('打ったスラッシュコマンドの形も探せる', () => {
+    const text = searchableTextOf({
+      kind: 'user_message',
+      text: '展開された長い指示',
+      command: { typed: '/review src', name: 'review' } as never,
+    })
+    expect(text).toContain('/review src')
+    expect(text).toContain('展開された長い指示')
+  })
+
+  it('ツールは名前・入力の値・結果の値を探せる。差分に出ない元ファイル全文は探さない', () => {
+    const text = searchableTextOf(
+      tool(
+        'Edit',
+        { file_path: 'src/a.ts', old_string: '古い' },
+        { originalFile: '元ファイルの全文だけにある語', structuredPatch: [{ lines: ['+差分の語'] }], note: '結果の語' },
+      ),
+    )
+    expect(text).toContain('Edit')
+    expect(text).toContain('src/a.ts')
+    expect(text).toContain('結果の語')
+    expect(text).not.toContain('元ファイルの全文だけにある語')
+    expect(text).not.toContain('差分の語')
+  })
+
+  it('読まれて消えた待ち・画像・未知の記録は探さない', () => {
+    expect(searchableTextOf({ kind: 'queued_message', text: '消えた', taken: true })).toBe('')
+    expect(searchableTextOf({ kind: 'queued_message', text: '待っている', taken: false })).toBe('待っている')
+    expect(searchableTextOf({ kind: 'image', path: null, media_type: null, file_name: 'x.png' })).toBe('')
+    expect(searchableTextOf({ kind: 'unknown', record_type: 'x', raw: { a: '語' } })).toBe('')
+  })
+})
+
+describe('findHits', () => {
+  const nodes = mapOf([
+    node('b', { kind: 'assistant_text', text: 'Needle は二度出る。needle needle' }, 2_000),
+    node('a', { kind: 'user_message', text: 'まずは NEEDLE を探して' }, 1_000),
+    node('c', tool('Bash', { command: 'ls' }, 'needle の出力'), 3_000),
+    node('d', { kind: 'assistant_text', text: '無関係' }, 4_000),
+    node('e', { kind: 'thinking', text: '' }, 5_000),
+  ])
+
+  it('時刻の順に、語を含むノードだけを返す（大文字小文字を区別しない）', () => {
+    const hits = findHits(buildSearchEntries(nodes), 'needle')
+    expect(hits.map((hit) => hit.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('1つのノードに何度出ても当たりは1件で、出現回数は別に持つ', () => {
+    const hits = findHits(buildSearchEntries(nodes), 'needle')
+    expect(hits.find((hit) => hit.id === 'b')?.occurrences).toBe(3)
+  })
+
+  it('空・空白だけ・当たりなしでは何も返さない', () => {
+    const entries = buildSearchEntries(nodes)
+    expect(findHits(entries, '')).toEqual([])
+    expect(findHits(entries, '   ')).toEqual([])
+    expect(findHits(entries, 'ぜんぜん無い語')).toEqual([])
+  })
+
+  it('前後の空白は無視し、語の途中の空白は含めて探す', () => {
+    const entries = buildSearchEntries(
+      mapOf([node('x', { kind: 'assistant_text', text: 'foo bar baz' }, 1)]),
+    )
+    expect(findHits(entries, '  foo bar ').map((hit) => hit.id)).toEqual(['x'])
+    expect(findHits(entries, 'foobar')).toEqual([])
+  })
+
+  it('サブエージェントの中の本文も、同じ木にあるので当たる', () => {
+    const entries = buildSearchEntries(
+      mapOf([
+        node('t', tool('Agent', { description: '調べる' }, null, 'pending'), 1),
+        node('agent:1', { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 }, 2, 't'),
+        node('inner', { kind: 'assistant_text', text: '子の中だけにある語' }, 3, 'agent:1'),
+      ]),
+    )
+    expect(findHits(entries, '子の中だけ').map((hit) => hit.id)).toEqual(['inner'])
+  })
+})
+
+describe('createEntryCache', () => {
+  it('ノードの参照が変わらない間は同じ配列を返し、差し替わったら作り直す', () => {
+    const cache = createEntryCache()
+    const first = node('a', { kind: 'assistant_text', text: 'one' }, 1)
+    const nodes = mapOf([first])
+    const entries = cache(nodes)
+    expect(cache(nodes)).toBe(entries)
+    nodes.set('a', node('a', { kind: 'assistant_text', text: 'two' }, 1))
+    const next = cache(nodes)
+    expect(next).not.toBe(entries)
+    expect(findHits(next, 'two')).toHaveLength(1)
+  })
+})
+
+describe('小さな純関数', () => {
+  it('stepIndex は端で回り、当たりが無ければ -1', () => {
+    expect(stepIndex(0, 3, 1)).toBe(1)
+    expect(stepIndex(2, 3, 1)).toBe(0)
+    expect(stepIndex(0, 3, -1)).toBe(2)
+    expect(stepIndex(-1, 3, 1)).toBe(0)
+    expect(stepIndex(-1, 3, -1)).toBe(2)
+    expect(stepIndex(0, 0, 1)).toBe(-1)
+  })
+
+  it('countOccurrences は重ならずに数える', () => {
+    expect(countOccurrences('aaaa', 'aa')).toBe(2)
+    expect(countOccurrences('abc', '')).toBe(0)
+  })
+
+  it('Ctrl+F と ⌘F だけがショートカット。Alt・Shift・変換中は渡さない', () => {
+    const base = { key: 'f', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false }
+    expect(isHistoryFindShortcut({ ...base, ctrlKey: true })).toBe(true)
+    expect(isHistoryFindShortcut({ ...base, metaKey: true })).toBe(true)
+    expect(isHistoryFindShortcut({ ...base, key: 'F', ctrlKey: true })).toBe(true)
+    expect(isHistoryFindShortcut(base)).toBe(false)
+    expect(isHistoryFindShortcut({ ...base, ctrlKey: true, altKey: true })).toBe(false)
+    expect(isHistoryFindShortcut({ ...base, ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(isHistoryFindShortcut({ ...base, ctrlKey: true, isComposing: true })).toBe(false)
+    expect(isHistoryFindShortcut({ ...base, key: 'g', ctrlKey: true })).toBe(false)
+  })
+})

@@ -1,0 +1,106 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { AtCandidate } from '@/lib/atCandidates'
+import { AtMenu } from './AtMenu'
+import { MAX_VISIBLE } from './SlashMenu'
+
+const 候補 = (path: string, isDir = false): AtCandidate => {
+  const clean = path.replace(/\/$/, '')
+  const slash = clean.lastIndexOf('/')
+  return {
+    path,
+    name: clean.slice(slash + 1),
+    dir: slash < 0 ? '' : clean.slice(0, slash + 1),
+    isDir,
+  }
+}
+
+function 描く(over: Partial<Parameters<typeof AtMenu>[0]> = {}) {
+  const props = {
+    candidates: [候補('web/', true), 候補('web/src/main.ts'), 候補('README.md')],
+    selected: null,
+    partial: false,
+    onPick: vi.fn(),
+    onHover: vi.fn(),
+    ...over,
+  }
+  render(<AtMenu {...props} />)
+  return props
+}
+
+describe('@ の候補の一覧', () => {
+  it('名前を出し、フォルダには末尾の / と種類を添える', () => {
+    描く()
+    expect(screen.getByText('web/')).toBeInTheDocument()
+    expect(screen.getByText('フォルダ')).toBeInTheDocument()
+    expect(screen.getAllByText('ファイル')).toHaveLength(2)
+  })
+
+  it('入れる先のフォルダを2行目に出す。直下なら出さない', () => {
+    描く()
+    expect(screen.getByText('web/')).toBeInTheDocument()
+    const rows = screen.getAllByRole('option')
+    expect(rows[1]!.textContent).toContain('main.ts')
+    expect(rows[1]!.textContent).toContain('web/src/')
+    expect(rows[2]!.textContent).toBe('README.mdファイル')
+  })
+
+  it('選ばれている行にだけ印が付く（肯定と否定を対で）', () => {
+    描く({ selected: 1 })
+    const rows = screen.getAllByRole('option')
+    expect(rows[1]).toHaveAttribute('data-selected', 'true')
+    expect(rows[0]).not.toHaveAttribute('data-selected')
+    expect(rows[2]).not.toHaveAttribute('data-selected')
+  })
+
+  it('どれも選ばれていなければ、印はどこにも付かない', () => {
+    描く({ selected: null })
+    expect(screen.getAllByRole('option').some((row) => row.hasAttribute('data-selected'))).toBe(false)
+  })
+
+  it('押すと、その候補で onPick が呼ばれる（焦点を奪わない mousedown）', () => {
+    const props = 描く()
+    const row = screen.getAllByRole('option')[1]!
+    const notPrevented = fireEvent.mouseDown(row)
+    expect(notPrevented, 'mousedown の既定（焦点移動）を止めている').toBe(false)
+    expect(props.onPick).toHaveBeenCalledWith(props.candidates[1])
+  })
+
+  it('載せた行で onHover が呼ばれる', () => {
+    const props = 描く()
+    fireEvent.mouseEnter(screen.getAllByRole('option')[2]!)
+    expect(props.onHover).toHaveBeenCalledWith(2)
+  })
+
+  it('8行までしか出さず、溢れたぶんの数を言う', () => {
+    const many = Array.from({ length: MAX_VISIBLE + 3 }, (_, i) => 候補(`f${i}.ts`))
+    描く({ candidates: many })
+    expect(screen.getAllByRole('option')).toHaveLength(MAX_VISIBLE)
+    expect(screen.getByTestId('at-menu-more')).toHaveTextContent('ほか 3 件')
+  })
+
+  it('溢れず探し切っていれば、足元の注記は出ない', () => {
+    描く()
+    expect(screen.queryByTestId('at-menu-more')).toBeNull()
+    expect(screen.queryByTestId('at-menu-partial')).toBeNull()
+  })
+
+  it('探しきれていないときは、そう言う', () => {
+    描く({ partial: true })
+    expect(screen.getByTestId('at-menu-partial')).toBeInTheDocument()
+  })
+
+  it('行は指で押せる床（48px）を持つクラスで描く', () => {
+    描く()
+    for (const row of screen.getAllByRole('option')) {
+      expect(row.className).toContain('min-h-12')
+    }
+  })
+
+  it('裏の文字が透けないよう、地は不透明に塗る（opacity を使わない）', () => {
+    描く()
+    const menu = screen.getByTestId('at-menu')
+    expect(menu.style.background).toContain('--color-popover')
+    expect(menu.className).not.toMatch(/opacity/)
+  })
+})

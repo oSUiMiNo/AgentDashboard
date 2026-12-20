@@ -601,7 +601,13 @@ describe('SessionView の操作列は、区画の真上', () => {
   it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206-0342 要望6）', () => {
     show(meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい', claude_session_id: 'sess-1' }), true)
     const メモ = screen.getByTestId('memo-toggle')
-    expect(メモ.nextElementSibling).toBe(screen.getByTestId('subagent-toggle'))
+    expect(メモ.nextElementSibling).toBe(screen.getByTestId('history-search-toggle'))
+    expect(screen.getByTestId('history-search-toggle').nextElementSibling).toBe(
+      screen.getByTestId('changed-files-toggle'),
+    )
+    expect(screen.getByTestId('changed-files-toggle').nextElementSibling).toBe(
+      screen.getByTestId('subagent-toggle'),
+    )
     expect(screen.getByTestId('subagent-toggle').nextElementSibling).toBe(
       screen.getByTestId('branch-card'),
     )

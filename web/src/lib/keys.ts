@@ -649,6 +649,21 @@ export function isCandidateMove(
   return null
 }
 
+/**
+ * 入力履歴を巡るキーか（設計§4-6）。素の ↑ ↓ だけで、変換中と修飾キー付きは含めない。
+ *
+ * 履歴が実際に動くかは、入力欄の状態（空か・複数行のどの行か・巡りの途中か）で決まるので、
+ * それは `lib/inputHistory.ts` が見る。ここは「キーの形」だけを持つ。
+ */
+export function historyDirectionOf(event: CandidateKeyState): 'older' | 'newer' | null {
+  if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+    return null
+  }
+  if (event.key === 'ArrowUp') return 'older'
+  if (event.key === 'ArrowDown') return 'newer'
+  return null
+}
+
 export function isPlainEscape(event: CandidateKeyState): boolean {
   return (
     event.key === 'Escape' &&

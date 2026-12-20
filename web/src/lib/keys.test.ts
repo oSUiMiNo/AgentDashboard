@@ -10,6 +10,7 @@ import { visibleScreen } from './screen'
 import {
   inputBoxRows,
   findKeyAction,
+  historyDirectionOf,
   isCandidateAccept,
   isCandidateMove,
   isComposerSubmit,
@@ -1275,5 +1276,28 @@ describe('画面の中継が出すキー（操作の強化 設計§4-5）', () =
 
   it('画面の中継の数字キーは 1 から 9 まで', () => {
     expect([...RELAY_DIGIT_KEYS]).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+  })
+})
+
+describe('historyDirectionOf（入力履歴のキー）', () => {
+  const 押す = (init: Record<string, unknown>) => ({
+    key: 'ArrowUp',
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    isComposing: false,
+    ...init,
+  })
+
+  it('素の ↑ は古いほう、↓ は新しいほう', () => {
+    expect(historyDirectionOf(押す({ key: 'ArrowUp' }))).toBe('older')
+    expect(historyDirectionOf(押す({ key: 'ArrowDown' }))).toBe('newer')
+  })
+
+  it('修飾キー付き・変換中・他のキーは通す', () => {
+    for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }, { isComposing: true }, { key: 'Enter' }]) {
+      expect(historyDirectionOf(押す(init)), JSON.stringify(init)).toBeNull()
+    }
   })
 })

@@ -43,6 +43,25 @@ describe('固定の「やること」（構造化ビュー強化 設計§4-3）'
     expect(screen.queryByTestId('todo-list')).toBeNull()
   })
 
+  it('完了数が変わると同じ札の進み具合が伸び、全部終わったときだけ札にもチェックが入る', async () => {
+    const user = userEvent.setup()
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [作る('c1', '調べる', '調べています'), 作る('c2', '書く', '書いています')])
+    const toggle = await screen.findByTestId('todo-toggle')
+    const progress = toggle.querySelector<HTMLElement>('.todo-progress')!
+    expect(progress.style.scale).toBe('0 1')
+    await user.click(toggle)
+    appendNodes(CARD, [call('s1', null, 'TaskUpdate', { taskId: '1', status: 'completed' })])
+    await waitFor(() => expect(progress.style.scale).toBe('0.5 1'))
+    expect(screen.getByTestId('todo-list').querySelectorAll('.operation-done')).toHaveLength(1)
+    expect(toggle.querySelector('.operation-done')).toBeNull()
+    appendNodes(CARD, [call('s2', null, 'TaskUpdate', { taskId: '2', status: 'completed' })])
+    await waitFor(() => expect(progress.style.scale).toBe('1 1'))
+    expect(screen.getByTestId('todo-list').querySelectorAll('.operation-done')).toHaveLength(2)
+    expect(toggle.querySelector('.operation-done')).toBeInTheDocument()
+    expect(toggle).toHaveTextContent('すべて完了しました')
+  })
+
   it('押すと全部（未着手・作業中・完了）が出て、もう一度押すと閉じる', async () => {
     const user = userEvent.setup()
     render(<TodoPanel cardId={CARD} />)

@@ -162,6 +162,13 @@ export function useCoarsePointer(): boolean {
   return useMediaQuery(COARSE)
 }
 
+const NARROW = '(max-width: 639px)'
+
+/** 狭い画面（スマホの縦）か。操作の行の入口を別の行へ回すのに使う（`DESIGN.md` §61）。 */
+export function useNarrowViewport(): boolean {
+  return useMediaQuery(NARROW)
+}
+
 /** 横に持っているか（設計§10）。置き方を変えるのに使う。 */
 export function useLandscape(): boolean {
   return useMediaQuery(LANDSCAPE)

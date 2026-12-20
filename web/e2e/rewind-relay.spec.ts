@@ -153,6 +153,7 @@ async function openMenu(page: Page, index: number): Promise<Locator> {
 }
 
 test.afterEach(async ({ page }) => {
+  if ((page.viewportSize()?.width ?? 0) < 640) await page.setViewportSize({ width: 1280, height: 720 })
   await archiveAll(page)
 })
 
@@ -234,13 +235,15 @@ test('単独画面：画面の中継の台が出て、キーが端末へ送ら�
   const cardId = await startSession(page)
   await showTranscript(page)
 
-  await showRelay(page, cardId)
   const dock = page.getByTestId('screen-relay')
-  await expect(dock).toBeVisible()
-  await expect(dock.getByTestId('relay-title')).toHaveText('ターミナルが選択を待っています')
-  await expect(dock.getByTestId('relay-screen')).toContainText('Yes, proceed')
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: RELAY }], async () => {
+    await expect(dock).toBeVisible({ timeout: 3000 })
+    await expect(dock.getByTestId('relay-title')).toHaveText('ターミナルが選択を待っています', { timeout: 3000 })
+    await expect(dock.getByTestId('relay-screen')).toContainText('Yes, proceed', { timeout: 3000 })
+  })
   await expect(page.getByTestId('tile-tag')).toHaveCount(0)
 
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
   const composer = (await page.getByTestId('composer-input').boundingBox())!
   const box = (await dock.boundingBox())!
   expect(box.y + box.height).toBeLessThanOrEqual(composer.y + 1)
@@ -380,6 +383,24 @@ test('PJT 専用画面の横並び：区画ごとに入口と台が出る', asyn
   await takeSentFrames(page)
   await pressRelayKey(page, cardId, 'enter')
   await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBeGreaterThan(0)
+})
+
+test('390px：番号の無い中継は制御キーだけで、改行のない長い文字も右端で読める', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  const text = `Do you trust this folder?\n /work/${'a'.repeat(120)}.txt\n ❯ Yes, proceed\n   No, exit`
+  const dock = page.getByTestId('screen-relay')
+  const screen = dock.getByTestId('relay-screen')
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: { ...RELAY, text } }], () =>
+    expect(screen).toHaveText(text, { timeout: 3000 }),
+  )
+  await expect(dock.getByTestId('relay-keys-digit')).toHaveCount(0)
+  await expect(dock.getByTestId('relay-key')).toHaveCount(7)
+  expect(await screen.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(screen).toHaveCSS('white-space', 'pre-wrap')
+  await dock.evaluate(async (el) => { await Promise.all(el.getAnimations().map((a) => a.finished)) })
+  await page.screenshot({ path: testInfo.outputPath('relay-unnumbered-390.png') })
 })
 
 test('390px：入口のメニューも中継の台も横にはみ出さない', async ({ page }) => {

@@ -35,7 +35,15 @@ const DIGIT_KEYS: readonly RelayKey[] = RELAY_DIGIT_KEYS.map((digit) => ({
   name: `数字の ${digit}`,
 }))
 
-const KEY_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5'
+const KEY_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1'
+
+function hasNumberedOptions(text: string): boolean {
+  const lines = text.split('\n')
+  const cursor = lines.findLast((line) => /^\s*[❯›\u25B6>]/u.test(line))
+  const numbered = /^\s*(?:[❯›\u25B6>]\s*)?(?:[1-9][.)．）、:]|\[[1-9]\])\s+\S/u
+  if (cursor) return numbered.test(cursor)
+  return lines.some((line, index) => numbered.test(line) && numbered.test(lines[index + 1] ?? ''))
+}
 
 function KeyButton({ cardId, entry }: { cardId: CardId; entry: RelayKey }) {
   return (
@@ -45,7 +53,7 @@ function KeyButton({ cardId, entry }: { cardId: CardId; entry: RelayKey }) {
       data-key={entry.key}
       aria-label={`${entry.name}キーを送る`}
       onClick={() => sendTerminalKey(cardId, entry.key)}
-      className="prompt-face focus-visible:ring-ring flex min-h-10 min-w-0 items-center justify-center rounded-lg px-1 text-sm font-medium outline-none focus-visible:ring-2 active:translate-y-px"
+      className="prompt-face focus-visible:ring-ring flex min-h-11 min-w-0 items-center justify-center rounded-lg px-1 text-sm font-medium outline-none focus-visible:ring-2"
     >
       {entry.label}
     </button>
@@ -73,8 +81,8 @@ function RelayPanel({
       aria-label={SCREEN_RELAY_STATUS_LABEL}
       className="prompt-dock bg-popover flex max-h-[min(58dvh,30rem)] min-w-0 flex-col gap-2 rounded-xl p-3 shadow-[var(--lift-1)]"
     >
-      <header className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 text-xs font-medium text-[var(--accent-solid)]">
+      <header className="flex min-w-0 shrink-0 items-center gap-2">
+        <span className="prompt-state">
           {SCREEN_RELAY_STATUS_LABEL}
         </span>
         <h2 data-testid="relay-title" className="min-w-0 flex-1 truncate text-sm font-medium">
@@ -92,30 +100,32 @@ function RelayPanel({
           </button>
         )}
       </header>
-      {note && (
-        <p data-testid="relay-note" className="text-xs break-words text-amber-300">
-          {note}
-        </p>
-      )}
-      <div data-edge-fade="" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <div data-edge-fade="" className="prompt-body flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
+        {note && (
+          <p data-testid="relay-note" className="text-xs break-words text-amber-300">
+            {note}
+          </p>
+        )}
         <pre
           data-testid="relay-screen"
-          className="bg-background/60 overflow-x-auto rounded-lg px-3 py-2 font-mono text-xs whitespace-pre"
+          className="bg-background/60 min-w-0 shrink-0 rounded-lg px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
         >
           {text}
         </pre>
       </div>
-      <div className="flex flex-col gap-1.5">
+      <div className="prompt-actions flex flex-col gap-1.5">
         <div data-testid="relay-keys-control" className={KEY_GRID}>
           {CONTROL_KEYS.map((entry) => (
             <KeyButton key={entry.key} cardId={cardId} entry={entry} />
           ))}
         </div>
-        <div data-testid="relay-keys-digit" className={KEY_GRID}>
-          {DIGIT_KEYS.map((entry) => (
-            <KeyButton key={entry.key} cardId={cardId} entry={entry} />
-          ))}
-        </div>
+        {hasNumberedOptions(text) && (
+          <div data-testid="relay-keys-digit" className={KEY_GRID}>
+            {DIGIT_KEYS.map((entry) => (
+              <KeyButton key={entry.key} cardId={cardId} entry={entry} />
+            ))}
+          </div>
+        )}
         <p className="text-muted-foreground text-xs break-words">
           押したキーは、そのままターミナルへ届きます。画面が変わると上の文字も新しくなります
         </p>
@@ -141,6 +151,7 @@ function NoticeStrip({
       data-tone={tone}
       className="prompt-dock bg-popover flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 shadow-[var(--lift-1)]"
     >
+      {tone === 'plain' && <span aria-hidden className="operation-done mt-0.5" />}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">{children}</div>
       <button
         type="button"
@@ -205,7 +216,7 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
         <section
           role="status"
           data-testid="rewind-running"
-          className="prompt-dock bg-popover text-muted-foreground min-w-0 rounded-xl px-3 py-2 text-sm shadow-[var(--lift-1)]"
+          className="prompt-dock operation-busy bg-popover text-muted-foreground min-w-0 rounded-xl px-3 py-2 text-sm shadow-[var(--lift-1)]"
         >
           巻き戻しています…
         </section>

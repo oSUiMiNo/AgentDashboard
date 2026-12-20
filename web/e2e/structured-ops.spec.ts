@@ -25,11 +25,16 @@ const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/structured-ops-shots'
 const ESC_HOLD_MS = 1500
 
 test.afterEach(async ({ page }) => {
+  if ((page.viewportSize()?.width ?? 0) < 640) await page.setViewportSize({ width: 1280, height: 720 })
   await archiveAll(page)
 })
 
 async function 撮る(page: Page, name: string) {
   mkdirSync(撮影先, { recursive: true })
+  await page.locator('.todo-panel, .subagent-sheet').evaluateAll(async (roots) => {
+    const animations = roots.flatMap((root) => root.getAnimations({ subtree: true }))
+    await Promise.allSettled(animations.filter((a) => a.effect?.getTiming().iterations === 1).map((a) => a.finished))
+  })
   await page.screenshot({ path: join(撮影先, `${name}.png`) })
 }
 
@@ -437,6 +442,9 @@ test.describe('固定の「やること」（設計§4-3）', () => {
     expect(札.x).toBeGreaterThanOrEqual(0)
     expect(札.x + 札.width).toBeLessThanOrEqual(390)
     await page.getByTestId('todo-toggle').click()
+    await page.getByTestId('todo-list').evaluate(async (el) => {
+      await Promise.allSettled(el.getAnimations().map((a) => a.finished))
+    })
     const 一覧 = (await page.getByTestId('todo-list').boundingBox())!
     expect(一覧.y + 一覧.height).toBeLessThanOrEqual(札.y + 2)
     expect(一覧.x + 一覧.width).toBeLessThanOrEqual(390)

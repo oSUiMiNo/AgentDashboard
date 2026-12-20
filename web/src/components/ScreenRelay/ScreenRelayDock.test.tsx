@@ -120,6 +120,23 @@ describe('画面の中継の台', () => {
     expect(classes.size, '同格のキーは同じ見た目の面').toBe(1)
   })
 
+  it('番号が無い選択や履歴の番号だけでは数字キーを出さず、画面が変わるたびに判定する', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    for (const [text, count] of [
+      ['Trust this folder?\n ❯ Yes, proceed\n   No, exit', 7],
+      ['1. 確認\n2. 修正\nRewind\n ❯ 12:34 発言', 7],
+      [' ファイル v1.2.3\n 1.5秒\n 12. 何か', 7],
+      ['  1) 続ける\n  2) やめる', 16],
+      ['  ❯ [1] 続ける', 16],
+      ['  ❯ いいえ', 7],
+    ] as const) {
+      act(() => patchSessionRelay(CARD, { ...relay, text }))
+      await waitFor(() => expect(screen.getByTestId('relay-screen').textContent).toBe(text))
+      expect(screen.getAllByTestId('relay-key')).toHaveLength(count)
+    }
+    expect(keys).not.toHaveBeenCalled()
+  })
+
   it('押したキーは、意味のまま端末へ送られる', async () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() => patchSessionRelay(CARD, relay))

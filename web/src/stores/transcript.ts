@@ -26,8 +26,10 @@ import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
 import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
 import { computeRewindTargets, type RewindTargetInfo } from '@/lib/rewind'
+import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { hasContextUsageHead } from '@/lib/machineMessage'
+import { isMachine } from '@/lib/messageOrigin'
 import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
 import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
 import type {
@@ -293,6 +295,7 @@ interface CardState {
   subagents: SubagentEntry[] | null
   todos: TodoSummary | null
   rewindTargets: Map<NodeId, RewindTargetInfo> | null
+  rewound: ReadonlySet<NodeId>
 }
 
 const cards = new Map<string, CardState>()
@@ -332,6 +335,7 @@ function stateOf(cardId: CardId): CardState {
       subagents: null,
       todos: null,
       rewindTargets: null,
+      rewound: new Set(),
     }
     cards.set(cardId, state)
   }
@@ -581,9 +585,9 @@ function upsert(state: CardState, node: TreeNode) {
   }
 }
 
-/** そのノードが属する会話の枝（未着なら 0）。 */
 function branchOf(state: CardState, id: string): number {
-  return state.byId.get(id)?.branch ?? 0
+  const item = state.byId.get(id)
+  return item ? effectiveBranch(item, state.rewound) : 0
 }
 
 /**
@@ -634,6 +638,7 @@ function unitIdOf(kind: 'thinking' | 'remark' | 'bubble' | 'subagent', id: strin
 function flatten(state: CardState, cardId: CardId): FlatRow[] {
   const rows: FlatRow[] = []
   state.foldOwners.clear()
+  state.rewound = rewoundIdsOf(state.byId)
 
   const phaseOf = (id: NodeId): FoldPhase => {
     const override = phaseOverrides.get(cardId)
@@ -821,7 +826,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const cached = cacheable ? state.immutableRows.get(node) : undefined
     if (cached && cached.depth === depth && cached.expanded === state.expanded.has(id) &&
       cached.bodyOpen === state.bodyOpen.has(id) && cached.commandOpen === state.commandOpen.has(id) &&
-      cached.rawOpen === state.rawOpen.has(id)) {
+      cached.rawOpen === state.rawOpen.has(id) && cached.branch === branchOf(state, id)) {
       rows.push(cached)
       remember(cached)
       return
@@ -1564,7 +1569,7 @@ function rewindTargetsOf(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> 
     return NO_REWIND_TARGETS
   }
   if (state.rewindTargets === null) {
-    const fresh = computeRewindTargets({ byId: state.byId })
+    const fresh = computeRewindTargets({ byId: state.byId, rewound: rewoundIdsOf(state.byId) })
     const kept = new Map<NodeId, RewindTargetInfo>()
     for (const [id, info] of fresh) {
       const before = rewindKept.get(cardId)?.get(id)
@@ -1721,6 +1726,43 @@ export function useContextTranscript(cardId: CardId, enabled: boolean): FlatRow[
 /** ノード1件を引く（差分表示などで中身が要るとき）。 */
 export function getNode(cardId: CardId, nodeId: NodeId): TreeNode | undefined {
   return cards.get(cardId)?.byId.get(nodeId)
+}
+
+const NO_NODES: ReadonlyMap<NodeId, TreeNode> = new Map()
+
+/** カードの全ノード（検索・変更ファイルの一覧が読む。書き換えない）。 */
+export function getNodes(cardId: CardId): ReadonlyMap<NodeId, TreeNode> {
+  return cards.get(cardId)?.byId ?? NO_NODES
+}
+
+/**
+ * ノードの集まりが変わったことを知るための合図（中身は `getNodes` で読む）。
+ *
+ * `byId` はその場で書き換えられるので、`Map` 自身は変化の印にならない。行の並び（再計算のたびに
+ * 作り直される配列）の参照を合図に使う。
+ */
+export function useNodesVersion(cardId: CardId): unknown {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => snapshot(cardId),
+    () => EMPTY,
+  )
+}
+
+export function humanPromptTexts(cardId: CardId): string[] {
+  const state = cards.get(cardId)
+  if (!state) {
+    return []
+  }
+  const humans: { ts: number; text: string }[] = []
+  for (const item of state.byId.values()) {
+    if (item.node.kind !== 'user_message' || isMachine(item.node)) {
+      continue
+    }
+    humans.push({ ts: item.ts, text: item.node.command?.typed ?? item.node.text })
+  }
+  humans.sort((a, b) => a.ts - b.ts)
+  return humans.map((one) => one.text)
 }
 
 /**

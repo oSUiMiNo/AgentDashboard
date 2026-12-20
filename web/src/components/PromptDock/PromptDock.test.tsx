@@ -170,6 +170,97 @@ describe('質問のカード', () => {
     })
   })
 
+  it('数字は選択だけ、未回答の Enter と連打と変換中と入力欄の数字は送らない', async () => {
+    await show(singleQuestion)
+    const dock = screen.getByTestId('prompt-dock')
+    expect(dock).toHaveFocus()
+    fireEvent.keyDown(dock, { key: 'Enter' })
+    for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }, { ctrlKey: true }]) {
+      fireEvent.keyDown(dock, { key: '1', ...extra })
+    }
+    fireEvent.keyDown(document.body, { key: '1' })
+    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
+    fireEvent.keyDown(dock, { key: '3' })
+    const input = screen.getByTestId('prompt-free-input')
+    fireEvent.change(input, { target: { value: 'メロン' } })
+    fireEvent.keyDown(input, { key: '2' })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(input).toHaveValue('メロン')
+    fireEvent.keyDown(dock, { key: '2' })
+    const choice = screen.getByRole('radio', { name: /みかん/ })
+    expect(choice).toHaveFocus()
+    expect(choice).toHaveAttribute('aria-checked', 'true')
+    fireEvent.keyDown(choice, { key: 'Enter', repeat: true })
+    expect(answerPrompt).not.toHaveBeenCalled()
+    fireEvent.keyDown(choice, { key: 'Enter' })
+    fireEvent.keyDown(dock, { key: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: '好きな果物を1つ選んでください。', values: ['みかん'] }],
+    })
+  })
+
+  it('入力中に届いた質問は入力欄のフォーカスを奪わない', async () => {
+    render(<input aria-label="指示" />)
+    const composer = screen.getByLabelText('指示')
+    composer.focus()
+    await show(singleQuestion)
+    expect(composer).toHaveFocus()
+    fireEvent.keyDown(composer, { key: '1' })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('並んだ台は自動でフォーカスを取らず、数字・Enter は選んだ区画の要求だけに届く', async () => {
+    const second = '11111111-2222-3333-4444-555555555556'
+    const request = 'request-2'
+    act(() => applySessionSnapshot([
+      baseMeta(singleQuestion),
+      { ...baseMeta({ ...singleQuestion, request_id: request }), card_id: second },
+    ]))
+    render(
+      <>
+        <section data-testid="session-view"><PromptDock cardId={CARD} /></section>
+        <section data-testid="session-view"><PromptDock cardId={second} /></section>
+      </>,
+    )
+    await waitFor(() => expect(screen.getAllByTestId('prompt-dock')).toHaveLength(2))
+    const [firstDock, secondDock] = screen.getAllByTestId('prompt-dock')
+    expect(firstDock).not.toHaveFocus()
+    expect(secondDock).not.toHaveFocus()
+    secondDock.focus()
+    fireEvent.keyDown(secondDock, { key: '1' })
+    expect(within(firstDock).getByTestId('prompt-submit')).toBeDisabled()
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(answerPrompt).toHaveBeenCalledWith(second, request, {
+      kind: 'question',
+      answers: [{ question: '好きな果物を1つ選んでください。', values: ['りんご'] }],
+    })
+  })
+
+  it('複数質問は数字と Enter でまとめを経てから送る', async () => {
+    await show(multiQuestions)
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+    press('1')
+    press('Enter')
+    press('2')
+    press('1')
+    press('Enter')
+    expect(screen.getByTestId('prompt-summary')).toBeInTheDocument()
+    expect(answerPrompt).not.toHaveBeenCalled()
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [
+        { question: '果物は？', values: ['りんご'] },
+        { question: '色は？（いくつでも）', values: ['赤', '緑'] },
+      ],
+    })
+  })
+
   it('選び直すと前の選択は外れる（単一選択）', async () => {
     await show(singleQuestion)
     fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
@@ -270,6 +361,19 @@ describe('権限確認のカード', () => {
     expect(answerPrompt).not.toHaveBeenCalled()
   })
 
+  it('権限の左右キーはフォーカスの移動だけで、数字でも決まらない', async () => {
+    await show(bashPermission)
+    const allow = screen.getByTestId('prompt-allow')
+    const deny = screen.getByTestId('prompt-deny')
+    fireEvent.keyDown(screen.getByTestId('prompt-dock'), { key: '1' })
+    allow.focus()
+    fireEvent.keyDown(allow, { key: 'ArrowRight' })
+    expect(deny).toHaveFocus()
+    fireEvent.keyDown(deny, { key: 'ArrowLeft' })
+    expect(allow).toHaveFocus()
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
   it('「許可」で suggestion なしの許可を送る', async () => {
     await show(bashPermission)
     fireEvent.click(screen.getByTestId('prompt-allow'))
@@ -301,6 +405,9 @@ describe('権限確認のカード', () => {
     const reason = await screen.findByTestId('prompt-deny-reason')
     expect(screen.getByTestId('prompt-deny-reason-send')).toBeDisabled()
     fireEvent.change(reason, { target: { value: '本番では流さないで' } })
+    fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(reason, { key: 'Enter', metaKey: true, keyCode: 229 })
+    expect(answerPrompt).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('prompt-deny-reason-send'))
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
       kind: 'deny',

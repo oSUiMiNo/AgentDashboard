@@ -204,6 +204,27 @@ test('巻き戻し前のやりとりは畳まれ、開けば読める', async ({
   ).toBeVisible(届くまで)
 })
 
+test('巻き戻して言い直すと、古い側だけが畳まれ、同じ発言が二重に並ばない', async ({ page }) => {
+  await startSession(page)
+
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 'synthetic/rewound-sibling/session.jsonl')
+  await showTranscript(page)
+
+  const rewound = page.locator('[data-testid="transcript-row"][data-kind="rewound"]')
+  await expect(rewound).toBeVisible(届くまで)
+  await expect(rewound).toContainText('巻き戻し前のやりとり')
+
+  await expect(page.getByText('やっぱり挨拶だけして').first()).toBeVisible(届くまで)
+  await expect(page.getByText('c.txt を読んで')).toHaveCount(0)
+  await expect(page.getByText('b.txt も読んで')).toHaveCount(0)
+
+  await page.getByTestId('rewound-toggle').click()
+  await expect(page.getByText('b.txt も読んで').first()).toBeVisible(届くまで)
+  await expect(page.getByText('c.txt を読んで')).toHaveCount(2)
+})
+
 /**
  * 本文の見せ方（イシューグループ_2026-0813-2208 テスト計画フェーズ5）。
  *

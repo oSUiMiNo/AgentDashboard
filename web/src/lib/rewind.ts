@@ -1,6 +1,7 @@
 import { isMachine } from '@/lib/messageOrigin'
 import type { NodeId, RewindAction, RewindTarget, SessionStatus, TreeNode } from '@/lib/protocol'
 import { turnRunning } from '@/lib/escRestore'
+import { effectiveBranch } from '@/lib/rewound'
 
 export const TEXT_HEAD_LENGTH = 60
 
@@ -109,8 +110,11 @@ function isHumanPrompt(item: TreeNode): boolean {
   return item.node.kind === 'user_message' && !item.node.command && !isMachine(item.node)
 }
 
+const NO_REWOUND: ReadonlySet<NodeId> = new Set()
+
 export interface RewindSource {
   byId: ReadonlyMap<NodeId, TreeNode>
+  rewound?: ReadonlySet<NodeId>
 }
 
 function rootTsOf(source: RewindSource, start: TreeNode): number {
@@ -149,8 +153,10 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
     return new Map()
   }
   humans.sort((a, b) => a.ts - b.ts)
-  const latestBranch = humans.reduce((max, item) => Math.max(max, item.branch), 0)
-  const active = humans.filter((item) => item.branch >= latestBranch)
+  const rewound = source.rewound ?? NO_REWOUND
+  const branchOf = (item: TreeNode) => effectiveBranch(item, rewound)
+  const latestBranch = humans.reduce((max, item) => Math.max(max, branchOf(item)), 0)
+  const active = humans.filter((item) => branchOf(item) >= latestBranch)
   const activeIds = new Set(active.map((item) => item.id))
 
   const edited = new Set<NodeId>()

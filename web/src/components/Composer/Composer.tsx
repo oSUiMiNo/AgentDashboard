@@ -80,6 +80,8 @@ import {
   type Attachment,
 } from '@/lib/attachments'
 import { report } from '@/lib/clientLogs'
+import { applyAtPick } from '@/lib/atMention'
+import type { AtCandidate } from '@/lib/atCandidates'
 import { registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
@@ -90,7 +92,14 @@ import {
   shouldRestoreOnEsc,
   turnRunning,
 } from '@/lib/escRestore'
-import { isCandidateAccept, isCandidateMove, isComposerSubmit, isPlainEscape } from '@/lib/keys'
+import { historyEntriesOf, stepHistory, type HistoryState } from '@/lib/inputHistory'
+import {
+  historyDirectionOf,
+  isCandidateAccept,
+  isCandidateMove,
+  isComposerSubmit,
+  isPlainEscape,
+} from '@/lib/keys'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { 控えを持つ長さ } from '@/lib/sendRestoreWindow'
@@ -109,9 +118,11 @@ import {
   useCardError,
   useSessionCard,
 } from '@/stores/sessions'
-import { watchUserMessage } from '@/stores/transcript'
+import { humanPromptTexts, watchUserMessage } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
+import { AtMenu } from './AtMenu'
 import { MAX_VISIBLE, SlashMenu } from './SlashMenu'
+import { useAtCompletion } from './useAtCompletion'
 
 /**
  * 送ったものを控えておく長さ（ミリ秒）。
@@ -212,6 +223,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // 差し替えた瞬間に末尾へ飛び、続きを打つと文の最後へ入る
   const 置き直す位置 = useRef<number | null>(null)
   const project = useSessionCard(cardId)?.project
+  const 履歴の巡り = useRef<HistoryState | null>(null)
   // 添付の口を出すかどうかは**終わっているか**だけで決まる。`host` は必ず在るので
   // 「宛先が分からない」という枝は作らない（作っても一度も通らない）
   const 添付できる = !ended
@@ -457,6 +469,8 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const 候補が出ている =
     !ended && !dismissed && 問い合わせ !== null && harvest !== null
 
+  const at = useAtCompletion({ text, caret, host, cwd: project, disabled: ended })
+
   // いま実際に選ばれている番号。**厳密なら先頭、あいまいなら「なし」から始まる**
   const 選んでいる番号 =
     selected === null
@@ -474,6 +488,14 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     setText(`${text.slice(0, 場所.start)}/${candidate.name}${text.slice(場所.end)}`)
     置き直す位置.current = 場所.start + 1 + candidate.name.length
     setDismissed(true)
+    inputRef.current?.focus()
+  }
+
+  const 参照を確定する = (candidate: AtCandidate) => {
+    if (at.query === null) return
+    const 結果 = applyAtPick(text, at.query, candidate)
+    setText(結果.text)
+    置き直す位置.current = 結果.caret
     inputRef.current?.focus()
   }
 
@@ -598,6 +620,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     // 記録が届かない経路（線が切れた等）で永久に開いたままにしないため
     held.見張りを外す = watchUserMessage(cardId, text, 読まれたことにする)
 
+    履歴の巡り.current = null
     setText('')
     set拡大中(null)
     setAttachments([])
@@ -647,6 +670,15 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           text={問い合わせ?.token ?? text}
           onPick={確定する}
           onHover={setSelected}
+        />
+      )}
+      {at.open && (
+        <AtMenu
+          candidates={at.candidates}
+          selected={at.selected}
+          partial={at.partial}
+          onPick={参照を確定する}
+          onHover={at.select}
         />
       )}
       {attachments.length > 0 && (
@@ -785,6 +817,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
             // 打ち間違いを直すたびに一覧を諦めることになる**
             setSelected(null)
             setDismissed(false)
+            履歴の巡り.current = null
           }}
           // **矢印やクリックで動いただけでも追う。** 打っていないのに居場所が変わる
           // 道はここしか無く、拾わないと `/` の語へ戻っても一覧が出ない
@@ -835,6 +868,32 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               event.preventDefault()
               確定する(候補[Math.min(選んでいる番号 ?? 0, 候補.length - 1)])
               return
+            }
+            if (at.open) {
+              if (isCandidateAccept(押し分けの材料, true, at.selected !== null)) {
+                event.preventDefault()
+                参照を確定する(at.candidates[at.selected ?? 0])
+                return
+              }
+              const 動き = isCandidateMove(押し分けの材料, true)
+              if (動き === 'close') {
+                event.preventDefault()
+                at.dismiss()
+                return
+              }
+              if (動き !== null) {
+                event.preventDefault()
+                const 幅 = Math.min(at.candidates.length, MAX_VISIBLE)
+                const いま = at.selected
+                if (いま === null) {
+                  at.select(0)
+                } else {
+                  at.select(
+                    動き === 'up' ? Math.max(0, いま - 1) : Math.min(幅 - 1, いま + 1),
+                  )
+                }
+                return
+              }
             }
             const 操作 = isCandidateMove(押し分けの材料, 候補が出ている)
             // **当たるものが0件のときは、↑↓ を奪わない。** 動かす行が1つも無いのに
@@ -897,6 +956,30 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               // こちらの描画を待たせない
               控えを戻す('↑')
               return
+            }
+            const 巡る向き = historyDirectionOf(押し分けの材料)
+            if (巡る向き !== null) {
+              const field = event.currentTarget
+              const 一歩 = stepHistory(
+                履歴の巡り.current,
+                巡る向き,
+                {
+                  text,
+                  attachments: attachments.length,
+                  selectionStart: field.selectionStart,
+                  selectionEnd: field.selectionEnd,
+                  loadEntries: () => historyEntriesOf(humanPromptTexts(cardId)),
+                },
+              )
+              if (一歩 !== null) {
+                event.preventDefault()
+                履歴の巡り.current = 一歩.state
+                setText(一歩.text)
+                置き直す位置.current = 一歩.caret
+                setDismissed(true)
+                at.dismiss(一歩.text)
+                return
+              }
             }
             if (isPlainEscape(押し分けの材料) && Escで戻せるか()) {
               event.preventDefault()

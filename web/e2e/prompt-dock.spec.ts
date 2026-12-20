@@ -115,6 +115,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.afterEach(async ({ page }) => {
+  if ((page.viewportSize()?.width ?? 0) < 640) await page.setViewportSize({ width: 1280, height: 720 })
   await archiveAll(page)
 })
 
@@ -131,6 +132,7 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
   await expect(dock).toHaveAttribute('data-kind', 'question')
 
   const composer = page.getByTestId('composer-input')
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
   const dockBox = (await dock.boundingBox())!
   const composerBox = (await composer.boundingBox())!
   expect(dockBox.y + dockBox.height).toBeLessThanOrEqual(composerBox.y + 1)
@@ -138,7 +140,14 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
   await page.waitForTimeout(400)
   await page.screenshot({ path: 'test-results/prompt-dock-question.png' })
 
-  await dock.getByRole('radio', { name: /みかん/ }).click()
+  const choice = dock.getByRole('radio', { name: /みかん/ })
+  const initial = await choice.evaluate((el) => getComputedStyle(el).backgroundColor)
+  await choice.hover()
+  await expect.poll(() => choice.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(initial)
+  await page.mouse.down()
+  await expect.poll(() => choice.evaluate((el) => parseFloat(getComputedStyle(el).scale))).toBeLessThan(1)
+  await page.mouse.up()
+  await expect(choice).toBeChecked()
   await dock.getByTestId('prompt-submit').click()
   await expect
     .poll(async () => (await captured(page)).sent.length)
@@ -155,6 +164,70 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
 
   await deliverPrompt(page, cardId, null)
   await expect(dock).toHaveCount(0)
+})
+
+test('質問の登場・数字での選択・送信中と、動きを減らす設定', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTranscript(page)
+  const dock = page.getByTestId('prompt-dock')
+  await page.addStyleTag({ content: '.prompt-dock, .prompt-dock * { animation-play-state: paused !important; }' })
+  await deliverPrompt(page, cardId, QUESTION)
+  await expect(dock).toBeVisible()
+  const names = await dock.evaluate((el) => el.getAnimations({ subtree: true }).map((a) => (a as CSSAnimation).animationName))
+  expect(names).toContain('prompt-dock-in')
+  expect(names.filter((name) => name === 'operation-advance')).toHaveLength(3)
+  for (const ms of [30, 105, 250]) {
+    await dock.evaluate((el, time) => {
+      for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = time
+    }, ms)
+    await page.screenshot({ path: testInfo.outputPath(`question-${ms}.png`) })
+  }
+  await dock.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('2')
+  const selected = dock.getByRole('radio', { name: /みかん/ })
+  await expect(selected).toBeChecked()
+  await selected.locator('.prompt-mark').evaluate((el) => {
+    const settle = el.getAnimations().find((a) => (a as CSSAnimation).animationName === 'operation-settle')
+    if (!settle) throw new Error('選んだ印に動きがありません')
+    settle.currentTime = 124
+  })
+  await page.screenshot({ path: testInfo.outputPath('question-selected-124.png') })
+  expect((await captured(page)).sent).toHaveLength(0)
+  await page.keyboard.press('Enter')
+  await expect(dock.getByTestId('prompt-sending')).toBeVisible()
+  expect((await captured(page)).sent).toHaveLength(1)
+  await page.screenshot({ path: testInfo.outputPath('question-sending.png') })
+  const release = page.locator('.prompt-release')
+  await release.evaluate((el) => {
+    const observer = new MutationObserver(() => {
+      const exit = el.getAnimations().find((animation) => animation.id === 'prompt-release')
+      if (exit) {
+        exit.pause()
+        exit.currentTime = 85
+        observer.disconnect()
+      }
+    })
+    observer.observe(el.parentElement!, { childList: true })
+  })
+  await deliverPrompt(page, cardId, null)
+  await expect(dock).toHaveCount(0)
+  await expect(release).toBeVisible()
+  expect(await release.evaluate((el) => el.querySelectorAll('button, input, textarea').length)).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('question-release-85.png') })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await deliverPrompt(page, cardId, { ...QUESTION, request_id: 'req-q-2' })
+  await expect(dock).toBeVisible()
+  await expect(release).not.toBeVisible()
+  await dock.focus()
+  await page.keyboard.press('1')
+  await expect(dock.getByRole('radio', { name: /りんご/ })).toBeChecked()
+  expect(await dock.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('question-still.png') })
 })
 
 test('単独画面：ターミナル表示でも台が出る', async ({ page }) => {
@@ -178,6 +251,37 @@ test('単独画面：ターミナル表示でも台が出る', async ({ page }) 
     kind: 'allow',
     suggestion: 0,
   })
+})
+
+test('390px：端末の長い計画は台の内側で送り、差分のパスは左にそろえる', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTerminal(page)
+  await deliverPrompt(page, cardId, { ...PLAN, tool_input: { plan: '# 計画\n\n' + '- 確認作業\n'.repeat(50) } })
+  const dock = page.getByTestId('prompt-dock')
+  await expect(dock).toBeVisible()
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
+  const area = dock.locator('.prompt-body')
+  await expect.poll(() => area.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+  expect(await dock.evaluate((el) => el.offsetHeight)).toBeLessThanOrEqual(312)
+  const confirm = dock.getByTestId('prompt-plan-manual')
+  await expect(confirm).toBeInViewport()
+  await area.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await expect(confirm).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('plan-terminal-390.png') })
+  await deliverPrompt(page, cardId, {
+    ...PERMISSION, tool_name: 'Edit', suggestions: [],
+    tool_input: { file_path: `/work/${'long_path_'.repeat(7)}note.txt`, old_string: '前', new_string: '後' },
+  })
+  const path = dock.getByTestId('diff-open-file')
+  await expect(path).toHaveCSS('text-align', 'left')
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
+  expect(await path.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await page.screenshot({ path: testInfo.outputPath('edit-terminal-390.png') })
 })
 
 test('単独画面：計画の台。承認と修正の依頼', async ({ page }) => {
