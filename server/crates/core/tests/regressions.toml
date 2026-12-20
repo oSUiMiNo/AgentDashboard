@@ -3031,6 +3031,26 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "やることがあるときは、畳んだ状態でいまの作業と完了の数が出て、押すと全部が出る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/structured-ops.spec.ts", name = "畳んだ状態でいまの作業と完了の数が出て、押すと全部が出る" },
+]
+breaks_when = "（未検証）TodoPanel の完了数の算出を外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの一覧から1つ選んだとき、その中身を構造化ビューのまま読める"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/structured-ops.spec.ts", name = "入口を押すと一覧が出て、1つ選ぶと中身が構造化ビューのまま出る。戻る・閉じるも効く" },
+]
+breaks_when = "（未検証）SubagentSheet の選択から中身の描画への経路を外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "スクロールの外・裏のタブ・横並びの外・入力欄の下にいた間は見せる時間を消費せず、見える位置に戻ったあとで進む"
 gate        = "e2e"
 tests       = [
@@ -3059,6 +3079,18 @@ tests       = [
 ]
 breaks_when = "transcript.ts の promoteRemarks で、控えを作るときの `entered: shown` を `entered: false` にすると、transcript.test.ts の「先に届いた発言に後からツールが届くと…」が「expected { Object (phase, remainingMs, ...) } to match object { phase: 'held', remark: true, …(2) }」で落ちる（先に出していた発言にもう一度入場の動きが付く）。foldReveal.ts の held で子のツールの保護を外すと、「吹き出しの子のツールが結果待ちの間は…」が「expected 'showing' to be 'held'」で落ちる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "フックの待ちが上限・接続断・同じカードの次のフックで終わるときは、確認を消して待たずに返す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "待ちの上限が来たら本文なしで返して確認を消す" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "フックの接続が切れたら確認を消す" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同じカードの次のフックが届いたら確認を消す" },
+]
+breaks_when = "（未検証）待ちを解く条件のどれかを外すと、確認が画面に残り続け、名指しのテストが落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3127,6 +3159,17 @@ tests       = [
 ]
 breaks_when = "foldMotion.ts の playGather で、静けさの長さを `quiet === 'still' ? 80 : 100` から `quiet === 'calm' ? 80 : 100` に取り違えると、名指しの「動きの抑制 reduce は時計だけ残して…」が「expect(await page.evaluate(() => window.foldAnimations)).toEqual([...])」で落ちる（Expected duration: 80・Received: 100。OS の「動きを減らす」が calm と同じ長さで動く）"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "巻き戻したあとで同じ親から新しい発言が生えたときは、古い側を「巻き戻し前のやりとり」へ畳み、新しい側は残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/rewound.test.ts", name = "言い直した発言の手前まで、巻き戻された側の先頭から畳む" },
+  { file = "web/src/lib/rewound.test.ts", name = "3つ目の子も最初の子を指す：間の兄弟ごと畳まれる" },
+]
+breaks_when = "（未検証）rewoundIdsOf の畳む範囲の端を1つずらすと、名指しの単体テストが落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3218,6 +3261,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "編集のある発言から巻き戻したとき、頼みが rewind で出て、結果が入力欄へ戻る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/rewind-relay.spec.ts", name = "単独画面：編集のある発言から巻き戻し、頼みが rewind で出て、結果が入力欄へ戻る" },
+]
+breaks_when = "（未検証）RewindControl の実行から rewind の送信を外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "編集のツールが届いたとき、行を開かずに行番号つき・赤緑の差分を出し、長い差分は16行で切る"
 gate        = "unit"
 tests       = [
@@ -3258,6 +3311,50 @@ tests       = [
 ]
 breaks_when = "foldMotion.ts の playGather で、札の縮みの長さを `whole.length ? motion.appear : motion.gather` から常に `motion.appear` にすると、名指しの「同じ見出しに実行中の作業が残るときも…」が「expect(alpha[i]).toBeGreaterThan(alpha[i - 1])」で落ちる（Expected: > 0・Received: 0。最初のコマから薄れが進まない）"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "許可の確認に拒否で答えたとき、権限確認待ちを下ろし、返答が終われば入力待ちになる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "拒否で答えたら権限確認待ちを下ろし_返答が終われば入力待ちになる" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "会話ごと中断する拒否は入力待ちへ下ろす" },
+]
+breaks_when = "（未検証）Session::release_permission_wait_after_answer の呼び出しを外すと、拒否のあとも権限確認待ちが残り、名指しのテストが落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "質問を受けたとき、画面で選んだ答えだけが answer_prompt として出て、要求 ID が違う答えは断られる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "選んで「送る」を押すと、選んだラベルだけが答えとして出る" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "要求idが違う答えは断られ確認も受け口も動かない" },
+]
+breaks_when = "（未検証：台帳へ載せた時点では壊して確かめていない）PromptDock の送信で選んだラベル以外を答えに混ぜる、または要求 ID の照合を外すと、名指しのテストが落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送った直後に Esc を押したとき、入力欄が空なら送った本文が入力欄へ戻り、打ち直した字があれば上書きしない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/structured-ops.spec.ts", name = "入力欄で Esc を押すと、送った直後の文が戻り、端末へ Esc が1発行く" },
+  { file = "web/e2e/structured-ops.spec.ts", name = "入力欄に打ち直している字があれば、Esc で上書きしない" },
+]
+breaks_when = "（未検証）escRestore の控えの取り出しを外す、または上書きの確認を外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送る待ちの行で、取り消すときは待っていた文を入力欄へ戻し、今すぐ送るときは Ctrl+X のあと Ctrl+S の順で送る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/structured-ops.spec.ts", name = "取り消して入力欄へ戻す：端末へ ↑ が行き、待っていた文が入力欄に入る" },
+  { file = "web/e2e/structured-ops.spec.ts", name = "今すぐ送る：送ったバイトが 0x18・0x13 の順" },
+]
+breaks_when = "（未検証）queueActions の送るキーの順序を入れ替えると、名指しの試験が落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "止まっていて入力待ちのはずのセッションがが停滞ステータスになっている"
