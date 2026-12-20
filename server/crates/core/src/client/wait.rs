@@ -123,6 +123,8 @@ pub const MODE_CAP: Duration = Duration::from_secs(60);
 /// エフォートの切替。**確認画面も確定待ちも無い**（`/effort <段階> s` を1行送るだけ）ので、
 /// 待つのは `statusLine` が次に確定値を告げるまで（既定3秒ごと）
 pub const EFFORT_CAP: Duration = Duration::from_secs(30);
+/// 確認への答え。答えを渡してから確認が消えた知らせが届くまでは1往復ぶん
+pub const PROMPT_CAP: Duration = Duration::from_secs(30);
 /// 名前を付ける（名前付け設計§11-2）。**記録へ書くだけ**なので PTY を待たない
 pub const NICKNAME_CAP: Duration = Duration::from_secs(30);
 /// メモの反映。**記録へ書いてから配られる**（設計§9-1）ので、待つのは1往復ぶん。
@@ -244,6 +246,11 @@ pub enum Goal {
     /// `effort`：`statusLine` が告げたエフォートが要求した段階になる。**接続直後の写しが
     /// もう頼んだ段階なら、そこで満ちる**（もう切り替わっているので送り直しは起きない）
     EffortApplied { card: CardId, level: String },
+    /// `answer`：答えた確認が消える（`Prompt` の便が、`null` か別の確認になる）。
+    ///
+    /// **`SessionUpsert` の写しでは決めない。** 接続直後の写しは、答えが断られる前に
+    /// 「確認が無い」と見えることがあり、断られたのに満ちてしまう。断りは `Error` が決める
+    PromptAnswered { card: CardId, request_id: String },
 }
 
 impl Goal {
@@ -484,6 +491,23 @@ impl Goal {
                 }
                 _ => Step::Continue,
             },
+            Self::PromptAnswered { card, request_id } => match message {
+                ServerMessage::Prompt { card_id, prompt }
+                    if card_id == card
+                        && prompt
+                            .as_ref()
+                            .is_none_or(|prompt| &prompt.request_id != request_id) =>
+                {
+                    done("確認に答えました".to_string(), message)
+                }
+                ServerMessage::SessionUpsert { session } if session.card_id == *card => {
+                    if let SessionStatus::Ended { .. } = session.status {
+                        return Step::Fail("待っている間にセッションが終了しました".to_string());
+                    }
+                    Step::Continue
+                }
+                _ => Step::Continue,
+            },
             Self::ModeApplied { card, mode } => {
                 if let ServerMessage::SessionUpsert { session } = message
                     && session.card_id == *card
@@ -525,7 +549,8 @@ impl Goal {
             | Self::Revived { card, .. }
             | Self::ModelApplied { card, .. }
             | Self::ModeApplied { card, .. }
-            | Self::EffortApplied { card, .. } => Some(card),
+            | Self::EffortApplied { card, .. }
+            | Self::PromptAnswered { card, .. } => Some(card),
             // **メモはカードに紐づかない**（宛先はアカウントか CLI セッション）
             Self::MemosSeen { .. } => None,
         }
@@ -764,6 +789,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }
@@ -1560,6 +1586,70 @@ mod tests {
         let mut now = meta(card, SessionStatus::WaitingInput);
         now.effort = Some("high".to_string());
         assert!(matches!(goal.observe(&upsert(now)), Step::Done(_)));
+    }
+
+    #[test]
+    fn 確認への答えは答えた確認が消えたときに満ちる() {
+        let card = CardId::new();
+        let prompt = |id: &str| protocol::PendingPrompt {
+            request_id: id.to_string(),
+            kind: protocol::PromptKind::Permission,
+            tool_name: "Bash".to_string(),
+            tool_input: serde_json::json!({}),
+            suggestions: vec![],
+            permission_mode: None,
+            requested_at: 0,
+        };
+        let mut goal = Goal::PromptAnswered {
+            card,
+            request_id: "a".to_string(),
+        };
+        // 同じ確認の出現・別のカードの消滅・接続直後の写しでは満ちない
+        assert!(matches!(
+            goal.observe(&ServerMessage::Prompt {
+                card_id: card,
+                prompt: Some(prompt("a"))
+            }),
+            Step::Continue
+        ));
+        assert!(matches!(
+            goal.observe(&ServerMessage::Prompt {
+                card_id: CardId::new(),
+                prompt: None
+            }),
+            Step::Continue
+        ));
+        assert!(matches!(
+            goal.observe(&upsert(meta(card, SessionStatus::WaitingInput))),
+            Step::Continue
+        ));
+        // 答えた確認が消えたら満ちる（次の確認に替わったときも）
+        assert!(matches!(
+            goal.observe(&ServerMessage::Prompt {
+                card_id: card,
+                prompt: None
+            }),
+            Step::Done(_)
+        ));
+        assert!(matches!(
+            goal.observe(&ServerMessage::Prompt {
+                card_id: card,
+                prompt: Some(prompt("b"))
+            }),
+            Step::Done(_)
+        ));
+        // 断り（同じカード宛ての Error）は即失敗
+        assert!(matches!(
+            goal.observe(&ServerMessage::Error {
+                card_id: Some(card),
+                message: "古い".to_string(),
+                kind: ErrorKind::Other,
+                busy: None,
+                withdrawn: None,
+                ops: vec![],
+            }),
+            Step::Fail(_)
+        ));
     }
 
     #[test]

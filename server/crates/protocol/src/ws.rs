@@ -14,7 +14,8 @@
 
 use crate::{
     AgentId, AnnotationTarget, CardId, ClaudeLoginFingerprint, ContextUsage, MemoId, ModelId,
-    PermissionMode, RateLimits, SessionCost, SessionMeta, SessionStatus, Timestamp, TreeNode,
+    PendingPrompt, PermissionMode, PromptAnswer, RateLimits, SessionCost, SessionMeta,
+    SessionStatus, Timestamp, TreeNode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -256,6 +257,17 @@ pub enum ClientMessage {
     SetEffort {
         card_id: CardId,
         level: String,
+    },
+    /// 答えを待っている確認（[`crate::SessionMeta::pending_prompt`]）に答える
+    /// （構造化ビューの操作の強化 設計§2-3）。
+    ///
+    /// 実体は、フックの応答を待っている受け口へ**答えの JSON を渡す**こと。
+    /// **`request_id` が、いま待っている確認と合わなければ捨てて**
+    /// [`ServerMessage::Error`] を返す（古い画面の答えで、別の確認を許可しないため）。
+    AnswerPrompt {
+        card_id: CardId,
+        request_id: String,
+        answer: PromptAnswer,
     },
     /// Composer からの指示送信。
     ///
@@ -542,6 +554,17 @@ pub enum ServerMessage {
     Effort {
         card_id: CardId,
         effort: Option<String>,
+    },
+    /// 答えを待っている確認だけの差分更新（構造化ビューの操作の強化 設計§2-2）。
+    ///
+    /// [`ServerMessage::Effort`] と同じ「軽い便」で、**記録を1行も書き換えずに配る**。
+    /// `prompt` が `None`（線の上では `null`）のときは「**確認が消えた**」で、答えが届いた・
+    /// ターミナルで答えられた・待ちの上限・接続断のどれでも同じ形になる。
+    ///
+    /// 正本は [`SessionMeta::pending_prompt`]。これは一部だけ更新する近道である。
+    Prompt {
+        card_id: CardId,
+        prompt: Option<PendingPrompt>,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -910,6 +933,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }
@@ -948,6 +972,45 @@ mod tests {
             ClientMessage::SetEffort {
                 card_id,
                 level: "high".to_string(),
+            },
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::Question {
+                    answers: vec![crate::QuestionAnswer {
+                        question: "どれにする？".to_string(),
+                        values: vec!["りんご".to_string(), "みかん".to_string()],
+                    }],
+                },
+            },
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::Allow {
+                    suggestion: Some(0),
+                },
+            },
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::Deny {
+                    message: Some("やめて".to_string()),
+                    interrupt: true,
+                },
+            },
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::PlanApprove {
+                    mode: crate::PlanApproveMode::Auto,
+                },
+            },
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::PlanRevise {
+                    message: "直して".to_string(),
+                },
             },
             ClientMessage::SendInput {
                 card_id,
@@ -1300,6 +1363,22 @@ mod tests {
             ServerMessage::Effort {
                 card_id,
                 effort: None,
+            },
+            ServerMessage::Prompt {
+                card_id,
+                prompt: Some(PendingPrompt {
+                    request_id: "9f2c".to_string(),
+                    kind: crate::PromptKind::Permission,
+                    tool_name: "Bash".to_string(),
+                    tool_input: serde_json::json!({"command": "ls"}),
+                    suggestions: vec![serde_json::json!({"type": "addDirectories"})],
+                    permission_mode: Some("default".to_string()),
+                    requested_at: 1_766_200_000_000,
+                }),
+            },
+            ServerMessage::Prompt {
+                card_id,
+                prompt: None,
             },
             ServerMessage::ParserStatus {
                 state: ParserState::Degraded,
@@ -1798,6 +1877,47 @@ mod tests {
         assert_eq!(
             text,
             format!(r#"{{"t":"effort","card_id":"{card_id}","effort":null}}"#)
+        );
+
+        // 確認が消えた向きも運ぶ。**`null` をキーごと省かない**（画面は `null` を「消えた」と読む）
+        let text = serde_json::to_string(&ServerMessage::Prompt {
+            card_id,
+            prompt: None,
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"prompt","card_id":"{card_id}","prompt":null}}"#)
+        );
+        let text = serde_json::to_string(&ClientMessage::AnswerPrompt {
+            card_id,
+            request_id: "r1".to_string(),
+            answer: PromptAnswer::PlanApprove {
+                mode: crate::PlanApproveMode::Manual,
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"answer_prompt","card_id":"{card_id}","request_id":"r1","answer":{{"kind":"plan_approve","mode":"manual"}}}}"#
+            )
+        );
+        // 欄が欠けた古い形でも読める（`suggestion`・`interrupt` は省ける）
+        let parsed: ClientMessage = serde_json::from_str(&format!(
+            r#"{{"t":"answer_prompt","card_id":"{card_id}","request_id":"r1","answer":{{"kind":"deny"}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            ClientMessage::AnswerPrompt {
+                card_id,
+                request_id: "r1".to_string(),
+                answer: PromptAnswer::Deny {
+                    message: None,
+                    interrupt: false
+                },
+            }
         );
 
         // 起こし直しはカードIDだけを運ぶ。**欄が増えていないこと**もここで固定する——

@@ -26,7 +26,7 @@
 #
 # `/agent/ws`（PC の受け口）と `/hook/…`（フックの受け口）は**画面の口ではない**ので
 # 範囲外（§11-3）。`GET /ws` は WebSocket の入口そのもので、そこを流れる操作は
-# kind = "ws" の21行が数える（cli_surface.rs の REST以外）。
+# kind = "ws" の23行が数える（cli_surface.rs の REST以外）。
 
 [[entry]]
 kind = "rest"
@@ -301,6 +301,11 @@ command = "settings set"
 kind = "rest"
 target = "PUT /api/versions/selected"
 command = "version select"
+
+[[entry]]
+kind = "ws"
+target = "ClientMessage::AnswerPrompt"
+command = "session answer"
 
 [[entry]]
 kind = "ws"

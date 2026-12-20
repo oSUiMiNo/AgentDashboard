@@ -376,6 +376,11 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
             card_id: *card_id,
             effort: effort.clone(),
         },
+        // **こちらも写しを落とすと、セルフホストでだけ確認が画面に出ない。**
+        ServerMessage::Prompt { card_id, prompt } => AgentMessage::Prompt {
+            card_id: *card_id,
+            prompt: prompt.clone(),
+        },
         // **`agent_id` はここで落とす。** ブラウザ向けの便は「どの PC のものか」を
         // 持つが、PC に名乗らせてはいけない——帰属を決めるのはサーバの仕事であり
         // （`ReportOrigin`）、名乗れる形にすると他人の PC を騙る道ができる。
@@ -1120,6 +1125,7 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         // `Session::request_effort` を持っている**ので常に真。名乗らない PC には、サーバが
         // 投げる前に断る（押しても何も起きないままにしない）
         supports_effort: true,
+        supports_prompt_answer: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1850,6 +1856,18 @@ fn apply_command(
             });
         }
 
+        // 確認への答え。`request_id` の照合と答えの組み立ては `SessionManager::answer_prompt`
+        // が持つ。合わなければ断りを上へ返す（古い画面が別の確認を許可しないため）
+        ServerToAgent::AnswerPrompt {
+            card_id,
+            request_id,
+            answer,
+        } => {
+            if let Err(reason) = manager.answer_prompt(card_id, &request_id, &answer) {
+                report_error(manager, card_id, reason, ErrorKind::Other);
+            }
+        }
+
         // 画面の配信（§7-4）。視聴者が現れた・居なくなった、の2つしか来ない
         ServerToAgent::SubScreen {
             card_id,
@@ -2261,6 +2279,23 @@ mod tests {
                 card_id,
                 effort: None,
             },
+            // 確認も写しが要る。**消える向き**（`null`）も運ぶ
+            ServerMessage::Prompt {
+                card_id,
+                prompt: Some(protocol::PendingPrompt {
+                    request_id: "r1".to_string(),
+                    kind: protocol::PromptKind::Permission,
+                    tool_name: "Bash".to_string(),
+                    tool_input: serde_json::json!({"command": "ls"}),
+                    suggestions: Vec::new(),
+                    permission_mode: None,
+                    requested_at: 1,
+                }),
+            },
+            ServerMessage::Prompt {
+                card_id,
+                prompt: None,
+            },
         ];
 
         for event in &運ぶと決めたもの {
@@ -2275,6 +2310,10 @@ mod tests {
                 (
                     ServerMessage::Effort { effort: 元, .. },
                     AgentMessage::Effort { effort: 写, .. },
+                ) => assert_eq!(元, 写, "写しで値が変わっている"),
+                (
+                    ServerMessage::Prompt { prompt: 元, .. },
+                    AgentMessage::Prompt { prompt: 写, .. },
                 ) => assert_eq!(元, 写, "写しで値が変わっている"),
                 _ => panic!("{event:?} が別の種別へ写っている"),
             }

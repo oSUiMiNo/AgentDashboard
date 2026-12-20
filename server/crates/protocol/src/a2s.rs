@@ -18,8 +18,9 @@
 //! （[`A2S_PROTOCOL`]）で交渉するので、upgrade の段階で拒否できる。
 
 use crate::{
-    AgentId, CardId, ClaudeLoginFingerprint, ContextUsage, ModelId, PermissionMode, RateLimits,
-    SessionCost, SessionMeta, SessionStatus, Timestamp, TreeNode, ws::ErrorKind,
+    AgentId, CardId, ClaudeLoginFingerprint, ContextUsage, ModelId, PendingPrompt, PermissionMode,
+    PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, Timestamp, TreeNode,
+    ws::ErrorKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -449,6 +450,15 @@ pub enum AgentMessage {
         /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
         #[serde(default)]
         supports_effort: bool,
+        /// **答えを待っている確認に答えられる**か（[`ServerToAgent::AnswerPrompt`]）。
+        /// 上の14個とまったく同じ形で、名乗らない PC へは投げない。
+        ///
+        /// 名乗らない PC は知らない種別を接続を保ったまま無視するので、投げると**答えた
+        /// つもりで何も起きない**。答えを返さない種別なので、名乗りで先に断るしかない。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_prompt_answer: bool,
     },
     /// カード1枚の最新（意味は [`crate::ws::ServerMessage::SessionUpsert`] と同じ）。
     ///
@@ -498,6 +508,19 @@ pub enum AgentMessage {
     Effort {
         card_id: CardId,
         effort: Option<String>,
+    },
+    /// 答えを待っている確認だけの差分更新（意味は [`crate::ws::ServerMessage::Prompt`] と
+    /// 同じ）。
+    ///
+    /// [`AgentMessage::Effort`] と同じ「軽い便」で、**記録を1行も書き換えずに配る**。
+    /// `None` は「確認が消えた」で、**消える向きも運ぶ**。正本は
+    /// [`SessionMeta::pending_prompt`]。
+    ///
+    /// **足しても [`A2S_VERSION`] は上げない。** 古いサーバは知らない種別を受けても
+    /// 接続を保つ。
+    Prompt {
+        card_id: CardId,
+        prompt: Option<PendingPrompt>,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -839,6 +862,18 @@ pub enum ServerToAgent {
         card_id: CardId,
         level: String,
     },
+    /// 答えを待っている確認に答える（意味は [`crate::ws::ClientMessage::AnswerPrompt`] と
+    /// 同じ）。
+    ///
+    /// **合わない `request_id` は PC が捨てて、[`AgentMessage::Error`] を返す。** 照合を
+    /// 持つのは確認を握っている PC で、サーバは中継するだけ。
+    ///
+    /// 投げる前に**名乗り**（`supports_prompt_answer`）を見ること。
+    AnswerPrompt {
+        card_id: CardId,
+        request_id: String,
+        answer: PromptAnswer,
+    },
     Resize {
         card_id: CardId,
         cols: u16,
@@ -1143,6 +1178,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }
@@ -1225,6 +1261,7 @@ mod tests {
                 supports_fs_move: true,
                 supports_fs_search: true,
                 supports_effort: true,
+                supports_prompt_answer: true,
             },
             AgentMessage::SessionUpsert {
                 session: Box::new(sample_meta()),
@@ -1258,6 +1295,22 @@ mod tests {
             AgentMessage::Effort {
                 card_id,
                 effort: None,
+            },
+            AgentMessage::Prompt {
+                card_id,
+                prompt: Some(PendingPrompt {
+                    request_id: "9f2c".to_string(),
+                    kind: crate::PromptKind::Question,
+                    tool_name: "AskUserQuestion".to_string(),
+                    tool_input: serde_json::json!({"questions": []}),
+                    suggestions: Vec::new(),
+                    permission_mode: None,
+                    requested_at: 1_766_200_000_000,
+                }),
+            },
+            AgentMessage::Prompt {
+                card_id,
+                prompt: None,
             },
             // **窓を2本入れる。** 1本だけ置くと、並びが本当に並びとして往復するのか
             // （本数を固定していないか）を誰も見ていないことになる
@@ -1430,6 +1483,11 @@ mod tests {
             ServerToAgent::SetEffort {
                 card_id,
                 level: "high".to_string(),
+            },
+            ServerToAgent::AnswerPrompt {
+                card_id,
+                request_id: "9f2c".to_string(),
+                answer: PromptAnswer::Allow { suggestion: None },
             },
             ServerToAgent::Resize {
                 card_id,
@@ -1892,6 +1950,7 @@ mod tests {
             supports_fs_move,
             supports_fs_search,
             supports_effort,
+            supports_prompt_answer,
             agent_version,
             ..
         } = parsed
@@ -1923,6 +1982,8 @@ mod tests {
         assert!(!supports_fs_search);
         // エフォートの切替も同じ。名乗らないホストへ投げると、押しても何も起きない
         assert!(!supports_effort);
+        // 確認への答えも同じ。名乗らないホストへ投げると、答えたつもりで何も起きない
+        assert!(!supports_prompt_answer);
         assert_eq!(agent_version, "0.1.5");
     }
 

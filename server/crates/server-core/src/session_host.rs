@@ -289,6 +289,20 @@ pub trait SessionHost: Send + Sync + 'static {
     /// リモートでは**名乗らない PC へ投げずに断る**（`supports_effort`）。
     async fn set_effort(&self, card_id: CardId, level: String) -> Result<(), String>;
 
+    /// 答えを待っている確認（選択式の質問・権限確認・プラン承認）に答える
+    /// （操作の強化 設計§2-3）。
+    ///
+    /// **`request_id` の照合と、答えをフックの返事へ直す作業は、向こう側（セッションホスト）が
+    /// 持つ。** 合わなければ断りを返す。リモートでは**名乗らない PC へ投げずに断る**
+    /// （`supports_prompt_answer`）。リモートの断り（古い画面の答えなど）は、PC が
+    /// 上へ返す `Error` で届く。
+    async fn answer_prompt(
+        &self,
+        card_id: CardId,
+        request_id: String,
+        answer: protocol::PromptAnswer,
+    ) -> Result<(), String>;
+
     // --- ファイルシステム -----------------------------------------------------
 
     /// フォルダ1つの中身（イシューグループ_2026_0805_0514 設計§5・§8）。

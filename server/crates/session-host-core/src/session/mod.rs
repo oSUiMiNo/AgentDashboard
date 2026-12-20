@@ -27,6 +27,7 @@ pub mod input;
 pub mod lifecycle;
 pub mod model;
 pub mod permission;
+pub mod prompt;
 pub mod pty;
 pub mod screen;
 
@@ -38,8 +39,8 @@ use crate::{
 use bytes::Bytes;
 use hooks_settings::HookSettings;
 use protocol::{
-    CardId, ClaudeSessionId, ContextUsage, ModelId, PermissionMode, ProjectId, RateLimits,
-    SessionCost, SessionMeta, SessionStatus, Timestamp,
+    CardId, ClaudeSessionId, ContextUsage, ModelId, PendingPrompt, PermissionMode, ProjectId,
+    PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, Timestamp,
     a2s::KillOutcome,
     frame::{self, FrameKind},
     ipc::ParsedNode,
@@ -1275,6 +1276,13 @@ pub struct Session {
     /// ここに持って見比べる。
     waiting_tree: Mutex<Option<String>>,
     asking: asking::AskingCell,
+    /// いま答えを待っている確認（操作の強化 設計§2）。**同時に1つだけ。**
+    prompt: prompt::PromptCell,
+    /// 確認の控え（[`SessionMeta::pending_prompt`]）と配信を、**1つずつ順に**行うための鍵。
+    ///
+    /// 確認の出入りは受け口・画面の答え・別のフックから同時に起きる。控えへ写すのと
+    /// 配るのを順に行わないと、古い状態が新しい状態を上書きして画面に残る。
+    prompt_sync: Mutex<()>,
     /// 添付の印を待つ上限（画像添付 設計§21 読み替え2）。
     ///
     /// **設定から取る**（`attachment_mark_wait_ms`）。定数のままにすると、
@@ -1851,6 +1859,25 @@ impl Session {
         }
         meta.effort = effort;
         true
+    }
+
+    /// 答えを待っている確認の控え（[`SessionMeta::pending_prompt`]）を、確認の置き場の
+    /// いまの状態へ揃えて、その状態を返す。**呼ぶ側はこの値を配る。**
+    ///
+    /// 揃える・配るを**同じ鍵の中**で行う（[`Session::prompt_sync`]）。呼び出しごとに
+    /// 置き場の「いま」を読み直すので、順序が入れ替わっても最後に見たものが残る。
+    fn sync_prompt_meta(&self, events: &dyn EventSink) -> Option<PendingPrompt> {
+        let _order = self.prompt_sync.lock().expect("ロックが壊れていない");
+        let current = self.prompt.current();
+        self.meta
+            .lock()
+            .expect("ロックが壊れていない")
+            .pending_prompt = current.clone();
+        events.emit(ServerMessage::Prompt {
+            card_id: self.card_id,
+            prompt: current.clone(),
+        });
+        current
     }
 
     /// CLI が名乗ったモデルを控える。変わったときだけ `true`。
@@ -4223,6 +4250,7 @@ impl SessionManager {
                 branched_from: None,
                 context_usage: None,
                 effort: None,
+                pending_prompt: None,
                 rate_limits: None,
                 cost: None,
             }),
@@ -4248,6 +4276,8 @@ impl SessionManager {
             waiting_moved_at: AtomicI64::new(0),
             waiting_tree: Mutex::new(None),
             asking: asking::AskingCell::default(),
+            prompt: prompt::PromptCell::default(),
+            prompt_sync: Mutex::new(()),
             model_alias: Mutex::new(initial_alias),
             model_switching: AtomicBool::new(false),
             effort_switching: AtomicBool::new(false),
@@ -5286,6 +5316,12 @@ impl SessionManager {
                 session.clear_end_report(other);
             }
         }
+        // **答えを待つ確認は、同じカードの次のフックが届いた時点で終わっている。**
+        // ターミナルで答えられた（道具が動いた・ターンが終わった・次の入力が来た）ことは、
+        // このフックの到着でしか分からない（操作の強化 設計§2-4）
+        if let Some(event) = prompt_ending_event(input.event) {
+            self.close_prompt(session, None, prompt::PromptEnd::Hook(event));
+        }
         let (changed, new_transcript) = session.apply_hook(input);
         // JSONL の場所が分かった／変わった時点でパーサへ監視を頼む。resume で別ファイルに
         // なった場合も同じ経路で張り替わる（設計§6）
@@ -5327,6 +5363,127 @@ impl SessionManager {
             }
         }
         self.publish(session, changed);
+    }
+
+    /// 権限確認のフックが届いたので、**答えを待つ確認**を出して、返事を待つ口を渡す
+    /// （操作の強化 設計§2）。
+    ///
+    /// 答える先が無いとき（画面が1つも繋がっていない・確認として読めない入力）は
+    /// `None`——受け口は待たずに本文なしで返し、ターミナルのダイアログがそのまま残る。
+    ///
+    /// 同じカードに前の確認があれば、**先に消す**（確認は直列。設計§2-6）。
+    pub fn open_prompt(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        payload: &serde_json::Value,
+    ) -> Option<prompt::PromptWaiter> {
+        if !self.events.prompt_listener_present() {
+            tracing::info!(
+                card_id = %session.card_id,
+                "答える先の画面が無いので、確認は待たずに返します（ターミナルのダイアログが残ります）"
+            );
+            return None;
+        }
+        let Some(pending) = prompt::pending_from_payload(payload) else {
+            tracing::warn!(
+                card_id = %session.card_id,
+                "権限確認のフックに道具の名前がありません。待たずに返します"
+            );
+            return None;
+        };
+        let request_id = pending.request_id.clone();
+        // **前の確認は、新しいのを出す前に消す**（設計§2-6）。確認は直列なので、前のはもう
+        // ターミナルで答えられているか、フックが切れている。画面に2つ出さない
+        self.close_prompt(session, None, prompt::PromptEnd::Superseded);
+        let (receiver, displaced) = session.prompt.open(pending.clone());
+        if let Some(displaced) = displaced {
+            tracing::info!(
+                card_id = %session.card_id,
+                request_id = %displaced.request_id,
+                kind = displaced.kind.as_str(),
+                tool = %displaced.tool_name,
+                reason = prompt::PromptEnd::Superseded.as_str(),
+                "確認が消えました（同時に出た別の確認に置き換わりました）"
+            );
+        }
+        tracing::info!(
+            card_id = %session.card_id,
+            %request_id,
+            kind = pending.kind.as_str(),
+            tool = %pending.tool_name,
+            suggestions = pending.suggestions.len(),
+            "確認が出ました（答えを待ちます）"
+        );
+        session.sync_prompt_meta(self.events.as_ref());
+        Some(prompt::PromptWaiter::new(
+            Arc::clone(self),
+            Arc::clone(session),
+            request_id,
+            receiver,
+        ))
+    }
+
+    /// 答えを待つ確認を消す。**消したときだけ `true`**（無ければ何も配らない）。
+    ///
+    /// `request_id` を渡すと、**いまの確認がそれと同じときだけ**消す。待ちの上限や切断が、
+    /// 後から来た別の確認を消さないため。
+    pub fn close_prompt(
+        &self,
+        session: &Session,
+        request_id: Option<&str>,
+        reason: prompt::PromptEnd,
+    ) -> bool {
+        let Some(closed) = session.prompt.close(request_id) else {
+            return false;
+        };
+        tracing::info!(
+            card_id = %session.card_id,
+            request_id = %closed.request_id,
+            kind = closed.kind.as_str(),
+            tool = %closed.tool_name,
+            reason = reason.as_str(),
+            "確認が消えました"
+        );
+        session.sync_prompt_meta(self.events.as_ref());
+        true
+    }
+
+    /// 画面からの答えを、待っているフックの受け口へ渡す（操作の強化 設計§2-3）。
+    ///
+    /// **要求 ID が合わない・確認がもう無い・種類に合わない答えは断る**（確認は残す）。
+    /// 断り文はそのまま利用者へ見せられる言葉にしてある。
+    pub fn answer_prompt(
+        &self,
+        card_id: CardId,
+        request_id: &str,
+        answer: &PromptAnswer,
+    ) -> Result<(), String> {
+        let session = self
+            .get(card_id)
+            .ok_or_else(|| "セッションが見つかりません".to_string())?;
+        let taken = session
+            .prompt
+            .answer(request_id, |pending| prompt::build_reply(pending, answer))
+            .inspect_err(|reason| {
+                tracing::warn!(
+                    %card_id,
+                    %request_id,
+                    answer = answer.as_str(),
+                    %reason,
+                    "確認への答えを断りました"
+                );
+            })?;
+        tracing::info!(
+            %card_id,
+            request_id = %taken.request_id,
+            kind = taken.kind.as_str(),
+            tool = %taken.tool_name,
+            answer = answer.as_str(),
+            reason = prompt::PromptEnd::Answered.as_str(),
+            "確認に答えました"
+        );
+        session.sync_prompt_meta(self.events.as_ref());
+        Ok(())
     }
 
     /// そのカードの履歴の監視を**止める**（イシュー設計§4-2 の3）。
@@ -5907,6 +6064,8 @@ impl SessionManager {
     /// 起こす側が自分の [`Arc<Session>`] を渡す形にして、引き直す道を塞いである。
     fn on_exit(&self, session: &Arc<Session>, exit: PtyExit) {
         let card_id = session.card_id;
+        // 死んだプロセスのフックには、もう答えを返せない
+        self.close_prompt(session, None, prompt::PromptEnd::SessionEnded);
         // 申告はここで取り出して消す。**`meta` を取る前に済ませる**（器のロックは他と
         // 跨がない約束）。下の早期 return を通ると取り出したぶんは捨てられるが、そこは
         // 終了が二重に届いたときしか通らない
@@ -5981,6 +6140,21 @@ impl SessionManager {
             session: Box::new(session.meta()),
         });
     }
+}
+
+/// 来たら「答えを待つ確認は終わった」と読めるフックの名前。
+///
+/// 道具の前後・ターンの終わり・次の入力・セッションの終わりのどれかが届いた時点で、
+/// ターミナルのダイアログは閉じている。**`PermissionRequest` 自身は含めない**（確認を出す側）。
+fn prompt_ending_event(event: state::HookEvent) -> Option<&'static str> {
+    use state::HookEvent::{
+        PostToolUse, PreToolUse, SessionEnd, Stop, StopFailure, UserPromptSubmit,
+    };
+    matches!(
+        event,
+        PreToolUse | PostToolUse | Stop | StopFailure | UserPromptSubmit | SessionEnd
+    )
+    .then(|| event.as_str())
 }
 
 fn ended_ok(exit_ok: bool, expected: bool, reported: bool, failed_to_start: bool) -> bool {
@@ -6727,6 +6901,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }

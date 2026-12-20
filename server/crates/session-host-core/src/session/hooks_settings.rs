@@ -90,12 +90,20 @@ pub fn new_token() -> String {
 ///
 /// フックはシェル経由で実行されるため、空白を含むパスでも壊れないように引用符で包む。
 fn command_line(program: &Path, port: u16, token: &str, event: HookEvent) -> String {
+    let reply = if event.replies() { " --reply" } else { "" };
     format!(
-        "{} hook-post --url http://127.0.0.1:{port}/hook/{token}/{}",
+        "{} hook-post{reply} --url http://127.0.0.1:{port}/hook/{token}/{}",
         shell_quote(&program.to_string_lossy()),
         event.as_str(),
     )
 }
+
+/// 答えを返すフック（[`HookEvent::replies`]）に付ける `timeout`（秒）。
+///
+/// `hook-post --reply` の待ち（595秒）と受け口の待ち（590秒）より長くする。**超えても
+/// 自動で許可にも拒否にもならず、ターミナルのダイアログが残る**（実測）ので、長さで
+/// 安全が変わることはない。
+pub const REPLY_HOOK_TIMEOUT_SECS: u64 = 600;
 
 /// ログへ出す用の宛先の形。**合言葉は載せない**（設計§9-3）。
 ///
@@ -164,12 +172,22 @@ pub fn build_settings_with(
 ) -> Value {
     let mut hooks = serde_json::Map::new();
     for event in HookEvent::ALL {
-        let command = json!({
-            "type": "command",
-            "command": command_line(program, port, token, event),
-            // 公式の非同期モード。CLI はフックの完了を待たない
-            "async": true,
-        });
+        let command = if event.replies() {
+            // **応答を待たせる唯一のフック。** 答えが返るまで CLI は待つが、ターミナルの
+            // ダイアログは並走するので、ターミナルから先に答えれば進む（実測）
+            json!({
+                "type": "command",
+                "command": command_line(program, port, token, event),
+                "timeout": REPLY_HOOK_TIMEOUT_SECS,
+            })
+        } else {
+            json!({
+                "type": "command",
+                "command": command_line(program, port, token, event),
+                // 公式の非同期モード。CLI はフックの完了を待たない
+                "async": true,
+            })
+        };
         let mut entry = serde_json::Map::new();
         if event.takes_matcher() {
             // ツールに紐づくイベントだけが matcher を取る。全ツールを対象にする
@@ -323,9 +341,9 @@ mod tests {
     }
 
     #[test]
-    fn 全フックが非同期モードで観測専用の入口を叩く() {
+    fn 観測のフックは非同期モードで観測専用の入口を叩く() {
         let value = settings();
-        for event in HookEvent::ALL {
+        for event in HookEvent::ALL.into_iter().filter(|event| !event.replies()) {
             let command = &value["hooks"][event.as_str()][0]["hooks"][0];
             assert_eq!(command["type"], "command");
             assert_eq!(
@@ -334,9 +352,18 @@ mod tests {
                 "{} が同期実行になっている",
                 event.as_str()
             );
+            assert!(
+                command.get("timeout").is_none(),
+                "{} に timeout を付けてはいけない",
+                event.as_str()
+            );
 
             let line = command["command"].as_str().expect("コマンド行があること");
             assert!(line.contains("hook-post --url "), "実際: {line}");
+            assert!(
+                !line.contains("--reply"),
+                "観測のフックが応答を待ってはいけない: {line}"
+            );
             assert!(
                 line.ends_with(&format!("/hook/とーくん/{}", event.as_str())),
                 "実際: {line}"
@@ -346,6 +373,35 @@ mod tests {
                 "ループバック以外へ送ってはいけない: {line}"
             );
         }
+    }
+
+    #[test]
+    fn 権限確認のフックだけが応答を待つ() {
+        let value = settings();
+        let replying: Vec<HookEvent> = HookEvent::ALL
+            .into_iter()
+            .filter(|event| event.replies())
+            .collect();
+        assert_eq!(replying, vec![HookEvent::PermissionRequest]);
+
+        let entry = &value["hooks"]["PermissionRequest"][0];
+        assert_eq!(entry["matcher"], "*");
+        let command = &entry["hooks"][0];
+        assert!(
+            command.get("async").is_none(),
+            "答えを返すフックを非同期にしてはいけない: {command}"
+        );
+        assert_eq!(command["timeout"], REPLY_HOOK_TIMEOUT_SECS);
+        let line = command["command"].as_str().expect("コマンド行があること");
+        assert!(line.contains("hook-post --reply --url "), "実際: {line}");
+        assert!(
+            line.ends_with("/hook/とーくん/PermissionRequest"),
+            "実際: {line}"
+        );
+        assert!(
+            line.contains("http://127.0.0.1:8787/"),
+            "ループバック以外へ送ってはいけない: {line}"
+        );
     }
 
     #[test]

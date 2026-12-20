@@ -68,6 +68,11 @@ enum Command {
         /// 転送先。`http://127.0.0.1:<port>/hook/<token>/<イベント名>`
         #[arg(long, value_name = "URL")]
         url: String,
+        /// 応答を最大 595 秒待ち、HTTP 200 で本文があれば**標準出力へそのまま書く**
+        /// （権限確認のフックだけ。答えを Claude Code へ返すため）。付けないときは今までどおり
+        /// 標準出力に何も書かない
+        #[arg(long)]
+        reply: bool,
     },
     /// 注入した statusLine から起動され、いまのモデルをセッションホストへ転送する（設計§4）
     ///
@@ -107,8 +112,8 @@ pub fn run() -> anyhow::Result<()> {
     // 起動されるので、そこに無関係な agent.toml があると設定の読み込みで失敗し、
     // フックが非ゼロ終了してしまう（ローカルモードと同じ理由）
     match &cli.command {
-        Some(Command::HookPost { url }) => {
-            hook_post::run(url);
+        Some(Command::HookPost { url, reply }) => {
+            hook_post::run(url, *reply);
             return Ok(());
         }
         Some(Command::ModelPost { url }) => {

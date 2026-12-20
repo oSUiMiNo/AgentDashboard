@@ -28,6 +28,8 @@ pub enum Attempt {
     Model,
     /// エフォートを切り替える
     Effort,
+    /// 答えを待っている確認に答える
+    Answer,
     /// 端末を開く
     Terminal,
 }
@@ -39,6 +41,7 @@ impl Attempt {
             Self::Mode => "権限モードを切り替えて",
             Self::Model => "モデルを切り替えて",
             Self::Effort => "エフォートを切り替えて",
+            Self::Answer => "確認に答えて",
             Self::Terminal => "端末を開いて",
         }
     }

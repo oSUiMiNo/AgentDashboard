@@ -760,6 +760,32 @@ async fn handle_request(
             });
         }
 
+        // 答えを待っている確認（質問・権限・プラン承認）に答える（操作の強化 設計§2-3）。
+        //
+        // **照合は向こう側（確認を握っているセッションホスト）が持つ。** ここは持ち主の門を
+        // 通ったあとに、カードの実体が居るかだけを見て渡す。**要求 ID が合わない答えは
+        // 向こう側が断る**——古い画面の答えで別の確認を許可しないため。他のカードへは
+        // 通らない（門が `target_card` で持ち主を確かめ済み）
+        ClientMessage::AnswerPrompt {
+            card_id,
+            request_id,
+            answer,
+        } => {
+            if !state.agent.exists(card_id) {
+                send_error(
+                    outbound,
+                    Some(card_id),
+                    bodiless_reason(state, identity, card_id, Attempt::Answer),
+                    ErrorKind::Other,
+                )
+                .await;
+                return;
+            }
+            if let Err(message) = state.agent.answer_prompt(card_id, request_id, answer).await {
+                send_error(outbound, Some(card_id), message, ErrorKind::Other).await;
+            }
+        }
+
         // 抜け殻のカードを、元の CLI セッションで起こし直す
         // （接続断のカードを復旧ボタンで戻す 設計§3-5・§4-2）。
         //
@@ -1266,6 +1292,7 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::SetPermissionMode { card_id, .. }
         | ClientMessage::SetModel { card_id, .. }
         | ClientMessage::SetEffort { card_id, .. }
+        | ClientMessage::AnswerPrompt { card_id, .. }
         | ClientMessage::SendInput { card_id, .. }
         | ClientMessage::Resize { card_id, .. }
         | ClientMessage::PtyFlow { card_id, .. }
@@ -1757,6 +1784,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         };

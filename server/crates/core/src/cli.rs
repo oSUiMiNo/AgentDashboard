@@ -74,6 +74,24 @@ enum Mode {
     Server,
 }
 
+/// `session answer --approve-plan` の値。
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PlanModeArg {
+    /// 承認して、以後は確認なしで自動で進める
+    Auto,
+    /// 承認して、以後も1つずつ確かめる（既定の権限モードへ戻す）
+    Manual,
+}
+
+impl PlanModeArg {
+    fn into_protocol(self) -> protocol::PlanApproveMode {
+        match self {
+            Self::Auto => protocol::PlanApproveMode::Auto,
+            Self::Manual => protocol::PlanApproveMode::Manual,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// 解決後の設定を表示する
@@ -106,6 +124,11 @@ enum Command {
         /// 転送先。`http://127.0.0.1:<port>/hook/<token>/<イベント名>`
         #[arg(long, value_name = "URL")]
         url: String,
+        /// 応答を最大 595 秒待ち、HTTP 200 で本文があれば**標準出力へそのまま書く**
+        /// （権限確認のフックだけ。答えを Claude Code へ返すため）。付けないときは今までどおり
+        /// 標準出力に何も書かない
+        #[arg(long)]
+        reply: bool,
     },
     /// 注入した statusLine から起動され、いまのモデルをダッシュボードへ転送する（設計§4）
     ///
@@ -423,6 +446,56 @@ enum SessionCmd {
         /// 段階（low / medium / high / xhigh / max）
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(protocol::EFFORT_LEVELS))]
         level: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// いま答えを待っている確認（質問・権限確認・プラン承認）を表示する
+    ///
+    /// 確認が無ければ「ありません」と出る（終了コードは0）。`--json` なら確認の部分だけ
+    /// （無ければ `null`）が出る。
+    Prompt {
+        /// カードID。先頭の数文字で足りる
+        id: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// いま答えを待っている確認に答える（確認が消えた知らせまで待つ）
+    ///
+    /// 答えの種類は1つだけ。確認の種類に合わない答え（質問に --allow など）は断られる。
+    /// 何を聞かれているかは `session prompt` で見る。
+    #[command(group(clap::ArgGroup::new("kind").required(true).args([
+        "choose", "allow", "deny", "approve_plan", "revise"
+    ])))]
+    Answer {
+        /// カードID。先頭の数文字で足りる
+        id: String,
+        /// 質問に答える。「質問文=選んだ値」。複数選べる質問は同じ質問文を繰り返す
+        #[arg(long, value_name = "質問文=値")]
+        choose: Vec<String>,
+        /// 権限確認を許可する
+        #[arg(long)]
+        allow: bool,
+        /// 許可と一緒に、確認が出した候補（`session prompt` の「候補 N」）を適用する
+        #[arg(long, value_name = "N", requires = "allow")]
+        suggestion: Option<u32>,
+        /// 拒否する（質問・権限確認・プラン承認のどれにも使える）
+        #[arg(long)]
+        deny: bool,
+        /// 拒否の理由（Claude に伝わる）
+        #[arg(long, value_name = "文", requires = "deny")]
+        message: Option<String>,
+        /// 拒否したうえで Claude の作業を中断する
+        #[arg(long, requires = "deny")]
+        interrupt: bool,
+        /// プランを承認する。auto＝以後は自動で進める／manual＝以後も1つずつ確かめる
+        #[arg(long, value_name = "auto|manual", value_enum)]
+        approve_plan: Option<PlanModeArg>,
+        /// プランの修正を頼む（承認せず、理由を Claude に返す）
+        #[arg(long, value_name = "文")]
+        revise: Option<String>,
+        /// 確認の要求ID。渡すと、いまの確認がそれと違うときは送らずに断る
+        #[arg(long, value_name = "ID")]
+        request_id: Option<String>,
         #[command(flatten)]
         out: OutputArgs,
     },
@@ -918,8 +991,8 @@ pub fn run() -> anyhow::Result<()> {
     // フック転送だけは設定の読み込みより前に処理する。フックは利用者のプロジェクトを
     // 作業ディレクトリとして起動されるため、そこに無関係な config.toml があると
     // 設定の読み込みで失敗し、フックが非ゼロ終了してしまう
-    if let Some(Command::HookPost { url }) = &cli.command {
-        hook_post::run(url);
+    if let Some(Command::HookPost { url, reply }) = &cli.command {
+        hook_post::run(url, *reply);
         return Ok(());
     }
     // statusLine も同じ理由で設定より前に処理する（利用者のプロジェクトが cwd になる）
@@ -1384,6 +1457,40 @@ async fn client_session(
         }
         SessionCmd::Effort { id, level, out } => {
             let outcome = client::set_effort(target, &id, &level).await?;
+            println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
+        }
+        SessionCmd::Prompt { id, out } => {
+            let (prompt, raw) = client::prompt_show(target, &id).await?;
+            let human = match &prompt {
+                Some(prompt) => client::answer::render_prompt(prompt),
+                None => "答えを待っている確認はありません".to_string(),
+            };
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        SessionCmd::Answer {
+            id,
+            choose,
+            allow,
+            suggestion,
+            deny,
+            message,
+            interrupt,
+            approve_plan,
+            revise,
+            request_id,
+            out,
+        } => {
+            let spec = client::answer::AnswerSpec {
+                choose,
+                allow,
+                suggestion,
+                deny,
+                message,
+                interrupt,
+                approve_plan: approve_plan.map(PlanModeArg::into_protocol),
+                revise,
+            };
+            let outcome = client::answer_prompt(target, &id, request_id.as_deref(), &spec).await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
         }
         SessionCmd::Mode { id, mode, out } => {
@@ -2240,6 +2347,9 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                // いま答えを待っている確認に答える（操作の強化 設計§2-3）。**運ぶのは
+                // 質問文と選んだ値・許可と拒否の別・理由だけ**で、生バイトは1つも通らない
+                "answer",
                 "attach",
                 "branch",
                 "compactions",
@@ -2255,6 +2365,8 @@ mod tests {
                 "nickname",
                 // 過去のセッションを並べる（名前付け設計§11-1）。**読むだけ**
                 "past",
+                // いま答えを待っている確認を表示する（操作の強化 設計§2-3）。**読むだけ**
+                "prompt",
                 // 過去のセッションを呼び戻す（名前付け設計§11-1）。
                 // **生バイトは1つも運ばない**——運ぶのはセッションIDと選択肢だけ
                 "recall",

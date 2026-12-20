@@ -898,6 +898,125 @@ pub struct SessionMeta {
     /// `#[serde(default)]` の理由は [`SessionMeta::context_usage`] と同じ。
     #[serde(default)]
     pub effort: Option<String>,
+    /// **いま利用者の答えを待っている確認**（選択式の質問・権限確認・プラン承認）。
+    ///
+    /// 構造化ビューから答えるための窓口で、**同じカードで同時に1つだけ**持つ。
+    /// 記録（DB）の列にはしない——フックが応答を待っている間だけ意味があり、落ちた
+    /// 瞬間のものが残ると、起こし直した後に答えられない確認が出る。
+    ///
+    /// 軽い便（[`crate::ws::ServerMessage::Prompt`]）でも運ぶが、正本はこちらに置く
+    /// ——別の理由の全体報告で欄が空だと、画面の確認がそこで消える。
+    ///
+    /// `#[serde(default)]` の理由は [`SessionMeta::context_usage`] と同じ。`None` のときは
+    /// 線に何も乗らない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_prompt: Option<PendingPrompt>,
+}
+
+/// 答えを待っている確認の種類（[`PendingPrompt::kind`]）。**ツール名から決める。**
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptKind {
+    /// `AskUserQuestion`（選択式の質問）
+    Question,
+    /// 権限確認（`AskUserQuestion`・`ExitPlanMode` 以外のツール）
+    Permission,
+    /// `ExitPlanMode`（プラン承認）
+    Plan,
+}
+
+impl PromptKind {
+    pub fn from_tool(tool_name: &str) -> Self {
+        match tool_name {
+            "AskUserQuestion" => Self::Question,
+            "ExitPlanMode" => Self::Plan,
+            _ => Self::Permission,
+        }
+    }
+
+    /// 記録に書く綴り。**JSON の綴りと同じ。**
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Permission => "permission",
+            Self::Plan => "plan",
+        }
+    }
+}
+
+/// いま答えを待っている確認1件（構造化ビューの操作の強化 設計§2-1）。
+///
+/// フックの `PermissionRequest` の入力を、そのまま画面へ運ぶ形にしたもの。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingPrompt {
+    /// フックの1回ごとに新しく採番する。**答えはこれで照合する**（古い画面からの答えで
+    /// 別の確認を許可してしまわないため）。
+    pub request_id: String,
+    pub kind: PromptKind,
+    pub tool_name: String,
+    /// フックの `tool_input` をそのまま。
+    pub tool_input: serde_json::Value,
+    /// フックの `permission_suggestions` の要素をそのまま。無ければ空。
+    #[serde(default)]
+    pub suggestions: Vec<serde_json::Value>,
+    /// フックの `permission_mode` の値のまま。無ければ欄ごと省く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    pub requested_at: Timestamp,
+}
+
+/// 質問1つぶんの答え。`values` が複数なら、フックへは `", "` で繋いで返す。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionAnswer {
+    pub question: String,
+    pub values: Vec<String>,
+}
+
+/// プラン承認の後の権限モード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanApproveMode {
+    /// 自動で進める（`auto`）
+    Auto,
+    /// 1つずつ確認する（`default`）
+    Manual,
+}
+
+/// 確認への答え（構造化ビューの操作の強化 設計§2-3）。`kind` で見分ける。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PromptAnswer {
+    /// 選択式の質問への答え
+    Question { answers: Vec<QuestionAnswer> },
+    /// 許可。`suggestion` があれば `suggestions[n]` を `updatedPermissions` として添える
+    Allow {
+        #[serde(default)]
+        suggestion: Option<u32>,
+    },
+    /// 拒否。`message` は Claude へそのまま届く。`interrupt` なら会話ごと中断する
+    Deny {
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
+        interrupt: bool,
+    },
+    /// プランの承認
+    PlanApprove { mode: PlanApproveMode },
+    /// プランの修正依頼
+    PlanRevise { message: String },
+}
+
+impl PromptAnswer {
+    /// 記録に書く綴り。**JSON の綴りと同じ。**
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Question { .. } => "question",
+            Self::Allow { .. } => "allow",
+            Self::Deny { .. } => "deny",
+            Self::PlanApprove { .. } => "plan_approve",
+            Self::PlanRevise { .. } => "plan_revise",
+        }
+    }
 }
 
 /// エフォートとして受け付ける5つの段階（`/effort` の引数）。
@@ -1409,6 +1528,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }
@@ -1492,6 +1612,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         };
@@ -1528,6 +1649,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         };
@@ -1914,6 +2036,7 @@ mod tests {
                 branched_from: None,
                 context_usage: None,
                 effort: None,
+                pending_prompt: None,
                 rate_limits: None,
                 cost: None,
             }
@@ -1977,6 +2100,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         };
@@ -2018,6 +2142,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         };

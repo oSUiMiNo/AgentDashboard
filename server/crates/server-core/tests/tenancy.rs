@@ -10,7 +10,7 @@
 //! |---|---|
 //! | REST 全エンドポイント | 他人のカードの一覧・履歴を要求する／**他人の枠を一覧・削除し、他人の PC へ枠を作る** |
 //! | WS 購読 | `SubTranscript` / `SubPty` を他人のカードへ出す |
-//! | WS 操作 | `Kill` / `Archive` / `SetModel` / `SetEffort` / `SetPermissionMode` / `SendInput` / `Resize` / `PtyFlow` / **`SetNickname`** / **`BranchSession`** / 生の入力 / `Spawn`（他人の PC 宛て）を出す |
+//! | WS 操作 | `Kill` / `Archive` / `SetModel` / `SetEffort` / **`AnswerPrompt`** / `SetPermissionMode` / `SendInput` / `Resize` / `PtyFlow` / **`SetNickname`** / **`BranchSession`** / 生の入力 / `Spawn`（他人の PC 宛て）を出す |
 //! | **カードIDを運ばない口** | **他人の CLI セッションを名指しして `RecallSession` を出す**（名前付け設計§11-4）。`target_card` の門が効かないので、記録を引くところで絞れていないと素通りする |
 //! | **カードIDを運ばない口（3件目）** | **使用上限**（status設計「保管」）。PC に属する値なので `card_id` を運ばず、`target_card` も `owned()` も効かない。**鍵の `account_id` で絞れていないと、他人の PC の使用率が読める** |
 //! | **カードIDを運ばない口（4件目）** | **PC の在否の便**（`AgentPresence`）。`card_id` を運ばず、購読で絞る道も無い。**配るときにアカウントで絞れていないと、他人の PC が繋がった・切れたが分かる** |
@@ -432,6 +432,16 @@ async fn 他人のカードへの購読と操作は全部断られる() {
                 ClientMessage::SetEffort {
                     card_id,
                     level: "max".to_string(),
+                },
+            ),
+            // 確認への答えは**他人の PC の確認を許可・拒否できる**口。越えられると、他人の
+            // claude に権限を与えられる（操作の強化 設計§2-3）
+            (
+                "確認への答え",
+                ClientMessage::AnswerPrompt {
+                    card_id,
+                    request_id: "x".to_string(),
+                    answer: protocol::PromptAnswer::Allow { suggestion: None },
                 },
             ),
             (
@@ -3350,6 +3360,15 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                         level: "max".to_string(),
                     },
                     ErrorKind::Effort,
+                ),
+                (
+                    "確認への答え",
+                    ClientMessage::AnswerPrompt {
+                        card_id,
+                        request_id: "x".to_string(),
+                        answer: protocol::PromptAnswer::Allow { suggestion: None },
+                    },
+                    ErrorKind::Other,
                 ),
                 (
                     "指示の送信",

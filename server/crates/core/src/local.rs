@@ -412,6 +412,18 @@ impl SessionHost for LocalSessionHost {
     ///
     /// `target` は見ない。ローカルモードには PC という単位が無いので、
     /// **宛先を指定される余地そのものが無い**（帰属の確認は §18 のとおりサーバ側の口で行う）。
+    async fn answer_prompt(
+        &self,
+        card_id: CardId,
+        request_id: String,
+        answer: protocol::PromptAnswer,
+    ) -> Result<(), String> {
+        if self.manager.get(card_id).is_none() {
+            return Err(self.absent(card_id, Attempt::Answer));
+        }
+        self.manager.answer_prompt(card_id, &request_id, &answer)
+    }
+
     async fn list_dir(
         &self,
         request: server_core::session_host::HostAskRequest,
@@ -793,6 +805,8 @@ pub struct ReportingSink {
     bus: LocalEventBus,
     /// 記録層への待ち行列
     reports: mpsc::UnboundedSender<Report>,
+    /// 画面が繋がっているかを聞くための記録層（確認を出してよいかの判断）
+    registry: Arc<SessionRegistry>,
 }
 
 /// 記録層へ運ぶもの1件。
@@ -839,6 +853,11 @@ impl EventSink for ReportingSink {
     fn revive_answered(&self, answer: session_host_core::events::ReviveAnswered) {
         let _ = self.reports.send(Report::ReviveAnswer(answer));
     }
+
+    /// 画面が1つも繋がっていなければ、答えを待つ確認は出さない（フックを待たせない）。
+    fn prompt_listener_present(&self) -> bool {
+        self.registry.has_watchers()
+    }
 }
 
 /// 記録層へ繋いだ報告先を作り、運ぶ役を1本立てる。
@@ -854,6 +873,7 @@ impl EventSink for ReportingSink {
 /// そのカードの位置が永久に止まる。
 pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> Arc<ReportingSink> {
     let (reports, mut inbox) = mpsc::unbounded_channel::<Report>();
+    let watching = Arc::clone(&registry);
     tokio::spawn(async move {
         // 報告の出どころは常に同じ（このプロセスの中の1台）。セルフホストモードでは
         // 接続ごとに変わるが、ローカルには PC という単位が無いので `agent_id` は無い
@@ -913,5 +933,6 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
     Arc::new(ReportingSink {
         bus: LocalEventBus::new(),
         reports,
+        registry: watching,
     })
 }

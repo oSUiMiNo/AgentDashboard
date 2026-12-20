@@ -79,7 +79,11 @@ const TENANCY_SOURCE: &str = "crates/server-core/tests/tenancy.rs";
 // ブラウザと CLI は同じ1通を送るだけで済む
 // 2026-12-18：エフォートの切替（`SetEffort`）で1口増やした。**モデルの切替（`SetModel`）と
 // 同じ形の口**で、鍵の内側・持ち主の門（`target_card`）を通る。CLI は `session effort`
-const WS_VARIANTS: usize = 22;
+// 2026-12-20：構造化ビューから確認（質問・権限確認・プラン承認）に答える口（`AnswerPrompt`）で
+// 1口増やした（操作の強化 設計§2-3）。**鍵の内側・持ち主の門（`target_card`）を通る**。
+// CLI は `session answer`（いまの確認を読むのは `session prompt`。既存の `GET /api/sessions`
+// の応答の1欄を読むだけで、口は増えない）
+const WS_VARIANTS: usize = 23;
 // 2026-09-05：知らせ（ベル）で4口増やした（トーストとベル設計§6-1・§10-3）。
 // 一覧・既読・1件消し・全消し。**消す道の2口は §10-3 が要求している**——
 // ベルに溜めたものを消せないと、上限で流れるまで消えない

@@ -47,11 +47,14 @@ pub enum HookEvent {
     SubagentStart,
     SubagentStop,
     SessionEnd,
+    /// **答えを返せる唯一のフック**（操作の強化 設計§2-5）。構造化ビューから確認に答える
+    /// ために、応答を待たせる（`"async"` を付けない）。他のイベントは観測だけ。
+    PermissionRequest,
 }
 
 impl HookEvent {
     /// 注入する全イベント。settings の生成と、受信側の解釈の両方がこの並びを使う。
-    pub const ALL: [HookEvent; 10] = [
+    pub const ALL: [HookEvent; 11] = [
         Self::SessionStart,
         Self::UserPromptSubmit,
         Self::PreToolUse,
@@ -62,6 +65,7 @@ impl HookEvent {
         Self::SubagentStart,
         Self::SubagentStop,
         Self::SessionEnd,
+        Self::PermissionRequest,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -76,6 +80,7 @@ impl HookEvent {
             Self::SubagentStart => "SubagentStart",
             Self::SubagentStop => "SubagentStop",
             Self::SessionEnd => "SessionEnd",
+            Self::PermissionRequest => "PermissionRequest",
         }
     }
 
@@ -89,7 +94,18 @@ impl HookEvent {
     /// ツールに紐づかないイベントに matcher を書くと設定として不正になるため、
     /// settings を生成するときにここで振り分ける。
     pub fn takes_matcher(self) -> bool {
-        matches!(self, Self::PreToolUse | Self::PostToolUse)
+        matches!(
+            self,
+            Self::PreToolUse | Self::PostToolUse | Self::PermissionRequest
+        )
+    }
+
+    /// フックの応答を待ち、**本文を Claude Code へ返す**イベントか。
+    ///
+    /// settings の生成（`"async"` を付けない・`timeout` を付ける・`hook-post --reply`）と、
+    /// 受け口（答えを待つ）の両方がここを見る。
+    pub fn replies(self) -> bool {
+        matches!(self, Self::PermissionRequest)
     }
 }
 
@@ -368,6 +384,10 @@ pub fn apply_owned(
         //
         // 空の腕なのは書き忘れではない。埋め戻さないこと
         HookEvent::SessionEnd => {}
+
+        // **状態を動かさない。** 権限確認の状態は `Notification` が決める。ここが動かすと、
+        // 答える先が無くて待たずに戻った確認でも状態が変わってしまう
+        HookEvent::PermissionRequest => {}
     }
 
     changed
@@ -688,6 +708,7 @@ mod tests {
             branched_from: None,
             context_usage: None,
             effort: None,
+            pending_prompt: None,
             rate_limits: None,
             cost: None,
         }
@@ -1605,8 +1626,12 @@ mod tests {
     fn matcherを取るのはツール系だけ() {
         assert!(HookEvent::PreToolUse.takes_matcher());
         assert!(HookEvent::PostToolUse.takes_matcher());
+        assert!(HookEvent::PermissionRequest.takes_matcher());
         for event in HookEvent::ALL {
-            if !matches!(event, HookEvent::PreToolUse | HookEvent::PostToolUse) {
+            if !matches!(
+                event,
+                HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PermissionRequest
+            ) {
                 assert!(!event.takes_matcher(), "{}", event.as_str());
             }
         }

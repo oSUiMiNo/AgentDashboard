@@ -9,6 +9,7 @@
 //! CLI はどちらでもなく、**外から叩く側**だから（CLI設計§2-1）。`settings_api.rs` と
 //! `versions_api.rs` が同じ理屈でこの crate に居る。
 
+pub mod answer;
 pub mod http;
 pub mod keys;
 pub mod open_in;
@@ -1469,6 +1470,73 @@ pub async fn set_effort(
     )
     .await
     .map_err(wait::note_effort_timeout);
+    ws.close().await;
+    outcome
+}
+
+/// `session prompt`。いま答えを待っている確認（無ければ `None`）。
+///
+/// 返す生の JSON は**確認の部分だけ**（無ければ `null`）。`SessionMeta` の他の欄は混ぜない。
+pub async fn prompt_show(
+    target: &Target,
+    prefix: &str,
+) -> Result<(Option<protocol::PendingPrompt>, String), ClientError> {
+    let (meta, _) = session_show(target, prefix).await?;
+    let raw = serde_json::to_string_pretty(&meta.pending_prompt).expect("確認は必ず JSON へ戻せる");
+    Ok((meta.pending_prompt, raw))
+}
+
+/// `session answer`。確認に答えて、確認が消えた知らせまで待つ。
+///
+/// **答える前にいまの確認を読み直す**（要求 ID を引数で渡さなくてよい）。`request_id` を
+/// 渡したときは、**いまの確認がそれと違えば送らずに断る**（古い確認への答えを別の確認へ
+/// 当てない。サーバ側にも同じ照合がある）。
+pub async fn answer_prompt(
+    target: &Target,
+    prefix: &str,
+    request_id: Option<&str>,
+    spec: &answer::AnswerSpec,
+) -> Result<Outcome, ClientError> {
+    let answer = answer::build_answer(spec).map_err(|message| ClientError::Refused {
+        status: 400,
+        message,
+    })?;
+    let (meta, _) = session_show(target, prefix).await?;
+    let Some(prompt) = meta.pending_prompt else {
+        return Err(ClientError::Refused {
+            status: 409,
+            message: "答えを待っている確認はありません（ターミナルで答えられたか、時間切れです）"
+                .to_string(),
+        });
+    };
+    if let Some(wanted) = request_id
+        && wanted != prompt.request_id
+    {
+        return Err(ClientError::Refused {
+            status: 409,
+            message: format!(
+                "指定した確認（{wanted}）はもう古くなっています。いまの確認は {} です",
+                prompt.request_id
+            ),
+        });
+    }
+    let mut ws = ws::Ws::connect(target).await?;
+    ws.send(&ClientMessage::AnswerPrompt {
+        card_id: meta.card_id,
+        request_id: prompt.request_id.clone(),
+        answer,
+    })
+    .await?;
+    let outcome = wait::run(
+        &mut ws,
+        Goal::PromptAnswered {
+            card: meta.card_id,
+            request_id: prompt.request_id,
+        },
+        "確認への答え",
+        wait::PROMPT_CAP,
+    )
+    .await;
     ws.close().await;
     outcome
 }

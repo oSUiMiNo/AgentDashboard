@@ -1742,6 +1742,22 @@ impl SessionRegistry {
             if meta.agent_id != Some(agent_id) || meta.agent_connected == live {
                 continue;
             }
+            // **繋がりが切れたら、答えを待つ確認は消す。** 待っているフックの受け口へ
+            // 答えを渡す道が無くなったので、画面に出したままだと押しても届かない
+            if !live && meta.pending_prompt.is_some() {
+                record
+                    .meta
+                    .lock()
+                    .expect("ロックが壊れていない")
+                    .pending_prompt = None;
+                self.publish(
+                    record.account_id,
+                    ServerMessage::Prompt {
+                        card_id: record.card_id,
+                        prompt: None,
+                    },
+                );
+            }
             record.live.store(live, Ordering::Relaxed);
             self.publish(
                 record.account_id,
@@ -2290,6 +2306,20 @@ impl SessionRegistry {
                 self.publish_local(account_id, ServerMessage::Effort { card_id, effort });
             }
 
+            // **こちらにも明示の腕が要る**（エフォートと同じ理由）。素通しにすると、PC を
+            // 抱えていないインスタンスに繋いだブラウザが、初期スナップショットで確認を得られない
+            ServerMessage::Prompt { card_id, prompt } => {
+                let Some(record) = self.owned(account_id, card_id) else {
+                    return;
+                };
+                {
+                    let mut meta = record.meta.lock().expect("ロックが壊れていない");
+                    meta.pending_prompt = prompt.clone();
+                }
+                record.live.store(true, Ordering::Relaxed);
+                self.publish_local(account_id, ServerMessage::Prompt { card_id, prompt });
+            }
+
             // **こちらにも明示の腕が要る**（上と同じ理由）。バスから来た使用上限を
             // 素通しにすると、**PC を抱えていないインスタンスに繋いだブラウザ**が
             // REST で空を受け取る（サーバを2台以上並べたときだけ出る欠落）。
@@ -2375,6 +2405,19 @@ impl SessionRegistry {
             // 揮発の知らせはそのまま流す
             other => self.publish_local(account_id, other),
         }
+    }
+
+    /// **いま画面（ブラウザ・CLI の購読）が1つでも繋がっているか。**
+    ///
+    /// 答えを待つ確認（操作の強化 設計§2-5）を出してよいかの判断に使う。誰も見ていない
+    /// ところへ出すと、フックが答えを待つだけで誰にも届かない（ターミナルで答えれば先へ
+    /// 進めるが、無駄に待たせる）。
+    pub fn has_watchers(&self) -> bool {
+        !self
+            .browsers
+            .lock()
+            .expect("ロックが壊れていない")
+            .is_empty()
     }
 
     /// ブラウザが1つ繋がった。**最初の1人でそのアカウントの知らせを購読する**（設計§9-2）。
@@ -2651,6 +2694,12 @@ impl SessionRegistry {
             // 控えが更新されず、後から繋いだブラウザの初期スナップショットに値が乗らない
             ServerMessage::Effort { card_id, effort } => {
                 self.effort(origin, card_id, effort);
+                Ok(())
+            }
+            // **素通しの腕へ落とさない**（エフォートと同じ理由）。落とすと配信だけが起きて
+            // 手元の控えが更新されず、後から繋いだブラウザの初期スナップショットに確認が乗らない
+            ServerMessage::Prompt { card_id, prompt } => {
+                self.prompt(origin, card_id, prompt);
                 Ok(())
             }
             // **セッションホストからメモは来ない**（メモ設計§1-2。記録はサーバだけで
@@ -3277,6 +3326,26 @@ impl SessionRegistry {
         }
         record.live.store(true, Ordering::Relaxed);
         self.publish(record.account_id, ServerMessage::Effort { card_id, effort });
+    }
+
+    /// 答えを待っている確認の軽い便。**記録（DB）を触らない**（[`SessionRegistry::effort`] と
+    /// 同じ。確認はフックが待っている間だけ意味があり、保存すると落ちた後に嘘になる）。
+    fn prompt(
+        &self,
+        origin: &ReportOrigin,
+        card_id: CardId,
+        prompt: Option<protocol::PendingPrompt>,
+    ) {
+        // **持ち主の検査をここで通す**（設計§8-6）。素通しの腕へ落とすとこの門だけが抜ける
+        let Some(record) = self.owned(origin.account_id, card_id) else {
+            return;
+        };
+        {
+            let mut meta = record.meta.lock().expect("ロックが壊れていない");
+            meta.pending_prompt = prompt.clone();
+        }
+        record.live.store(true, Ordering::Relaxed);
+        self.publish(record.account_id, ServerMessage::Prompt { card_id, prompt });
     }
 
     /// 使用上限の軽い便。**記録（DB）を触らない**（status設計「保管」）。
@@ -3916,6 +3985,7 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
         branched_from: None,
         context_usage: None,
         effort: None,
+        pending_prompt: None,
         rate_limits: None,
         cost: None,
     }
@@ -3949,6 +4019,7 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         branched_from: None,
         context_usage: None,
         effort: None,
+        pending_prompt: None,
         rate_limits: None,
         cost: None,
     }

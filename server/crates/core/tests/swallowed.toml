@@ -251,10 +251,17 @@ reason = "同上。読み直しの合図は次の追記でまた出る"
 
 [[entry]]
 path = "server/crates/session-host-core/src/hook_post.rs"
-fn = "post"
-expr = '''stream.read_to_end(&mut response)'''
+fn = "run"
+expr = '''out.flush()'''
 class = "by-design"
-reason = "応答は読み捨てる。フックは送れたかどうかだけが関心で、ダッシュボードの返事に用は無い"
+reason = "答えを標準出力へ書き切るだけ。標準出力が閉じていても Claude Code 側ですでに待ちを終えており、こちらから直せることが無い。終了コードは 0 のまま返す（設計§7）"
+
+[[entry]]
+path = "server/crates/session-host-core/src/hook_post.rs"
+fn = "run"
+expr = '''out.write_all(text.as_bytes())'''
+class = "by-design"
+reason = "同上（out.flush）。書けなくても CLI の邪魔をしないのが最優先で、書けなかった答えは Claude Code がターミナルのダイアログへ回す"
 
 [[entry]]
 path = "server/crates/session-host-core/src/hook_post.rs"
@@ -473,6 +480,27 @@ fn = "subscribe_screen"
 expr = '''session.resize(cols, rows)'''
 class = "by-design"
 reason = "見始めた端末の桁へ合わせるだけ。合わなければ次の入力でまた送られる"
+
+[[entry]]
+path = "server/crates/session-host-core/src/session/prompt.rs"
+fn = "answer"
+expr = '''taken.reply.send(Reply::Body(body))'''
+class = "send"
+reason = "受け手（応答を待っているフックの受け口）が消えているときだけ失敗する。待ち中にフックが切れたことは、受け口の守り（PromptGuard）が確認を消して記録に残す"
+
+[[entry]]
+path = "server/crates/session-host-core/src/session/prompt.rs"
+fn = "close"
+expr = '''taken.reply.send(Reply::Gone)'''
+class = "send"
+reason = "受け手が既に消えていることだけが失敗の原因。消すこと自体は成功していて、消えた理由は呼び元（close_prompt）が記録する"
+
+[[entry]]
+path = "server/crates/session-host-core/src/session/prompt.rs"
+fn = "open"
+expr = '''held.reply.send(Reply::Gone)'''
+class = "send"
+reason = "追い出す前の確認の受け手が既に消えているだけの失敗。追い出したこと自体は呼び元が記録する"
 
 [[entry]]
 path = "server/crates/session-host-core/src/session/pty.rs"

@@ -18,18 +18,19 @@
 //!   ダッシュボードが 4xx を返してログを汚すようなことにはしない
 
 use crate::{
-    session::SessionManager,
+    session::{SessionManager, prompt::Reply},
     state::{HookEvent, HookInput},
 };
 use axum::{
     Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
     routing::post,
 };
 use protocol::{ContextUsage, RateLimitWindow, RateLimits, SessionCost};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// 受信口が必要とするもの。**ブラウザ向けの状態（`AppState`）とは別に持つ。**
 ///
@@ -39,18 +40,35 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct HookState {
     pub manager: Arc<SessionManager>,
+    /// 権限確認のフック（[`HookEvent::replies`]）の応答を待つ上限。
+    ///
+    /// Claude Code 側の `timeout`（600秒）と `hook-post --reply` の待ち（595秒）より短くして、
+    /// **こちらが先に「答えなし」で返す**。超えても自動で許可にも拒否にもならず、
+    /// ターミナルのダイアログが残る（実測）。
+    pub prompt_wait: Duration,
 }
+
+/// [`HookState::prompt_wait`] の既定。
+pub const PROMPT_WAIT: Duration = Duration::from_secs(590);
 
 /// フックと `statusLine` の受信口をまとめたルータ。
 ///
 /// ローカルモードではブラウザ向けのルータと同じポートへ合成され（`agentdashboard_core`）、
 /// セルフホストモードではセッションホスト自身のポートで単独に立つ（フェーズ3）。
 pub fn routes(manager: Arc<SessionManager>) -> Router {
+    routes_with_prompt_wait(manager, PROMPT_WAIT)
+}
+
+/// [`routes`] の、確認の待ちの上限を指定する版（試験が短い上限で時間切れを確かめる）。
+pub fn routes_with_prompt_wait(manager: Arc<SessionManager>, prompt_wait: Duration) -> Router {
     Router::new()
         .route("/hook/{token}/{event}", post(receive))
         // 注入した statusLine がいまのモデルを知らせてくる（設計§4）
         .route("/model/{token}", post(receive_model))
-        .with_state(HookState { manager })
+        .with_state(HookState {
+            manager,
+            prompt_wait,
+        })
 }
 
 /// フックの受信口を**自分のポートで**開く（セルフホスト化設計§5-3）。
@@ -81,14 +99,19 @@ pub fn serve(listener: tokio::net::TcpListener, manager: Arc<SessionManager>) {
 }
 
 /// `POST /hook/{token}/{event}` の受け口。
+///
+/// 観測のフックは即 204 を返す。**答えを返すフック（[`HookEvent::replies`]）だけは**、
+/// 画面からの答えを待って、答えの JSON を 200 の本文で返す（操作の強化 設計§2-5）。
+/// 答える先が無い・待ちの上限・切断のときは本文なしの 204 で、ターミナルのダイアログが
+/// そのまま残る。
 pub async fn receive(
     State(state): State<HookState>,
     Path((token, event)): Path<(String, String)>,
     body: String,
-) -> StatusCode {
+) -> Response {
     let Some(session) = state.manager.resolve_token(&token) else {
         // カードの存在を漏らさないため、合言葉違いは一律で「そんなURLは無い」とする
-        return StatusCode::NOT_FOUND;
+        return StatusCode::NOT_FOUND.into_response();
     };
 
     let Some(event) = HookEvent::parse(&event) else {
@@ -96,16 +119,30 @@ pub async fn receive(
             card_id = %session.card_id,
             "注入していないフックイベントを受け取りました: {event}"
         );
-        return StatusCode::NO_CONTENT;
+        return StatusCode::NO_CONTENT.into_response();
     };
 
     // 壊れたJSONでも受け流す。フックの中身が読めないことより、CLI 側を止めない方が大事
     let payload = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
     state
         .manager
-        .handle_hook(&session, &HookInput::new(event, payload));
+        .handle_hook(&session, &HookInput::new(event, payload.clone()));
 
-    StatusCode::NO_CONTENT
+    if !event.replies() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let Some(waiter) = state.manager.open_prompt(&session, &payload) else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    match waiter.wait(state.prompt_wait).await {
+        Reply::Body(text) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            text,
+        )
+            .into_response(),
+        Reply::Gone => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 /// `POST /model/{token}` の受け口（設計§4）。
