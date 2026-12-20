@@ -110,6 +110,15 @@ describe('許可の候補の言い方', () => {
     expect(view.detail).toContain('npm test:*')
   })
 
+  it('権限モードを変える候補は、モードの綴りでなく画面の表示名で見せる', () => {
+    const view = suggestionView({ type: 'setMode', mode: 'acceptEdits', destination: 'session' })
+    expect(view.label).toBe('許可して権限モードを変える（このセッションの間）')
+    expect(view.detail).toBe('権限モード：編集自動承認')
+    expect(suggestionView({ type: 'setMode', mode: 'futureMode', destination: 'session' }).detail).toBe(
+      '権限モード：futureMode',
+    )
+  })
+
   it('知らない形は JSON の要約で出し、落ちない', () => {
     const view = suggestionView({ type: 'somethingNew', x: 1 })
     expect(view.label.startsWith('許可')).toBe(true)

@@ -1,5 +1,5 @@
 import { toDiffSource, type DiffSource } from '@/lib/diff'
-import type { PendingPrompt, QuestionAnswer } from '@/lib/protocol'
+import { permissionModeInfo, type PendingPrompt, type QuestionAnswer } from '@/lib/protocol'
 
 export interface QuestionOption {
   label: string
@@ -242,7 +242,7 @@ export function suggestionView(suggestion: unknown): SuggestionView {
     const mode = asString(record.mode)
     return {
       label: withDestination('許可して権限モードを変える'),
-      detail: mode === null ? null : `権限モード：${mode}`,
+      detail: mode === null ? null : `権限モード：${permissionModeInfo(mode).label}`,
     }
   }
   if (type === 'addDirectories') {

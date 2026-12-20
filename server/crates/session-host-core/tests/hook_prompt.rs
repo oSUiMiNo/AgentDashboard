@@ -183,6 +183,81 @@ async fn 答えがそのままフックの返事の本文になる() {
     assert!(session.meta().pending_prompt.is_none());
 }
 
+async fn 権限確認待ちにして確認を出す(
+    manager: &Arc<SessionManager>,
+    session: &Arc<Session>,
+    口: &受け口,
+) -> (tokio::task::JoinHandle<応答>, PendingPrompt) {
+    let mut 便 = manager.subscribe_events();
+    let 文 = 要求の文(session.token(), "PermissionRequest", &権限の入力());
+    let addr = 口.addr;
+    let 待っている = tokio::spawn(async move { 送って待つ(addr, 文).await });
+    let prompt = 次の便(&mut 便, "確認の出現", |p| p.is_some())
+        .await
+        .expect("出現");
+    let 通知 = json!({
+        "notification_type": "permission_prompt",
+        "message": "Claude needs your permission to use Bash"
+    })
+    .to_string();
+    送って待つ(口.addr, 要求の文(session.token(), "Notification", &通知)).await;
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "通知でフックが権限確認待ちを立てる"
+    );
+    (待っている, prompt)
+}
+
+#[tokio::test]
+async fn 拒否で答えたら権限確認待ちを下ろし_返答が終われば入力待ちになる() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let (待っている, prompt) = 権限確認待ちにして確認を出す(&manager, &session, &口).await;
+
+    manager
+        .answer_prompt(
+            session.card_id,
+            &prompt.request_id,
+            &PromptAnswer::Deny {
+                message: Some("だめ".to_string()),
+                interrupt: false,
+            },
+        )
+        .expect("答えられること");
+    待っている.await.expect("終わること");
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::Working,
+        "拒否はツールが動かず、戻すフックが来ない。答えた時点で作業中へ戻す"
+    );
+
+    送って待つ(口.addr, 要求の文(session.token(), "Stop", "{}")).await;
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingInput,
+        "返答が終われば入力待ち（権限確認待ちのまま残らない）"
+    );
+}
+
+#[tokio::test]
+async fn 会話ごと中断する拒否は入力待ちへ下ろす() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let (待っている, prompt) = 権限確認待ちにして確認を出す(&manager, &session, &口).await;
+
+    manager
+        .answer_prompt(
+            session.card_id,
+            &prompt.request_id,
+            &PromptAnswer::Deny {
+                message: None,
+                interrupt: true,
+            },
+        )
+        .expect("答えられること");
+    待っている.await.expect("終わること");
+    assert_eq!(session.status(), protocol::SessionStatus::WaitingInput);
+}
+
 #[tokio::test]
 async fn 要求idが違う答えは断られ確認も受け口も動かない() {
     let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;

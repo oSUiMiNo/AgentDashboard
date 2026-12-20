@@ -301,6 +301,19 @@ fn is_separator(line: &str) -> bool {
         && trimmed.ends_with('─')
 }
 
+pub fn input_box_rows(screen: &str) -> usize {
+    let lines = clean_lines(screen);
+    let Some(bottom) = lines.iter().rposition(|line| is_separator(line)) else {
+        return 0;
+    };
+    let Some(top) = lines[..bottom].iter().rposition(|line| is_separator(line)) else {
+        return 0;
+    };
+    let body = &lines[top + 1..bottom];
+    let last_text = body.iter().rposition(|line| !line.trim().is_empty());
+    last_text.map_or(0, |last| last + 1)
+}
+
 pub fn parse_input_box(screen: &str, columns: u16) -> Option<String> {
     let lines = clean_lines(screen);
     let bottom = lines.iter().rposition(|line| is_separator(line))?;
@@ -970,6 +983,18 @@ mod tests {
             Some("1行目\n2行目"),
             "短い行の後の改行は本物の改行"
         );
+    }
+
+    #[test]
+    fn 入力欄の行数は折り返した行も数える() {
+        let bar = "─".repeat(40);
+        let wrapped = format!("{bar}\n❯ あいう\n  えおか\n  きくけ\n{bar}\n  ⏵⏵ bypass\n");
+        assert_eq!(input_box_rows(&wrapped), 3);
+        let one = format!("{bar}\n❯ あいう\n{bar}\n");
+        assert_eq!(input_box_rows(&one), 1);
+        let empty = format!("{bar}\n❯\n{bar}\n");
+        assert_eq!(input_box_rows(&empty), 1);
+        assert_eq!(input_box_rows("入力欄の枠が無い画面\n"), 0);
     }
 
     #[test]

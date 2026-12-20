@@ -1552,6 +1552,7 @@ function sameTargetInfo(a: RewindTargetInfo, b: RewindTargetInfo): boolean {
   return (
     a.nodeId === b.nodeId &&
     a.hasEdits === b.hasEdits &&
+    a.text === b.text &&
     a.target.nth_from_latest === b.target.nth_from_latest &&
     a.target.text_head === b.target.text_head
   )

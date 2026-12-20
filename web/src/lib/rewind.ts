@@ -59,6 +59,7 @@ export const NO_CODE_OPTIONS_NOTE =
 export interface RewindTargetInfo {
   nodeId: NodeId
   target: RewindTarget
+  text: string
   hasEdits: boolean
 }
 
@@ -169,6 +170,7 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
     result.set(item.id, {
       nodeId: item.id,
       target: { nth_from_latest: active.length - 1 - index, text_head: textHeadOf(text) },
+      text,
       hasEdits: edited.has(item.id),
     })
   })

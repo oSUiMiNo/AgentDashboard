@@ -62,7 +62,7 @@ function RewindMenu({
       pushCardNotice(cardId, 'サーバへ繋がっていないので、巻き戻せませんでした')
       return
     }
-    markRewindRunning(cardId)
+    markRewindRunning(cardId, info.text)
     onDone()
   }
 

@@ -18,6 +18,7 @@ export interface RewindView {
 const IDLE: RewindView = { running: false, outcome: null, rewoundText: 'none' }
 
 const views = new Map<CardId, RewindView>()
+const exactTexts = new Map<CardId, string>()
 const timers = new Map<CardId, ReturnType<typeof setTimeout>>()
 const listeners = new Map<CardId, Set<() => void>>()
 
@@ -50,8 +51,13 @@ function clearTimer(cardId: CardId) {
   }
 }
 
-export function markRewindRunning(cardId: CardId) {
+export function markRewindRunning(cardId: CardId, exactText?: string) {
   clearTimer(cardId)
+  if (exactText === undefined) {
+    exactTexts.delete(cardId)
+  } else {
+    exactTexts.set(cardId, exactText)
+  }
   views.set(cardId, { running: true, outcome: null, rewoundText: 'none' })
   timers.set(
     cardId,
@@ -70,12 +76,25 @@ export function markRewindRunning(cardId: CardId) {
   notify(cardId)
 }
 
+function withoutSpaces(text: string): string {
+  return text.replace(/\s+/g, '')
+}
+
+export function exactRestoredText(restored: string, exact: string | undefined): string {
+  if (exact !== undefined && withoutSpaces(exact) === withoutSpaces(restored)) {
+    return exact
+  }
+  return restored
+}
+
 export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome) {
   clearTimer(cardId)
+  const exact = exactTexts.get(cardId)
+  exactTexts.delete(cardId)
   let rewoundText: RewoundTextState = 'none'
   if (outcome.ok && outcome.restored_text !== null && outcome.restored_text !== '') {
-    rewoundText =
-      requestRewoundTextRestore(cardId, outcome.restored_text) === 'restored' ? 'restored' : 'kept'
+    const text = exactRestoredText(outcome.restored_text, exact)
+    rewoundText = requestRewoundTextRestore(cardId, text) === 'restored' ? 'restored' : 'kept'
   }
   views.set(cardId, { running: false, outcome, rewoundText })
   notify(cardId)
@@ -83,6 +102,7 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome) {
 
 export function dismissRewindOutcome(cardId: CardId) {
   clearTimer(cardId)
+  exactTexts.delete(cardId)
   if (views.delete(cardId)) {
     notify(cardId)
   }
@@ -105,5 +125,6 @@ export function resetRewindViews() {
     clearTimeout(timer)
   }
   timers.clear()
+  exactTexts.clear()
   views.clear()
 }

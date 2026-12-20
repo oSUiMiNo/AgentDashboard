@@ -53,8 +53,39 @@ export function descendantIds(children: Children, rootId: NodeId): NodeId[] {
   return found
 }
 
+const TASK_ID = /<task-id>([^<]+)<\/task-id>/
+
+function stoppedAtByAgent(nodes: Nodes): Map<string, number> {
+  const stopped = new Map<string, number>()
+  for (const item of nodes.values()) {
+    const inner = item.node
+    if (inner.kind !== 'user_message' || inner.origin?.kind !== 'task_notification') {
+      continue
+    }
+    const id = TASK_ID.exec(inner.text)?.[1]?.trim()
+    if (id === undefined) {
+      continue
+    }
+    stopped.set(id, Math.max(stopped.get(id) ?? 0, item.ts))
+  }
+  return stopped
+}
+
+function launchedInBackground(parent: TreeNode | undefined, agentId: string): boolean {
+  if (parent?.node.kind !== 'tool_call') {
+    return false
+  }
+  const result = parent.node.result
+  if (typeof result !== 'object' || result === null) {
+    return false
+  }
+  const record = result as Record<string, unknown>
+  return record.isAsync === true && record.agentId === agentId
+}
+
 export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry[] {
   const entries: SubagentEntry[] = []
+  const stopped = stoppedAtByAgent(nodes)
   for (const item of nodes.values()) {
     if (item.node.kind !== 'subagent') {
       continue
@@ -74,6 +105,10 @@ export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry
         lastAt = inner.ts
       }
     }
+    const agentId = item.id.startsWith('agent:') ? item.id.slice('agent:'.length) : item.id
+    const stoppedAt = stopped.get(agentId)
+    const backgroundRunning =
+      launchedInBackground(parent, agentId) && (stoppedAt === undefined || lastAt > stoppedAt)
     entries.push({
       id: item.id,
       agentType: item.node.agent_type,
@@ -82,7 +117,8 @@ export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry
       startedAt: item.ts,
       lastAt,
       toolCount,
-      running: parent?.node.kind === 'tool_call' && parent.node.status === 'pending',
+      running:
+        (parent?.node.kind === 'tool_call' && parent.node.status === 'pending') || backgroundRunning,
     })
   }
   return entries.sort((a, b) => a.startedAt - b.startedAt)

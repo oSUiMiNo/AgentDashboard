@@ -43,6 +43,20 @@ describe('巻き戻しの実行中と結果', () => {
     expect(getRewindView(CARD).rewoundText).toBe('restored')
   })
 
+  it('画面の折り返しで改行が入って届いた本文は、元の発言の本文に差し替えて入力欄へ入れる', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    markRewindRunning(CARD, 'もとの文　つづき（Bash は使わない）')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文　つづき（Bash\nは使わない）' }))
+    expect(restore).toHaveBeenCalledWith(CARD, 'もとの文　つづき（Bash は使わない）')
+  })
+
+  it('元の発言の本文と文字が違うときは、画面から読んだ本文のまま入れる', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    markRewindRunning(CARD, 'ちがう文')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))
+    expect(restore).toHaveBeenCalledWith(CARD, 'もとの文')
+  })
+
   it('入力欄が使用中なら上書きせず、「戻していない」を残す', () => {
     vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('in_use')
     applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))

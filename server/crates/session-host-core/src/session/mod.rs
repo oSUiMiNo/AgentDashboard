@@ -100,6 +100,12 @@ const AUTO_SLEEP_MAX_PER_SWEEP: usize = 2;
 /// CR まで飲み込む。人の打鍵より十分速く、TUI の取りこぼしより十分遅い値にする。
 const INSTRUCTION_SETTLE: Duration = Duration::from_millis(30);
 
+/// 折り返した入力欄の行を1行ずつ消すときの、キーとキーの間の待ち。
+const INPUT_ROW_CLEAR_GAP: Duration = Duration::from_millis(30);
+
+/// 折り返した入力欄の行を消す回数の上限。端末の高さを超える行は画面に出ないので、数えられない。
+const INPUT_ROWS_CLEAR_LIMIT: usize = 40;
+
 /// 端末が「静かになった」と見なすまでの無出力の長さ（ブランチ設計§3-7）。
 ///
 /// # 状態では「撃てる」と言えない
@@ -1985,6 +1991,34 @@ impl Session {
         current
     }
 
+    /// 画面から確認に答えた直後、フックが立てた「権限確認待ち」を下ろす。**変えたときだけ `true`。**
+    ///
+    /// 許可は直後に `PreToolUse`／`PostToolUse` が届いて作業中へ戻る。**拒否・計画の修正依頼は
+    /// ツールが動かないので、戻すフックが1つも来ない**——`Stop` は権限確認待ちを上書きしない
+    /// 決まりのため、Claude が理由を読んで返答を終えても、次の指示まで「権限確認待ち」のまま残る。
+    /// 答えた時点で人の判断は済んでいるので、ここで下ろす。会話ごと中断する拒否だけは、
+    /// そのまま入力待ちになる。
+    fn release_permission_wait_after_answer(&self, answer: &PromptAnswer, now: Timestamp) -> bool {
+        let mut meta = self.meta.lock().expect("ロックが壊れていない");
+        if meta.status != SessionStatus::WaitingPermission {
+            return false;
+        }
+        let interrupted = matches!(
+            answer,
+            PromptAnswer::Deny {
+                interrupt: true,
+                ..
+            }
+        );
+        meta.status = if interrupted {
+            SessionStatus::WaitingInput
+        } else {
+            SessionStatus::Working
+        };
+        meta.last_activity_at = now;
+        true
+    }
+
     /// CLI が名乗ったモデルを控える。変わったときだけ `true`。
     ///
     /// **ここが「正」の入り口**（設計§1）。`statusLine` から届いた値だけがここを通る。
@@ -2233,6 +2267,7 @@ impl Session {
             .map(|meta| meta.len())
             .sum();
         if !body.is_empty() {
+            self.clear_wrapped_input_rows().await;
             self.write_input(&body)?;
             match since {
                 // 貼り付けを受け取り終えてから確定を渡す。ここを詰めると、
@@ -2249,6 +2284,21 @@ impl Session {
             }
         }
         self.write_input(&submit)
+    }
+
+    /// 入力欄に残っている文が端末の幅で何行にも折り返されているとき、**最後の行以外**を消す。
+    ///
+    /// claude の入力欄は `Ctrl+U` を1回押すごとに、カーソルのある1行（画面上の折り返しの
+    /// 1行）だけを消す。送る本文の先頭にある `Ctrl+U`（[`input`]）は1回なので、巻き戻しや
+    /// 取り消しで戻した長い発言が入力欄に残っていると、先頭の行が残って「残りの行＋新しい
+    /// 指示」が1つの発言になって届く（実 claude で実測）。`Ctrl+U` を1回の書き込みへ何個
+    /// 並べても1個としてしか効かないので、1個ずつ別の書き込みにして間を空ける。
+    async fn clear_wrapped_input_rows(&self) {
+        let rows = rewind::input_box_rows(&self.rendered_screen());
+        for _ in 1..rows.min(INPUT_ROWS_CLEAR_LIMIT) {
+            self.send_key(b"\x15", "入力欄の折り返した行を消す");
+            tokio::time::sleep(INPUT_ROW_CLEAR_GAP).await;
+        }
     }
 
     /// 本文が**入力欄へ届いたことを確かめてから**確定する（ブランチ設計§3-7）。
@@ -5671,6 +5721,9 @@ impl SessionManager {
             "確認に答えました"
         );
         session.sync_prompt_meta(self.events.as_ref());
+        if session.release_permission_wait_after_answer(answer, now_ms()) {
+            self.broadcast_meta(&session);
+        }
         Ok(())
     }
 

@@ -93,6 +93,60 @@ describe('deriveSubagents', () => {
   })
 })
 
+describe('背景で起こしたサブエージェント（isAsync）の実行中', () => {
+  const asyncLauncher = (agentId: string) =>
+    ({
+      kind: 'tool_call',
+      name: 'Agent',
+      input: { description: '背景の調べ物' },
+      result: { agentId, isAsync: true, status: 'async_launched' },
+      status: 'ok',
+      subagent: null,
+    }) as Node
+  const notification = (agentId: string): Node => ({
+    kind: 'user_message',
+    text: `<task-notification>\n<task-id>${agentId}</task-id>\n<status>completed</status>\n</task-notification>`,
+    origin: { kind: 'task_notification' },
+  })
+  const base = [
+    item('t1', null, asyncLauncher('abc'), 1_000),
+    item('agent:abc', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }, 1_100),
+    item('abc-x', 'agent:abc', tool('Bash'), 2_000),
+  ]
+
+  it('起こした側の結果が先に返っていても、終わりの知らせが来るまでは「実行中」', () => {
+    const { nodes, children } = build(base)
+    expect(deriveSubagents(nodes, children)[0].running).toBe(true)
+  })
+
+  it('終わりの知らせ（task-notification）が届いたら「完了」', () => {
+    const { nodes, children } = build([...base, item('n1', null, notification('abc'), 9_000)])
+    expect(deriveSubagents(nodes, children)[0].running).toBe(false)
+  })
+
+  it('知らせの後にまた動いたら「実行中」に戻る（続きを頼んだとき）', () => {
+    const { nodes, children } = build([
+      ...base,
+      item('n1', null, notification('abc'), 9_000),
+      item('abc-y', 'agent:abc', tool('Read'), 12_000),
+    ])
+    expect(deriveSubagents(nodes, children)[0].running).toBe(true)
+  })
+
+  it('ほかのサブエージェントの知らせでは終わらない', () => {
+    const { nodes, children } = build([...base, item('n1', null, notification('zzz'), 9_000)])
+    expect(deriveSubagents(nodes, children)[0].running).toBe(true)
+  })
+
+  it('背景で起こしたのではない（結果に isAsync が無い）ものは、知らせが無くても完了のまま', () => {
+    const { nodes, children } = build([
+      item('t1', null, launcher('ok', '前景'), 1_000),
+      item('agent:abc', 't1', { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 1_100),
+    ])
+    expect(deriveSubagents(nodes, children)[0].running).toBe(false)
+  })
+})
+
 describe('経過の表示', () => {
   it('実行中は今まで、終わったものは最後の動きまで', () => {
     const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0 }
