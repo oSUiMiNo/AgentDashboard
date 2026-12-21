@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AtCandidate } from '@/lib/atCandidates'
-import { AtMenu } from './AtMenu'
+import { AtMenu, visibleStart } from './AtMenu'
 import { MAX_VISIBLE } from './SlashMenu'
 
 const 候補 = (path: string, isDir = false): AtCandidate => {
@@ -125,5 +125,74 @@ describe('低い画面（レビュー対応 C7）', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scroll)
     描く({ candidates: Array.from({ length: 12 }, (_, i) => 候補(`f${i}.md`)), selected: 5 })
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+})
+
+describe('選んでいるパスは必ず見える（レビュー2回目 C3）', () => {
+  const 十一 = Array.from({ length: 11 }, (_, i) => 候補(`f${i}.ts`))
+
+  it('表示の外にある行を選んでいても、その行が見える範囲へ動き、その行に選択の印が付く', () => {
+    描く({ candidates: 十一, selected: 9 })
+    const rows = screen.getAllByRole('option')
+    expect(rows).toHaveLength(MAX_VISIBLE)
+    const marked = rows.filter((row) => row.hasAttribute('data-selected'))
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toHaveAttribute('data-value', 'f9.ts')
+  })
+
+  it('範囲が動いても、行を指す onHover の番号は候補全体の中の番号', () => {
+    const props = 描く({ candidates: 十一, selected: 10 })
+    const rows = screen.getAllByRole('option')
+    fireEvent.mouseEnter(rows[rows.length - 1]!)
+    expect(props.onHover).toHaveBeenCalledWith(10)
+  })
+
+  it('選びが無ければ先頭から。範囲の計算は端を越えない', () => {
+    expect(visibleStart(3, null, 11)).toBe(0)
+    expect(visibleStart(0, 8, 11)).toBe(1)
+    expect(visibleStart(3, 4, 11)).toBe(3)
+    expect(visibleStart(3, 1, 11)).toBe(1)
+    expect(visibleStart(9, 10, 11)).toBe(3)
+  })
+})
+
+describe('入力欄が伸びたら高さを測り直す（レビュー2回目 C5）', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('入力欄の器の大きさが変わったら、候補の上限の高さを残りの高さに合わせ直す。残りが96pxより小さいときも、残りを超えない', () => {
+    let top = 220
+    const anchor = document.createElement('div')
+    vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(
+      () => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top, toJSON: () => ({}) }),
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(anchor)
+    const callbacks: ResizeObserverCallback[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    描く({ candidates: Array.from({ length: 12 }, (_, i) => 候補(`f${i}.md`)) })
+    const menu = screen.getByTestId('at-menu')
+    expect(menu.style.maxHeight).toBe('216px')
+    top = 60
+    act(() => {
+      for (const callback of callbacks) callback([], {} as ResizeObserver)
+    })
+    expect(menu.style.maxHeight).toBe('56px')
+    top = -62
+    act(() => {
+      for (const callback of callbacks) callback([], {} as ResizeObserver)
+    })
+    expect(menu.style.maxHeight).toBe('0px')
   })
 })

@@ -19,6 +19,7 @@ import {
   type FileChange,
 } from '@/lib/changedFiles'
 import type { CardId, NodeId } from '@/lib/protocol'
+import { SHEET_KEY_ATTR, useSheetListReturn } from '@/lib/sheetListReturn'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
 
@@ -53,6 +54,7 @@ function FileButton({ file, onPick }: { file: ChangedFile; onPick: () => void })
       type="button"
       data-testid="changed-file-entry"
       data-path={file.path}
+      {...{ [SHEET_KEY_ATTR]: file.path }}
       title={file.path}
       onClick={onPick}
       className="prompt-face focus-visible:ring-ring flex w-full min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
@@ -151,9 +153,7 @@ export function ChangedFilesSheet({
   const [notFound, setNotFound] = useState(false)
   const current = selected === null ? undefined : summary.files.find((file) => file.path === selected)
 
-  useEffect(() => {
-    rootRef.current?.focus()
-  }, [selected])
+  const { listRef, remember } = useSheetListReturn(selected, rootRef)
 
   useEffect(() => {
     setShown(FIRST_PAGE)
@@ -187,7 +187,7 @@ export function ChangedFilesSheet({
           onClose()
         }
       }}
-      className="session-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
+      className="session-sheet bg-background absolute inset-x-0 top-0 bottom-[var(--dock-h,0px)] z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
     >
       <div className="session-sheet-heading bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
         {current && (
@@ -223,7 +223,7 @@ export function ChangedFilesSheet({
       {current ? (
         <div
           data-testid="changed-files-detail"
-          className="session-sheet-detail flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-[var(--dock-h,0px)]"
+          className="session-sheet-detail flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto @2xl:pb-[var(--dock-h,0px)]"
         >
           {notFound && (
             <p
@@ -254,8 +254,9 @@ export function ChangedFilesSheet({
         </p>
       ) : (
         <div
+          ref={listRef}
           data-testid="changed-files-list"
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-[var(--dock-h,0px)]"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto @2xl:pb-[var(--dock-h,0px)]"
         >
           {summary.files.length === 0 ? (
             <p data-testid="changed-files-empty" className="text-muted-foreground px-2 py-3 text-sm">
@@ -263,7 +264,14 @@ export function ChangedFilesSheet({
             </p>
           ) : (
             summary.files.map((file) => (
-              <FileButton key={file.path} file={file} onPick={() => onSelect(file.path)} />
+              <FileButton
+                key={file.path}
+                file={file}
+                onPick={() => {
+                  remember(file.path)
+                  onSelect(file.path)
+                }}
+              />
             ))
           )}
           {summary.failed > 0 && (

@@ -1879,6 +1879,11 @@
 [data-testid='transcript-tree'] {
   padding-bottom: var(--dock-h, 0px);
 }
+@container (width < 42rem) {
+  .session-sheet [data-testid='transcript-tree'] {
+    padding-bottom: 0;
+  }
+}
 
 /*
   **スクロールする面の上下の端を、地の色へぼかす**（利用者の指定・2026-12-02

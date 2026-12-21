@@ -175,6 +175,7 @@ export function SessionView({
   const [開いている変更ファイル, set開いている変更ファイル] = useState<string | null>(null)
   const [検索を開いている, set検索を開いている] = useState(false)
   const [検索の合図, set検索の合図] = useState(0)
+  const [検索の枠の高さ, set検索の枠の高さ] = useState(0)
   const [跳ぶ先, set跳ぶ先] = useState<TranscriptJump | null>(null)
   const 履歴の枠 = useRef<HTMLDivElement>(null)
   const 履歴の区画 = useRef<HTMLDivElement>(null)
@@ -319,11 +320,17 @@ export function SessionView({
                     data-testid="history-search-toggle"
                     title="履歴を探す（Ctrl+F）"
                     aria-label="履歴を探す"
-                    aria-expanded={検索を開いている && 履歴を見せている}
+                    aria-expanded={検索を開いている && 履歴を見せている && !シートが覆っている}
                     onClick={() => {
-                      if (検索を開いている && 履歴を見せている) {
+                      if (検索を開いている && 履歴を見せている && !シートが覆っている) {
                         set検索を開いている(false)
                         return
+                      }
+                      if (シートが覆っている) {
+                        set変更ファイルを開いている(false)
+                        set開いている変更ファイル(null)
+                        setサブエージェントを開いている(false)
+                        set開いているサブエージェント(null)
                       }
                       setView('transcript')
                       set検索を開いている(true)
@@ -941,7 +948,7 @@ export function SessionView({
               inert={シートが覆っている}
               className="relative flex min-h-0 min-w-0 flex-1 flex-col"
             >
-              <TranscriptTree key={session.card_id} cardId={session.card_id} jump={跳ぶ先} />
+              <TranscriptTree key={session.card_id} cardId={session.card_id} jump={跳ぶ先} topInset={検索の枠の高さ} />
               <HistorySearch
                 cardId={session.card_id}
                 wrapperRef={履歴の枠}
@@ -958,6 +965,7 @@ export function SessionView({
                   検索の入口.current?.focus()
                 }}
                 onJump={set跳ぶ先}
+                onBarHeight={set検索の枠の高さ}
               />
             </div>
             {変更ファイルを開いている && (

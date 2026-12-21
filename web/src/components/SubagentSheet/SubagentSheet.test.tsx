@@ -187,3 +187,40 @@ describe('サブエージェントのシート（構造化ビュー強化 設計
     expect(words).toEqual(['✕失敗', '✕取り消し', '?結果不明', '完了'])
   })
 })
+
+describe('一覧へ戻ったときの位置（レビュー2回目 C9）', () => {
+  const 位置 = new WeakMap<Element, number>()
+  const 保存 = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+
+  beforeEach(() => {
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) {
+        return 位置.get(this) ?? 0
+      },
+      set(this: Element, value: number) {
+        位置.set(this, value)
+      },
+    })
+  })
+
+  afterEach(() => {
+    if (保存) {
+      Object.defineProperty(Element.prototype, 'scrollTop', 保存)
+    }
+  })
+
+  it('詳細から戻ると、一覧のスクロール位置を戻し、選んでいた行へフォーカスを戻す', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    appendNodes(CARD, 会話())
+    await waitFor(() => expect(screen.getAllByTestId('subagent-entry')).toHaveLength(2))
+    screen.getByTestId('subagent-list').scrollTop = 91
+    await user.click(screen.getAllByTestId('subagent-entry')[1]!)
+    await screen.findByTestId('subagent-content')
+    await user.click(screen.getByTestId('subagent-back'))
+    const list = await screen.findByTestId('subagent-list')
+    expect(list.scrollTop).toBe(91)
+    expect(document.activeElement).toBe(screen.getAllByTestId('subagent-entry')[1])
+  })
+})

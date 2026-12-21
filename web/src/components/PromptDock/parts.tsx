@@ -2,38 +2,62 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { KeyboardEventHandler, ReactNode, RefObject } from 'react'
 import type { CardId, PendingPrompt, PromptAnswer } from '@/lib/protocol'
 import { promptStatusLabel } from '@/lib/protocol'
-import { pushCardNotice, useCardNotices } from '@/stores/sessions'
+import { newOpId } from '@/lib/rewind'
+import { watchPromptReply, type PromptReply } from '@/stores/promptReplies'
+import { pushCardNotice } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 
 export type PendingReply = { cardId: CardId; answer: PromptAnswer }
 export const OutgoingAnswer = createContext<RefObject<PendingReply | null> | null>(null)
 
+export const ANSWER_UNCONFIRMED_NOTICE =
+  '送れたか確かめられませんでした。まだ待っていれば、もう一度答えられます'
+
+export const ANSWER_RESULT_WAIT_MS = 20_000
+
 export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
   const outgoing = useContext(OutgoingAnswer)
   const [sending, setSending] = useState(false)
-  const notices = useCardNotices(cardId)
-  const newestOf = (list: typeof notices) => list.reduce((max, notice) => Math.max(max, notice.seq), 0)
-  const lastSeq = useRef<number>(newestOf(notices))
+  const unwatch = useRef<(() => void) | null>(null)
 
-  useEffect(() => {
-    const newest = newestOf(notices)
-    if (newest > lastSeq.current) {
-      lastSeq.current = newest
-      if (outgoing) outgoing.current = null
-      setSending(false)
-    }
-  }, [notices, outgoing])
+  useEffect(
+    () => () => {
+      unwatch.current?.()
+      unwatch.current = null
+    },
+    [],
+  )
 
   const send = (answer: PromptAnswer) => {
     if (sending) {
       return
     }
-    const sent = useWsStore.getState().answerPrompt(cardId, prompt.request_id, answer)
+    const op = newOpId()
+    unwatch.current?.()
+    const settle = (reply: PromptReply) => {
+      unwatch.current?.()
+      unwatch.current = null
+      if (reply.kind === 'delivered') {
+        if (outgoing) outgoing.current = { cardId, answer }
+        return
+      }
+      if (outgoing) outgoing.current = null
+      setSending(false)
+      pushCardNotice(cardId, reply.kind === 'refused' ? reply.message : ANSWER_UNCONFIRMED_NOTICE)
+    }
+    const stopWatching = watchPromptReply(op, settle)
+    const timer = setTimeout(() => settle({ kind: 'unconfirmed' }), ANSWER_RESULT_WAIT_MS)
+    unwatch.current = () => {
+      clearTimeout(timer)
+      stopWatching()
+    }
+    const sent = useWsStore.getState().answerPrompt(cardId, prompt.request_id, answer, op)
     if (!sent) {
+      unwatch.current?.()
+      unwatch.current = null
       pushCardNotice(cardId, 'サーバへ繋がっていないので、答えを送れませんでした')
       return
     }
-    if (outgoing) outgoing.current = { cardId, answer }
     setSending(true)
   }
 
@@ -43,6 +67,7 @@ export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
 export function PromptFrame({
   prompt,
   title,
+  titleLead,
   sending,
   children,
   footer,
@@ -51,6 +76,7 @@ export function PromptFrame({
   onKeyDown?: KeyboardEventHandler<HTMLElement>
   prompt: PendingPrompt
   title: string
+  titleLead?: string
   sending: boolean
   children: ReactNode
   footer: ReactNode
@@ -78,9 +104,20 @@ export function PromptFrame({
     >
       <header className="flex min-w-0 shrink-0 items-center gap-2">
         <span className="prompt-state">{label}</span>
-        <h2 data-testid="prompt-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {title}
-        </h2>
+        {titleLead === undefined ? (
+          <h2 data-testid="prompt-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {title}
+          </h2>
+        ) : (
+          <h2 data-testid="prompt-title" className="flex min-w-0 flex-1 flex-col text-sm font-semibold">
+            <span data-testid="prompt-title-lead" className="text-muted-foreground text-xs font-normal break-all">
+              {titleLead}
+            </span>
+            <span data-testid="prompt-title-main" className="break-all">
+              {title}
+            </span>
+          </h2>
+        )}
         {sending && (
           <p role="status" data-testid="prompt-sending" className="operation-busy shrink-0 text-xs">
             送っています…

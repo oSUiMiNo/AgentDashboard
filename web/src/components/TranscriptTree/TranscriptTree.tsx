@@ -100,7 +100,15 @@ function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   return null
 }
 
-export function TranscriptTree({ cardId, jump = null }: { cardId: CardId; jump?: TranscriptJump | null }) {
+export function TranscriptTree({
+  cardId,
+  jump = null,
+  topInset = 0,
+}: {
+  cardId: CardId
+  jump?: TranscriptJump | null
+  topInset?: number
+}) {
   const rows = useTranscript(cardId)
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -223,6 +231,8 @@ export function TranscriptTree({ cardId, jump = null }: { cardId: CardId; jump?:
     scrollEndThreshold: resolveEndThreshold(anchorSuppressed, END_THRESHOLD),
     overscan: 8,
     rangeExtractor: transcriptRange,
+    paddingStart: topInset,
+    scrollPaddingStart: topInset,
     paddingEnd: footer,
     scrollPaddingEnd: footer,
   })

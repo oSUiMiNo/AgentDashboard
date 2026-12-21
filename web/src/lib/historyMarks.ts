@@ -115,3 +115,13 @@ export function bringRangeIntoView(range: Range, tree: HTMLElement, band: Visibl
   tree.scrollTop += rect.top - band.top - (band.bottom - band.top - rect.height) / 2
   return false
 }
+
+export function visibleBandOf(
+  treeTop: number,
+  treeBottom: number,
+  bottomInset: number,
+  barBottom: number | null,
+): VisibleBand {
+  const top = Math.max(treeTop + 8, barBottom === null ? Number.NEGATIVE_INFINITY : barBottom + 8)
+  return { top, bottom: treeBottom - bottomInset - 8 }
+}

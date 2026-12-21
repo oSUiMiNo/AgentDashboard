@@ -362,6 +362,17 @@
   transition: none;
 }
 
+.rewind-popover[data-quiet],
+.rewind-popover[data-quiet][data-state] {
+  animation: none;
+  transition: none;
+}
+
+[data-quiet] :is(.prompt-face, .prompt-action):active:not(:disabled),
+[data-quiet] .rewind-trigger:active {
+  scale: none;
+}
+
 @keyframes operation-settle {
   from { scale: .74; }
   62% { scale: 1.16; }

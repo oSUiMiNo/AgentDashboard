@@ -1,7 +1,17 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
 const MARGIN_PX = 4
-const FLOOR_PX = 96
+
+function clippers(anchor: HTMLElement): HTMLElement[] {
+  const found: HTMLElement[] = []
+  for (let node = anchor.parentElement; node !== null; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY !== 'visible') {
+      found.push(node)
+    }
+  }
+  return found
+}
 
 export function roomAbove(menu: HTMLElement): number | null {
   const anchor = menu.offsetParent
@@ -9,15 +19,13 @@ export function roomAbove(menu: HTMLElement): number | null {
     return null
   }
   let top = 0
-  for (let node = anchor.parentElement; node !== null; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node)
-    if (overflowY !== 'visible') {
-      top = Math.max(top, node.getBoundingClientRect().top)
-    }
+  for (const node of clippers(anchor)) {
+    top = Math.max(top, node.getBoundingClientRect().top)
   }
   const viewportTop = window.visualViewport?.offsetTop ?? 0
   top = Math.max(top, viewportTop)
-  return Math.max(FLOOR_PX, anchor.getBoundingClientRect().top - top - MARGIN_PX)
+  const left = anchor.getBoundingClientRect().top - top - MARGIN_PX
+  return Math.max(0, left)
 }
 
 export function useMenuRoom(menuRef: RefObject<HTMLElement | null>): number | null {
@@ -36,7 +44,17 @@ export function useMenuRoom(menuRef: RefObject<HTMLElement | null>): number | nu
     measure()
     window.addEventListener('resize', measure)
     window.visualViewport?.addEventListener('resize', measure)
+    const watched: HTMLElement[] = []
+    const anchor = menu.offsetParent
+    if (anchor instanceof HTMLElement) {
+      watched.push(anchor, ...clippers(anchor))
+    }
+    const observer = new ResizeObserver(measure)
+    for (const node of watched) {
+      observer.observe(node)
+    }
     return () => {
+      observer.disconnect()
       window.removeEventListener('resize', measure)
       window.visualViewport?.removeEventListener('resize', measure)
     }

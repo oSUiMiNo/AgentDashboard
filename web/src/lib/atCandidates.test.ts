@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DirEntry } from './hostfs'
 import {
   INDEX_TTL_MS,
+  MAX_INDEX_ENTRIES,
   MAX_INDEX_LISTINGS,
   candidatesFor,
   crawlProject,
@@ -180,6 +181,19 @@ describe('crawlProject', () => {
     const fs = fakeFs(tree)
     const index = await crawlProject(fs, '/p', () => {})
     expect(fs.listed.length).toBeLessThanOrEqual(MAX_INDEX_LISTINGS)
+    expect(index.partial).toBe(true)
+  })
+
+  it('1回の取り込みで上限を超えても、候補は6000件で止まり partial になる（レビュー2回目 C10）', async () => {
+    const tree: Record<string, DirEntry[]> = {}
+    const top: DirEntry[] = []
+    for (let d = 0; d < 8; d += 1) {
+      top.push(dir(`d${d}`))
+      tree[`/p/d${d}`] = Array.from({ length: 1000 }, (_, i) => file(`f${i}.ts`))
+    }
+    tree['/p'] = top
+    const index = await crawlProject(fakeFs(tree), '/p', () => {})
+    expect(index.entries.length).toBeLessThanOrEqual(MAX_INDEX_ENTRIES)
     expect(index.partial).toBe(true)
   })
 

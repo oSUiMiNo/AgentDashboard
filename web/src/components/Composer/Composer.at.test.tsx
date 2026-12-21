@@ -274,6 +274,61 @@ describe('@ のファイル補完', () => {
     expect(入力欄()).toHaveValue('@old-report.txt ')
   })
 
+  it('後から前方一致の候補が10件届いて選びが表示の8件の外へ出ても、選びは見える範囲に残り、Enter で入るのは見えている物（レビュー2回目 C3）', async () => {
+    const 錠 = (() => {
+      let 開ける: () => void = () => {}
+      const 待ち = new Promise<void>((resolve) => {
+        開ける = resolve
+      })
+      return { 待ち, 開ける }
+    })()
+    const 並び: Record<string, DirEntry[]> = {
+      [PROJECT]: [dir('docs'), file('zz-rep.txt')],
+      [`${PROJECT}/docs`]: Array.from({ length: 10 }, (_, i) => file(`rep-${i}.txt`)),
+    }
+    listDir.mockImplementation(async (_host: string, path?: string) => {
+      if (path === `${PROJECT}/docs`) {
+        await 錠.待ち
+      }
+      return { path: path ?? '/', entries: 並び[path ?? ''] ?? [], truncated: false }
+    })
+    置く()
+    打つ('@rep')
+    await waitFor(() =>
+      expect([...参照の行()].map((row) => row.getAttribute('data-value'))).toEqual(['zz-rep.txt']),
+    )
+    fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
+    await act(async () => {
+      錠.開ける()
+    })
+    await waitFor(() => expect(screen.getByTestId('at-menu-more')).toBeTruthy())
+    const 選ばれた = [...参照の行()].filter((row) => row.getAttribute('data-selected') === 'true')
+    expect(選ばれた.map((row) => row.getAttribute('data-value'))).toEqual(['zz-rep.txt'])
+    fireEvent.keyDown(入力欄(), { key: 'Enter' })
+    expect(入力欄()).toHaveValue('@zz-rep.txt ')
+  })
+
+  it('↓ は表示の8件で止まらず、候補の最後まで進め、選びは常に見える（レビュー2回目 C3）', async () => {
+    const 並び: Record<string, DirEntry[]> = {
+      [PROJECT]: Array.from({ length: 11 }, (_, i) => file(`n-${String(i).padStart(2, '0')}.txt`)),
+    }
+    listDir.mockImplementation(async (_host: string, path?: string) => ({
+      path: path ?? '/',
+      entries: 並び[path ?? ''] ?? [],
+      truncated: false,
+    }))
+    置く()
+    打つ('@n-')
+    await waitFor(() => expect(screen.getByTestId('at-menu-more')).toBeTruthy())
+    for (let i = 0; i < 11; i += 1) {
+      fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
+    }
+    const 選ばれた = [...参照の行()].filter((row) => row.getAttribute('data-selected') === 'true')
+    expect(選ばれた.map((row) => row.getAttribute('data-value'))).toEqual(['n-10.txt'])
+    fireEvent.keyDown(入力欄(), { key: 'Enter' })
+    expect(入力欄()).toHaveValue('@n-10.txt ')
+  })
+
   it('変換中のキーは奪わない', async () => {
     置く()
     打つ('@re')

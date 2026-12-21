@@ -275,6 +275,52 @@ describe('同じ本文の発言を見分ける数', () => {
     expect(headsMatch('', 'はい')).toBe(false)
   })
 
+  it('サーバの突き合わせと同じ表で、一覧の行の末尾の「…」は外して比べる（Rust の heads_match の試験と同じ組）', () => {
+    const cases: { menu: string; head: string; expected: boolean }[] = [
+      { menu: 'a   b  c  dddd eeee', head: 'a b c dddd eeee', expected: true },
+      { menu: 'こんにちは、とだけ答えて', head: 'さようなら、とだけ答えて', expected: false },
+      { menu: 'こんにちは、とだけ答えて', head: 'こん', expected: false },
+      { menu: 'はい', head: 'はい', expected: true },
+      { menu: 'こんにちは', head: '', expected: false },
+      { menu: '', head: 'こんにちは', expected: false },
+      { menu: '報告書を作ってください…', head: '報告書を作ってくださいA', expected: true },
+      { menu: '報告書を作ってください……', head: '報告書を作ってくださいA', expected: true },
+      { menu: '報告書を作ってくださいA', head: '報告書を作ってください…', expected: false },
+    ]
+    for (const item of cases) {
+      expect(headsMatch(item.menu, item.head), `${item.menu} / ${item.head}`).toBe(item.expected)
+    }
+  })
+
+  it('後ろの発言の末尾が「…」でも、サーバが同じ行と見なす発言は同じ本文として数える', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '報告書を作ってくださいA'),
+        assistant('a1', null),
+        human('u2', null, '報告書を作ってください…'),
+      ]),
+    )
+    expect(sameAfter(targets, 'u1')).toBe(1)
+    expect(sameAfter(targets, 'u2')).toBe(0)
+  })
+
+  it('巻き戻し済みで確定待ちの発言は、対象にも「後ろの同じ本文」にも数えない', () => {
+    tick = 0
+    const nodes = [
+      human('u1', null, 'お願いします、続きをやって'),
+      assistant('a1', null),
+      human('u2', null, 'お願いします、続きをやって'),
+    ]
+    const targets = computeRewindTargets({
+      ...sourceOf(nodes),
+      pendingRewound: new Set(['u2']),
+    })
+    expect([...targets.keys()]).toEqual(['u1'])
+    expect(sameAfter(targets, 'u1')).toBe(0)
+    expect(targets.get('u1')?.target.nth_from_latest).toBe(0)
+  })
+
   it('最新の枝より前の同じ本文は数えない', () => {
     tick = 0
     const targets = computeRewindTargets(
@@ -325,6 +371,35 @@ describe('戻るファイルの名前', () => {
     )
     expect(targets.get('u1')?.editedFiles).toEqual(['/work/ok.ts'])
     expect(targets.get('u1')?.hasEdits).toBe(true)
+  })
+
+  it('失敗した編集だけの発言には、編集ありの印を付けない', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '最初の発言です'),
+        assistant('a1', null),
+        tool('t1', 'a1', 'Edit', { file_path: '/work/failed.ts' }, 'error'),
+      ]),
+    )
+    expect(targets.get('u1')?.hasEdits).toBe(false)
+    expect(targets.get('u1')?.editedFiles).toEqual([])
+    expect(targets.get('u1')?.hasPendingEdits).toBe(false)
+  })
+
+  it('結果がまだ出ていない編集は「分からない」として、編集ありのまま印を付ける', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '最初の発言です'),
+        assistant('a1', null),
+        tool('t1', 'a1', 'Edit', { file_path: '/work/running.ts' }, 'pending'),
+        human('u2', null, '次の発言です'),
+      ]),
+    )
+    expect(targets.get('u1')?.hasEdits).toBe(true)
+    expect(targets.get('u1')?.hasPendingEdits).toBe(true)
+    expect(targets.get('u2')?.hasPendingEdits).toBe(false)
   })
 
   it('編集が無ければ空', () => {

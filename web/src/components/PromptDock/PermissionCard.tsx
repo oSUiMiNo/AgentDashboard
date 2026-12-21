@@ -3,6 +3,7 @@ import { DiffView } from '@/components/TranscriptTree/DiffView'
 import type { CardId, PendingPrompt } from '@/lib/protocol'
 import {
   displayToolName,
+  mcpToolParts,
   permissionBody,
   type ArgEntry,
   suggestionView,
@@ -76,11 +77,22 @@ function BodyView({ body }: { body: PermissionBody }) {
       )
     case 'diff':
       return (
-        <div data-testid="prompt-diff" className="flex flex-col gap-1">
-          <DiffView diff={body.source} />
-          {body.replaceAll && (
-            <p className="text-muted-foreground text-xs">ファイル内の同じ文字列をすべて置き換えます</p>
-          )}
+        <div data-testid="prompt-diff" className="flex flex-col gap-2">
+          {body.edits.map((edit, index) => (
+            <div key={index} data-testid="prompt-diff-edit" className="flex flex-col gap-1">
+              {body.edits.length > 1 && (
+                <p data-testid="prompt-diff-edit-heading" className="text-muted-foreground text-xs font-medium">
+                  {index + 1} つ目の編集（全 {body.edits.length} 件）
+                </p>
+              )}
+              <DiffView diff={edit.source} />
+              {edit.replaceAll && (
+                <p data-testid="prompt-diff-replace-all" className="text-muted-foreground text-xs break-words">
+                  すべて置き換え（同じ文字列を全部）
+                </p>
+              )}
+            </div>
+          ))}
           <ExtraArgs entries={body.extras} />
         </div>
       )
@@ -133,6 +145,7 @@ export function PermissionCard({ cardId, prompt }: { cardId: CardId; prompt: Pen
   const [reasonOpen, setReasonOpen] = useState(false)
   const [reason, setReason] = useState('')
   const body = permissionBody(prompt.tool_name, prompt.tool_input)
+  const mcp = mcpToolParts(prompt.tool_name)
   const suggestions = suggestionsOf(prompt)
 
   const deny = (message: string | null) => send({ kind: 'deny', message, interrupt: false })
@@ -147,7 +160,8 @@ export function PermissionCard({ cardId, prompt }: { cardId: CardId; prompt: Pen
   return (
     <PromptFrame
       prompt={prompt}
-      title={displayToolName(prompt.tool_name)}
+      title={mcp?.operation ?? displayToolName(prompt.tool_name)}
+      titleLead={mcp?.provider}
       sending={sending}
       footer={
         <>

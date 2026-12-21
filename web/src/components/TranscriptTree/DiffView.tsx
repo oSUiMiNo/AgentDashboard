@@ -49,7 +49,7 @@ export function DiffView({ diff }: { diff: DiffSource }) {
       <div className="rounded border border-border/60 text-xs">
         <div data-edge-fade="" className="overflow-x-auto">
           <Diff viewType="unified" diffType={diff.diffType} hunks={diff.hunks} tokens={tokens}>
-            {(hunks) => hunks.map((hunk) => <Hunk key={hunk.content} hunk={hunk} />)}
+            {(hunks) => hunks.map((hunk, index) => <Hunk key={`${index}:${hunk.content}`} hunk={hunk} />)}
           </Diff>
         </div>
       </div>

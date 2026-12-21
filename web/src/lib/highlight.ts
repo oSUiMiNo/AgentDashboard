@@ -125,8 +125,10 @@ function linesOf(hast: unknown): TokenNode[][] {
 /**
  * 差分の左右それぞれを色付けして、表示ライブラリが読める形にする。
  *
- * 変更前・変更後をそれぞれ1つのコードとして色付けしてから行に切り分ける。1行ずつ
- * 色付けすると、複数行にまたがる文字列やコメントの色が壊れる。
+ * かたまり1つごとに、変更前・変更後をそれぞれ1つのコードとして色付けしてから行に
+ * 切り分ける。1行ずつ色付けすると、複数行にまたがる文字列やコメントの色が壊れる。
+ * 表示ライブラリは**行番号で**色を引くので、切り分けた行は行番号の位置へ置く
+ * （先頭から詰めると、1行目から始まらないかたまりの色が別の行のものになる）。
  */
 export async function tokenizeHunks(
   hunks: HunkData[],
@@ -141,28 +143,45 @@ export async function tokenizeHunks(
     return null
   }
 
-  const oldLines: string[] = []
-  const newLines: string[] = []
-  for (const hunk of hunks) {
-    for (const change of hunk.changes) {
-      if (change.type !== 'insert') {
-        oldLines.push(change.content)
-      }
-      if (change.type !== 'delete') {
-        newLines.push(change.content)
-      }
-    }
-  }
-
+  const oldTokens: TokenNode[][] = []
+  const newTokens: TokenNode[][] = []
   try {
-    return {
-      old: linesOf(shiki.codeToHast(oldLines.join('\n'), { lang, theme: THEME })),
-      new: linesOf(shiki.codeToHast(newLines.join('\n'), { lang, theme: THEME })),
+    for (const hunk of hunks) {
+      const oldLines: string[] = []
+      const oldNumbers: number[] = []
+      const newLines: string[] = []
+      const newNumbers: number[] = []
+      for (const change of hunk.changes) {
+        if (change.type === 'delete') {
+          oldLines.push(change.content)
+          oldNumbers.push(change.lineNumber)
+        } else if (change.type === 'normal') {
+          oldLines.push(change.content)
+          oldNumbers.push(change.oldLineNumber)
+          newLines.push(change.content)
+          newNumbers.push(change.newLineNumber)
+        } else {
+          newLines.push(change.content)
+          newNumbers.push(change.lineNumber)
+        }
+      }
+      placeLines(oldTokens, oldNumbers, linesOf(shiki.codeToHast(oldLines.join('\n'), { lang, theme: THEME })))
+      placeLines(newTokens, newNumbers, linesOf(shiki.codeToHast(newLines.join('\n'), { lang, theme: THEME })))
     }
+    return { old: oldTokens, new: newTokens }
   } catch {
     // 言語の判定を外した場合など。色が付かないだけで差分は読める
     return null
   }
+}
+
+function placeLines(target: TokenNode[][], numbers: readonly number[], lines: readonly TokenNode[][]): void {
+  numbers.forEach((lineNumber, index) => {
+    const tokens = lines[index]
+    if (tokens !== undefined) {
+      target[lineNumber - 1] = tokens
+    }
+  })
 }
 
 /**

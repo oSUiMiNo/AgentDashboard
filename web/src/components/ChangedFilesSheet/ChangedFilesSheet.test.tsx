@@ -165,3 +165,45 @@ describe('変更したファイルのシート（構造化ビュー強化 設計
     expect(await screen.findByTestId('closed')).toBeInTheDocument()
   })
 })
+
+describe('一覧へ戻ったときの位置（レビュー2回目 C9）', () => {
+  const 位置 = new WeakMap<Element, number>()
+  const 保存 = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+
+  beforeEach(() => {
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: Element) {
+        return 位置.get(this) ?? 0
+      },
+      set(this: Element, value: number) {
+        位置.set(this, value)
+      },
+    })
+  })
+
+  afterEach(() => {
+    if (保存) {
+      Object.defineProperty(Element.prototype, 'scrollTop', 保存)
+    }
+  })
+
+  it('詳細から戻ると、一覧のスクロール位置を戻し、選んでいた行へフォーカスを戻す', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    appendNodes(CARD, 会話())
+    await waitFor(() => expect(screen.getAllByTestId('changed-file-entry')).toHaveLength(3))
+    screen.getByTestId('changed-files-list').scrollTop = 137
+    await user.click(screen.getAllByTestId('changed-file-entry')[1]!)
+    await screen.findByTestId('changed-files-detail')
+    await user.click(screen.getByTestId('changed-files-back'))
+    const list = await screen.findByTestId('changed-files-list')
+    expect(list.scrollTop).toBe(137)
+    expect(document.activeElement).toBe(screen.getAllByTestId('changed-file-entry')[1])
+  })
+
+  it('一覧を初めて開いたときは、シート自身にフォーカスが入る', async () => {
+    render(<Harness />)
+    expect(document.activeElement).toBe(screen.getByTestId('changed-files-sheet'))
+  })
+})

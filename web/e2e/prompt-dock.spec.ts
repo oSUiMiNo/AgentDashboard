@@ -27,9 +27,52 @@ interface Captured {
 
 async function installSocketTap(page: Page) {
   await page.addInitScript(() => {
-    const box: { sent: string[]; sockets: WebSocket[] } = { sent: [], sockets: [] }
+    const box: { sent: string[]; sockets: WebSocket[]; prompts: Map<string, unknown> } = {
+      sent: [],
+      sockets: [],
+      prompts: new Map(),
+    }
     ;(window as unknown as { __tap: typeof box }).__tap = box
     const NativeWebSocket = window.WebSocket
+    const onmessage = Object.getOwnPropertyDescriptor(NativeWebSocket.prototype, 'onmessage')!
+    const keepInjected = (raw: string): string => {
+      let message: { t?: string; card_id?: string; prompt?: unknown; session?: { card_id?: string; pending_prompt?: unknown } }
+      try {
+        message = JSON.parse(raw)
+      } catch {
+        return raw
+      }
+      if (message.t === 'session_upsert' && message.session?.card_id && box.prompts.has(message.session.card_id)) {
+        message.session.pending_prompt = box.prompts.get(message.session.card_id)
+        return JSON.stringify(message)
+      }
+      if (message.t === 'prompt' && message.card_id && box.prompts.has(message.card_id)) {
+        message.prompt = box.prompts.get(message.card_id)
+        return JSON.stringify(message)
+      }
+      return raw
+    }
+    Object.defineProperty(NativeWebSocket.prototype, 'onmessage', {
+      configurable: true,
+      get(this: WebSocket) {
+        return onmessage.get!.call(this)
+      },
+      set(this: WebSocket, handler: ((event: MessageEvent) => unknown) | null) {
+        if (typeof handler !== 'function') {
+          onmessage.set!.call(this, handler)
+          return
+        }
+        onmessage.set!.call(this, function (this: WebSocket, event: MessageEvent) {
+          if (event.isTrusted && typeof event.data === 'string') {
+            const data = keepInjected(event.data)
+            if (data !== event.data) {
+              return handler.call(this, new MessageEvent('message', { data }))
+            }
+          }
+          return handler.call(this, event)
+        })
+      },
+    })
     const send = NativeWebSocket.prototype.send
     NativeWebSocket.prototype.send = function (this: WebSocket, data) {
       if (typeof data === 'string' && data.includes('"t":"answer_prompt"')) {
@@ -44,14 +87,31 @@ async function installSocketTap(page: Page) {
   })
 }
 
+async function acceptAnswer(page: Page, cardId: string) {
+  await page.evaluate((card) => {
+    const box = (window as unknown as { __tap: { sent: string[]; sockets: WebSocket[] } }).__tap
+    const socket = box.sockets.find((entry) => entry.readyState === WebSocket.OPEN)
+    if (!socket) {
+      throw new Error('開いている線が無い')
+    }
+    const op = JSON.parse(box.sent[box.sent.length - 1]).op
+    socket.dispatchEvent(
+      new MessageEvent('message', {
+        data: JSON.stringify({ t: 'prompt_result', card_id: card, op, ok: true }),
+      }),
+    )
+  }, cardId)
+}
+
 async function deliverPrompt(page: Page, cardId: string, prompt: unknown) {
   await page.evaluate(
     ([card, body]) => {
-      const box = (window as unknown as { __tap: { sockets: WebSocket[] } }).__tap
+      const box = (window as unknown as { __tap: { sockets: WebSocket[]; prompts: Map<string, unknown> } }).__tap
       const socket = box.sockets.find((entry) => entry.readyState === WebSocket.OPEN)
       if (!socket) {
         throw new Error('開いている線が無い')
       }
+      box.prompts.set(card, body)
       socket.dispatchEvent(
         new MessageEvent('message', {
           data: JSON.stringify({ t: 'prompt', card_id: card, prompt: body }),
@@ -160,6 +220,7 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
     t: 'answer_prompt',
     card_id: cardId,
     request_id: 'req-q-1',
+    op: expect.any(String),
     answer: {
       kind: 'question',
       answers: [{ question: '好きな果物を1つ選んでください。', values: ['みかん'] }],
@@ -223,6 +284,7 @@ test('質問の登場・数字での選択・送信中と、動きを減らす�
     })
     observer.observe(el.parentElement!, { childList: true })
   })
+  await acceptAnswer(page, cardId)
   await deliverPrompt(page, cardId, null)
   await expect(dock).toHaveCount(0)
   await expect(release).toBeVisible()
@@ -411,6 +473,105 @@ test('390px の幅でも台が横にはみ出さない', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0)
   await page.waitForTimeout(400)
   await page.screenshot({ path: 'test-results/prompt-dock-390.png' })
+})
+
+test('390px：長い MCP の道具の名前は2段で全部読め、MultiEdit は編集ごとに自分の中身を出す', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTranscript(page)
+  const dock = page.getByTestId('prompt-dock')
+
+  const operation = 'manage_calendar_event_with_a_very_long_operation_name__and_more'
+  await deliverPrompt(page, cardId, {
+    ...PERMISSION,
+    tool_name: `mcp__plugin_google_workspace__${operation}`,
+    tool_input: { calendar: 'primary' },
+    suggestions: [],
+  })
+  await expect(dock).toBeVisible()
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
+  const main = dock.getByTestId('prompt-title-main')
+  await expect(main).toHaveText(operation)
+  expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  expect(await main.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(
+    await dock.getByTestId('prompt-title-lead').evaluate((el) => el.getBoundingClientRect().height),
+  )
+  const box = (await dock.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
+  await expect(dock.getByTestId('prompt-allow')).toBeInViewport()
+  await expect(dock.getByTestId('prompt-deny')).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('mcp-title-390.png') })
+
+  await deliverPrompt(page, cardId, {
+    ...PERMISSION,
+    request_id: 'req-p-multi',
+    tool_name: 'MultiEdit',
+    suggestions: [],
+    tool_input: {
+      file_path: '/work/a.ts',
+      edits: [
+        { old_string: 'const limit = 1', new_string: 'const limit = 2' },
+        { old_string: 'updateA()', new_string: 'updateB()', replace_all: true },
+      ],
+    },
+  })
+  const edits = dock.getByTestId('prompt-diff-edit')
+  await expect(edits).toHaveCount(2)
+  await expect(edits.nth(0).getByTestId('diff-view')).toHaveAttribute('data-highlighted', 'true')
+  await expect(edits.nth(1).getByTestId('diff-view')).toHaveAttribute('data-highlighted', 'true')
+  await expect(edits.nth(0)).toContainText('const limit = 2')
+  await expect(edits.nth(0)).not.toContainText('updateB()')
+  await expect(edits.nth(1)).toContainText('updateA()')
+  await expect(edits.nth(1)).toContainText('updateB()')
+  await expect(edits.nth(1)).not.toContainText('const limit')
+  await expect(edits.nth(1).getByTestId('prompt-diff-replace-all')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('multiedit-390.png') })
+})
+
+test('390px：複数の質問で長い選択肢を下まで読んで「次へ」を押すと、次の質問は先頭から出る', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTranscript(page)
+  const long = '長い説明です。'.repeat(40)
+  await deliverPrompt(page, cardId, {
+    ...QUESTION,
+    request_id: 'req-q-long',
+    tool_input: {
+      questions: [
+        {
+          question: '1つ目の質問',
+          header: '一つ目',
+          multiSelect: false,
+          options: Array.from({ length: 6 }, (_, index) => ({ label: `案${index + 1}`, description: long })),
+        },
+        {
+          question: '2つ目の質問の文',
+          header: '二つ目',
+          multiSelect: false,
+          options: [{ label: 'はい', description: '' }, { label: 'いいえ', description: '' }],
+        },
+      ],
+    },
+  })
+  const dock = page.getByTestId('prompt-dock')
+  await expect(dock).toBeVisible()
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
+  const area = dock.locator('.prompt-body')
+  await expect.poll(() => area.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+  await area.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await dock.getByRole('radio', { name: /案6/ }).click()
+  expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await dock.getByTestId('prompt-next').click()
+  await expect(dock.getByTestId('prompt-question')).toHaveText('2つ目の質問の文')
+  await expect.poll(() => area.evaluate((el) => el.scrollTop)).toBe(0)
+  await expect(dock.getByTestId('prompt-question')).toBeInViewport()
 })
 
 test.describe('タッチ', () => {

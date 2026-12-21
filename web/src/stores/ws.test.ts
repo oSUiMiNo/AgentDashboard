@@ -15,6 +15,7 @@ import {
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
+import { watchPromptReply, type PromptReply } from './promptReplies'
 import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
 import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
 import type { TreeNode } from '@/lib/protocol'
@@ -1182,6 +1183,43 @@ describe('答えを待つものの便', () => {
       request_id: REQUEST,
       answer: { kind: 'allow', suggestion: null },
     })
+  })
+
+  it('relayKey は relay_key の1通に、押した中継の時刻を添えて送る', async () => {
+    await カードを1枚立てる()
+    expect(useWsStore.getState().relayKey(CARD, 'down', 1234)).toBe(true)
+    expect(latest().requests().at(-1)).toEqual({
+      t: 'relay_key',
+      card_id: CARD,
+      key: 'down',
+      requested_at: 1234,
+    })
+  })
+
+  it('答えに印を付けて送り、prompt_result の便は自分の印の分だけ待っている画面へ届く。接続が切れたら確かめられなかったと届く', async () => {
+    await カードを1枚立てる()
+    const replies: Array<{ op: string; reply: PromptReply }> = []
+    for (const op of ['op-1', 'op-2', 'op-3']) {
+      watchPromptReply(op, (reply) => replies.push({ op, reply }))
+    }
+    expect(useWsStore.getState().answerPrompt(CARD, REQUEST, { kind: 'allow', suggestion: null }, 'op-1')).toBe(true)
+    expect(latest().requests().at(-1)).toEqual({
+      t: 'answer_prompt',
+      card_id: CARD,
+      request_id: REQUEST,
+      answer: { kind: 'allow', suggestion: null },
+      op: 'op-1',
+    })
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null })
+    expect(replies).toEqual([])
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op: 'op-1', ok: true })
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op: 'op-2', ok: false, message: 'もう終わっています' })
+    expect(replies).toEqual([
+      { op: 'op-1', reply: { kind: 'delivered' } },
+      { op: 'op-2', reply: { kind: 'refused', message: 'もう終わっています' } },
+    ])
+    latest().drop()
+    expect(replies.at(-1)).toEqual({ op: 'op-3', reply: { kind: 'unconfirmed' } })
   })
 
   it('答えを送っただけでは、台を閉じない（待つものはサーバの便でだけ消える）', async () => {

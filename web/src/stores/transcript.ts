@@ -25,7 +25,7 @@ import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
 import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
-import { computeRewindTargets, type RewindTargetInfo } from '@/lib/rewind'
+import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { hasContextUsageHead } from '@/lib/machineMessage'
@@ -1276,6 +1276,7 @@ export function resetTranscript(cardId: CardId) {
   pending.delete(cardId)
   cards.delete(cardId)
   rewindKept.delete(cardId)
+  pendingRewound.delete(cardId)
   phaseOverrides.delete(cardId)
   disposeEpoch(cardId)
   notify(cardId)
@@ -1446,6 +1447,7 @@ export function clearAllTranscripts() {
   const ids = [...cards.keys()]
   cards.clear()
   rewindKept.clear()
+  pendingRewound.clear()
   for (const id of ids) disposeEpoch(id)
   pending.clear()
   phaseOverrides.clear()
@@ -1578,6 +1580,7 @@ function sameTargetInfo(a: RewindTargetInfo, b: RewindTargetInfo): boolean {
   return (
     a.nodeId === b.nodeId &&
     a.hasEdits === b.hasEdits &&
+    a.hasPendingEdits === b.hasPendingEdits &&
     a.text === b.text &&
     a.target.nth_from_latest === b.target.nth_from_latest &&
     a.target.text_head === b.target.text_head &&
@@ -1593,7 +1596,20 @@ function rewindTargetsOf(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> 
     return NO_REWIND_TARGETS
   }
   if (state.rewindTargets === null) {
-    const fresh = computeRewindTargets({ byId: state.byId, rewound: rewoundIdsOf(state.byId) })
+    const waiting = pendingRewound.get(cardId)
+    if (waiting) {
+      for (const item of state.byId.values()) {
+        if (isHumanPrompt(item) && !waiting.seen.has(item.id)) {
+          pendingRewound.delete(cardId)
+          break
+        }
+      }
+    }
+    const fresh = computeRewindTargets({
+      byId: state.byId,
+      rewound: rewoundIdsOf(state.byId),
+      pendingRewound: pendingRewound.get(cardId)?.hidden,
+    })
     const kept = new Map<NodeId, RewindTargetInfo>()
     for (const [id, info] of fresh) {
       const before = rewindKept.get(cardId)?.get(id)
@@ -1606,6 +1622,33 @@ function rewindTargetsOf(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> 
 }
 
 const rewindKept = new Map<CardId, Map<NodeId, RewindTargetInfo>>()
+
+const pendingRewound = new Map<
+  CardId,
+  { hidden: ReadonlySet<NodeId>; seen: ReadonlySet<NodeId> }
+>()
+
+export function markRewoundPending(cardId: CardId, fromNodeId: NodeId) {
+  const state = cards.get(cardId)
+  if (!state) {
+    return
+  }
+  const ids = [...rewindTargetsOf(cardId).keys()]
+  const start = ids.indexOf(fromNodeId)
+  if (start < 0) {
+    return
+  }
+  const hidden = new Set<NodeId>([...(pendingRewound.get(cardId)?.hidden ?? []), ...ids.slice(start)])
+  const seen = new Set<NodeId>()
+  for (const item of state.byId.values()) {
+    if (isHumanPrompt(item)) {
+      seen.add(item.id)
+    }
+  }
+  pendingRewound.set(cardId, { hidden, seen })
+  state.rewindTargets = null
+  notify(cardId)
+}
 
 export function getRewindTargets(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> {
   return rewindTargetsOf(cardId)

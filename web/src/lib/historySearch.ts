@@ -125,6 +125,21 @@ export function normalizeQuery(query: string): string {
   return foldCase(query.trim())
 }
 
+export function excerptAround(text: string, query: string, radius = 28): string | null {
+  const needle = normalizeQuery(query)
+  if (needle === '') {
+    return null
+  }
+  const at = foldCase(text).indexOf(needle)
+  if (at < 0) {
+    return null
+  }
+  const start = Math.max(0, at - radius)
+  const end = Math.min(text.length, at + needle.length + radius)
+  const body = text.slice(start, end).replace(/\s+/g, ' ').trim()
+  return `${start > 0 ? '…' : ''}${body}${end < text.length ? '…' : ''}`
+}
+
 export function countOccurrences(haystack: string, needle: string): number {
   if (needle === '') {
     return 0

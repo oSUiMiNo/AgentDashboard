@@ -240,11 +240,34 @@ export interface SessionMeta {
  *
  * 文字が合ったことを許可の根拠にしない——利用者が自分の目で読んでキーを押すための安全網である。
  */
+export type RelayKeyName =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'tab'
+  | 'enter'
+  | 'esc'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+
 export interface ScreenRelay {
   /** 画面の末尾（最大24行）。折り返しはサーバが済ませた形のまま等幅で出す */
   text: string
   /** ミリ秒（他の時刻欄と同じ単位） */
   requested_at: number
+  /**
+   * ダイアログが画面から消えたのを最初に見た印。消えたと決めるまでの間、画面に残して配り直す。
+   * この間はキーを押せない見た目にする（押したキーが次の画面〈入力欄など〉へ入らないように）
+   */
+  fading?: boolean
 }
 
 /**
@@ -777,7 +800,12 @@ export type ClientMessage =
    * **`request_id` を必ず添える。** 合わない・もう消えている答えは、サーバが捨てて `error` を返す。
    * 画面は答えを送ったあとも、`prompt` の便が `null` を運んでくるまで台を消さない。
    */
-  | { t: 'answer_prompt'; card_id: CardId; request_id: string; answer: PromptAnswer }
+  | { t: 'answer_prompt'; card_id: CardId; request_id: string; answer: PromptAnswer; op?: string }
+  /**
+   * 画面の中継の台から押したキー。**押した画面が見ていた中継（`requested_at`）がまだ出ていて、
+   * 画面にそのダイアログが残っているときだけ**端末へ届く。違えば送られず、`error` が返る
+   */
+  | { t: 'relay_key'; card_id: CardId; key: RelayKeyName; requested_at: number }
   /**
    * 会話・コードを、ある発言の時点へ巻き戻す／その点で要約する（操作の強化 設計§4-4）。
    *
@@ -922,6 +950,13 @@ export type ServerMessage =
   | { t: 'screen_relay'; card_id: CardId; relay: ScreenRelay | null }
   /** 巻き戻しの結果（設計§4-4）。成功も失敗も、実行を頼んだ画面のカードへ届く */
   | { t: 'rewind_outcome'; card_id: CardId; outcome: RewindOutcome; op?: string }
+  /**
+   * 確認への答え（`answer_prompt`）が、フックの返事を待つ受け口へ渡せたか。答えに付けた印（`op`）を
+   * そのまま運び、答えた画面だけが自分の印の分を受け取る。`ok: false` の `message` は利用者へ
+   * そのまま見せられる理由。確認が消えた知らせ（`prompt: null`）は、ターミナルでの答え・中断でも
+   * 届くので、答えが受け取られた証拠にならない
+   */
+  | { t: 'prompt_result'; card_id: CardId; op?: string; ok: boolean; message?: string }
 
 /**
  * アプリ全体の知らせ1件（トーストとベル設計§4-1・§6-1）。

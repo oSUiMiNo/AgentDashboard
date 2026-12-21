@@ -6,13 +6,11 @@ import type { Locator, Page } from '@playwright/test'
 import {
   archiveAll,
   fireHook,
-  keyPayload,
   openDashboard,
   openSession,
   showTerminal,
   showTranscript,
   spawnSession,
-  takeSentFrames,
   watchSentFrames,
   writeTranscript,
 } from './helpers'
@@ -22,7 +20,7 @@ const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/rewind-relay-shots'
 const 見本の先頭 = '直してほしいファイルがあります'
 const 二つ目 = 'ふたつ目の質問です'
 
-function 見本を書く(): string {
+function 見本を書く(編集の数 = 1): string {
   const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-rewind-'))
   const 見本 = join(置き場, 'session.jsonl')
   const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000cc', version: '2.1.220' }
@@ -44,14 +42,18 @@ function 見本を書く(): string {
     前 = id
   }
   足す('user', { role: 'user', content: `${見本の先頭}。README を1行直してください` }, { origin: { kind: 'human' } })
-  足す('assistant', {
-    role: 'assistant',
-    content: [{ type: 'tool_use', id: 'toolu_e1', name: 'Edit', input: { file_path: '/work/README.md', old_string: 'a', new_string: 'b' } }],
-  })
-  足す('user', {
-    role: 'user',
-    content: [{ type: 'tool_result', tool_use_id: 'toolu_e1', content: 'edited' }],
-  })
+  for (let 番 = 1; 番 <= 編集の数; 番 += 1) {
+    const 道具 = `toolu_e${番}`
+    const 名前 = 番 === 1 ? 'README.md' : `src/部品${番}.ts`
+    足す('assistant', {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 道具, name: 'Edit', input: { file_path: `/work/${名前}`, old_string: 'a', new_string: 'b' } }],
+    })
+    足す('user', {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 道具, content: 'edited' }],
+    })
+  }
   足す('assistant', { role: 'assistant', content: [{ type: 'text', text: '直しました' }] })
   足す('user', { role: 'user', content: 二つ目 }, { origin: { kind: 'human' } })
   足す('assistant', { role: 'assistant', content: [{ type: 'text', text: 'お答えします' }] })
@@ -67,12 +69,60 @@ async function 撮る(page: Page, name: string) {
 
 async function installRewindTap(page: Page) {
   await page.addInitScript(() => {
-    const box: { rewinds: string[]; sockets: WebSocket[] } = { rewinds: [], sockets: [] }
+    const box: { rewinds: string[]; relayKeys: string[]; sockets: WebSocket[]; relays: Map<string, unknown> } = {
+      rewinds: [],
+      relayKeys: [],
+      sockets: [],
+      relays: new Map(),
+    }
     ;(window as unknown as { __rewindTap: typeof box }).__rewindTap = box
+    const onmessage = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage')!
+    const keepInjected = (raw: string): string => {
+      let message: { t?: string; card_id?: string; relay?: unknown; session?: { card_id?: string; screen_relay?: unknown } }
+      try {
+        message = JSON.parse(raw)
+      } catch {
+        return raw
+      }
+      if (message.t === 'session_upsert' && message.session?.card_id && box.relays.has(message.session.card_id)) {
+        message.session.screen_relay = box.relays.get(message.session.card_id)
+        return JSON.stringify(message)
+      }
+      if (message.t === 'screen_relay' && message.card_id && box.relays.has(message.card_id)) {
+        message.relay = box.relays.get(message.card_id)
+        return JSON.stringify(message)
+      }
+      return raw
+    }
+    Object.defineProperty(WebSocket.prototype, 'onmessage', {
+      configurable: true,
+      get(this: WebSocket) {
+        return onmessage.get!.call(this)
+      },
+      set(this: WebSocket, handler: ((event: MessageEvent) => unknown) | null) {
+        if (typeof handler !== 'function') {
+          onmessage.set!.call(this, handler)
+          return
+        }
+        onmessage.set!.call(this, function (this: WebSocket, event: MessageEvent) {
+          if (event.isTrusted && typeof event.data === 'string') {
+            const data = keepInjected(event.data)
+            if (data !== event.data) {
+              return handler.call(this, new MessageEvent('message', { data }))
+            }
+          }
+          return handler.call(this, event)
+        })
+      },
+    })
     const send = WebSocket.prototype.send
     WebSocket.prototype.send = function (this: WebSocket, data) {
       if (typeof data === 'string' && data.includes('"t":"rewind"')) {
         box.rewinds.push(data)
+        return undefined
+      }
+      if (typeof data === 'string' && data.includes('"t":"relay_key"')) {
+        box.relayKeys.push(data)
         return undefined
       }
       if (!box.sockets.includes(this)) {
@@ -85,10 +135,14 @@ async function installRewindTap(page: Page) {
 
 async function deliver(page: Page, message: unknown) {
   await page.evaluate((body) => {
-    const box = (window as unknown as { __rewindTap: { sockets: WebSocket[] } }).__rewindTap
+    const box = (window as unknown as { __rewindTap: { sockets: WebSocket[]; relays: Map<string, unknown> } }).__rewindTap
     const socket = box.sockets.find((entry) => entry.readyState === WebSocket.OPEN)
     if (!socket) {
       throw new Error('開いている線が無い')
+    }
+    const sent = body as { t?: string; card_id?: string; relay?: unknown }
+    if (sent.t === 'screen_relay' && sent.card_id) {
+      box.relays.set(sent.card_id, sent.relay)
     }
     socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(body) }))
   }, message)
@@ -114,6 +168,14 @@ async function pressRelayKey(page: Page, cardId: string, key: string) {
   await page.getByTestId('screen-relay').locator(`[data-key="${key}"]`).click()
 }
 
+async function takeRelayKeys(page: Page): Promise<Array<{ t: string; card_id: string; key: string; requested_at: number }>> {
+  const raw = await page.evaluate(() => {
+    const box = (window as unknown as { __rewindTap: { relayKeys: string[] } }).__rewindTap
+    return box.relayKeys.splice(0)
+  })
+  return raw.map((line) => JSON.parse(line))
+}
+
 async function rewinds(page: Page): Promise<unknown[]> {
   const raw = await page.evaluate(
     () => (window as unknown as { __rewindTap: { rewinds: string[] } }).__rewindTap.rewinds,
@@ -136,10 +198,10 @@ async function startSession(page: Page) {
   return cardId
 }
 
-async function 履歴を作る(page: Page) {
+async function 履歴を作る(page: Page, 編集の数 = 1) {
   await showTerminal(page)
   await fireHook(page, 'SessionStart')
-  await writeTranscript(page, 見本を書く())
+  await writeTranscript(page, 見本を書く(編集の数))
   await fireHook(page, 'Stop')
   await showTranscript(page)
   await expect(page.getByTestId('rewind-open')).toHaveCount(2, 届くまで)
@@ -269,46 +331,45 @@ test('単独画面：画面の中継の台が出て、キーが端末へ送ら�
   await expect(dock).toBeVisible()
   await 撮る(page, 'single-relay')
 
-  await takeSentFrames(page)
+  await takeRelayKeys(page)
   for (const key of ['up', 'tab', 'enter', 'esc', '2']) {
     await pressRelayKey(page, cardId, key)
   }
   await expect
-    .poll(async () => (await takeSentFrames(page)).keys.length, 届くまで)
+    .poll(async () => (await takeRelayKeys(page)).length, 届くまで)
     .toBeGreaterThan(0)
 
   await showTerminal(page)
   await expect(page.getByTestId('screen-relay')).toBeVisible()
-  await takeSentFrames(page)
+  await takeRelayKeys(page)
   await pressRelayKey(page, cardId, '3')
   await expect
-    .poll(async () => {
-      const sent = await takeSentFrames(page)
-      return sent.keys.map((key) => keyPayload(key).join())
-    })
-    .toEqual(['51'])
+    .poll(async () => (await takeRelayKeys(page)).map((sent) => [sent.key, sent.requested_at]))
+    .toEqual([['3', RELAY.requested_at]])
 
   await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
   await expect(page.getByTestId('screen-relay')).toHaveCount(0)
 })
 
-test('単独画面：キーの並びは矢印・Tab・Enter・Esc が、バイト列どおりに端末へ出る', async ({ page }) => {
+test('単独画面：キーの並びは矢印・Tab・Enter・Esc・数字が、押した中継の時刻を添えて押した順にサーバへ送られる', async ({ page }) => {
   const cardId = await startSession(page)
   await showRelay(page, cardId)
   const dock = page.getByTestId('screen-relay')
   await expect(dock).toBeVisible()
-  await takeSentFrames(page)
+  await takeRelayKeys(page)
   for (const key of ['up', 'down', 'tab', 'enter', 'esc', '1', '9']) {
     await pressRelayKey(page, cardId, key)
   }
-  const sent: string[] = []
+  const sent: Array<[string, number]> = []
   await expect
     .poll(async () => {
-      sent.push(...(await takeSentFrames(page)).keys.map((key) => keyPayload(key).join(',')))
+      sent.push(...(await takeRelayKeys(page)).map((one): [string, number] => [one.key, one.requested_at]))
       return sent.length
     }, 届くまで)
     .toBe(7)
-  expect(sent).toEqual(['27,91,65', '27,91,66', '9', '13', '27', '49', '57'])
+  expect(sent).toEqual(
+    ['up', 'down', 'tab', 'enter', 'esc', '1', '9'].map((key) => [key, RELAY.requested_at]),
+  )
 })
 
 test('応答の台の待ちが優先で、中継の台は同時には出ない', async ({ page }) => {
@@ -422,9 +483,9 @@ test('PJT 専用画面の横並び：区画ごとに入口と台が出る', asyn
   await page.waitForTimeout(400)
   await 撮る(page, 'compact-relay')
 
-  await takeSentFrames(page)
+  await takeRelayKeys(page)
   await pressRelayKey(page, cardId, 'enter')
-  await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBeGreaterThan(0)
+  await expect.poll(async () => (await takeRelayKeys(page)).length).toBeGreaterThan(0)
 })
 
 test('390px：番号の無い中継は制御キーだけで、改行のない長い文字も右端で読める', async ({ page }, testInfo) => {
@@ -500,3 +561,37 @@ test('390px：入口のメニューも中継の台も横にはみ出さない', 
   await page.waitForTimeout(400)
   await 撮る(page, 'narrow-relay')
 })
+
+for (const 画面 of [
+  { name: '横向き 844×390', width: 844, height: 390 },
+  { name: '縦向き 390×844', width: 390, height: 844 },
+]) {
+  test(`${画面.name}：編集ファイルが7件でも、確定ボタンは画面の中に見え、説明とファイルの一覧は中でスクロールする`, async ({ page }) => {
+    await page.setViewportSize({ width: 画面.width, height: 画面.height })
+    await startSession(page)
+    await 履歴を作る(page, 7)
+
+    const menu = await openMenu(page, 0)
+    await menu.getByRole('radio', { name: /会話もコードも戻す/ }).click()
+    const files = menu.getByTestId('rewind-files')
+    await expect(files).toBeVisible()
+    await expect(files.getByTestId('rewind-files-list').getByRole('listitem')).toHaveCount(6)
+    const run = menu.getByTestId('rewind-run')
+    await expect(run).toBeInViewport({ ratio: 1 })
+    const runBox = (await run.boundingBox())!
+    expect(runBox.y + runBox.height).toBeLessThanOrEqual(画面.height)
+    const scroll = menu.getByTestId('rewind-scroll')
+    const overflow = await scroll.evaluate((node) => ({
+      scrollable: node.scrollHeight > node.clientHeight,
+      overflowY: getComputedStyle(node).overflowY,
+    }))
+    expect(overflow.overflowY).toBe('auto')
+    if (画面.height < 500) {
+      expect(overflow.scrollable).toBe(true)
+      await scroll.evaluate((node) => node.scrollTo({ top: node.scrollHeight }))
+      await expect(files.getByTestId('rewind-files-rest')).toBeInViewport()
+      await expect(run).toBeInViewport({ ratio: 1 })
+    }
+    await 撮る(page, `landscape-${画面.width}x${画面.height}`)
+  })
+}

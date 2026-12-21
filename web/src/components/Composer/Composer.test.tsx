@@ -16,7 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { Composer } from './Composer'
 import { dropDraft } from '@/lib/drafts'
-import { requestEscRestore, requestQueueFill, requestRewoundTextRestore } from '@/lib/composerBridge'
+import {
+  requestEscRestore,
+  requestQueueFill,
+  requestRewoundTextRestore,
+  resetComposerRestoredMarks,
+} from '@/lib/composerBridge'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -54,6 +59,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetComposerRestoredMarks()
   clearSessions()
   clearAllTranscripts()
   vi.restoreAllMocks()
@@ -746,6 +752,45 @@ describe('送った直後の ↑', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('取り消しボタンの待ちが残っている間に ↑ で戻しても、その後の取り消しの通知で同じ文が2重に足されない', async () => {
+    await 送る('2重にしない')
+    expect(上を押す()).toBe(false)
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-input') as HTMLTextAreaElement).value).toBe('2重にしない'),
+    )
+    act(() => {
+      requestQueueFill(CARD, ['2重にしない'])
+    })
+    expect((screen.getByTestId('composer-input') as HTMLTextAreaElement).value).toBe('2重にしない')
+  })
+
+  it('取り消しの通知が先に入力欄へ戻した文は、空にして ↑ を押しても、もう一度は戻らない', async () => {
+    await 送る('先に戻った')
+    act(() => {
+      requestQueueFill(CARD, ['先に戻った'])
+    })
+    const 入力 = screen.getByTestId('composer-input') as HTMLTextAreaElement
+    expect(入力.value).toBe('先に戻った')
+    fireEvent.change(入力, { target: { value: '' } })
+    expect(入力.value).toBe('')
+    const 戻らない = 上を押す()
+    expect(端末へ).not.toHaveBeenCalled()
+    expect(戻らない).toBe(true)
+    expect(入力.value).toBe('')
+  })
+
+  it('取り消しの通知に別の待ちが混ざっていれば、戻した文だけを除いて足す', async () => {
+    await 送る('二つ目')
+    expect(上を押す()).toBe(false)
+    await waitFor(() =>
+      expect((screen.getByTestId('composer-input') as HTMLTextAreaElement).value).toBe('二つ目'),
+    )
+    act(() => {
+      requestQueueFill(CARD, ['一つ目', '二つ目'])
+    })
+    expect((screen.getByTestId('composer-input') as HTMLTextAreaElement).value).toBe('二つ目\n一つ目')
   })
 
   it('戻った添付は、抱えている台帳へ登録し直される', async () => {

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { requestRewoundTextRestore } from '@/lib/composerBridge'
-import type { CardId, RewindOutcome } from '@/lib/protocol'
+import type { CardId, NodeId, RewindAction, RewindOutcome } from '@/lib/protocol'
+import { markRewoundPending } from '@/stores/transcript'
 
 export const REWIND_RESULT_WAIT_MS = 210_000
 
@@ -15,11 +16,19 @@ export interface RewindView {
   rewoundText: RewoundTextState
 }
 
+export interface RewindScope {
+  action: RewindAction
+  nodeId: NodeId
+}
+
+const CONVERSATION_ACTIONS: ReadonlySet<RewindAction> = new Set(['restore_both', 'restore_conversation'])
+
 const IDLE: RewindView = { running: false, outcome: null, rewoundText: 'none' }
 
 const views = new Map<CardId, RewindView>()
 const exactTexts = new Map<CardId, string>()
 const ops = new Map<CardId, string>()
+const scopes = new Map<CardId, RewindScope>()
 const timers = new Map<CardId, ReturnType<typeof setTimeout>>()
 const listeners = new Map<CardId, Set<() => void>>()
 
@@ -52,8 +61,18 @@ function clearTimer(cardId: CardId) {
   }
 }
 
-export function markRewindRunning(cardId: CardId, exactText?: string, op?: string) {
+export function markRewindRunning(
+  cardId: CardId,
+  exactText?: string,
+  op?: string,
+  scope?: RewindScope,
+) {
   clearTimer(cardId)
+  if (scope === undefined) {
+    scopes.delete(cardId)
+  } else {
+    scopes.set(cardId, scope)
+  }
   if (exactText === undefined) {
     exactTexts.delete(cardId)
   } else {
@@ -108,12 +127,19 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome, answe
   ops.delete(cardId)
   const exact = exactTexts.get(cardId)
   exactTexts.delete(cardId)
+  const scope = scopes.get(cardId)
+  scopes.delete(cardId)
   let rewoundText: RewoundTextState = 'none'
+  let shown = outcome
   if (outcome.ok && outcome.restored_text !== null && outcome.restored_text !== '') {
     const text = exactRestoredText(outcome.restored_text, exact)
+    shown = { ...outcome, restored_text: text }
     rewoundText = requestRewoundTextRestore(cardId, text) === 'restored' ? 'restored' : 'kept'
   }
-  views.set(cardId, { running: false, outcome, rewoundText })
+  if (outcome.ok && scope !== undefined && CONVERSATION_ACTIONS.has(scope.action)) {
+    markRewoundPending(cardId, scope.nodeId)
+  }
+  views.set(cardId, { running: false, outcome: shown, rewoundText })
   notify(cardId)
 }
 
@@ -121,6 +147,7 @@ export function dismissRewindOutcome(cardId: CardId) {
   clearTimer(cardId)
   exactTexts.delete(cardId)
   ops.delete(cardId)
+  scopes.delete(cardId)
   if (views.delete(cardId)) {
     notify(cardId)
   }
@@ -145,5 +172,6 @@ export function resetRewindViews() {
   timers.clear()
   exactTexts.clear()
   ops.clear()
+  scopes.clear()
   views.clear()
 }

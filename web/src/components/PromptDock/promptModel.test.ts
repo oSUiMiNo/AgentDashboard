@@ -96,6 +96,45 @@ describe('権限確認の本文', () => {
     expect(permissionBody('Foo', null)).toMatchObject({ kind: 'json' })
   })
 
+  it('MultiEdit は、編集ごとに独立した差分になり、編集ごとの replace_all を持つ', () => {
+    const body = permissionBody('MultiEdit', {
+      file_path: '/a.ts',
+      edits: [
+        { old_string: 'const a = 1', new_string: 'const a = 2' },
+        { old_string: 'updateA()', new_string: 'updateB()', replace_all: true },
+      ],
+    })
+    if (body.kind !== 'diff') {
+      throw new Error(`diff のはずが ${body.kind}`)
+    }
+    expect(body.edits).toHaveLength(2)
+    expect(body.edits.map((edit) => edit.replaceAll)).toEqual([false, true])
+    expect(body.edits.map((edit) => edit.source.hunks.length)).toEqual([1, 1])
+    expect(body.edits[1].source.hunks[0].changes.map((change) => change.content)).toEqual([
+      'updateA()',
+      'updateB()',
+    ])
+    expect(body.extras).toEqual([])
+  })
+
+  it('Edit は1つの差分で、トップの replace_all を持つ', () => {
+    const body = permissionBody('Edit', {
+      file_path: '/a.ts',
+      old_string: 'a',
+      new_string: 'b',
+      replace_all: true,
+    })
+    expect(body).toMatchObject({ kind: 'diff', edits: [{ replaceAll: true }] })
+  })
+
+  it('MultiEdit の編集に読めないものが1つでもあれば、全部の引数の表示へ落とす', () => {
+    const body = permissionBody('MultiEdit', {
+      file_path: '/a.ts',
+      edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c' }],
+    })
+    expect(body.kind).toBe('args')
+  })
+
   it('url や command を持っても、道具が分かっていなければ専用の見せ方にしない', () => {
     expect(permissionBody('mcp__s__r', { url: 'https://x.test', method: 'POST' }).kind).toBe('args')
     expect(permissionBody('mcp__s__r', { command: 'ls', cwd: '/' }).kind).toBe('args')

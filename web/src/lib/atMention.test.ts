@@ -120,11 +120,25 @@ describe('applyAtPick（差し替え）', () => {
     )
   })
 
-  it('空白を含むフォルダは、閉じずに続きを出せる形で入る', () => {
+  it('空白を含むフォルダは、閉じる引用符も入れ、キャレットをその直前に置く', () => {
     const query = atQueryAt('@my', 3)!
     const applied = applyAtPick('@my', query, { path: 'my docs/', isDir: true })
-    expect(applied.text).toBe('@"my docs/')
+    expect(applied.text).toBe('@"my docs/"')
+    expect(applied.caret).toBe(10)
     expect(atQueryAt(applied.text, applied.caret)?.query).toBe('my docs/')
+  })
+
+  it('空白入りフォルダを選んだあとのファイル選択は、引用符の対だけを置き換え、後ろの文の引用符を巻き込まない', () => {
+    const before = '見て @myd この後の注意："消さない" を守る'
+    const dirQuery = atQueryAt(before, 7)!
+    const dir = applyAtPick(before, dirQuery, { path: 'my docs/', isDir: true })
+    expect(dir.text).toBe('見て @"my docs/" この後の注意："消さない" を守る')
+    const typed = `${dir.text.slice(0, dir.caret)}myf${dir.text.slice(dir.caret)}`
+    const caret = dir.caret + 3
+    const fileQuery = atQueryAt(typed, caret)!
+    expect(fileQuery.query).toBe('my docs/myf')
+    const file = applyAtPick(typed, fileQuery, { path: 'my docs/myfind.ts', isDir: false })
+    expect(file.text).toBe('見て @"my docs/myfind.ts" この後の注意："消さない" を守る')
   })
 })
 

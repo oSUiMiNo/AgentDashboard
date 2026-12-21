@@ -15,6 +15,7 @@ import {
 import { pushCardNotice, useSessionCard, useSessionPrompt, useSessionRelay } from '@/stores/sessions'
 import { markRewindRunning, useRewindView } from '@/stores/rewind'
 import { isSubagentView, useRewindTarget } from '@/stores/transcript'
+import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 
 const HEAD_PREVIEW_LENGTH = 40
@@ -31,7 +32,15 @@ function confirmLabel(action: RewindAction | null): string {
   return action === 'summarize_from' || action === 'summarize_up_to' ? '要約する' : '巻き戻す'
 }
 
-function RestoredFiles({ files }: { files: readonly string[] }) {
+export const PENDING_EDITS_NOTE = 'まだ結果の出ていない編集があります。終わると、戻るファイルが増えることがあります'
+
+function RestoredFiles({
+  files,
+  hasPendingEdits,
+}: {
+  files: readonly string[]
+  hasPendingEdits: boolean
+}) {
   const shown = files.slice(0, FILES_SHOWN)
   const rest = files.length - shown.length
   return (
@@ -61,6 +70,11 @@ function RestoredFiles({ files }: { files: readonly string[] }) {
             </li>
           )}
         </ul>
+      )}
+      {hasPendingEdits && (
+        <p data-testid="rewind-files-pending" className="text-xs break-words text-amber-300">
+          {PENDING_EDITS_NOTE}
+        </p>
       )}
       <p className="text-muted-foreground text-xs break-words">
         この後に、あなたや他のセッションが変えた分も消えます。Bash で変えた別のファイルは戻りません
@@ -104,7 +118,7 @@ function RewindMenu({
       pushCardNotice(cardId, 'サーバへ繋がっていないので、巻き戻せませんでした')
       return
     }
-    markRewindRunning(cardId, info.text, op)
+    markRewindRunning(cardId, info.text, op, { action: picked, nodeId: info.nodeId })
     onDone()
   }
 
@@ -119,54 +133,62 @@ function RewindMenu({
           「{headPreview(info.target.text_head)}」を送る前
         </p>
       </header>
-      {block !== null && (
-        <p
-          role="status"
-          data-testid="rewind-blocked"
-          className="text-xs text-amber-300 break-words"
-        >
-          {REWIND_BLOCK_REASON[block]}
-        </p>
-      )}
       <div
-        role="radiogroup"
-        aria-label="巻き戻しかた"
-        className="prompt-choices flex min-h-0 flex-col gap-1.5 overflow-y-auto"
+        data-testid="rewind-scroll"
+        className="-m-0.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-0.5"
       >
-        {options.map((option) => (
-          <ChoiceFace
-            key={option.action}
-            role="radio"
-            on={picked === option.action}
-            label={option.label}
-            description={option.description}
-            disabled={block !== null}
-            onToggle={() => setPicked(option.action)}
-          />
-        ))}
+        {block !== null && (
+          <p
+            role="status"
+            data-testid="rewind-blocked"
+            className="text-xs text-amber-300 break-words"
+          >
+            {REWIND_BLOCK_REASON[block]}
+          </p>
+        )}
+        <div
+          role="radiogroup"
+          aria-label="巻き戻しかた"
+          className="prompt-choices flex flex-col gap-1.5"
+        >
+          {options.map((option) => (
+            <ChoiceFace
+              key={option.action}
+              role="radio"
+              on={picked === option.action}
+              label={option.label}
+              description={option.description}
+              disabled={block !== null}
+              onToggle={() => setPicked(option.action)}
+            />
+          ))}
+        </div>
+        {picked !== null && options.some((option) => option.action === picked && option.touchesCode) && (
+          <RestoredFiles files={info.editedFiles} hasPendingEdits={info.hasPendingEdits} />
+        )}
+        {!info.hasEdits && (
+          <p data-testid="rewind-no-code" className="text-muted-foreground text-xs break-words">
+            {NO_CODE_OPTIONS_NOTE}
+          </p>
+        )}
       </div>
-      {picked !== null && options.some((option) => option.action === picked && option.touchesCode) && (
-        <RestoredFiles files={info.editedFiles} />
-      )}
-      {!info.hasEdits && (
-        <p data-testid="rewind-no-code" className="text-muted-foreground text-xs break-words">
-          {NO_CODE_OPTIONS_NOTE}
-        </p>
-      )}
-      <ActionButton
-        testId="rewind-run"
-        tone="accent"
-        disabled={picked === null || block !== null}
-        onClick={run}
-      >
-        {confirmLabel(picked)}
-      </ActionButton>
+      <div className="shrink-0">
+        <ActionButton
+          testId="rewind-run"
+          tone="accent"
+          disabled={picked === null || block !== null}
+          onClick={run}
+        >
+          {confirmLabel(picked)}
+        </ActionButton>
+      </div>
     </div>
   )
 }
 
 export function RewindControl({ cardId, nodeId }: { cardId: CardId; nodeId: NodeId }) {
   const info = useRewindTarget(cardId, nodeId)
+  const quiet = useSettingsStore((state) => state.settings.motion_quiet)
   const [open, setOpen] = useState(false)
   if (info === undefined || isSubagentView(cardId)) {
     return null
@@ -190,6 +212,7 @@ export function RewindControl({ cardId, nodeId }: { cardId: CardId; nodeId: Node
         align="start"
         collisionPadding={8}
         inert={!open}
+        data-quiet={quiet === 'lively' ? undefined : quiet}
         className="rewind-popover flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(24rem,calc(100vw-1rem))] flex-col gap-2 overflow-hidden border-0 p-3 shadow-[var(--lift-1)]"
       >
         <RewindMenu cardId={cardId} info={info} onDone={() => setOpen(false)} />

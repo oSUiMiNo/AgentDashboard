@@ -82,7 +82,7 @@ import {
 import { report } from '@/lib/clientLogs'
 import { applyAtPick } from '@/lib/atMention'
 import type { AtCandidate } from '@/lib/atCandidates'
-import { registerComposer } from '@/lib/composerBridge'
+import { markComposerRestored, registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
 import { listDir, readWholeFile, uploadAttachment } from '@/lib/hostfs'
@@ -272,6 +272,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     }
     setText(held.text)
     setAttachments(held.attachments)
+    if (経路 !== '断り') {
+      markComposerRestored(cardId, held.text)
+    }
     return true
   }
 
@@ -307,6 +310,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   }
 
   const 待ちの本文を入れる = (texts: readonly string[]) => {
+    const held = 控え中.current
+    if (held !== null && held.attachments.length === 0 && texts.some((one) => one.trim() === held.text.trim())) {
+      控えを捨てる()
+    }
     setText(appendQueuedToDraft(text, texts))
     inputRef.current?.focus()
   }
@@ -893,13 +900,14 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               }
               if (動き !== null) {
                 event.preventDefault()
-                const 幅 = Math.min(at.candidates.length, MAX_VISIBLE)
                 const いま = at.selected
                 if (いま === null) {
                   at.select(0)
                 } else {
                   at.select(
-                    動き === 'up' ? Math.max(0, いま - 1) : Math.min(幅 - 1, いま + 1),
+                    動き === 'up'
+                      ? Math.max(0, いま - 1)
+                      : Math.min(at.candidates.length - 1, いま + 1),
                   )
                 }
                 return

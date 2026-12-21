@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { ChevronGlyph, CloseGlyph } from '@/components/ui/glyphs'
 import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
 import type { CardId, NodeId } from '@/lib/protocol'
+import { SHEET_KEY_ATTR, useSheetListReturn } from '@/lib/sheetListReturn'
 import { useNow } from '@/lib/sessions'
 import { elapsedMs, formatElapsedShort, type SubagentEntry, type SubagentOutcome } from '@/lib/subagents'
 import { mountSubagentView, subagentViewId, useSubagents } from '@/stores/transcript'
@@ -49,6 +50,7 @@ function EntryButton({
     <button
       type="button"
       data-testid="subagent-entry"
+      {...{ [SHEET_KEY_ATTR]: entry.id }}
       data-running={entry.running ? 'true' : 'false'}
       data-outcome={entry.outcome}
       onClick={onPick}
@@ -95,9 +97,7 @@ export function SubagentSheet({
   const rootRef = useRef<HTMLElement>(null)
   const current = selected === null ? undefined : entries.find((entry) => entry.id === selected)
 
-  useEffect(() => {
-    rootRef.current?.focus()
-  }, [selected])
+  const { listRef, remember } = useSheetListReturn(selected, rootRef)
 
   return (
     <aside
@@ -115,7 +115,7 @@ export function SubagentSheet({
           onClose()
         }
       }}
-      className="session-sheet subagent-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
+      className="session-sheet subagent-sheet bg-background absolute inset-x-0 top-0 bottom-[var(--dock-h,0px)] z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
     >
       <div className="session-sheet-heading bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
         {current && (
@@ -154,8 +154,9 @@ export function SubagentSheet({
         </div>
       ) : (
         <div
+          ref={listRef}
           data-testid="subagent-list"
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-[var(--dock-h,0px)]"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto @2xl:pb-[var(--dock-h,0px)]"
         >
           {entries.length === 0 ? (
             <p data-testid="subagent-empty" className="text-muted-foreground px-2 py-3 text-sm">
@@ -166,7 +167,10 @@ export function SubagentSheet({
               <EntryButton
                 key={entry.id}
                 entry={entry}
-                onPick={() => onSelect(entry.id)}
+                onPick={() => {
+                  remember(entry.id)
+                  onSelect(entry.id)
+                }}
               />
             ))
           )}

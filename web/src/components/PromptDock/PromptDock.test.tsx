@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { PromptDock } from './PromptDock'
 import type { PendingPrompt, PromptAnswer, SessionMeta } from '@/lib/protocol'
-import { applySessionSnapshot, clearSessions, patchSessionPrompt, pushCardNotice } from '@/stores/sessions'
+import { applyPromptConnectionLost, applyPromptResult, resetPromptReplies } from '@/stores/promptReplies'
+import { applySessionSnapshot, clearSessions, getCardNotices, patchSessionPrompt, pushCardNotice } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
+import { ANSWER_RESULT_WAIT_MS, ANSWER_UNCONFIRMED_NOTICE } from './parts'
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 const REQUEST = '9f2c0000000000000000000000000001'
@@ -122,13 +124,22 @@ async function show(prompt: PendingPrompt | null) {
   }
 }
 
+let sentOp: string | undefined
+
 beforeEach(() => {
+  sentOp = undefined
   answerPrompt = vi.fn(() => true)
-  useWsStore.setState({ answerPrompt })
+  useWsStore.setState({
+    answerPrompt: (cardId, requestId, answer, op) => {
+      sentOp = op
+      return answerPrompt(cardId, requestId, answer)
+    },
+  })
 })
 
 afterEach(() => {
   clearSessions()
+  resetPromptReplies()
 })
 
 describe('台の出入り', () => {
@@ -286,6 +297,30 @@ describe('質問のカード', () => {
     expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
   })
 
+  it('「次へ」で次の質問へ移ったら、本文のスクロールは先頭へ戻る。選ぶだけでは戻らない', async () => {
+    await show(multiQuestions)
+    const body = screen.getByTestId('prompt-dock').querySelector<HTMLElement>('.prompt-body') as HTMLElement
+    body.scrollTop = 240
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    expect(body.scrollTop).toBe(240)
+    fireEvent.click(screen.getByTestId('prompt-next'))
+    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
+    expect(body.scrollTop).toBe(0)
+  })
+
+  it('タブやまとめの行で質問・まとめを切り替えても、本文のスクロールは先頭へ戻る', async () => {
+    await show(multiQuestions)
+    const body = screen.getByTestId('prompt-dock').querySelector<HTMLElement>('.prompt-body') as HTMLElement
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    body.scrollTop = 180
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    expect(body.scrollTop).toBe(0)
+    body.scrollTop = 90
+    const row = within(screen.getByTestId('prompt-summary')).getAllByRole('button')[0] as HTMLElement
+    fireEvent.click(row)
+    expect(body.scrollTop).toBe(0)
+  })
+
   it('選び直すと前の選択は外れる（単一選択）', async () => {
     await show(singleQuestion)
     fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
@@ -316,14 +351,90 @@ describe('質問のカード', () => {
     expect(answerPrompt).toHaveBeenCalledTimes(1)
   })
 
-  it('断られた（カードの知らせが届いた）ら、もう一度送れる', async () => {
+  it('断られた（自分の印の結果が「渡せなかった」）ら、理由を出して、もう一度送れる', async () => {
     await show(singleQuestion)
     fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
     fireEvent.click(screen.getByTestId('prompt-submit'))
     await screen.findByTestId('prompt-sending')
-    act(() => pushCardNotice(CARD, 'その質問はもう終わっています'))
+    expect(sentOp).toEqual(expect.any(String))
+    act(() => applyPromptResult(sentOp, false, 'その質問はもう終わっています'))
     await waitFor(() => expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument())
     expect(screen.getByTestId('prompt-submit')).toBeEnabled()
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain('その質問はもう終わっています')
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
+  })
+
+  it('無関係なカードの知らせや、別の印の結果では「送っています」を解かない', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    await screen.findByTestId('prompt-sending')
+    act(() => pushCardNotice(CARD, '別の操作の断り'))
+    act(() => applyPromptResult('別の画面の印', false, '別の画面の答えの断り'))
+    expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
+    act(() => applyPromptResult(sentOp, true, undefined))
+    expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
+  })
+
+  it('答えの文字が吸い込まれる退場は、自分の印の結果が「渡せた」ときだけ出し、渡せなかったときは出さない', async () => {
+    const animate = vi.fn(() => ({ onfinish: null, cancel: vi.fn() }))
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true })
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    try {
+      for (const delivered of [false, true]) {
+        animate.mockClear()
+        act(() => applySessionSnapshot([baseMeta(singleQuestion)]))
+        const view = render(
+          <div className="session-dock-float">
+            <PromptDock cardId={CARD} />
+          </div>,
+        )
+        await screen.findByTestId('prompt-dock')
+        fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+        fireEvent.click(screen.getByTestId('prompt-submit'))
+        await screen.findByTestId('prompt-sending')
+        act(() => applyPromptResult(sentOp, delivered, delivered ? undefined : '受け取られませんでした'))
+        act(() => patchSessionPrompt(CARD, null))
+        await waitFor(() => expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument())
+        expect(animate.mock.calls.length > 0, `渡せた=${delivered}`).toBe(delivered)
+        view.unmount()
+        clearSessions()
+      }
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+    }
+  })
+
+  it('答えを送った直後に接続が切れたら、選んだ答えを残して送信中を解き、確かめられなかったと言う（自動で送り直さない）', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    await screen.findByTestId('prompt-sending')
+    act(() => applyPromptConnectionLost())
+    await waitFor(() => expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument())
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(ANSWER_UNCONFIRMED_NOTICE)
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('答えの結果がいつまでも届かないときは、待ちの上限で送信中を解き、確かめられなかったと言う（結果を返さない古い PC）', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByTestId('prompt-submit'))
+      expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(ANSWER_RESULT_WAIT_MS - 1))
+      expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(ANSWER_UNCONFIRMED_NOTICE)
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
   })
 
   it('送れなかったときは「送っています」にならない', async () => {
@@ -471,6 +582,68 @@ describe('権限確認のカード', () => {
     }
     await show(edit)
     expect(screen.getByTestId('prompt-diff')).toBeInTheDocument()
+  })
+
+  it('MultiEdit は、編集ごとに見出しと差分を出し、色付けが終わっても2つ目が1つ目の中身にならない', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'MultiEdit',
+      tool_input: {
+        file_path: '/work/a.ts',
+        edits: [
+          { old_string: 'const limit = 1', new_string: 'const limit = 2' },
+          { old_string: 'updateA()', new_string: 'updateB()', replace_all: true },
+        ],
+      },
+      suggestions: [],
+    })
+    const edits = screen.getAllByTestId('prompt-diff-edit')
+    expect(edits).toHaveLength(2)
+    expect(within(edits[0]).getByTestId('prompt-diff-edit-heading').textContent).toContain('1 つ目の編集')
+    expect(within(edits[1]).getByTestId('prompt-diff-edit-heading').textContent).toContain('2 つ目の編集')
+    expect(within(edits[0]).queryByTestId('prompt-diff-replace-all')).toBeNull()
+    expect(within(edits[1]).getByTestId('prompt-diff-replace-all').textContent).toContain('すべて置き換え')
+    await waitFor(() => {
+      for (const edit of edits) {
+        expect(within(edit).getByTestId('diff-view').getAttribute('data-highlighted')).toBe('true')
+      }
+    })
+    expect(edits[0].textContent).toContain('const limit = 2')
+    expect(edits[0].textContent).not.toContain('updateB()')
+    expect(edits[1].textContent).toContain('updateA()')
+    expect(edits[1].textContent).toContain('updateB()')
+    expect(edits[1].textContent).not.toContain('const limit')
+  })
+
+  it('Edit は見出しを付けず、1つの差分だけを出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'Edit',
+      tool_input: { file_path: '/work/a.ts', old_string: 'a', new_string: 'b' },
+      suggestions: [],
+    })
+    expect(screen.getAllByTestId('prompt-diff-edit')).toHaveLength(1)
+    expect(screen.queryByTestId('prompt-diff-edit-heading')).toBeNull()
+  })
+
+  it('MCP の道具は、提供元と操作の名前を2段に分け、長い操作の名前も切らずに全部出す', async () => {
+    const operation = 'manage_calendar_event_with_a_very_long_operation_name__and_more'
+    await show({
+      ...bashPermission,
+      tool_name: `mcp__plugin_google_workspace__${operation}`,
+      tool_input: { calendar: 'primary' },
+      suggestions: [],
+    })
+    expect(screen.getByTestId('prompt-title-lead').textContent).toBe('plugin_google_workspace')
+    expect(screen.getByTestId('prompt-title-main').textContent).toBe(operation)
+    expect(screen.getByTestId('prompt-title').className).not.toContain('truncate')
+    expect(screen.getByTestId('prompt-title-main').className).not.toContain('truncate')
+  })
+
+  it('MCP でない道具の名前は、1段のまま', async () => {
+    await show(bashPermission)
+    expect(screen.queryByTestId('prompt-title-lead')).toBeNull()
+    expect(screen.getByTestId('prompt-title').textContent).toBe('Bash')
   })
 
   it('WebFetch は URL を出す', async () => {

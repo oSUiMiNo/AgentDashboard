@@ -63,6 +63,7 @@ export interface RewindTargetInfo {
   target: RewindTarget
   text: string
   hasEdits: boolean
+  hasPendingEdits: boolean
   editedFiles: readonly string[]
 }
 
@@ -72,8 +73,12 @@ function collapseSpaces(text: string): string {
   return text.split(/\s+/).filter((word) => word !== '').join(' ')
 }
 
-export function headsMatch(first: string, second: string): boolean {
-  const left = Array.from(collapseSpaces(first))
+function withoutTrailingEllipsis(text: string): string {
+  return text.replace(/…+$/u, '')
+}
+
+export function headsMatch(menuText: string, second: string): boolean {
+  const left = Array.from(collapseSpaces(withoutTrailingEllipsis(menuText)))
   const right = Array.from(collapseSpaces(second))
   if (left.length === 0 || right.length === 0) {
     return false
@@ -93,6 +98,10 @@ export function headsMatch(first: string, second: string): boolean {
 
 function headBucket(head: string): string {
   return Array.from(collapseSpaces(head)).slice(0, HEADS_BUCKET_CHARS).join('')
+}
+
+function matchableHead(head: string): string {
+  return collapseSpaces(withoutTrailingEllipsis(head))
 }
 
 export function optionsFor(hasEdits: boolean): readonly RewindOption[] {
@@ -137,7 +146,7 @@ export function rewindBlockOf(input: {
   return null
 }
 
-function isHumanPrompt(item: TreeNode): boolean {
+export function isHumanPrompt(item: TreeNode): boolean {
   return item.node.kind === 'user_message' && !item.node.command && !isMachine(item.node)
 }
 
@@ -146,6 +155,7 @@ const NO_REWOUND: ReadonlySet<NodeId> = new Set()
 export interface RewindSource {
   byId: ReadonlyMap<NodeId, TreeNode>
   rewound?: ReadonlySet<NodeId>
+  pendingRewound?: ReadonlySet<NodeId>
 }
 
 function rootTsOf(source: RewindSource, start: TreeNode): number {
@@ -187,10 +197,14 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
   const rewound = source.rewound ?? NO_REWOUND
   const branchOf = (item: TreeNode) => effectiveBranch(item, rewound)
   const latestBranch = humans.reduce((max, item) => Math.max(max, branchOf(item)), 0)
-  const active = humans.filter((item) => branchOf(item) >= latestBranch)
+  const pendingRewound = source.pendingRewound ?? NO_REWOUND
+  const active = humans.filter(
+    (item) => branchOf(item) >= latestBranch && !pendingRewound.has(item.id),
+  )
   const activeIds = new Set(active.map((item) => item.id))
 
   const edited = new Set<NodeId>()
+  const pendingEdited = new Set<NodeId>()
   const pathsByOwner = new Map<NodeId, Set<string>>()
   for (const item of source.byId.values()) {
     if (item.node.kind !== 'tool_call' || !EDIT_TOOL_NAMES.has(item.node.name)) {
@@ -200,8 +214,12 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
     if (owner === null || !activeIds.has(owner.id)) {
       continue
     }
+    if (item.node.status === 'error') {
+      continue
+    }
     edited.add(owner.id)
-    if (item.node.status === 'error' || item.node.status === 'pending') {
+    if (item.node.status === 'pending') {
+      pendingEdited.add(owner.id)
       continue
     }
     const path = inputPathOf(item.node.input)
@@ -218,17 +236,24 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
   const newestFirst: RewindTargetInfo[] = []
   const laterHeads = new Map<string, string[]>()
   const filesFromHere = new Set<string>()
+  let pendingFromHere = false
   for (let index = active.length - 1; index >= 0; index -= 1) {
     const item = active[index]
     const text = item.node.kind === 'user_message' ? item.node.text : ''
     const head = textHeadOf(text)
     const bucket = headBucket(head)
-    const later = laterHeads.get(bucket) ?? []
-    const sameTextAfter = later.filter((other) => headsMatch(other, head)).length
+    const sameTextAfter = (laterHeads.get(bucket) ?? []).filter((other) =>
+      headsMatch(other, head),
+    ).length
+    const laterBucket = headBucket(matchableHead(head))
+    const later = laterHeads.get(laterBucket) ?? []
     later.push(head)
-    laterHeads.set(bucket, later)
+    laterHeads.set(laterBucket, later)
     for (const path of pathsByOwner.get(item.id) ?? []) {
       filesFromHere.add(path)
+    }
+    if (pendingEdited.has(item.id)) {
+      pendingFromHere = true
     }
     newestFirst.push({
       nodeId: item.id,
@@ -239,6 +264,7 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
       },
       text,
       hasEdits: edited.has(item.id),
+      hasPendingEdits: pendingFromHere,
       editedFiles: [...filesFromHere].sort(),
     })
   }

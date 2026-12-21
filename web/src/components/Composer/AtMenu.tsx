@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AtCandidate } from '@/lib/atCandidates'
 import { MAX_VISIBLE } from './SlashMenu'
 import { keepSelectedInView, useMenuRoom } from './useMenuRoom'
@@ -11,15 +11,34 @@ interface Props {
   onHover: (index: number) => void
 }
 
+export function visibleStart(before: number, selected: number | null, total: number): number {
+  if (selected === null) {
+    return 0
+  }
+  const last = Math.max(0, total - MAX_VISIBLE)
+  let start = Math.min(before, last)
+  if (selected < start) {
+    start = selected
+  } else if (selected >= start + MAX_VISIBLE) {
+    start = selected - MAX_VISIBLE + 1
+  }
+  return Math.max(0, Math.min(start, last))
+}
+
 export function AtMenu({ candidates, selected, partial, onPick, onHover }: Props) {
-  const 見せる = candidates.slice(0, MAX_VISIBLE)
+  const [前の先頭, 先頭を覚える] = useState(0)
+  const 先頭 = visibleStart(前の先頭, selected, candidates.length)
+  if (先頭 !== 前の先頭) {
+    先頭を覚える(先頭)
+  }
+  const 見せる = candidates.slice(先頭, 先頭 + MAX_VISIBLE)
   const 溢れ = candidates.length - 見せる.length
   const 枠 = useRef<HTMLDivElement>(null)
   const 一覧 = useRef<HTMLUListElement>(null)
   const 余地 = useMenuRoom(枠)
   useEffect(() => {
-    keepSelectedInView(一覧.current, selected)
-  }, [selected, 余地])
+    keepSelectedInView(一覧.current, selected === null ? null : selected - 先頭)
+  }, [selected, 余地, 先頭])
 
   return (
     <div
@@ -34,7 +53,8 @@ export function AtMenu({ candidates, selected, partial, onPick, onHover }: Props
         aria-label="ファイルとフォルダの候補"
         className="min-h-0 flex-1 overflow-y-auto p-1"
       >
-        {見せる.map((candidate, index) => {
+        {見せる.map((candidate, 相対) => {
+          const index = 先頭 + 相対
           const 選択中 = index === selected
           return (
             <li

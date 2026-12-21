@@ -7,7 +7,8 @@ import {
   patchSessionPrompt,
   patchSessionRelay,
 } from '@/stores/sessions'
-import { getRewindView, resetRewindViews } from '@/stores/rewind'
+import { applyRewindOutcome, getRewindView, resetRewindViews } from '@/stores/rewind'
+import { useSettingsStore } from '@/stores/settings'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { TranscriptTree } from './TranscriptTree'
@@ -241,5 +242,99 @@ describe('巻き戻せないとき', () => {
     const again = await openMenuOf(0)
     expect(within(again).getByTestId('rewind-blocked')).toHaveTextContent('巻き戻しを実行中')
     expect(within(again).getByTestId('rewind-run')).toBeDisabled()
+  })
+})
+
+describe('編集の結果がまだのとき・失敗だけのとき', () => {
+  const editOnly = (status: 'ok' | 'error' | 'pending'): TreeNode[] => [
+    row('u1', null, { kind: 'user_message', text: '編集を頼む発言', origin: { kind: 'human' } }),
+    row('a1', 'u1', { kind: 'assistant_text', text: '直します' }),
+    row('t1', 'a1', {
+      kind: 'tool_call',
+      name: 'Edit',
+      input: { file_path: '/work/p/src/app.ts' },
+      result: null,
+      status,
+      subagent: null,
+    }),
+  ]
+
+  async function openOnly(status: 'ok' | 'error' | 'pending') {
+    act(() => applySessionSnapshot([metaOf({ kind: 'waiting_input' })]))
+    render(<TranscriptTree cardId={CARD} />)
+    appendNodes(CARD, editOnly(status))
+    await waitFor(() => expect(screen.getAllByTestId('rewind-open')).toHaveLength(1))
+    return openMenuOf(0)
+  }
+
+  it('失敗した編集だけの発言には、コードを戻す選択肢を出さない', async () => {
+    const menu = await openOnly('error')
+    expect(within(menu).queryByRole('radio', { name: /コードだけ戻す/ })).toBeNull()
+    expect(within(menu).queryByRole('radio', { name: /会話もコードも戻す/ })).toBeNull()
+    expect(within(menu).getByTestId('rewind-no-code')).toBeInTheDocument()
+  })
+
+  it('結果がまだ出ていない編集は、選択肢を出し、一覧に「まだ結果の出ていない編集があります」と添える', async () => {
+    const menu = await openOnly('pending')
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話もコードも戻す/ }))
+    expect(within(menu).getByTestId('rewind-files-pending')).toHaveTextContent(
+      'まだ結果の出ていない編集があります',
+    )
+  })
+
+  it('結果の出ている編集には、その一言を出さない', async () => {
+    const menu = await openOnly('ok')
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話もコードも戻す/ }))
+    expect(within(menu).queryByTestId('rewind-files-pending')).toBeNull()
+  })
+})
+
+describe('メニューの形と動き', () => {
+  afterEach(() => {
+    useSettingsStore.setState((state) => ({ settings: { ...state.settings, motion_quiet: 'lively' } }))
+  })
+
+  it('説明とファイルの一覧は同じスクロールの領域に入り、確定のボタンはその外の下端にある', async () => {
+    await open()
+    const menu = await openMenuOf(0)
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話もコードも戻す/ }))
+    const scroll = within(menu).getByTestId('rewind-scroll')
+    expect(within(scroll).getByRole('radiogroup')).toBeInTheDocument()
+    expect(within(scroll).getByTestId('rewind-files')).toBeInTheDocument()
+    expect(within(scroll).queryByTestId('rewind-run')).toBeNull()
+    const run = within(menu).getByTestId('rewind-run')
+    expect(menu.lastElementChild?.contains(run)).toBe(true)
+  })
+
+  it('アプリの「動きを減らす」設定を、セッション画面の外へ描かれるメニューにも渡す', async () => {
+    useSettingsStore.setState((state) => ({ settings: { ...state.settings, motion_quiet: 'still' } }))
+    await open()
+    const menu = await openMenuOf(0)
+    expect(menu.closest('.rewind-popover')).toHaveAttribute('data-quiet', 'still')
+  })
+
+  it('通常の設定では印を付けない', async () => {
+    await open()
+    const menu = await openMenuOf(0)
+    expect(menu.closest('.rewind-popover')).not.toHaveAttribute('data-quiet')
+  })
+})
+
+describe('同じ本文を続けて巻き戻す', () => {
+  it('会話だけ戻した後は、次の発言が届く前でも、その発言と後ろの発言の巻き戻しボタンを出さない', async () => {
+    await open()
+    const menu = await openMenuOf(1)
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話だけ戻す/ }))
+    fireEvent.click(within(menu).getByTestId('rewind-run'))
+    await waitFor(() => expect(screen.queryByTestId('rewind-menu')).toBeNull())
+    const op = rewind.mock.calls[0][3]
+    act(() => {
+      applyRewindOutcome(
+        CARD,
+        { ok: true, message: '巻き戻しました', restored_text: null, stopped_screen: null },
+        op,
+      )
+    })
+    await waitFor(() => expect(screen.getAllByTestId('rewind-open')).toHaveLength(1))
   })
 })

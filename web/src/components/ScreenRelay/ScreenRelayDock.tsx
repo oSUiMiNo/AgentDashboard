@@ -2,22 +2,22 @@ import { useEffect, useRef } from 'react'
 import { CopyMessageButton } from '@/components/TranscriptTree/CopyMessageButton'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import { RELAY_DIGIT_KEYS } from '@/lib/keys'
-import type { TerminalKey } from '@/lib/keys'
-import type { CardId } from '@/lib/protocol'
+import type { CardId, RelayKeyName } from '@/lib/protocol'
 import { SCREEN_RELAY_STATUS_LABEL } from '@/lib/protocol'
-import { sendTerminalKey } from '@/lib/terminalBridge'
 import { dismissRewindOutcome, useRewindView } from '@/stores/rewind'
 import { useSessionPrompt, useSessionRelay } from '@/stores/sessions'
+import { useWsStore } from '@/stores/ws'
+import { cursorLineIndexOf, hasNumberedOptions } from './relayCursor'
 
 export const RELAY_TITLE = 'ターミナルが選択を待っています'
 export const STOPPED_TITLE = '巻き戻しを、途中で止めました'
 export const STOPPED_RECORD_LABEL = '止めた時点の画面'
 export const STOPPED_RECORD_NOTE =
-  '止めた時点の記録です。ここからは操作できません。いまのターミナルは入力待ちに戻っているので、確かめたいときはターミナルの画面を見てください'
+  '止めた時点の記録です。ここからは操作できません。いまの状態はターミナルで見てください'
 export const OUTCOME_AUTO_CLOSE_MS = 15_000
 
 interface RelayKey {
-  key: TerminalKey
+  key: RelayKeyName
   label: string
   name: string
 }
@@ -40,20 +40,6 @@ const DIGIT_KEYS: readonly RelayKey[] = RELAY_DIGIT_KEYS.map((digit) => ({
 
 const KEY_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1'
 
-function hasNumberedOptions(text: string): boolean {
-  const lines = text.split('\n')
-  const cursor = lines.findLast((line) => /^\s*[❯›\u25B6>]/u.test(line))
-  const numbered = /^\s*(?:[❯›\u25B6>]\s*)?(?:[1-9][.)．）、:]|\[[1-9]\])\s+\S/u
-  if (cursor) return numbered.test(cursor)
-  return lines.some((line, index) => numbered.test(line) && numbered.test(lines[index + 1] ?? ''))
-}
-
-const CURSOR_LINE = /^\s*[❯\u25B6]/u
-
-function cursorLineIndexOf(lines: readonly string[]): number {
-  return lines.findLastIndex((line) => CURSOR_LINE.test(line))
-}
-
 function bringIntoView(container: HTMLElement, row: HTMLElement) {
   const box = container.getBoundingClientRect()
   const line = row.getBoundingClientRect()
@@ -64,15 +50,26 @@ function bringIntoView(container: HTMLElement, row: HTMLElement) {
   }
 }
 
-function KeyButton({ cardId, entry }: { cardId: CardId; entry: RelayKey }) {
+function KeyButton({
+  cardId,
+  entry,
+  requestedAt,
+  fading,
+}: {
+  cardId: CardId
+  entry: RelayKey
+  requestedAt: number
+  fading: boolean
+}) {
   return (
     <button
       type="button"
       data-testid="relay-key"
       data-key={entry.key}
       aria-label={`${entry.name}キーを送る`}
-      onClick={() => sendTerminalKey(cardId, entry.key)}
-      className="prompt-face focus-visible:ring-ring flex min-h-11 min-w-0 items-center justify-center rounded-lg px-1 text-sm font-medium outline-none focus-visible:ring-2"
+      disabled={fading}
+      onClick={() => useWsStore.getState().relayKey(cardId, entry.key, requestedAt)}
+      className="prompt-face focus-visible:ring-ring flex min-h-11 min-w-0 items-center justify-center rounded-lg px-1 text-sm font-medium outline-none focus-visible:ring-2 disabled:opacity-40"
     >
       {entry.label}
     </button>
@@ -83,13 +80,15 @@ function ScreenText({ text, scroller }: { text: string; scroller: React.RefObjec
   const cursorRef = useRef<HTMLSpanElement>(null)
   const lines = text.split('\n')
   const cursorIndex = cursorLineIndexOf(lines)
-  const cursorKey = cursorIndex < 0 ? '' : `${cursorIndex}:${lines[cursorIndex]}`
+  const cursorKey = cursorIndex < 0 ? `tail:${text}` : `${cursorIndex}:${lines[cursorIndex]}`
 
   useEffect(() => {
     const container = scroller.current
     const row = cursorRef.current
     if (container && row) {
       bringIntoView(container, row)
+    } else if (container) {
+      container.scrollTop = container.scrollHeight
     }
   }, [cursorKey, scroller])
 
@@ -130,6 +129,8 @@ function RelayPanel({
   onClose,
   testId,
   record = false,
+  requestedAt = 0,
+  fading = false,
 }: {
   cardId: CardId
   title: string
@@ -138,11 +139,14 @@ function RelayPanel({
   onClose?: () => void
   testId: string
   record?: boolean
+  requestedAt?: number
+  fading?: boolean
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   return (
     <section
       data-testid={testId}
+      data-fading={fading}
       aria-label={record ? STOPPED_RECORD_LABEL : SCREEN_RELAY_STATUS_LABEL}
       className="prompt-dock bg-popover flex max-h-[min(58dvh,30rem)] min-w-0 flex-col gap-2 rounded-xl p-3 shadow-[var(--lift-1)]"
     >
@@ -185,18 +189,20 @@ function RelayPanel({
         <div className="prompt-actions flex flex-col gap-1.5">
           <div data-testid="relay-keys-control" className={KEY_GRID}>
             {CONTROL_KEYS.map((entry) => (
-              <KeyButton key={entry.key} cardId={cardId} entry={entry} />
+              <KeyButton key={entry.key} cardId={cardId} entry={entry} requestedAt={requestedAt} fading={fading} />
             ))}
           </div>
           {hasNumberedOptions(text) && (
             <div data-testid="relay-keys-digit" className={KEY_GRID}>
               {DIGIT_KEYS.map((entry) => (
-                <KeyButton key={entry.key} cardId={cardId} entry={entry} />
+                <KeyButton key={entry.key} cardId={cardId} entry={entry} requestedAt={requestedAt} fading={fading} />
               ))}
             </div>
           )}
           <p className="text-muted-foreground text-xs break-words">
-            押したキーは、そのままターミナルへ届きます。画面が変わると上の文字も新しくなります
+            {fading
+              ? 'ターミナルの選択が消えたようです。画面が変わるまで、キーは押せません'
+              : '押したキーは、そのままターミナルへ届きます。画面が変わると上の文字も新しくなります'}
           </p>
         </div>
       )}
@@ -278,6 +284,8 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
           cardId={cardId}
           title={RELAY_TITLE}
           text={relay.text}
+          requestedAt={relay.requested_at}
+          fading={relay.fading === true}
           note={failedNote}
           onClose={failedNote ? () => dismissRewindOutcome(cardId) : undefined}
         />

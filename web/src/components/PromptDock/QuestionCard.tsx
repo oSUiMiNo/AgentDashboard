@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { CardId, PendingPrompt } from '@/lib/protocol'
 import {
   EMPTY_DRAFT,
@@ -159,6 +159,18 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
   const [active, setActive] = useState(0)
   const anchor = useRef<HTMLSpanElement>(null)
   const { sending, send } = usePromptSender(cardId, prompt)
+  const shownActive = useRef(active)
+
+  useLayoutEffect(() => {
+    if (shownActive.current === active) {
+      return
+    }
+    shownActive.current = active
+    const body = anchor.current?.closest<HTMLElement>('.prompt-body')
+    if (body) {
+      body.scrollTop = 0
+    }
+  }, [active])
 
   const multi = items.length > 1
   const summaryIndex = items.length

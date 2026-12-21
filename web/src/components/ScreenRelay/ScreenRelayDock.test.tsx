@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as bridge from '@/lib/composerBridge'
-import * as terminal from '@/lib/terminalBridge'
 import {
   SCREEN_RELAY_STATUS_LABEL,
   type PendingPrompt,
@@ -21,6 +20,7 @@ import {
   markRewindRunning,
   resetRewindViews,
 } from '@/stores/rewind'
+import { useWsStore } from '@/stores/ws'
 import { OUTCOME_AUTO_CLOSE_MS, ScreenRelayDock } from './ScreenRelayDock'
 
 const CARD = '11111111-2222-3333-4444-555555555555'
@@ -78,12 +78,12 @@ function deliver(result: RewindOutcome) {
   applyRewindOutcome(CARD, result)
 }
 
-let keys: ReturnType<typeof vi.fn<typeof terminal.sendTerminalKey>>
+let keys: ReturnType<typeof vi.fn<(cardId: string, key: string, requestedAt: number) => boolean>>
 
 beforeEach(() => {
   act(() => applySessionSnapshot([baseMeta()]))
-  keys = vi.fn()
-  vi.spyOn(terminal, 'sendTerminalKey').mockImplementation(keys)
+  keys = vi.fn(() => true)
+  useWsStore.setState({ relayKey: keys })
 })
 
 afterEach(() => {
@@ -155,13 +155,29 @@ describe('画面の中継の台', () => {
     for (const key of ['up', 'tab', 'enter', 'esc', '2']) {
       fireEvent.click(document.querySelector(`[data-testid="relay-key"][data-key="${key}"]`)!)
     }
-    expect(keys.mock.calls.map((call) => [call[0], call[1]])).toEqual([
-      [CARD, 'up'],
-      [CARD, 'tab'],
-      [CARD, 'enter'],
-      [CARD, 'esc'],
-      [CARD, '2'],
+    expect(keys.mock.calls).toEqual([
+      [CARD, 'up', relay.requested_at],
+      [CARD, 'tab', relay.requested_at],
+      [CARD, 'enter', relay.requested_at],
+      [CARD, 'esc', relay.requested_at],
+      [CARD, '2', relay.requested_at],
     ])
+  })
+
+  it('消えかけの中継では、キーを押せない見た目にして押しても送らず、戻れば押せる', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    act(() => patchSessionRelay(CARD, { ...relay, fading: true }))
+    const panel = await screen.findByTestId('screen-relay')
+    expect(panel).toHaveAttribute('data-fading', 'true')
+    const buttons = screen.getAllByTestId('relay-key')
+    expect(buttons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+    fireEvent.click(buttons[0])
+    expect(keys).not.toHaveBeenCalled()
+    expect(panel).toHaveTextContent('キーは押せません')
+    act(() => patchSessionRelay(CARD, { ...relay, fading: false }))
+    await waitFor(() => expect(screen.getAllByTestId('relay-key')[0]).toBeEnabled())
+    fireEvent.click(screen.getAllByTestId('relay-key')[0])
+    expect(keys).toHaveBeenCalledWith(CARD, 'up', relay.requested_at)
   })
 
   it('長い中継では、選んでいる行（❯）を見える所へ運び、カーソルが動くたびに追う', async () => {
@@ -193,6 +209,35 @@ describe('画面の中継の台', () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() => patchSessionRelay(CARD, { ...relay, text: '  1) 続ける\n  2) やめる' }))
     expect((await screen.findByTestId('relay-screen')).textContent).toBe('  1) 続ける\n  2) やめる')
+    expect(screen.queryByTestId('relay-cursor-line')).toBeNull()
+  })
+
+  it('カーソルが › や > のときも、選んでいる行を見分けて数字キーを出す。字下げの無い > の行は入力として扱う', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    for (const [text, line, digits] of [
+      ['  Trust this folder?\n  › 1. Yes\n    2. No', '› 1. Yes', true],
+      ['  Trust this folder?\n  > 1. Yes\n    2. No', '> 1. Yes', true],
+      ['  Pick one\n  › はい\n    いいえ', '› はい', false],
+      ['  Pick one\n    1. Yes\n    2. No\n> 入力中の文', null, true],
+    ] as const) {
+      act(() => patchSessionRelay(CARD, { ...relay, text }))
+      await waitFor(() => expect(screen.getByTestId('relay-screen').textContent).toBe(text))
+      if (line === null) {
+        expect(screen.queryByTestId('relay-cursor-line')).toBeNull()
+      } else {
+        expect(screen.getByTestId('relay-cursor-line').textContent?.trim()).toBe(line)
+      }
+      expect(screen.queryByTestId('relay-keys-digit') !== null, text).toBe(digits)
+    }
+  })
+
+  it('選んでいる行が分からない中継は、ダイアログのある末尾を見せる', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(480)
+    render(<ScreenRelayDock cardId={CARD} />)
+    const longText = Array.from({ length: 30 }, (_, index) => `  行 ${index + 1}`).join('\n')
+    act(() => patchSessionRelay(CARD, { ...relay, text: longText }))
+    const scroller = (await screen.findByTestId('relay-screen')).parentElement!
+    await waitFor(() => expect(scroller.scrollTop).toBe(480))
     expect(screen.queryByTestId('relay-cursor-line')).toBeNull()
   })
 
@@ -265,6 +310,8 @@ describe('巻き戻しの実行中・結果', () => {
     expect(within(panel).queryAllByTestId('relay-key')).toHaveLength(0)
     expect(within(panel).queryByRole('button', { name: 'Escキーを送る' })).toBeNull()
     expect(within(panel).getByTestId('relay-record-note')).toHaveTextContent('操作できません')
+    expect(within(panel).getByTestId('relay-record-note')).not.toHaveTextContent('入力待ちに戻')
+    expect(within(panel).getByTestId('relay-record-note')).toHaveTextContent('いまの状態はターミナルで見てください')
     expect(panel).not.toHaveTextContent(SCREEN_RELAY_STATUS_LABEL)
     expect(panel).toHaveTextContent('止めた時点の画面')
     expect(keys).not.toHaveBeenCalled()

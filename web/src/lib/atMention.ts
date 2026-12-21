@@ -54,14 +54,15 @@ export interface AtApplied {
 
 export function applyAtPick(text: string, query: AtQuery, pick: AtPick): AtApplied {
   const needsQuote = /\s/.test(pick.path)
-  const body = needsQuote ? `@"${pick.path}${pick.isDir ? '' : '"'}` : `@${pick.path}`
+  const body = needsQuote ? `@"${pick.path}"` : `@${pick.path}`
   const tail = pick.isDir ? '' : ' '
   const consumeSpace = tail === ' ' && text[query.end] === ' '
   const end = consumeSpace ? query.end + 1 : query.end
   const replaced = `${body}${tail}`
+  const caretBack = pick.isDir && needsQuote ? 1 : 0
   return {
     text: `${text.slice(0, query.start)}${replaced}${text.slice(end)}`,
-    caret: query.start + replaced.length,
+    caret: query.start + replaced.length - caretBack,
   }
 }
 

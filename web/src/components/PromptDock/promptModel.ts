@@ -98,14 +98,27 @@ export function displayToolName(toolName: string): string {
   return parts.length >= 3 ? `${parts[1]} › ${parts.slice(2).join('__')}` : toolName
 }
 
+export function mcpToolParts(toolName: string): { provider: string; operation: string } | null {
+  if (!toolName.startsWith('mcp__')) {
+    return null
+  }
+  const parts = toolName.split('__').filter((part) => part !== '')
+  return parts.length >= 3 ? { provider: parts[1], operation: parts.slice(2).join('__') } : null
+}
+
 export interface ArgEntry {
   name: string
   text: string
 }
 
+export interface DiffEdit {
+  source: DiffSource
+  replaceAll: boolean
+}
+
 export type PermissionBody =
   | { kind: 'command'; command: string; description: string | null; extras: ArgEntry[] }
-  | { kind: 'diff'; source: DiffSource; replaceAll: boolean; extras: ArgEntry[] }
+  | { kind: 'diff'; edits: DiffEdit[]; extras: ArgEntry[] }
   | { kind: 'write'; filePath: string; content: string; extras: ArgEntry[] }
   | { kind: 'url'; url: string; prompt: string | null; extras: ArgEntry[] }
   | { kind: 'args'; entries: ArgEntry[] }
@@ -161,12 +174,18 @@ const DIFF_SHOWN = new Set([
   'replace_all',
 ])
 
+interface EditPair {
+  oldText: string
+  newText: string
+  replaceAll: boolean
+}
+
 function diffBody(toolName: string, input: Record<string, unknown>): PermissionBody | null {
   if (!EDIT_TOOLS.has(toolName)) {
     return null
   }
   const filePath = asString(input.file_path) ?? asString(input.notebook_path) ?? ''
-  const pairs: { oldText: string; newText: string }[] = []
+  const pairs: EditPair[] = []
   if (Array.isArray(input.edits)) {
     for (const entry of input.edits) {
       const record = asRecord(entry)
@@ -175,31 +194,31 @@ function diffBody(toolName: string, input: Record<string, unknown>): PermissionB
       if (oldText === null || newText === null) {
         return null
       }
-      pairs.push({ oldText, newText })
+      pairs.push({ oldText, newText, replaceAll: record?.replace_all === true })
     }
   } else {
     const oldText = asString(input.old_string)
     const newText = asString(input.new_string)
     if (oldText !== null && newText !== null) {
-      pairs.push({ oldText, newText })
+      pairs.push({ oldText, newText, replaceAll: input.replace_all === true })
     }
   }
   if (pairs.length === 0) {
     return null
   }
-  const source = toDiffSource({
-    filePath,
-    originalFile: 'edit',
-    structuredPatch: pairs.map((pair) => hunkOf(pair.oldText, pair.newText)),
-  })
-  return source === null
-    ? null
-    : {
-        kind: 'diff',
-        source,
-        replaceAll: input.replace_all === true,
-        extras: entriesOf(input, DIFF_SHOWN),
-      }
+  const edits: DiffEdit[] = []
+  for (const pair of pairs) {
+    const source = toDiffSource({
+      filePath,
+      originalFile: 'edit',
+      structuredPatch: [hunkOf(pair.oldText, pair.newText)],
+    })
+    if (source === null) {
+      return null
+    }
+    edits.push({ source, replaceAll: pair.replaceAll })
+  }
+  return { kind: 'diff', edits, extras: entriesOf(input, DIFF_SHOWN) }
 }
 
 const WRITE_SHOWN = new Set(['file_path', 'content'])

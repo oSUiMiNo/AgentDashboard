@@ -248,6 +248,10 @@ export async function crawlProject(
           ) {
             continue
           }
+          if (entries.length >= MAX_INDEX_ENTRIES) {
+            partial = true
+            break
+          }
           const isDir = entry.kind === 'dir'
           const found = candidateOf(dirPart, entry.name, isDir)
           entries.push({ path: found.path, name: entry.name, dir: dirPart, isDir })

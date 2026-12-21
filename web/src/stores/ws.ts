@@ -53,6 +53,7 @@ import type {
   ModelId,
   PermissionMode,
   PromptAnswer,
+  RelayKeyName,
   RewindAction,
   RewindTarget,
   ServerMessage,
@@ -60,6 +61,7 @@ import type {
   SessionStatus,
 } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
+import { applyPromptConnectionLost, applyPromptResult } from '@/stores/promptReplies'
 import { applyRewindOutcome } from '@/stores/rewind'
 import { useSettingsStore } from '@/stores/settings'
 import {
@@ -223,7 +225,12 @@ interface WsState {
    * **楽観更新しない。** 台を畳むのは、サーバが配る `prompt: null` を受けたとき——先に畳むと、
    * 断られた答え（古い `requestId`）に気づけない。**送れたら真**（線が切れているときは偽）。
    */
-  answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer) => boolean
+  answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer, op?: string) => boolean
+  /**
+   * 画面の中継の台から押したキーを送る。**押した中継（`requestedAt`）がまだ出ているときだけ**
+   * サーバが端末へ届ける（消えた後のキーが次の画面へ入らない）。**送れたら真**
+   */
+  relayKey: (cardId: CardId, key: RelayKeyName, requestedAt: number) => boolean
   /**
    * ある発言の時点へ巻き戻す／その点で要約する（操作の強化 設計§4-4）。
    *
@@ -616,6 +623,7 @@ async function openSocket(set: SetState) {
   next.onclose = (event) => {
     if (socket !== next) return
     for (const card of transcripts) awaitTranscript(card)
+    applyPromptConnectionLost()
     // 台帳は消さない。消すと繋ぎ直せても画面が二度と更新されない
     set({ status: 'closed' })
     // **切れたことをログへ残す**（設計§12-1）。画面には出さない——切断は繋ぎ直しで
@@ -730,8 +738,16 @@ export const useWsStore = create<WsState>((set) => ({
     send({ t: 'set_nickname', card_id: cardId, nickname })
   },
 
-  answerPrompt: (cardId, requestId, answer) =>
-    send({ t: 'answer_prompt', card_id: cardId, request_id: requestId, answer }),
+  relayKey: (cardId, key, requestedAt) =>
+    send({ t: 'relay_key', card_id: cardId, key, requested_at: requestedAt }),
+  answerPrompt: (cardId, requestId, answer, op) =>
+    send({
+      t: 'answer_prompt',
+      card_id: cardId,
+      request_id: requestId,
+      answer,
+      ...(op === undefined ? {} : { op }),
+    }),
 
   rewind: (cardId, target, action, op) =>
     send({ t: 'rewind', card_id: cardId, target, action, op }),
@@ -859,6 +875,9 @@ function handleJson(raw: string, set: SetState) {
     case 'screen_relay':
       // **`prompt` と同じ。** 消える向き（`relay: null`）も運ぶ
       patchSessionRelay(message.card_id, message.relay)
+      break
+    case 'prompt_result':
+      applyPromptResult(message.op, message.ok, message.message)
       break
     case 'rewind_outcome':
       // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ

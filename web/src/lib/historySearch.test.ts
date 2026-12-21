@@ -149,3 +149,28 @@ describe('小さな純関数', () => {
     expect(isHistoryFindShortcut({ ...base, key: 'g', ctrlKey: true })).toBe(false)
   })
 })
+
+import { excerptAround } from './historySearch'
+import { visibleBandOf } from './historyMarks'
+
+describe('レビュー2回目 C6・C8 の純関数', () => {
+  it('当たりを運ぶ帯の上端は、検索の枠の下端より下になる。枠が無い・低いときは今までどおり履歴の上端の8px下', () => {
+    expect(visibleBandOf(100, 700, 0, null)).toEqual({ top: 108, bottom: 692 })
+    expect(visibleBandOf(100, 700, 0, 104)).toEqual({ top: 112, bottom: 692 })
+    expect(visibleBandOf(100, 700, 90, 150)).toEqual({ top: 158, bottom: 602 })
+  })
+
+  it('表示していない部分に当たったとき、原文の当たり前後の抜粋を返す。長い原文は…で切る', () => {
+    const text = '前の長い文章が続きます。'.repeat(4) + '[表示名](https://example.com/ひかり) 後ろの文章が続きます。'.repeat(2)
+    const excerpt = excerptAround(text, 'EXAMPLE.com')!
+    expect(excerpt).toContain('example.com')
+    expect(excerpt.startsWith('…')).toBe(true)
+    expect(excerpt.endsWith('…')).toBe(true)
+    expect(excerpt.length).toBeLessThan(80)
+  })
+
+  it('空の語・原文に無い語では抜粋を返さない', () => {
+    expect(excerptAround('abc', '')).toBeNull()
+    expect(excerptAround('abc', 'x')).toBeNull()
+  })
+})

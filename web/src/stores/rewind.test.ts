@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as bridge from '@/lib/composerBridge'
-import type { RewindOutcome } from '@/lib/protocol'
+import type { Node, RewindOutcome, TreeNode } from '@/lib/protocol'
 import {
   OUTCOME_LOST_MESSAGE,
   REWIND_RESULT_WAIT_MS,
@@ -10,6 +10,7 @@ import {
   markRewindRunning,
   resetRewindViews,
 } from './rewind'
+import { appendNodes, clearAllTranscripts, getRewindTargets } from './transcript'
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 
@@ -22,6 +23,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  clearAllTranscripts()
   resetRewindViews()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -167,5 +169,90 @@ describe('別の画面が頼んだ巻き戻しの結果を受け取らない', (
     applyRewindOutcome(CARD, outcome({ ok: false, message: 'セッションが見つかりません' }), 'mine')
     expect(getRewindView(CARD).running).toBe(false)
     expect(getRewindView(CARD).outcome?.message).toBe('セッションが見つかりません')
+  })
+})
+
+function treeNode(id: string, inner: Node, ts: number): TreeNode {
+  return { id, parent: null, node: inner, ts, branch: 0 }
+}
+
+function humanNode(id: string, text: string, ts: number, supersedes?: string): TreeNode {
+  return treeNode(
+    id,
+    { kind: 'user_message', text, origin: { kind: 'human' }, ...(supersedes ? { supersedes } : {}) },
+    ts,
+  )
+}
+
+describe('同じ本文の発言を続けて巻き戻すとき', () => {
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0)
+      return 0
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const seed = () =>
+    appendNodes(CARD, [
+      humanNode('u1.0', '同じお願いを何度もします', 1),
+      treeNode('a1.0', { kind: 'assistant_text', text: '返事' }, 2),
+      humanNode('u2.0', '同じお願いを何度もします', 3),
+      treeNode('a2.0', { kind: 'assistant_text', text: '返事' }, 4),
+    ])
+
+  it('会話を戻せたら、次の発言が届く前でも、戻した発言と後ろの発言を巻き戻しの対象から外す', () => {
+    seed()
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['u1.0', 'u2.0'])
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_conversation', nodeId: 'u2.0' })
+    applyRewindOutcome(CARD, outcome(), 'op-1')
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['u1.0'])
+    expect(getRewindTargets(CARD).get('u1.0')?.target.same_text_after).toBe(0)
+  })
+
+  it('会話もコードも戻す場合も外す', () => {
+    seed()
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_both', nodeId: 'u1.0' })
+    applyRewindOutcome(CARD, outcome(), 'op-1')
+    expect([...getRewindTargets(CARD).keys()]).toEqual([])
+  })
+
+  it('コードだけを戻したときは、会話が残るので外さない', () => {
+    seed()
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_code', nodeId: 'u2.0' })
+    applyRewindOutcome(CARD, outcome(), 'op-1')
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['u1.0', 'u2.0'])
+  })
+
+  it('失敗したときは外さない', () => {
+    seed()
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_conversation', nodeId: 'u2.0' })
+    applyRewindOutcome(CARD, outcome({ ok: false }), 'op-1')
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['u1.0', 'u2.0'])
+  })
+
+  it('新しい発言が届いたら、外した判定をやめて、実際の枝の判定に従う', () => {
+    seed()
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_conversation', nodeId: 'u2.0' })
+    applyRewindOutcome(CARD, outcome(), 'op-1')
+    appendNodes(CARD, [humanNode('u3.0', '言い直しです', 5, 'u2.0')])
+    const keys = [...getRewindTargets(CARD).keys()]
+    expect(keys).toContain('u1.0')
+    expect(keys).toContain('u3.0')
+    expect(keys).not.toContain('u2.0')
+  })
+})
+
+describe('入力欄が使用中のときにコピーする本文', () => {
+  it('入力欄へ戻す本文と同じ、照合して直した本文を結果に持たせる（折り返しの改行を混ぜない）', () => {
+    vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('in_use')
+    markRewindRunning(CARD, 'もとの文　つづき（Bash は使わない）')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文　つづき（Bash\nは使わない）' }))
+    const view = getRewindView(CARD)
+    expect(view.rewoundText).toBe('kept')
+    expect(view.outcome?.restored_text).toBe('もとの文　つづき（Bash は使わない）')
   })
 })

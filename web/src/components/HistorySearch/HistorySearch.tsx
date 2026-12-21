@@ -34,19 +34,28 @@ import { Button } from '@/components/ui/button'
 import { ChevronGlyph, CloseGlyph } from '@/components/ui/glyphs'
 import type { TranscriptJump } from '@/components/TranscriptTree/TranscriptTree'
 import { findMatches } from '@/lib/fileSearch'
-import { clearMarks, bringRangeIntoView, currentMarkOf, rowIdOfRange, setMarks } from '@/lib/historyMarks'
+import {
+  bringRangeIntoView,
+  clearMarks,
+  currentMarkOf,
+  rowIdOfRange,
+  setMarks,
+  visibleBandOf,
+} from '@/lib/historyMarks'
 import {
   createEntryCache,
+  excerptAround,
   findHits,
   isHistoryFindShortcut,
   nextJumpNonce,
   normalizeQuery,
+  searchableTextOf,
   stepIndex,
 } from '@/lib/historySearch'
 import { findKeyAction } from '@/lib/keys'
 import type { CardId, NodeId } from '@/lib/protocol'
 import { revealNode } from '@/stores/historyReveal'
-import { getNodes, useNodesVersion } from '@/stores/transcript'
+import { getNode, getNodes, useNodesVersion } from '@/stores/transcript'
 
 const DEBOUNCE_MS = 150
 
@@ -56,10 +65,25 @@ function treeOf(wrapper: HTMLElement | null): HTMLElement | null {
   return wrapper?.querySelector<HTMLElement>('[data-testid="transcript-tree"]') ?? null
 }
 
-function visibleBand(tree: HTMLElement): { top: number; bottom: number } {
+function visibleBand(tree: HTMLElement, bar: HTMLElement | null): { top: number; bottom: number } {
   const box = tree.getBoundingClientRect()
   const inset = parseFloat(getComputedStyle(tree).getPropertyValue('--overlay-scroll-bottom-inset')) || 0
-  return { top: box.top + 8, bottom: box.bottom - inset - 8 }
+  const barBottom = bar === null || bar.hidden ? null : bar.getBoundingClientRect().bottom
+  return visibleBandOf(box.top, box.bottom, inset, barBottom)
+}
+
+function rowElementOf(tree: HTMLElement, id: string): HTMLElement | null {
+  for (const element of tree.querySelectorAll<HTMLElement>('[data-row-id]')) {
+    if (element.dataset.rowId === id) {
+      return element
+    }
+  }
+  return null
+}
+
+interface HiddenHit {
+  id: NodeId
+  excerpt: string | null
 }
 
 interface Props {
@@ -72,9 +96,10 @@ interface Props {
   onOpen: () => void
   onClose: () => void
   onJump: (jump: TranscriptJump) => void
+  onBarHeight?: (px: number) => void
 }
 
-export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, open, focusSignal, onOpen, onClose, onJump }: Props) {
+export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, open, focusSignal, onOpen, onClose, onJump, onBarHeight }: Props) {
   const latest = useRef({ enabled, onOpen })
   latest.current = { enabled, onOpen }
 
@@ -145,6 +170,7 @@ export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, ope
       focusSignal={focusSignal}
       onClose={onClose}
       onJump={onJump}
+      onBarHeight={onBarHeight}
     />
   )
 }
@@ -156,7 +182,8 @@ function HistorySearchBar({
   focusSignal,
   onClose,
   onJump,
-}: Pick<Props, 'cardId' | 'wrapperRef' | 'focusSignal' | 'onClose' | 'onJump'> & { hidden: boolean }) {
+  onBarHeight,
+}: Pick<Props, 'cardId' | 'wrapperRef' | 'focusSignal' | 'onClose' | 'onJump' | 'onBarHeight'> & { hidden: boolean }) {
   const owner = useId()
   const version = useNodesVersion(cardId)
   const cacheRef = useRef<ReturnType<typeof createEntryCache> | null>(null)
@@ -168,7 +195,30 @@ function HistorySearchBar({
   const [query, setQuery] = useState('')
   const [term, setTerm] = useState('')
   const [currentId, setCurrentId] = useState<NodeId | null>(null)
+  const [hiddenHit, setHiddenHit] = useState<HiddenHit | null>(null)
+  const [notePlace, setNotePlace] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const termRef = useRef(term)
+  termRef.current = term
+  const onBarHeightRef = useRef(onBarHeight)
+  onBarHeightRef.current = onBarHeight
+
+  useEffect(() => {
+    const bar = barRef.current
+    if (hidden || bar === null) {
+      onBarHeightRef.current?.(0)
+      return
+    }
+    const measure = () => onBarHeightRef.current?.(Math.ceil(bar.offsetTop + bar.offsetHeight + 4))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      onBarHeightRef.current?.(0)
+    }
+  }, [hidden])
 
   useEffect(() => {
     const id = setTimeout(() => setTerm(query), DEBOUNCE_MS)
@@ -196,15 +246,24 @@ function HistorySearchBar({
       }
       setCurrentId(id)
       currentIdRef.current = id
+      setHiddenHit(null)
       onJumpRef.current({
         nodeId: id,
         nonce: nextJumpNonce(),
         refine: (box) => {
           const range = currentMarkOf(owner)
-          if (!range || !range.startContainer.isConnected || rowIdOfRange(range) !== id) {
-            return false
+          if (range && range.startContainer.isConnected && rowIdOfRange(range) === id) {
+            setHiddenHit(null)
+            return bringRangeIntoView(range, box, visibleBand(box, barRef.current))
           }
-          return bringRangeIntoView(range, box, visibleBand(box))
+          const row = rowElementOf(box, id)
+          const word = termRef.current.trim()
+          if (row !== null && word !== '' && findMatches(row, word).length === 0) {
+            const node = getNode(cardId, id)
+            setHiddenHit({ id, excerpt: node ? excerptAround(searchableTextOf(node.node), word) : null })
+            return true
+          }
+          return false
         },
       })
       return true
@@ -254,6 +313,17 @@ function HistorySearchBar({
       const ranges = findMatches(tree, term.trim())
       const current = ranges.find((range) => rowIdOfRange(range) === currentIdRef.current) ?? null
       setMarks(owner, ranges, current)
+      const id = currentIdRef.current
+      const row = id !== null && current === null ? rowElementOf(tree, id) : null
+      if (id !== null && row !== null) {
+        const node = getNode(cardId, id)
+        const excerpt = node ? excerptAround(searchableTextOf(node.node), term.trim()) : null
+        setHiddenHit((before) =>
+          before !== null && before.id === id && before.excerpt === excerpt ? before : { id, excerpt },
+        )
+      } else {
+        setHiddenHit((before) => (before === null ? before : null))
+      }
     }
     const schedule = () => {
       if (frame === 0) {
@@ -270,7 +340,7 @@ function HistorySearchBar({
       cancelAnimationFrame(frame)
       clearMarks(owner)
     }
-  }, [wrapperRef, owner, term, hidden])
+  }, [wrapperRef, owner, term, hidden, cardId])
 
   useEffect(() => {
     scheduleRef.current?.()
@@ -278,9 +348,81 @@ function HistorySearchBar({
 
   const searched = normalizeQuery(term) !== ''
   const notFound = searched && hits.length === 0
+  const note = searched && hiddenHit !== null && hiddenHit.id === currentId ? hiddenHit : null
+
+  useEffect(() => {
+    const tree = treeOf(wrapperRef.current)
+    const wrapper = wrapperRef.current
+    if (note === null || tree === null || wrapper === null) {
+      setNotePlace(null)
+      return
+    }
+    let frame = 0
+    const place = () => {
+      frame = 0
+      const row = rowElementOf(tree, note.id)
+      const wrapperBox = wrapper.getBoundingClientRect()
+      const floor = (barRef.current?.getBoundingClientRect().bottom ?? wrapperBox.top) - wrapperBox.top + 6
+      if (row === null) {
+        setNotePlace(floor)
+        return
+      }
+      const at = row.getBoundingClientRect().top - wrapperBox.top + 4
+      setNotePlace(Math.max(floor, Math.min(at, wrapperBox.height - 96)))
+    }
+    const schedule = () => {
+      if (frame === 0) {
+        frame = requestAnimationFrame(place)
+      }
+    }
+    place()
+    tree.addEventListener('scroll', schedule, { passive: true })
+    const observer = new MutationObserver(schedule)
+    observer.observe(tree, { childList: true, subtree: true })
+    return () => {
+      tree.removeEventListener('scroll', schedule)
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [note, wrapperRef])
+
+  const stepFromInput = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    const state = {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+      isComposing: event.nativeEvent.isComposing,
+    }
+    let direction: 1 | -1 | null = null
+    const action = findKeyAction(state)
+    if (action === 'next') {
+      direction = 1
+    } else if (action === 'prev') {
+      direction = -1
+    } else if (
+      (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !state.isComposing
+    ) {
+      direction = event.key === 'ArrowUp' ? -1 : 1
+    }
+    if (direction === null) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    move(direction)
+  }
 
   return (
+    <>
     <div
+      ref={barRef}
       data-testid="history-search"
       hidden={hidden}
       className="bg-popover absolute top-2 right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg px-1.5 py-1 shadow-[var(--lift-1)] [&[hidden]]:hidden"
@@ -293,15 +435,10 @@ function HistorySearchBar({
           shiftKey: event.shiftKey,
           isComposing: event.nativeEvent.isComposing,
         })
-        if (action === null) {
-          return
-        }
-        event.preventDefault()
-        event.stopPropagation()
         if (action === 'close') {
+          event.preventDefault()
+          event.stopPropagation()
           onClose()
-        } else {
-          move(action === 'next' ? 1 : -1)
         }
       }}
     >
@@ -317,6 +454,7 @@ function HistorySearchBar({
         placeholder="履歴を探す"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={stepFromInput}
         className="text-foreground placeholder:text-muted-foreground h-6 w-40 min-w-0 shrink bg-transparent px-1 text-xs outline-none"
       />
       <span
@@ -364,5 +502,21 @@ function HistorySearchBar({
         <CloseGlyph />
       </Button>
     </div>
+    {note !== null && notePlace !== null && !hidden && (
+      <div
+        data-testid="history-search-hidden-hit"
+        role="status"
+        style={{ top: notePlace }}
+        className="bg-popover text-muted-foreground absolute right-3 left-3 z-10 flex flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-xs shadow-[var(--lift-1)] sm:left-auto sm:max-w-[min(24rem,calc(100%-1.5rem))]"
+      >
+        <span className="text-foreground">この行の、表示していない部分（リンク先など）に当たりました</span>
+        {note.excerpt !== null && (
+          <span data-testid="history-search-hidden-hit-excerpt" className="wrap-anywhere">
+            {note.excerpt}
+          </span>
+        )}
+      </div>
+    )}
+    </>
   )
 }
