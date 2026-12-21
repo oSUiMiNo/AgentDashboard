@@ -141,6 +141,7 @@ async fn 巻き戻しは入力待ちでないと始めず_キーを1つも送ら
     let target = protocol::RewindTarget {
         nth_from_latest: 0,
         text_head: "なんでもよい発言".to_string(),
+        same_text_after: None,
     };
     let outcome = session
         .rewind(&target, protocol::RewindAction::RestoreBoth)
@@ -161,24 +162,29 @@ async fn 巻き戻しは入力待ちでないと始めず_キーを1つも送ら
 async fn 巻き戻しの結果は便で届き_不明なカードだけが呼び出しの失敗になる() {
     let (manager, session, _watcher) = 起こす(HookEvent::PreToolUse).await;
     let mut 便 = manager.subscribe_events();
+    let op = protocol::ws::OpId::new();
     let target = protocol::RewindTarget {
         nth_from_latest: 0,
         text_head: "なんでもよい発言".to_string(),
+        same_text_after: None,
     };
     manager
         .start_rewind(
             session.card_id,
             target.clone(),
             protocol::RewindAction::SummarizeFrom,
+            Some(op),
         )
         .expect("頼みは渡せる");
-    let outcome = tokio::time::timeout(Duration::from_secs(5), async {
+    let (outcome, answered) = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match 便.recv().await {
-                Ok(ServerMessage::RewindOutcome { card_id, outcome })
-                    if card_id == session.card_id =>
-                {
-                    return outcome;
+                Ok(ServerMessage::RewindOutcome {
+                    card_id,
+                    outcome,
+                    op,
+                }) if card_id == session.card_id => {
+                    return (outcome, op);
                 }
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(err) => panic!("配信が閉じた: {err}"),
@@ -188,10 +194,11 @@ async fn 巻き戻しの結果は便で届き_不明なカードだけが呼び�
     .await
     .expect("結果が届く");
     assert!(!outcome.ok, "応答中の断りも結果の便で返る");
+    assert_eq!(answered, Some(op), "結果は頼んだ画面の印を持って返る");
 
     let unknown = protocol::CardId::new();
     let error = manager
-        .start_rewind(unknown, target, protocol::RewindAction::SummarizeFrom)
+        .start_rewind(unknown, target, protocol::RewindAction::SummarizeFrom, None)
         .expect_err("知らないカードは渡せない");
     assert!(error.contains("見つかりません"), "{error}");
 }
@@ -208,6 +215,7 @@ async fn 巻き戻しの最中は指示を送れず_中継も出さず_終われ
     let target = protocol::RewindTarget {
         nth_from_latest: 0,
         text_head: "なんでもよい発言".to_string(),
+        same_text_after: None,
     };
     let running = {
         let session = Arc::clone(&session);
@@ -229,6 +237,7 @@ async fn 巻き戻しの最中は指示を送れず_中継も出さず_終われ
             &protocol::RewindTarget {
                 nth_from_latest: 0,
                 text_head: "二重".to_string(),
+                same_text_after: None,
             },
             protocol::RewindAction::RestoreBoth,
         )

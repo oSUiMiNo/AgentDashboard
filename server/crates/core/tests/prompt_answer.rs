@@ -186,10 +186,26 @@ async fn 質問にcliで答えるとフックへ_answers_つきの許可が返�
     .expect_err("古い要求 ID は送らずに断る");
     assert!(format!("{古い:?}").contains("古く"), "{古い:?}");
 
-    let 種類違い = client::answer_prompt(
+    let 要求IDなし = client::answer_prompt(
         &target,
         prefix,
         None,
+        &AnswerSpec {
+            allow: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("許可は要求 ID なしでは送らずに断る");
+    assert!(
+        format!("{要求IDなし:?}").contains("要求 ID"),
+        "{要求IDなし:?}"
+    );
+
+    let 種類違い = client::answer_prompt(
+        &target,
+        prefix,
+        Some(&prompt.request_id),
         &AnswerSpec {
             allow: true,
             ..Default::default()
@@ -284,8 +300,8 @@ async fn プランの承認と権限の拒否がフックへ返る() {
                 String::from_utf8_lossy(&raw).into_owned()
             })
         };
-        確認を待つ(&mut 見張り, card).await;
-        client::answer_prompt(&target, &prefix, None, &答え)
+        let 出た確認 = 確認を待つ(&mut 見張り, card).await;
+        client::answer_prompt(&target, &prefix, Some(&出た確認.request_id), &答え)
             .await
             .expect("答えられること");
         let 受け取った = tokio::time::timeout(待ち, 撃つ)
@@ -325,9 +341,14 @@ async fn ターミナルで済んだ確認は次のフックで画面から消�
     確認を待つ(&mut 見張り, card).await;
 
     assert_eq!(
-        フックを撃つ(&server, &token, "PostToolUse", "{}")
-            .await
-            .status,
+        フックを撃つ(
+            &server,
+            &token,
+            "PostToolUse",
+            &json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}).to_string()
+        )
+        .await
+        .status,
         204
     );
     確認の消滅を待つ(&mut 見張り, card).await;

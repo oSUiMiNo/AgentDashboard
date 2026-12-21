@@ -1488,9 +1488,10 @@ pub async fn prompt_show(
 
 /// `session answer`。確認に答えて、確認が消えた知らせまで待つ。
 ///
-/// **答える前にいまの確認を読み直す**（要求 ID を引数で渡さなくてよい）。`request_id` を
-/// 渡したときは、**いまの確認がそれと違えば送らずに断る**（古い確認への答えを別の確認へ
-/// 当てない。サーバ側にも同じ照合がある）。
+/// **答える前にいまの確認を読み直す。** `request_id` を渡したときは、**いまの確認がそれと
+/// 違えば送らずに断る**（古い確認への答えを別の確認へ当てない。サーバ側にも同じ照合がある）。
+/// **許可とプランの承認は `request_id` が必須**（読んだのと別の確認を通さないため）。拒否・
+/// 質問の答え・修正の依頼は省ける（省くと、答える時点の確認に当てる）。
 pub async fn answer_prompt(
     target: &Target,
     prefix: &str,
@@ -1501,6 +1502,17 @@ pub async fn answer_prompt(
         status: 400,
         message,
     })?;
+    if request_id.is_none()
+        && matches!(
+            answer,
+            protocol::PromptAnswer::Allow { .. } | protocol::PromptAnswer::PlanApprove { .. }
+        )
+    {
+        return Err(ClientError::Refused {
+            status: 400,
+            message: "許可とプランの承認には、読んだ確認の要求 ID（--request-id）が要ります。`session prompt` で要求 ID を読んでから指定してください".to_string(),
+        });
+    }
     let (meta, _) = session_show(target, prefix).await?;
     let Some(prompt) = meta.pending_prompt else {
         return Err(ClientError::Refused {
@@ -1537,8 +1549,39 @@ pub async fn answer_prompt(
         wait::PROMPT_CAP,
     )
     .await;
+    let outcome = match outcome {
+        Ok(done) => match refused_after_gone(&mut ws, meta.card_id).await {
+            Some(message) => Err(ClientError::Refused {
+                status: 409,
+                message,
+            }),
+            None => Ok(done),
+        },
+        other => other,
+    };
     ws.close().await;
     outcome
+}
+
+/// 確認が消えた知らせを受けたあと、**この答えへの断りが続いて来ないか**を短く待つ。
+///
+/// サーバは、答えを待つフックが切れていたときなど、渡せなかった答えを `Error` で断る。確認が
+/// 消えた知らせ（`Prompt` が `null`）はその断りより先に届くことがあるので、消えた知らせだけで
+/// 「答えました」と言うと、受け取られていない答えを成功と報告する。
+async fn refused_after_gone(ws: &mut ws::Ws, card: protocol::CardId) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + wait::PROMPT_SETTLE;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, ws.next_event()).await {
+            Ok(Ok(ServerMessage::Error {
+                card_id: Some(errored),
+                message,
+                ..
+            })) if errored == card => return Some(message),
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) | Err(_) => return None,
+        }
+    }
 }
 
 /// `session rewind`。巻き戻しの結果（`RewindOutcome`）が返るまで待つ。
@@ -1551,22 +1594,26 @@ pub async fn rewind(
     prefix: &str,
     nth_from_latest: u32,
     text_head: &str,
+    same_text_after: Option<u32>,
     action: protocol::RewindAction,
 ) -> Result<Outcome, ClientError> {
     let card = resolve_card_id(target, prefix).await?;
     let mut ws = ws::Ws::connect(target).await?;
+    let op = protocol::ws::OpId::new();
     ws.send(&ClientMessage::Rewind {
         card_id: card,
         target: protocol::RewindTarget {
             nth_from_latest,
             text_head: text_head.to_string(),
+            same_text_after,
         },
         action,
+        op: Some(op),
     })
     .await?;
     let outcome = wait::run(
         &mut ws,
-        Goal::Rewound { card },
+        Goal::Rewound { card, op },
         "巻き戻し",
         wait::REWIND_CAP,
     )

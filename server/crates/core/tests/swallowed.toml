@@ -483,13 +483,6 @@ reason = "見始めた端末の桁へ合わせるだけ。合わなければ次�
 
 [[entry]]
 path = "server/crates/session-host-core/src/session/prompt.rs"
-fn = "answer"
-expr = '''taken.reply.send(Reply::Body(body))'''
-class = "send"
-reason = "受け手（応答を待っているフックの受け口）が消えているときだけ失敗する。待ち中にフックが切れたことは、受け口の守り（PromptGuard）が確認を消して記録に残す"
-
-[[entry]]
-path = "server/crates/session-host-core/src/session/prompt.rs"
 fn = "close"
 expr = '''taken.reply.send(Reply::Gone)'''
 class = "send"

@@ -279,6 +279,11 @@ pub enum ClientMessage {
         card_id: CardId,
         target: RewindTarget,
         action: RewindAction,
+        /// この依頼を出した画面が振る印。**結果と断りがそのまま運んで返す**（[`OpId`]）ので、
+        /// 同じアカウントの別の画面は、自分の依頼ではない結果を見分けて受け取らない。
+        /// 欠けていれば古い画面（結果は番号なしで届く）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<OpId>,
     },
     /// Composer からの指示送信。
     ///
@@ -590,6 +595,10 @@ pub enum ServerMessage {
     RewindOutcome {
         card_id: CardId,
         outcome: RewindOutcome,
+        /// この結果が答えている依頼の印（[`ClientMessage::Rewind::op`]）。依頼した画面だけが
+        /// 受け取る。欠けていれば古い PC の結果（印を運ばない）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<OpId>,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -1043,8 +1052,10 @@ mod tests {
                 target: crate::RewindTarget {
                     nth_from_latest: 2,
                     text_head: "巻き戻す発言".to_string(),
+                    same_text_after: Some(1),
                 },
                 action: crate::RewindAction::RestoreBoth,
+                op: Some(OpId::new()),
             },
             ClientMessage::SendInput {
                 card_id,
@@ -1433,6 +1444,7 @@ mod tests {
                     restored_text: Some("戻った本文".to_string()),
                     stopped_screen: None,
                 },
+                op: Some(OpId::new()),
             },
             ServerMessage::ParserStatus {
                 state: ParserState::Degraded,
@@ -1960,6 +1972,7 @@ mod tests {
                 restored_text: None,
                 stopped_screen: Some("画面".to_string()),
             },
+            op: None,
         })
         .unwrap();
         assert_eq!(
@@ -1973,8 +1986,10 @@ mod tests {
             target: crate::RewindTarget {
                 nth_from_latest: 3,
                 text_head: "先頭".to_string(),
+                same_text_after: None,
             },
             action: crate::RewindAction::SummarizeFrom,
+            op: None,
         })
         .unwrap();
         assert_eq!(

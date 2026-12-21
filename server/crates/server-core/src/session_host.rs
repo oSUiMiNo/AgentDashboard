@@ -313,6 +313,7 @@ pub trait SessionHost: Send + Sync + 'static {
         card_id: CardId,
         target: protocol::RewindTarget,
         action: protocol::RewindAction,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String>;
 
     // --- ファイルシステム -----------------------------------------------------

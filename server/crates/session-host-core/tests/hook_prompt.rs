@@ -354,14 +354,61 @@ async fn フックの接続が切れたら確認を消す() {
     assert!(err.contains("ありません"), "{err}");
 }
 
+fn 同じ呼び出しの入力() -> Value {
+    serde_json::from_str(&権限の入力()).expect("JSON")
+}
+
+fn 呼び出しの便(event: &str, agent_id: Option<&str>, same_call: bool) -> String {
+    let mut body = if same_call {
+        let input = 同じ呼び出しの入力();
+        json!({"tool_name": input["tool_name"], "tool_input": input["tool_input"]})
+    } else {
+        json!({"tool_name": "Bash", "tool_input": {"command": "pwd"}})
+    };
+    if let Some(id) = agent_id {
+        body["agent_id"] = json!(id);
+        body["agent_type"] = json!("general-purpose");
+    }
+    let _ = event;
+    body.to_string()
+}
+
+async fn 確認を出して便を送る(
+    event: &str,
+    body: &str,
+    agent_id: Option<&str>,
+) -> (
+    Arc<SessionManager>,
+    Arc<Session>,
+    受け口,
+    common::Watcher,
+    tokio::task::JoinHandle<応答>,
+) {
+    let (manager, session, 口, watcher) = 準備(Duration::from_secs(30)).await;
+    let mut 便 = manager.subscribe_events();
+    let mut input = 同じ呼び出しの入力();
+    if let Some(id) = agent_id {
+        input["agent_id"] = json!(id);
+    }
+    let 文 = 要求の文(session.token(), "PermissionRequest", &input.to_string());
+    let addr = 口.addr;
+    let 待っている = tokio::spawn(async move { 送って待つ(addr, 文).await });
+    次の便(&mut 便, "確認の出現", |p| p.is_some()).await;
+    let 次 = 送って待つ(口.addr, 要求の文(session.token(), event, body)).await;
+    assert_eq!(次.status, 204, "{event}");
+    (manager, session, 口, watcher, 待っている)
+}
+
 #[tokio::test]
 async fn 同じカードの次のフックが届いたら確認を消す() {
-    for event in [
-        "PreToolUse",
-        "PostToolUse",
-        "Stop",
-        "UserPromptSubmit",
-        "SessionEnd",
+    let 同じ = 呼び出しの便("", None, true);
+    let 別 = 呼び出しの便("", None, false);
+    for (event, body) in [
+        ("PreToolUse", 別.as_str()),
+        ("PostToolUse", 同じ.as_str()),
+        ("Stop", "{}"),
+        ("UserPromptSubmit", "{}"),
+        ("SessionEnd", "{}"),
     ] {
         let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
         let mut 便 = manager.subscribe_events();
@@ -370,7 +417,7 @@ async fn 同じカードの次のフックが届いたら確認を消す() {
         let 待っている = tokio::spawn(async move { 送って待つ(addr, 文).await });
         次の便(&mut 便, "確認の出現", |p| p.is_some()).await;
 
-        let 次 = 送って待つ(口.addr, 要求の文(session.token(), event, "{}")).await;
+        let 次 = 送って待つ(口.addr, 要求の文(session.token(), event, body)).await;
         assert_eq!(次.status, 204, "{event}");
 
         次の便(&mut 便, &format!("{event} による消滅"), |p| {
@@ -388,6 +435,81 @@ async fn 同じカードの次のフックが届いたら確認を消す() {
         );
         assert!(最初.body.is_empty(), "{event}");
     }
+}
+
+#[tokio::test]
+async fn 遅れて届いた同じ呼び出しの道具の前フックでは確認は消えない() {
+    let body = 呼び出しの便("PreToolUse", None, true);
+    let (_manager, session, _口, _watcher, 待っている) =
+        確認を出して便を送る("PreToolUse", &body, None).await;
+    assert!(
+        session.meta().pending_prompt.is_some(),
+        "確認の前に出た同じ呼び出しの PreToolUse が遅れて届いただけでは消さない"
+    );
+    assert!(!待っている.is_finished(), "受け口はまだ答えを待っている");
+    待っている.abort();
+}
+
+#[tokio::test]
+async fn 別の動き手の道具のフックでは確認は消えない() {
+    for event in ["PreToolUse", "PostToolUse"] {
+        for same_call in [true, false] {
+            let body = 呼び出しの便(event, Some("sub-1"), same_call);
+            let (_manager, session, _口, _watcher, 待っている) =
+                確認を出して便を送る(event, &body, None).await;
+            assert!(
+                session.meta().pending_prompt.is_some(),
+                "{event}（同じ呼び出し={same_call}）：サブエージェントの道具のフックで本体の確認は消さない"
+            );
+            待っている.abort();
+        }
+    }
+    for event in ["PreToolUse", "PostToolUse"] {
+        let body = 呼び出しの便(event, None, false);
+        let (_manager, session, _口, _watcher, 待っている) =
+            確認を出して便を送る(event, &body, Some("sub-1")).await;
+        assert!(
+            session.meta().pending_prompt.is_some(),
+            "{event}：本体の道具のフックでサブエージェントの確認は消さない"
+        );
+        待っている.abort();
+    }
+}
+
+#[tokio::test]
+async fn 同じ動き手の別の呼び出しの道具の前フックなら確認は消える() {
+    for agent in [None, Some("sub-1")] {
+        let body = 呼び出しの便("PreToolUse", agent, false);
+        let (_manager, session, _口, _watcher, 待っている) =
+            確認を出して便を送る("PreToolUse", &body, agent).await;
+        assert!(
+            session.meta().pending_prompt.is_none(),
+            "{agent:?}：拒否されてモデルが次の道具へ進んだ"
+        );
+        待っている.abort();
+    }
+}
+
+#[tokio::test]
+async fn 同じ動き手の同じ呼び出しの道具の後フックなら確認は消える() {
+    for agent in [None, Some("sub-1")] {
+        let body = 呼び出しの便("PostToolUse", agent, true);
+        let (_manager, session, _口, _watcher, 待っている) =
+            確認を出して便を送る("PostToolUse", &body, agent).await;
+        assert!(
+            session.meta().pending_prompt.is_none(),
+            "{agent:?}：ターミナルで許可されて道具が動いた"
+        );
+        待っている.abort();
+    }
+}
+
+#[tokio::test]
+async fn サブエージェントの終わりのフックでは確認は消えない() {
+    let (_manager, session, _口, _watcher, 待っている) =
+        確認を出して便を送る("SubagentStop", "{}", None).await;
+    assert!(session.meta().pending_prompt.is_some());
+    待っている.abort();
 }
 
 #[tokio::test]

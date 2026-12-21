@@ -2102,6 +2102,7 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         card_id: CardId,
         target: protocol::RewindTarget,
         action: protocol::RewindAction,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String> {
         let record = self
             .hub
@@ -2124,6 +2125,7 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
                 card_id,
                 target,
                 action,
+                op,
             },
         )
     }
@@ -3479,9 +3481,20 @@ async fn handle_report(
         }
 
         // 巻き戻しの結果。揮発で、そのまま配るだけ（`apply` の素通しの腕）
-        AgentMessage::RewindOutcome { card_id, outcome } => {
+        AgentMessage::RewindOutcome {
+            card_id,
+            outcome,
+            op,
+        } => {
             hub.registry
-                .apply(origin, ServerMessage::RewindOutcome { card_id, outcome })
+                .apply(
+                    origin,
+                    ServerMessage::RewindOutcome {
+                        card_id,
+                        outcome,
+                        op,
+                    },
+                )
                 .await;
         }
 

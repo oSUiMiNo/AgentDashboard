@@ -385,9 +385,14 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
             card_id: *card_id,
             relay: relay.clone(),
         },
-        ServerMessage::RewindOutcome { card_id, outcome } => AgentMessage::RewindOutcome {
+        ServerMessage::RewindOutcome {
+            card_id,
+            outcome,
+            op,
+        } => AgentMessage::RewindOutcome {
             card_id: *card_id,
             outcome: outcome.clone(),
+            op: *op,
         },
         // **`agent_id` はここで落とす。** ブラウザ向けの便は「どの PC のものか」を
         // 持つが、PC に名乗らせてはいけない——帰属を決めるのはサーバの仕事であり
@@ -1883,9 +1888,19 @@ fn apply_command(
             card_id,
             target,
             action,
+            op,
         } => {
-            if let Err(reason) = manager.start_rewind(card_id, target, action) {
-                report_error(manager, card_id, reason, ErrorKind::NotFound);
+            if let Err(reason) = manager.start_rewind(card_id, target, action, op) {
+                manager.broadcast(ServerMessage::RewindOutcome {
+                    card_id,
+                    outcome: protocol::RewindOutcome {
+                        ok: false,
+                        message: reason,
+                        restored_text: None,
+                        stopped_screen: None,
+                    },
+                    op,
+                });
             }
         }
 
@@ -2336,6 +2351,7 @@ mod tests {
                     restored_text: Some("本文".to_string()),
                     stopped_screen: None,
                 },
+                op: Some(protocol::ws::OpId::new()),
             },
         ];
 
@@ -2361,9 +2377,20 @@ mod tests {
                     AgentMessage::ScreenRelay { relay: 写, .. },
                 ) => assert_eq!(元, 写, "写しで値が変わっている"),
                 (
-                    ServerMessage::RewindOutcome { outcome: 元, .. },
-                    AgentMessage::RewindOutcome { outcome: 写, .. },
-                ) => assert_eq!(元, 写, "写しで値が変わっている"),
+                    ServerMessage::RewindOutcome {
+                        outcome: 元,
+                        op: 元の印,
+                        ..
+                    },
+                    AgentMessage::RewindOutcome {
+                        outcome: 写,
+                        op: 写の印,
+                        ..
+                    },
+                ) => {
+                    assert_eq!(元, 写, "写しで値が変わっている");
+                    assert_eq!(元の印, 写の印, "依頼の印が写しで落ちている");
+                }
                 _ => panic!("{event:?} が別の種別へ写っている"),
             }
         }

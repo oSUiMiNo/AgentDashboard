@@ -429,11 +429,12 @@ impl SessionHost for LocalSessionHost {
         card_id: CardId,
         target: protocol::RewindTarget,
         action: protocol::RewindAction,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String> {
         if self.manager.get(card_id).is_none() {
             return Err(self.absent(card_id, Attempt::Rewind));
         }
-        self.manager.start_rewind(card_id, target, action)
+        self.manager.start_rewind(card_id, target, action, op)
     }
 
     async fn list_dir(

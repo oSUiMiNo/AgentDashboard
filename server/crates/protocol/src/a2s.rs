@@ -544,6 +544,9 @@ pub enum AgentMessage {
     RewindOutcome {
         card_id: CardId,
         outcome: RewindOutcome,
+        /// 答えている依頼の印。欠けていれば古い PC
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<crate::ws::OpId>,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -905,6 +908,10 @@ pub enum ServerToAgent {
         card_id: CardId,
         target: RewindTarget,
         action: RewindAction,
+        /// 依頼した画面の印（[`crate::ws::ClientMessage::Rewind::op`]）。PC は結果へそのまま添えて返す。
+        /// 欠けていれば古いサーバ
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<crate::ws::OpId>,
     },
     Resize {
         card_id: CardId,
@@ -1365,6 +1372,7 @@ mod tests {
                     restored_text: Some("本文".to_string()),
                     stopped_screen: None,
                 },
+                op: Some(crate::ws::OpId::new()),
             },
             // **窓を2本入れる。** 1本だけ置くと、並びが本当に並びとして往復するのか
             // （本数を固定していないか）を誰も見ていないことになる
@@ -1548,8 +1556,10 @@ mod tests {
                 target: RewindTarget {
                     nth_from_latest: 1,
                     text_head: "先頭".to_string(),
+                    same_text_after: Some(0),
                 },
                 action: RewindAction::RestoreConversation,
+                op: Some(crate::ws::OpId::new()),
             },
             ServerToAgent::Resize {
                 card_id,

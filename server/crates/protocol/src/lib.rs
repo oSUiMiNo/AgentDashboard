@@ -981,11 +981,20 @@ impl RewindAction {
 /// 巻き戻す発言の指定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindTarget {
-    /// TUI のメニュー（発言の一覧）の**最新を 0** とした順番
+    /// TUI のメニュー（発言の一覧）の**最新を 0** とした順番。
+    ///
+    /// **決め手にしない。** 本物の `/rewind` の一覧には、`/model haiku` のようなコマンドも
+    /// 1行として並び、画面が数えた順番とずれる。[`RewindTarget::same_text_after`] が付いて
+    /// いれば、サーバは番号を見ずに本文で歩く。付いていない古い画面だけが、この番号で動く
     pub nth_from_latest: u32,
     /// 突き合わせ用の、発言の本文の先頭（60文字まで）。**画面の一覧の該当行がこれで
     /// 始まらなければ、確定せずに止める**（別の発言を巻き戻さないため）
     pub text_head: String,
+    /// 同じ枝で、この発言より**後ろにある**、同じ本文の先頭（[`RewindTarget::text_head`]）の
+    /// 人の発言の数。サーバは一覧を最新の側から1行ずつ読み、本文が合う行をこの数 + 1 個目で
+    /// 止まる。**コマンドの行は本文が合わないので数えない。** 欠けていれば古い画面（番号で動く）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_text_after: Option<u32>,
 }
 
 /// rewind の結果（利用者へそのまま見せられる形）。

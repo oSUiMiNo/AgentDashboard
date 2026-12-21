@@ -80,7 +80,12 @@ impl RelayCell {
             && state.last_mark.is_some()
             && !published
             && now.saturating_sub(state.last_read_at) < WORKING_RECHECK_MS;
-        if moved && !throttled {
+        let about_to_publish = !published
+            && state
+                .candidate
+                .as_ref()
+                .is_some_and(|candidate| now.saturating_sub(candidate.since) >= APPEAR_SETTLE_MS);
+        if moved && (!throttled || about_to_publish) {
             state.last_mark = Some(observation.mark);
             state.last_read_at = now;
             let text = relay_text(&read_screen());
@@ -415,6 +420,27 @@ mod tests {
         assert!(reads <= 1, "4秒間で描き直しは多くて1回: {reads}");
         let (_, read) = observe(&cell, 1_000 + WORKING_RECHECK_MS, 99, WORKING, true, true);
         assert!(read, "5秒たてば描き直す");
+    }
+
+    #[test]
+    fn 作業中に画面が変わっていたら出す直前に読み直し消えた候補は配らない() {
+        let cell = RelayCell::default();
+        let (verdict, read) = observe(&cell, 1_000, 1, PERMISSION, true, true);
+        assert!(read);
+        assert_eq!(verdict, Verdict::Unchanged);
+        let (verdict, read) = observe(&cell, 1_000 + APPEAR_SETTLE_MS, 2, AFTER_TURN, true, true);
+        assert!(read, "出す直前に、画面が動いていたら必ず読み直す");
+        assert_eq!(verdict, Verdict::Unchanged, "消えたダイアログは配らない");
+        assert_eq!(cell.published(), None);
+    }
+
+    #[test]
+    fn 作業中に画面が動いていなければ出す直前の読み直しは要らない() {
+        let cell = RelayCell::default();
+        observe(&cell, 1_000, 1, PERMISSION, true, true);
+        let (verdict, read) = observe(&cell, 1_000 + APPEAR_SETTLE_MS, 1, PERMISSION, true, true);
+        assert!(!read);
+        assert!(matches!(verdict, Verdict::Changed(Some(_))));
     }
 
     #[test]

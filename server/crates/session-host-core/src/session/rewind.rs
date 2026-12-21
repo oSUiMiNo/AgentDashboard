@@ -21,6 +21,7 @@ const OPTIONS_FOOTER: &str = "enter to confirm";
 const CURRENT_ROW: &str = "(current)";
 const SUMMARIZING: &str = "Summarizing";
 const MIN_PREFIX_CHARS: usize = 8;
+const INPUT_ROWS_CLEAR_LIMIT: usize = 12;
 
 pub trait Terminal {
     fn screen(&self) -> String;
@@ -74,6 +75,10 @@ pub struct Menu {
 impl Menu {
     pub fn total(&self) -> usize {
         self.hidden_above + self.rows.len() + self.hidden_below
+    }
+
+    pub fn cursor_index(&self) -> Option<usize> {
+        Some(self.hidden_above + self.selected?)
     }
 
     pub fn cursor_nth_from_latest(&self) -> Option<i64> {
@@ -384,8 +389,8 @@ pub fn refusal_for_screen(screen: &str) -> Option<&'static str> {
     None
 }
 
-pub fn success_message(action: RewindAction, restored: bool) -> String {
-    let base = match action {
+pub fn success_message(action: RewindAction) -> String {
+    match action {
         RewindAction::RestoreBoth => "会話とコードを、その発言の前の状態へ巻き戻しました",
         RewindAction::RestoreConversation => "会話を、その発言の前の状態へ巻き戻しました",
         RewindAction::RestoreCode => {
@@ -393,12 +398,8 @@ pub fn success_message(action: RewindAction, restored: bool) -> String {
         }
         RewindAction::SummarizeFrom => "その発言以降の会話を要約しました",
         RewindAction::SummarizeUpTo => "その発言より前の会話を要約しました",
-    };
-    if restored {
-        format!("{base}。その発言は入力欄へ戻っています")
-    } else {
-        base.to_string()
     }
+    .to_string()
 }
 
 fn stopped(message: impl Into<String>, screen: Option<&str>) -> RewindOutcome {
@@ -483,9 +484,20 @@ async fn finish_aborted<T: Terminal>(
     }
 }
 
+async fn clear_input_rows<T: Terminal>(terminal: &T, timing: &Timing) -> Result<(), String> {
+    let rows = input_box_rows(&terminal.screen()).clamp(1, INPUT_ROWS_CLEAR_LIMIT);
+    for _ in 0..rows {
+        terminal
+            .press(KEY_CLEAR_LINE)
+            .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))?;
+        tokio::time::sleep(timing.paste_settle).await;
+    }
+    Ok(())
+}
+
 async fn open_menu<T: Terminal>(terminal: &T, timing: &Timing) -> Result<Menu, String> {
+    clear_input_rows(terminal, timing).await?;
     let mut typed = Vec::new();
-    typed.extend_from_slice(KEY_CLEAR_LINE);
     typed.extend_from_slice(PASTE_BEGIN);
     typed.extend_from_slice(OPEN_COMMAND);
     typed.extend_from_slice(PASTE_END);
@@ -493,6 +505,15 @@ async fn open_menu<T: Terminal>(terminal: &T, timing: &Timing) -> Result<Menu, S
         .press(&typed)
         .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))?;
     tokio::time::sleep(timing.paste_settle).await;
+    let columns = terminal.columns();
+    wait_screen(terminal, timing.key_effect, timing.poll, |screen| {
+        (parse_input_box(screen, columns).as_deref() == Some("/rewind")).then_some(())
+    })
+    .await
+    .map_err(|_| {
+        "入力欄に別の文字が残っていて /rewind だけにできなかったので、始めませんでした。入力欄を確かめてください"
+            .to_string()
+    })?;
     terminal
         .press(KEY_ENTER)
         .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))?;
@@ -530,6 +551,48 @@ async fn move_to_target<T: Terminal>(
             parse_menu(screen)
                 .filter(|next| next.selected.is_some())
                 .filter(|next| (next.cursor_nth_from_latest(), next.total()) != before)
+        })
+        .await
+        .map_err(|_| "カーソルが動きませんでした".to_string())?;
+    }
+    Err("目的の発言までカーソルを動かせませんでした".to_string())
+}
+
+async fn walk_to_text<T: Terminal>(
+    terminal: &T,
+    timing: &Timing,
+    mut menu: Menu,
+    head: &str,
+    same_text_after: u32,
+) -> Result<Menu, String> {
+    let limit = menu.total() + 4;
+    let mut passed = 0u32;
+    for _ in 0..limit {
+        if menu
+            .selected_text()
+            .is_some_and(|text| heads_match(text, head))
+        {
+            if passed == same_text_after {
+                return Ok(menu);
+            }
+            passed += 1;
+        }
+        let Some(index) = menu.cursor_index() else {
+            return Err("カーソルの位置を読み取れませんでした".to_string());
+        };
+        if index == 0 {
+            return Err(format!(
+                "一覧に、指定した発言（同じ本文の {} 個目）が見つかりませんでした",
+                same_text_after + 1
+            ));
+        }
+        terminal
+            .press(KEY_UP)
+            .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))?;
+        menu = wait_screen(terminal, timing.key_effect, timing.poll, |screen| {
+            parse_menu(screen)
+                .filter(|next| next.selected.is_some())
+                .filter(|next| next.cursor_index() == Some(index - 1))
         })
         .await
         .map_err(|_| "カーソルが動きませんでした".to_string())?;
@@ -593,21 +656,29 @@ pub async fn run<T: Terminal>(
             return finish_aborted(terminal, timing, message, Some(&shown)).await;
         }
     };
-    let wanted_nth = i64::from(target.nth_from_latest);
-    if wanted_nth > menu.total() as i64 - 2 {
-        return finish_aborted(
-            terminal,
-            timing,
-            format!(
-                "指定した発言（最新から数えて{}番目）が一覧にありません（一覧には{}件です）",
-                target.nth_from_latest,
-                menu.total().saturating_sub(1)
-            ),
-            None,
-        )
-        .await;
-    }
-    let menu = match move_to_target(terminal, timing, menu, wanted_nth).await {
+    let found = match target.same_text_after {
+        Some(same_text_after) => {
+            walk_to_text(terminal, timing, menu, &target.text_head, same_text_after).await
+        }
+        None => {
+            let wanted_nth = i64::from(target.nth_from_latest);
+            if wanted_nth > menu.total() as i64 - 2 {
+                return finish_aborted(
+                    terminal,
+                    timing,
+                    format!(
+                        "指定した発言（最新から数えて{}番目）が一覧にありません（一覧には{}件です）",
+                        target.nth_from_latest,
+                        menu.total().saturating_sub(1)
+                    ),
+                    None,
+                )
+                .await;
+            }
+            move_to_target(terminal, timing, menu, wanted_nth).await
+        }
+    };
+    let menu = match found {
         Ok(menu) => menu,
         Err(message) => {
             let shown = terminal.screen();
@@ -714,7 +785,7 @@ async fn finish<T: Terminal>(terminal: &T, timing: &Timing, action: RewindAction
                 let restored_text = parse_input_box(&screen, terminal.columns());
                 return RewindOutcome {
                     ok: true,
-                    message: success_message(action, restored_text.is_some()),
+                    message: success_message(action),
                     restored_text,
                     stopped_screen: None,
                 };
@@ -1142,6 +1213,7 @@ mod tests {
 
     #[derive(Default, Clone, Copy)]
     struct Quirks {
+        stale_input_rows: usize,
         never_opens: bool,
         ignores_arrow_keys: bool,
         swallows_enter_on_menu: bool,
@@ -1154,6 +1226,7 @@ mod tests {
         phase: Phase,
         input: String,
         pasting: bool,
+        stale_rows: usize,
         presses: Vec<Vec<u8>>,
         enters_at: Vec<Phase>,
         confirmed: Option<(usize, String)>,
@@ -1176,8 +1249,13 @@ mod tests {
                         .map(|(text, edits)| (text.to_string(), *edits))
                         .collect(),
                     phase: Phase::Idle,
-                    input: String::new(),
+                    input: if quirks.stale_input_rows > 0 {
+                        "古い入力".to_string()
+                    } else {
+                        String::new()
+                    },
                     pasting: false,
+                    stale_rows: quirks.stale_input_rows,
                     presses: Vec::new(),
                     enters_at: Vec::new(),
                     confirmed: None,
@@ -1279,6 +1357,9 @@ mod tests {
                 "──────────────────────────────────────────────────────────── session ─\n",
             );
             out.push_str(&format!("❯ {}\n", state.input));
+            for _ in 0..state.stale_rows {
+                out.push_str("  続き\n");
+            }
             out.push_str(
                 "────────────────────────────────────────────────────────────────────\n  ⏵⏵ accept edits on\n",
             );
@@ -1305,6 +1386,7 @@ mod tests {
                 (Phase::Idle, b"\r") => {
                     if state.input == "/rewind" && !quirks.never_opens {
                         state.input.clear();
+                        state.stale_rows = 0;
                         state.phase = Phase::Menu {
                             cursor: state.messages.len(),
                         };
@@ -1415,7 +1497,11 @@ mod tests {
                     state.input.push(ch as char);
                     index += 1;
                 } else if rest[0] == 0x15 {
-                    state.input.clear();
+                    if state.stale_rows > 0 {
+                        state.stale_rows -= 1;
+                    } else {
+                        state.input.clear();
+                    }
                     index += 1;
                 } else if rest.starts_with(b"\x1b[A") || rest.starts_with(b"\x1b[B") {
                     Self::handle_key(&mut state, &rest[..3]);
@@ -1453,6 +1539,7 @@ mod tests {
         RewindTarget {
             nth_from_latest: nth,
             text_head: messages[index].0.chars().take(60).collect(),
+            same_text_after: None,
         }
     }
 
@@ -1549,6 +1636,7 @@ mod tests {
         let target = RewindTarget {
             nth_from_latest: 9,
             text_head: "発言00番の本文です".to_string(),
+            same_text_after: None,
         };
         let outcome = run(&fake, &target, RewindAction::RestoreBoth, &FAST).await;
         assert!(!outcome.ok);
@@ -1559,6 +1647,185 @@ mod tests {
         );
         assert_eq!(fake.confirmed(), None);
         assert_eq!(fake.phase(), Phase::Idle);
+    }
+
+    fn texts(items: &[&str]) -> Vec<(String, bool)> {
+        items.iter().map(|text| (text.to_string(), false)).collect()
+    }
+
+    fn target_by_text(text: &str, nth: u32, same_text_after: u32) -> RewindTarget {
+        RewindTarget {
+            nth_from_latest: nth,
+            text_head: text.chars().take(60).collect(),
+            same_text_after: Some(same_text_after),
+        }
+    }
+
+    #[tokio::test]
+    async fn 同じ本文が並ぶ一覧では後ろにある同じ本文の数だけ飛ばして止まる() {
+        let messages = texts(&[
+            "同じ本文のお願いです、よろしく",
+            "別の本文のお願いです、よろしく",
+            "同じ本文のお願いです、よろしく",
+            "さらに別の本文のお願いです",
+            "同じ本文のお願いです、よろしく",
+        ]);
+        for (skipped, expected_index) in [(0, 4), (1, 2), (2, 0)] {
+            let fake = fake_with(&messages, Quirks::default());
+            let target = target_by_text("同じ本文のお願いです、よろしく", 99, skipped);
+            let outcome = run(&fake, &target, RewindAction::RestoreConversation, &FAST).await;
+            assert!(outcome.ok, "後ろに {skipped} 個：{outcome:?}");
+            assert_eq!(
+                fake.confirmed(),
+                Some((expected_index, "Restore conversation".to_string())),
+                "後ろに {skipped} 個"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn コマンドの行が一覧に挟まっても番号に頼らず本文で正しい行へ止まる() {
+        let messages = texts(&[
+            "最初のお願いをします、よろしく",
+            "/model haiku",
+            "二つ目のお願いをします、よろしく",
+            "/model opus",
+            "三つ目のお願いをします、よろしく",
+        ]);
+        let fake = fake_with(&messages, Quirks::default());
+        let target = target_by_text("最初のお願いをします、よろしく", 2, 0);
+        let outcome = run(&fake, &target, RewindAction::RestoreConversation, &FAST).await;
+        assert!(outcome.ok, "{outcome:?}");
+        assert_eq!(
+            fake.confirmed(),
+            Some((0, "Restore conversation".to_string())),
+            "画面が数えた番号（コマンドを数えない 2）では別の行になるが、本文で歩くので最初の発言に止まる"
+        );
+
+        let legacy = fake_with(&messages, Quirks::default());
+        let by_number = RewindTarget {
+            nth_from_latest: 2,
+            text_head: "最初のお願いをします、よろしく".to_string(),
+            same_text_after: None,
+        };
+        let stopped = run(
+            &legacy,
+            &by_number,
+            RewindAction::RestoreConversation,
+            &FAST,
+        )
+        .await;
+        assert!(
+            !stopped.ok && stopped.message.contains("一致しません"),
+            "番号で動く古い画面は、ずれた行で止まる：{stopped:?}"
+        );
+        assert_eq!(legacy.confirmed(), None);
+    }
+
+    #[tokio::test]
+    async fn 一覧に目当ての本文が無ければ確定せずに閉じて止まる() {
+        let messages = texts(&[
+            "最初のお願いをします、よろしく",
+            "二つ目のお願いをします、よろしく",
+        ]);
+        for target in [
+            target_by_text("一覧に無い本文のお願いです", 0, 0),
+            target_by_text("最初のお願いをします、よろしく", 0, 1),
+        ] {
+            let fake = fake_with(&messages, Quirks::default());
+            let outcome = run(&fake, &target, RewindAction::RestoreBoth, &FAST).await;
+            assert!(!outcome.ok);
+            assert!(
+                outcome.message.contains("見つかりませんでした"),
+                "{}",
+                outcome.message
+            );
+            assert_eq!(fake.confirmed(), None);
+            assert_eq!(fake.phase(), Phase::Idle, "Esc で一覧を閉じてある");
+            assert_eq!(
+                fake.state.lock().unwrap().enters_at.len(),
+                0,
+                "Enter を1度も送っていない"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn 折り返した入力が残っていても全部消してから始める() {
+        let messages = many_messages(4);
+        let fake = fake_with(
+            &messages,
+            Quirks {
+                stale_input_rows: 2,
+                ..Quirks::default()
+            },
+        );
+        let outcome = run(
+            &fake,
+            &target_of(&messages, 1),
+            RewindAction::RestoreConversation,
+            &FAST,
+        )
+        .await;
+        assert!(outcome.ok, "{outcome:?}");
+        let state = fake.state.lock().unwrap();
+        assert_eq!(
+            state
+                .presses
+                .iter()
+                .filter(|bytes| bytes.as_slice() == KEY_CLEAR_LINE)
+                .count(),
+            3,
+            "入力欄は3行（折り返し2行 + 先頭）ぶん消す"
+        );
+    }
+
+    #[tokio::test]
+    async fn 入力欄が_rewind_だけにならなければ_enter_を送らず止まる() {
+        struct Stuck {
+            inner: FakeTui,
+        }
+        impl Terminal for Stuck {
+            fn screen(&self) -> String {
+                self.inner.screen()
+            }
+            fn columns(&self) -> u16 {
+                120
+            }
+            fn press(&self, bytes: &[u8]) -> anyhow::Result<()> {
+                if bytes == KEY_CLEAR_LINE {
+                    return Ok(());
+                }
+                self.inner.press(bytes)
+            }
+        }
+        let messages = many_messages(4);
+        let stuck = Stuck {
+            inner: fake_with(
+                &messages,
+                Quirks {
+                    stale_input_rows: 1,
+                    ..Quirks::default()
+                },
+            ),
+        };
+        let outcome = run(
+            &stuck,
+            &target_of(&messages, 1),
+            RewindAction::RestoreConversation,
+            &FAST,
+        )
+        .await;
+        assert!(!outcome.ok);
+        assert!(outcome.message.contains("入力欄"), "{}", outcome.message);
+        assert!(
+            !stuck
+                .inner
+                .press_log()
+                .iter()
+                .any(|bytes| bytes.as_slice() == KEY_ENTER),
+            "確かめられないまま Enter を送らない"
+        );
     }
 
     #[tokio::test]
@@ -1761,6 +2028,7 @@ mod tests {
         let target = RewindTarget {
             nth_from_latest: 0,
             text_head: "なんでもよい".to_string(),
+            same_text_after: None,
         };
         for (name, screen) in [
             ("作業中", WORKING),
@@ -1860,9 +2128,7 @@ mod tests {
     }
 
     #[test]
-    fn 成功の言葉は戻った本文があるときだけその旨を添える() {
-        assert!(success_message(RewindAction::RestoreBoth, true).contains("入力欄へ戻っています"));
-        assert!(!success_message(RewindAction::RestoreBoth, false).contains("入力欄"));
+    fn 成功の言葉は巻き戻しそのものだけを言い入力欄の話はしない() {
         for action in [
             RewindAction::RestoreBoth,
             RewindAction::RestoreConversation,
@@ -1870,7 +2136,9 @@ mod tests {
             RewindAction::SummarizeFrom,
             RewindAction::SummarizeUpTo,
         ] {
-            assert!(!success_message(action, false).is_empty());
+            let message = success_message(action);
+            assert!(!message.is_empty());
+            assert!(!message.contains("入力欄"), "{message}");
         }
     }
 }

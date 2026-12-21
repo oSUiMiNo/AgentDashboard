@@ -348,11 +348,20 @@ impl Browser {
         self.send(&message).await;
         let refused = self
             .wait_for(what, |message| {
-                matches!(message, ServerMessage::Error { .. })
+                matches!(
+                    message,
+                    ServerMessage::Error { .. } | ServerMessage::RewindOutcome { .. }
+                )
             })
             .await;
-        let ServerMessage::Error { message, .. } = refused else {
-            unreachable!()
+        let message = match refused {
+            ServerMessage::Error { message, .. } => message,
+            ServerMessage::RewindOutcome { outcome, op, .. } => {
+                assert!(!outcome.ok, "巻き戻しの断りが成功になっている: {what}");
+                assert!(op.is_some(), "断りは頼んだ画面の印を持って返る: {what}");
+                outcome.message
+            }
+            _ => unreachable!(),
         };
         // **他人のカードと知らないカードを呼び分けない**（IDの総当たりで存在を
         // 調べられないように）
@@ -452,8 +461,10 @@ async fn 他人のカードへの購読と操作は全部断られる() {
                     target: protocol::RewindTarget {
                         nth_from_latest: 0,
                         text_head: "こっそり".to_string(),
+                        same_text_after: None,
                     },
                     action: protocol::RewindAction::RestoreBoth,
+                    op: Some(protocol::ws::OpId::new()),
                 },
             ),
             (
@@ -3321,13 +3332,26 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                 matches!(
                     message,
                     ServerMessage::Error { card_id: Some(id), .. } if *id == card_id
+                ) || matches!(
+                    message,
+                    ServerMessage::RewindOutcome { card_id: id, .. } if *id == card_id
                 )
             })
             .await;
-        let ServerMessage::Error { message, kind, .. } = got else {
-            unreachable!()
-        };
-        (message, kind)
+        match got {
+            ServerMessage::Error { message, kind, .. } => (message, kind),
+            ServerMessage::RewindOutcome { outcome, op, .. } => {
+                assert!(!outcome.ok, "巻き戻しの断りが成功になっている");
+                assert!(op.is_some(), "断りは頼んだ画面の印を持って返る");
+                let kind = if outcome.message == "セッションが見つかりません" {
+                    ErrorKind::NotFound
+                } else {
+                    ErrorKind::Other
+                };
+                (outcome.message, kind)
+            }
+            _ => unreachable!(),
+        }
     }
 
     for backend in common::backends("tenancy-bodiless").await {
@@ -3389,8 +3413,10 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                         target: protocol::RewindTarget {
                             nth_from_latest: 0,
                             text_head: "こんにちは".to_string(),
+                            same_text_after: None,
                         },
                         action: protocol::RewindAction::RestoreBoth,
+                        op: Some(protocol::ws::OpId::new()),
                     },
                     ErrorKind::Other,
                 ),

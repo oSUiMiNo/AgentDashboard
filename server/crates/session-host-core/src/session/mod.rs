@@ -5494,8 +5494,15 @@ impl SessionManager {
         // **答えを待つ確認は、同じカードの次のフックが届いた時点で終わっている。**
         // ターミナルで答えられた（道具が動いた・ターンが終わった・次の入力が来た）ことは、
         // このフックの到着でしか分からない（操作の強化 設計§2-4）
-        if let Some(event) = prompt_ending_event(input.event) {
-            self.close_prompt(session, None, prompt::PromptEnd::Hook(event));
+        if let Some(request_id) = session
+            .prompt
+            .request_ended_by_hook(input.event, &input.payload)
+        {
+            self.close_prompt(
+                session,
+                Some(&request_id),
+                prompt::PromptEnd::Hook(input.event.as_str()),
+            );
         }
         let (changed, new_transcript) = session.apply_hook(input);
         // JSONL の場所が分かった／変わった時点でパーサへ監視を頼む。resume で別ファイルに
@@ -5570,7 +5577,9 @@ impl SessionManager {
         // **前の確認は、新しいのを出す前に消す**（設計§2-6）。確認は直列なので、前のはもう
         // ターミナルで答えられているか、フックが切れている。画面に2つ出さない
         self.close_prompt(session, None, prompt::PromptEnd::Superseded);
-        let (receiver, displaced) = session.prompt.open(pending.clone());
+        let (receiver, displaced) = session
+            .prompt
+            .open(pending.clone(), prompt::agent_of(payload));
         if let Some(displaced) = displaced {
             tracing::info!(
                 card_id = %session.card_id,
@@ -5619,6 +5628,7 @@ impl SessionManager {
         card_id: CardId,
         target: protocol::RewindTarget,
         action: protocol::RewindAction,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String> {
         let session = self
             .get(card_id)
@@ -5654,9 +5664,11 @@ impl SessionManager {
                     "巻き戻しを止めました"
                 );
             }
-            manager
-                .events
-                .emit(ServerMessage::RewindOutcome { card_id, outcome });
+            manager.events.emit(ServerMessage::RewindOutcome {
+                card_id,
+                outcome,
+                op,
+            });
         });
         Ok(())
     }
@@ -5710,6 +5722,9 @@ impl SessionManager {
                     %reason,
                     "確認への答えを断りました"
                 );
+                if reason.as_str() == prompt::HOOK_GONE {
+                    session.sync_prompt_meta(self.events.as_ref());
+                }
             })?;
         tracing::info!(
             %card_id,
@@ -6384,21 +6399,6 @@ impl SessionManager {
             session: Box::new(session.meta()),
         });
     }
-}
-
-/// 来たら「答えを待つ確認は終わった」と読めるフックの名前。
-///
-/// 道具の前後・ターンの終わり・次の入力・セッションの終わりのどれかが届いた時点で、
-/// ターミナルのダイアログは閉じている。**`PermissionRequest` 自身は含めない**（確認を出す側）。
-fn prompt_ending_event(event: state::HookEvent) -> Option<&'static str> {
-    use state::HookEvent::{
-        PostToolUse, PreToolUse, SessionEnd, Stop, StopFailure, UserPromptSubmit,
-    };
-    matches!(
-        event,
-        PreToolUse | PostToolUse | Stop | StopFailure | UserPromptSubmit | SessionEnd
-    )
-    .then(|| event.as_str())
 }
 
 fn ended_ok(exit_ok: bool, expected: bool, reported: bool, failed_to_start: bool) -> bool {

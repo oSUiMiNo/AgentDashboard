@@ -490,6 +490,11 @@ enum SessionCmd {
         /// 巻き戻す発言の先頭（60文字まで。一覧の表示と食い違えば止まる）
         #[arg(long, value_name = "文")]
         head: String,
+        /// 巻き戻す発言より後ろにある、同じ先頭の発言の数。付けると `--nth` を見ずに、
+        /// 一覧を最新の側から1行ずつ読んで本文で探す（`/model` などのコマンドが一覧に挟まっても
+        /// ずれない）。付けなければ `--nth` の番号で動く
+        #[arg(long, value_name = "N")]
+        same_text_after: Option<u32>,
         /// 巻き戻しの種類
         #[arg(long, value_enum)]
         action: RewindActionArg,
@@ -519,8 +524,8 @@ enum SessionCmd {
         /// 質問に答える。「質問文=選んだ値」。複数選べる質問は同じ質問文を繰り返す
         #[arg(long, value_name = "質問文=値")]
         choose: Vec<String>,
-        /// 権限確認を許可する
-        #[arg(long)]
+        /// 権限確認を許可する（`--request-id` が要る。読んだのと別の確認を許さないため）
+        #[arg(long, requires = "request_id")]
         allow: bool,
         /// 許可と一緒に、確認が出した候補（`session prompt` の「候補 N」）を適用する
         #[arg(long, value_name = "N", requires = "allow")]
@@ -535,12 +540,14 @@ enum SessionCmd {
         #[arg(long, requires = "deny")]
         interrupt: bool,
         /// プランを承認する。auto＝以後は自動で進める／manual＝以後も1つずつ確かめる
-        #[arg(long, value_name = "auto|manual", value_enum)]
+        /// （`--request-id` が要る。読んだのと別の確認を承認しないため）
+        #[arg(long, value_name = "auto|manual", value_enum, requires = "request_id")]
         approve_plan: Option<PlanModeArg>,
         /// プランの修正を頼む（承認せず、理由を Claude に返す）
         #[arg(long, value_name = "文")]
         revise: Option<String>,
-        /// 確認の要求ID。渡すと、いまの確認がそれと違うときは送らずに断る
+        /// 確認の要求 ID（`session prompt` の「要求 ID」）。いまの確認がそれと違うときは送らずに断る。
+        /// 許可（--allow）とプランの承認（--approve-plan）では必須
         #[arg(long, value_name = "ID")]
         request_id: Option<String>,
         #[command(flatten)]
@@ -1509,7 +1516,7 @@ async fn client_session(
         SessionCmd::Prompt { id, out } => {
             let (prompt, raw) = client::prompt_show(target, &id).await?;
             let human = match &prompt {
-                Some(prompt) => client::answer::render_prompt(prompt),
+                Some(prompt) => client::answer::render_prompt(prompt, &id),
                 None => "答えを待っている確認はありません".to_string(),
             };
             println!("{}", output::pick(out.json, &raw, &human));
@@ -1544,10 +1551,19 @@ async fn client_session(
             id,
             nth,
             head,
+            same_text_after,
             action,
             out,
         } => {
-            let outcome = client::rewind(target, &id, nth, &head, action.into_protocol()).await?;
+            let outcome = client::rewind(
+                target,
+                &id,
+                nth,
+                &head,
+                same_text_after,
+                action.into_protocol(),
+            )
+            .await?;
             println!("{}", output::pick(out.json, &outcome.raw, &outcome.human));
         }
         SessionCmd::Mode { id, mode, out } => {
@@ -2274,6 +2290,29 @@ mod tests {
         assert!(parsed(&["--harness"]).is_ok());
         assert!(parsed(&["--harness", "--json"]).is_ok());
         assert!(parsed(&["--harnes"]).is_err());
+    }
+
+    #[test]
+    fn 許可とプラン承認は要求idが無いと受け付けない() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["agentdashboard", "session", "answer", "abcd1234"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all)
+        };
+        assert!(parse(&["--allow"]).is_err(), "許可は要求 ID が要る");
+        assert!(
+            parse(&["--allow", "--suggestion", "0"]).is_err(),
+            "候補つきの許可も同じ"
+        );
+        assert!(
+            parse(&["--approve-plan", "auto"]).is_err(),
+            "プラン承認は要求 ID が要る"
+        );
+        assert!(parse(&["--allow", "--request-id", "r1"]).is_ok());
+        assert!(parse(&["--approve-plan", "manual", "--request-id", "r1"]).is_ok());
+        assert!(parse(&["--deny"]).is_ok(), "拒否は要求 ID を省いてよい");
+        assert!(parse(&["--revise", "直して"]).is_ok());
+        assert!(parse(&["--choose", "色は？=赤"]).is_ok());
     }
 
     #[test]

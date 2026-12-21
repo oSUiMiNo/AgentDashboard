@@ -125,9 +125,13 @@ pub const MODE_CAP: Duration = Duration::from_secs(60);
 pub const EFFORT_CAP: Duration = Duration::from_secs(30);
 /// 確認への答え。答えを渡してから確認が消えた知らせが届くまでは1往復ぶん
 pub const PROMPT_CAP: Duration = Duration::from_secs(30);
+
+/// 確認が消えた知らせのあとに、同じ答えへの断りが続いて来ないかを待つ時間。
+pub const PROMPT_SETTLE: Duration = Duration::from_millis(500);
 /// 巻き戻し。画面を1キーずつ読む作業で、**要約は数十秒〜2分かかる**（セッションホスト側の
-/// 上限 150 秒に、メニューを開く・選ぶ時間を足した）。先に CLI が諦めないこと
-pub const REWIND_CAP: Duration = Duration::from_secs(200);
+/// 上限 150 秒に、メニューを開く・選ぶ時間を足した）。先に CLI が諦めないこと。**画面の待ち
+/// （`REWIND_RESULT_WAIT_MS`）と同じ長さにそろえてある**
+pub const REWIND_CAP: Duration = Duration::from_secs(210);
 /// 名前を付ける（名前付け設計§11-2）。**記録へ書くだけ**なので PTY を待たない
 pub const NICKNAME_CAP: Duration = Duration::from_secs(30);
 /// メモの反映。**記録へ書いてから配られる**（設計§9-1）ので、待つのは1往復ぶん。
@@ -249,14 +253,20 @@ pub enum Goal {
     /// `effort`：`statusLine` が告げたエフォートが要求した段階になる。**接続直後の写しが
     /// もう頼んだ段階なら、そこで満ちる**（もう切り替わっているので送り直しは起きない）
     EffortApplied { card: CardId, level: String },
-    /// `answer`：答えた確認が消える（`Prompt` の便が、`null` か別の確認になる）。
+    /// `answer`：答えた確認が消える（`Prompt` の便が `null` になる）。
     ///
     /// **`SessionUpsert` の写しでは決めない。** 接続直後の写しは、答えが断られる前に
-    /// 「確認が無い」と見えることがあり、断られたのに満ちてしまう。断りは `Error` が決める
+    /// 「確認が無い」と見えることがあり、断られたのに満ちてしまう。断りは `Error` が決める。
+    ///
+    /// **別の確認に替わったときは満たさない。** 答えが届いたのか、別の確認が先に追い出したのかを
+    /// この知らせだけでは決められないので、断りとして終え、確かめ直してもらう
     PromptAnswered { card: CardId, request_id: String },
     /// `rewind`：そのカードの `RewindOutcome` が来る。**`ok: false` はその場で断り**として落ちる
-    /// （止めた画面を添える）。結果は1回きりの知らせなので、写しでは決めない
-    Rewound { card: CardId },
+    /// （止めた画面を添える）。結果は1回きりの知らせなので、写しでは決めない。
+    ///
+    /// **自分の頼みの印（`op`）が付いた結果だけを受け取る。** 同じカードを別の画面が巻き戻して
+    /// いても、その結果を自分の答えと取り違えない。印の無い結果（古い PC）だけは、カードで受ける
+    Rewound { card: CardId, op: OpId },
 }
 
 impl Goal {
@@ -498,14 +508,17 @@ impl Goal {
                 _ => Step::Continue,
             },
             Self::PromptAnswered { card, request_id } => match message {
-                ServerMessage::Prompt { card_id, prompt }
-                    if card_id == card
-                        && prompt
-                            .as_ref()
-                            .is_none_or(|prompt| &prompt.request_id != request_id) =>
-                {
-                    done("確認に答えました".to_string(), message)
-                }
+                ServerMessage::Prompt {
+                    card_id,
+                    prompt: None,
+                } if card_id == card => done("確認に答えました".to_string(), message),
+                ServerMessage::Prompt {
+                    card_id,
+                    prompt: Some(other),
+                } if card_id == card && &other.request_id != request_id => Step::Fail(
+                    "別の確認に替わりました。答えが届いたかは確かめられません（`session prompt` で今の確認を読み直してください）"
+                        .to_string(),
+                ),
                 ServerMessage::SessionUpsert { session } if session.card_id == *card => {
                     if let SessionStatus::Ended { .. } = session.status {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
@@ -514,8 +527,12 @@ impl Goal {
                 }
                 _ => Step::Continue,
             },
-            Self::Rewound { card } => match message {
-                ServerMessage::RewindOutcome { card_id, outcome } if card_id == card => {
+            Self::Rewound { card, op } => match message {
+                ServerMessage::RewindOutcome {
+                    card_id,
+                    outcome,
+                    op: answered,
+                } if card_id == card && answered.is_none_or(|answered| answered == *op) => {
                     if outcome.ok {
                         let human = match &outcome.restored_text {
                             Some(text) => format!("{}\n戻った本文：{text}", outcome.message),
@@ -581,7 +598,7 @@ impl Goal {
             | Self::ModeApplied { card, .. }
             | Self::EffortApplied { card, .. }
             | Self::PromptAnswered { card, .. }
-            | Self::Rewound { card } => Some(card),
+            | Self::Rewound { card, .. } => Some(card),
             // **メモはカードに紐づかない**（宛先はアカウントか CLI セッション）
             Self::MemosSeen { .. } => None,
         }
@@ -1663,13 +1680,16 @@ mod tests {
             }),
             Step::Done(_)
         ));
-        assert!(matches!(
-            goal.observe(&ServerMessage::Prompt {
-                card_id: card,
-                prompt: Some(prompt("b"))
-            }),
-            Step::Done(_)
-        ));
+        assert!(
+            matches!(
+                goal.observe(&ServerMessage::Prompt {
+                    card_id: card,
+                    prompt: Some(prompt("b"))
+                }),
+                Step::Fail(ref text) if text.contains("別の確認に替わりました")
+            ),
+            "別の確認に替わったときは成功にしない"
+        );
         // 断り（同じカード宛ての Error）は即失敗
         assert!(matches!(
             goal.observe(&ServerMessage::Error {

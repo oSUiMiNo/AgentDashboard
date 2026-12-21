@@ -94,7 +94,7 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// `session prompt` の人向けの表示。**道具の入力は先頭だけ**（長い入力を端末へ流さない）。
-pub fn render_prompt(prompt: &PendingPrompt) -> String {
+pub fn render_prompt(prompt: &PendingPrompt, card: &str) -> String {
     let mut lines = vec![
         format!("要求ID       : {}", prompt.request_id),
         format!(
@@ -176,7 +176,52 @@ pub fn render_prompt(prompt: &PendingPrompt) -> String {
             lines.push(format!("プラン       : {}", clip(plan, 160)));
         }
     }
+    lines.push("答え方（読んだこの確認にだけ当てるので、要求 ID を付ける）:".to_string());
+    lines.extend(answer_examples(prompt, card));
     lines.join("\n")
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn answer_examples(prompt: &PendingPrompt, card: &str) -> Vec<String> {
+    let base = format!(
+        "agentdashboard session answer {card} --request-id {}",
+        prompt.request_id
+    );
+    match prompt.kind {
+        PromptKind::Question => {
+            let first = prompt
+                .tool_input
+                .get("questions")
+                .and_then(Value::as_array)
+                .and_then(|questions| questions.first())
+                .and_then(|question| {
+                    let text = question.get("question").and_then(Value::as_str)?;
+                    let label = question
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .and_then(|options| options.first())
+                        .and_then(|option| option.get("label"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("選んだ値");
+                    Some(format!("{text}={label}"))
+                })
+                .unwrap_or_else(|| "質問文=選んだ値".to_string());
+            vec![
+                format!("  {base} --choose {}", shell_quote(&first)),
+                format!("  {base} --deny"),
+            ]
+        }
+        PromptKind::Permission => vec![format!("  {base} --allow"), format!("  {base} --deny")],
+        PromptKind::Plan => vec![
+            format!("  {base} --approve-plan auto"),
+            format!("  {base} --approve-plan manual"),
+            format!("  {base} --revise {}", shell_quote("直してほしい点")),
+            format!("  {base} --deny"),
+        ],
+    }
 }
 
 #[cfg(test)]
@@ -319,7 +364,7 @@ mod tests {
             permission_mode: None,
             requested_at: 0,
         };
-        let text = render_prompt(&question);
+        let text = render_prompt(&question, "c1");
         assert!(text.contains("質問"), "{text}");
         assert!(text.contains("色は？（複数選べる）"), "{text}");
         assert!(
@@ -334,7 +379,7 @@ mod tests {
             suggestions: vec![serde_json::json!({"type": "addRules"})],
             ..question.clone()
         };
-        let text = render_prompt(&permission);
+        let text = render_prompt(&permission, "c1");
         assert!(
             text.contains("権限確認") && text.contains("ls -la"),
             "{text}"
@@ -346,8 +391,22 @@ mod tests {
             tool_name: "ExitPlanMode".to_string(),
             tool_input: serde_json::json!({"plan": "1. やる"}),
             suggestions: vec![],
-            ..question
+            ..question.clone()
         };
-        assert!(render_prompt(&plan).contains("1. やる"));
+        assert!(render_prompt(&plan, "c1").contains("1. やる"));
+        assert!(
+            text.contains("session answer c1 --request-id r --allow"),
+            "{text}"
+        );
+        let plan_text = render_prompt(&plan, "c1");
+        assert!(
+            plan_text.contains("session answer c1 --request-id r --approve-plan auto"),
+            "{plan_text}"
+        );
+        let question_text = render_prompt(&question, "c1");
+        assert!(
+            question_text.contains("--request-id r --choose '色は？=赤'"),
+            "{question_text}"
+        );
     }
 }

@@ -626,6 +626,11 @@ async fn handle_request(
     if let Some(card_id) = target_card(&request)
         && state.registry.owned(identity.account_id, card_id).is_none()
     {
+        // 巻き戻しは結果の便で断る（画面の「巻き戻しています」を解くため）
+        if let ClientMessage::Rewind { op, .. } = &request {
+            send_rewind_refusal(outbound, card_id, NOT_FOUND.to_string(), *op).await;
+            return;
+        }
         // **他人のカードと知らないカードを呼び分けない**（IDの総当たりで存在を
         // 調べられないように）
         //
@@ -794,19 +799,20 @@ async fn handle_request(
             card_id,
             target,
             action,
+            op,
         } => {
             if !state.agent.exists(card_id) {
-                send_error(
+                send_rewind_refusal(
                     outbound,
-                    Some(card_id),
+                    card_id,
                     bodiless_reason(state, identity, card_id, Attempt::Rewind),
-                    ErrorKind::Other,
+                    op,
                 )
                 .await;
                 return;
             }
-            if let Err(message) = state.agent.rewind(card_id, target, action).await {
-                send_error(outbound, Some(card_id), message, ErrorKind::Other).await;
+            if let Err(message) = state.agent.rewind(card_id, target, action, op).await {
+                send_rewind_refusal(outbound, card_id, message, op).await;
             }
         }
 
@@ -1577,6 +1583,32 @@ async fn send_error_for(
             busy: None,
             withdrawn: None,
             ops,
+        },
+    )
+    .await;
+}
+
+/// 巻き戻しを始める前の断りを、結果（`RewindOutcome`）として**頼んだ接続にだけ**返す。
+///
+/// 通常の `Error` で返すと、頼んだ画面の「巻き戻しています」が解けない（`Error` は
+/// カードの断りとして出るだけで、巻き戻しの結果ではない）。始めたあとの断りと同じ形に揃える
+async fn send_rewind_refusal(
+    outbound: &mpsc::Sender<Message>,
+    card_id: CardId,
+    message: String,
+    op: Option<protocol::ws::OpId>,
+) {
+    send_json(
+        outbound,
+        ServerMessage::RewindOutcome {
+            card_id,
+            outcome: protocol::RewindOutcome {
+                ok: false,
+                message,
+                restored_text: None,
+                stopped_screen: None,
+            },
+            op,
         },
     )
     .await;

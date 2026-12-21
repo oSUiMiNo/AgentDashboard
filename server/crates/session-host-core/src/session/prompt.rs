@@ -13,6 +13,7 @@
 //! しない（設計§5）。古い画面の答えが別の確認に当たらないよう、合わなければ断る。
 
 use super::{Session, SessionManager, now_ms};
+use crate::state::HookEvent;
 use protocol::{PendingPrompt, PlanApproveMode, PromptAnswer, PromptKind, QuestionAnswer};
 use serde_json::{Map, Value, json};
 use std::{
@@ -62,7 +63,40 @@ pub enum Reply {
 
 struct Held {
     prompt: PendingPrompt,
+    agent_id: Option<String>,
     reply: oneshot::Sender<Reply>,
+}
+
+pub fn agent_of(payload: &Value) -> Option<String> {
+    payload
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+fn same_call(prompt: &PendingPrompt, payload: &Value) -> bool {
+    let name = payload.get("tool_name").and_then(Value::as_str);
+    let input = payload.get("tool_input").unwrap_or(&Value::Null);
+    name == Some(prompt.tool_name.as_str()) && *input == prompt.tool_input
+}
+
+pub fn hook_ends_prompt(
+    event: HookEvent,
+    payload: &Value,
+    prompt: &PendingPrompt,
+    prompt_agent: Option<&str>,
+) -> bool {
+    let same_actor = agent_of(payload).as_deref() == prompt_agent;
+    match event {
+        HookEvent::Stop
+        | HookEvent::StopFailure
+        | HookEvent::UserPromptSubmit
+        | HookEvent::SessionEnd => true,
+        HookEvent::PostToolUse => same_actor && same_call(prompt, payload),
+        HookEvent::PreToolUse => same_actor && !same_call(prompt, payload),
+        _ => false,
+    }
 }
 
 /// カードごとの、いま答えを待っている確認。
@@ -78,13 +112,21 @@ impl PromptCell {
     /// 新しい確認を置く。**前の確認があれば、先に消す**（確認は直列。設計§2-6）。
     ///
     /// 戻り値は（返事を待つ口, 追い出した前の確認）。
-    pub fn open(&self, prompt: PendingPrompt) -> (oneshot::Receiver<Reply>, Option<PendingPrompt>) {
+    pub fn open(
+        &self,
+        prompt: PendingPrompt,
+        agent_id: Option<String>,
+    ) -> (oneshot::Receiver<Reply>, Option<PendingPrompt>) {
         let (reply, receiver) = oneshot::channel();
         let previous = self
             .held
             .lock()
             .expect("ロックが壊れていない")
-            .replace(Held { prompt, reply });
+            .replace(Held {
+                prompt,
+                agent_id,
+                reply,
+            });
         let displaced = previous.map(|held| {
             let _ = held.reply.send(Reply::Gone);
             held.prompt
@@ -99,6 +141,13 @@ impl PromptCell {
             .expect("ロックが壊れていない")
             .as_ref()
             .map(|held| held.prompt.clone())
+    }
+
+    pub fn request_ended_by_hook(&self, event: HookEvent, payload: &Value) -> Option<String> {
+        let held = self.held.lock().expect("ロックが壊れていない");
+        let held = held.as_ref()?;
+        hook_ends_prompt(event, payload, &held.prompt, held.agent_id.as_deref())
+            .then(|| held.prompt.request_id.clone())
     }
 
     /// 確認を取り出して、待っている受け口へ「返せる答えは無い」と答える。
@@ -137,7 +186,9 @@ impl PromptCell {
         }
         let body = make(&current.prompt)?;
         let taken = held.take().expect("直前に在ることを確かめた");
-        let _ = taken.reply.send(Reply::Body(body));
+        if taken.reply.send(Reply::Body(body)).is_err() {
+            return Err(HOOK_GONE.to_string());
+        }
         Ok(taken.prompt)
     }
 }
@@ -208,6 +259,10 @@ impl PromptWaiter {
 /// 答える先の確認が無いときの断り文。
 pub const NO_PENDING: &str =
     "答えを待っている確認はありません（ターミナルで答えられたか、時間切れです）";
+
+/// 答えを返す先のフックがもう切れていたときの断り文（ターミナルで答えられた・フックが落ちた）。
+pub const HOOK_GONE: &str =
+    "答えを渡せませんでした（ターミナルで答えられたか、確認を待つフックがもう切れています）";
 
 /// 要求 ID が合わないときの断り文。
 pub const STALE_PROMPT: &str =
@@ -686,7 +741,7 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 権限();
         let request_id = prompt.request_id.clone();
-        let (mut receiver, displaced) = cell.open(prompt);
+        let (mut receiver, displaced) = cell.open(prompt, None);
         assert!(displaced.is_none());
         assert!(receiver.try_recv().is_err(), "答えるまでは何も来ない");
 
@@ -707,13 +762,27 @@ mod tests {
     fn 要求idが違えば答えを捨てて確認は残す() {
         let cell = PromptCell::default();
         let prompt = 権限();
-        let (mut receiver, _) = cell.open(prompt.clone());
+        let (mut receiver, _) = cell.open(prompt.clone(), None);
         let err = cell
             .answer("古いid", |_| Ok("{}".to_string()))
             .expect_err("断られること");
         assert_eq!(err, STALE_PROMPT);
         assert_eq!(cell.current(), Some(prompt));
         assert!(receiver.try_recv().is_err(), "受け口には何も流れない");
+    }
+
+    #[test]
+    fn 受け口がもう切れていたら答えは渡せず断る() {
+        let cell = PromptCell::default();
+        let prompt = 権限();
+        let id = prompt.request_id.clone();
+        let (receiver, _) = cell.open(prompt, None);
+        drop(receiver);
+        let err = cell
+            .answer(&id, |_| Ok("{}".to_string()))
+            .expect_err("渡せなかったと断ること");
+        assert_eq!(err, HOOK_GONE);
+        assert!(cell.current().is_none(), "切れた確認は残さない");
     }
 
     #[test]
@@ -730,7 +799,7 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 質問();
         let id = prompt.request_id.clone();
-        let (mut receiver, _) = cell.open(prompt);
+        let (mut receiver, _) = cell.open(prompt, None);
         assert!(
             cell.answer(&id, |prompt| build_reply(
                 prompt,
@@ -746,9 +815,9 @@ mod tests {
     fn 次の確認は前の確認を追い出して受け口へ返せる答えは無いと伝える() {
         let cell = PromptCell::default();
         let first = 権限();
-        let (mut first_receiver, _) = cell.open(first.clone());
+        let (mut first_receiver, _) = cell.open(first.clone(), None);
         let second = プラン();
-        let (_second_receiver, displaced) = cell.open(second.clone());
+        let (_second_receiver, displaced) = cell.open(second.clone(), None);
         assert_eq!(displaced, Some(first));
         assert!(matches!(
             first_receiver.try_recv().expect("前の受け口へ伝わる"),
@@ -762,7 +831,7 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 権限();
         let id = prompt.request_id.clone();
-        let (mut receiver, _) = cell.open(prompt);
+        let (mut receiver, _) = cell.open(prompt, None);
         assert!(cell.close(Some("別のid")).is_none(), "別の確認は消さない");
         assert!(cell.current().is_some());
         assert_eq!(cell.close(Some(&id)).map(|p| p.request_id), Some(id));
