@@ -371,6 +371,8 @@ pub fn hello(name: &str) -> AgentMessage {
         supports_effort: true,
         supports_prompt_answer: true,
         supports_rewind: true,
+        supports_rewind_by_text: true,
+        supports_relay_key: true,
     }
 }
 

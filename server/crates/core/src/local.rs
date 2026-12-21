@@ -314,9 +314,13 @@ impl SessionHost for LocalSessionHost {
             .manager
             .get(card_id)
             .ok_or_else(|| self.absent(card_id, Attempt::Send))?;
-        session
-            .write_input(bytes)
-            .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))
+        session.write_terminal_input(bytes).map_err(|err| {
+            if session.is_rewinding() {
+                format!("{err:#}")
+            } else {
+                format!("端末へ書き込めませんでした: {err:#}")
+            }
+        })
     }
 
     fn resize(&self, card_id: CardId, cols: u16, rows: u16) {
@@ -417,11 +421,25 @@ impl SessionHost for LocalSessionHost {
         card_id: CardId,
         request_id: String,
         answer: protocol::PromptAnswer,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String> {
         if self.manager.get(card_id).is_none() {
             return Err(self.absent(card_id, Attempt::Answer));
         }
-        self.manager.answer_prompt(card_id, &request_id, &answer)
+        self.manager
+            .answer_prompt_op(card_id, &request_id, &answer, op)
+    }
+
+    async fn relay_key(
+        &self,
+        card_id: CardId,
+        key: String,
+        requested_at: protocol::Timestamp,
+    ) -> Result<(), String> {
+        if self.manager.get(card_id).is_none() {
+            return Err(self.absent(card_id, Attempt::Send));
+        }
+        self.manager.press_relay_key(card_id, &key, requested_at)
     }
 
     async fn rewind(

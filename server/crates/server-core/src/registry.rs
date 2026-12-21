@@ -247,6 +247,12 @@ pub struct SessionRecord {
     /// ローカルモードでは「前回の起動が残した記録」が `false` になる。PTY は
     /// 再起動で道連れなので、戻ってきたカードは履歴だけが読める抜け殻になる。
     live: AtomicBool,
+    /// 答えを待つ確認・画面の中継を、**このサーバー自身が持っている接続**から受け取ったか。
+    ///
+    /// DB の読み直しは、この2つの控えを持たない行で手元を上書きする。このサーバーが接続を
+    /// 持つカードは、読み直しの間も配った値が正しいので残す。別のサーバーから回ってきた値は、
+    /// そのサーバーが次に配り直すまで古い恐れがあるので、読み直しでは戻さない。
+    held_here: AtomicBool,
     /// 配った**起こし直しの終わった断り**と、それが答える頼みの番号（実装レビュー Astra 4・
     /// 第6回 Astra 3）。新しい順に最大 [`REVIVE_REFUSALS_KEPT`] 件。
     ///
@@ -281,6 +287,7 @@ impl SessionRecord {
             transcript_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
             next_seq: tokio::sync::Mutex::new(next_seq),
             live: AtomicBool::new(live),
+            held_here: AtomicBool::new(false),
             revive_refusals: Mutex::new(VecDeque::new()),
         }
     }
@@ -1772,6 +1779,9 @@ impl SessionRegistry {
                     },
                 );
             }
+            if !live {
+                record.held_here.store(false, Ordering::Relaxed);
+            }
             record.live.store(live, Ordering::Relaxed);
             self.publish(
                 record.account_id,
@@ -2330,6 +2340,7 @@ impl SessionRegistry {
                     let mut meta = record.meta.lock().expect("ロックが壊れていない");
                     meta.pending_prompt = prompt.clone();
                 }
+                record.held_here.store(false, Ordering::Relaxed);
                 record.live.store(true, Ordering::Relaxed);
                 self.publish_local(account_id, ServerMessage::Prompt { card_id, prompt });
             }
@@ -2342,6 +2353,7 @@ impl SessionRegistry {
                     let mut meta = record.meta.lock().expect("ロックが壊れていない");
                     meta.screen_relay = relay.clone();
                 }
+                record.held_here.store(false, Ordering::Relaxed);
                 record.live.store(true, Ordering::Relaxed);
                 self.publish_local(account_id, ServerMessage::ScreenRelay { card_id, relay });
             }
@@ -2599,6 +2611,18 @@ impl SessionRegistry {
                 .and_then(|record| record.meta().context_usage);
             // **エフォートも同じ**（列を持たない値なので、かぶせないと読み直しのたびに消える）
             meta.effort = known.as_ref().and_then(|record| record.meta().effort);
+            // **答えを待つ確認と画面の中継も、このサーバー自身が接続を持つカードの分だけ引き直す。**
+            // どちらも DB に列が無いので、かぶせないと読み直しのたびに画面から消え、
+            // 答えを待つ確認が答えられなくなる。別のサーバー由来の値は、そのサーバーが
+            // 配り直すまで古い恐れがあるので戻さない
+            if let Some(record) = known
+                .as_ref()
+                .filter(|record| record.held_here.load(Ordering::Relaxed))
+            {
+                let held = record.meta.lock().expect("ロックが壊れていない");
+                meta.pending_prompt = held.pending_prompt.clone();
+                meta.screen_relay = held.screen_relay.clone();
+            }
             let record = match known {
                 Some(record) => record,
                 None => match self.record_for(account_id, card_id).await? {
@@ -3374,6 +3398,7 @@ impl SessionRegistry {
             let mut meta = record.meta.lock().expect("ロックが壊れていない");
             meta.pending_prompt = prompt.clone();
         }
+        record.held_here.store(true, Ordering::Relaxed);
         record.live.store(true, Ordering::Relaxed);
         self.publish(record.account_id, ServerMessage::Prompt { card_id, prompt });
     }
@@ -3392,6 +3417,7 @@ impl SessionRegistry {
             let mut meta = record.meta.lock().expect("ロックが壊れていない");
             meta.screen_relay = relay.clone();
         }
+        record.held_here.store(true, Ordering::Relaxed);
         record.live.store(true, Ordering::Relaxed);
         self.publish(
             record.account_id,

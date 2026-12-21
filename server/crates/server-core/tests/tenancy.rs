@@ -451,6 +451,7 @@ async fn 他人のカードへの購読と操作は全部断られる() {
                     card_id,
                     request_id: "x".to_string(),
                     answer: protocol::PromptAnswer::Allow { suggestion: None },
+                    op: None,
                 },
             ),
             // 巻き戻しは**他人のセッションの会話・コードを巻き戻せる**口（操作の強化 設計§4-4）
@@ -3335,11 +3336,26 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                 ) || matches!(
                     message,
                     ServerMessage::RewindOutcome { card_id: id, .. } if *id == card_id
+                ) || matches!(
+                    message,
+                    ServerMessage::PromptResult { card_id: id, .. } if *id == card_id
                 )
             })
             .await;
         match got {
             ServerMessage::Error { message, kind, .. } => (message, kind),
+            ServerMessage::PromptResult {
+                ok, op, message, ..
+            } => {
+                assert!(!ok, "確認への答えの断りが成功になっている");
+                assert!(op.is_some(), "断りは頼んだ画面の印を持って返る");
+                let kind = if message == "セッションが見つかりません" {
+                    ErrorKind::NotFound
+                } else {
+                    ErrorKind::Other
+                };
+                (message, kind)
+            }
             ServerMessage::RewindOutcome { outcome, op, .. } => {
                 assert!(!outcome.ok, "巻き戻しの断りが成功になっている");
                 assert!(op.is_some(), "断りは頼んだ画面の印を持って返る");
@@ -3403,6 +3419,7 @@ async fn 自分の眠っているカードへの操作は理由つきで断ら�
                         card_id,
                         request_id: "x".to_string(),
                         answer: protocol::PromptAnswer::Allow { suggestion: None },
+                        op: Some(protocol::ws::OpId::new()),
                     },
                     ErrorKind::Other,
                 ),

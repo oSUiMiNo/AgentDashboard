@@ -314,6 +314,10 @@ fn mismatch(prompt: &PendingPrompt, answer: &PromptAnswer) -> String {
 }
 
 /// 質問の答えを、`answers` の辞書（質問文 → 値）にする。複数は `", "` で繋ぐ。
+///
+/// **全部の質問に答えがあること・単一選択は値が1つだけ・同じ質問や同じ値の重複が無いこと**を
+/// 確かめる（一部の質問だけの答えで、確認が確定してしまわないため）。満たさなければ、何が
+/// 足りないか・多いかを言って断る（確認は残る）。
 fn question_answers(
     prompt: &PendingPrompt,
     answers: &[QuestionAnswer],
@@ -321,29 +325,73 @@ fn question_answers(
     if answers.is_empty() {
         return Err("答えが1つもありません".to_string());
     }
-    let asked: Vec<&str> = prompt
+    let asked: Vec<(&str, bool)> = prompt
         .tool_input
         .get("questions")
         .and_then(Value::as_array)
         .map(|questions| {
             questions
                 .iter()
-                .filter_map(|question| question.get("question").and_then(Value::as_str))
+                .filter_map(|question| {
+                    let text = question.get("question").and_then(Value::as_str)?;
+                    let multi = question
+                        .get("multiSelect")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Some((text, multi))
+                })
                 .collect()
         })
         .unwrap_or_default();
     let mut map = Map::new();
     for answer in answers {
-        if !asked.is_empty() && !asked.contains(&answer.question.as_str()) {
+        let known = asked.iter().find(|(text, _)| *text == answer.question);
+        if !asked.is_empty() && known.is_none() {
             return Err(format!(
                 "聞かれていない質問への答えです：{}",
+                answer.question
+            ));
+        }
+        if map.contains_key(&answer.question) {
+            return Err(format!(
+                "同じ質問への答えが2つあります：{}",
                 answer.question
             ));
         }
         if answer.values.is_empty() || answer.values.iter().all(|value| value.is_empty()) {
             return Err(format!("選択が空です：{}", answer.question));
         }
+        if let Some((_, multi)) = known
+            && !multi
+            && answer.values.len() != 1
+        {
+            return Err(format!(
+                "複数は選べない質問です（1つだけ選んでください）：{}",
+                answer.question
+            ));
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for value in &answer.values {
+            if seen.contains(&value.as_str()) {
+                return Err(format!(
+                    "同じ値が重ねて選ばれています（{value}）：{}",
+                    answer.question
+                ));
+            }
+            seen.push(value);
+        }
         map.insert(answer.question.clone(), json!(answer.values.join(", ")));
+    }
+    let missing: Vec<&str> = asked
+        .iter()
+        .map(|(text, _)| *text)
+        .filter(|text| !map.contains_key(*text))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "まだ答えていない質問があります（全部の質問に答えてください）：{}",
+            missing.join(" ／ ")
+        ));
     }
     Ok(map)
 }
@@ -718,6 +766,61 @@ mod tests {
         assert!(
             build_reply(&質問(), &PromptAnswer::Question { answers: vec![] }).is_err(),
             "答えが1つも無い"
+        );
+    }
+
+    #[test]
+    fn 質問は全部に答えがそろい単一選択は1つだけで重複が無いときだけ通る() {
+        let ask = |answers: Vec<(&str, Vec<&str>)>| PromptAnswer::Question {
+            answers: answers
+                .into_iter()
+                .map(|(question, values)| QuestionAnswer {
+                    question: question.to_string(),
+                    values: values.into_iter().map(str::to_string).collect(),
+                })
+                .collect(),
+        };
+        let partial = build_reply(&質問(), &ask(vec![("好きな果物は？", vec!["りんご"])]))
+            .expect_err("残りの質問が未回答なら断る");
+        assert!(partial.contains("色は？"), "足りない質問を言う: {partial}");
+        let two = build_reply(
+            &質問(),
+            &ask(vec![
+                ("好きな果物は？", vec!["りんご"]),
+                ("色は？", vec!["赤", "青"]),
+            ]),
+        )
+        .expect_err("単一選択に2つは断る");
+        assert!(two.contains("色は？"), "{two}");
+        let dup = build_reply(
+            &質問(),
+            &ask(vec![
+                ("好きな果物は？", vec!["りんご", "りんご"]),
+                ("色は？", vec!["赤"]),
+            ]),
+        )
+        .expect_err("重複は断る");
+        assert!(dup.contains("りんご"), "{dup}");
+        let twice = build_reply(
+            &質問(),
+            &ask(vec![
+                ("好きな果物は？", vec!["りんご"]),
+                ("好きな果物は？", vec!["みかん"]),
+                ("色は？", vec!["赤"]),
+            ]),
+        )
+        .expect_err("同じ質問を2回は断る");
+        assert!(twice.contains("2つ"), "{twice}");
+        assert!(
+            build_reply(
+                &質問(),
+                &ask(vec![
+                    ("好きな果物は？", vec!["りんご", "みかん"]),
+                    ("色は？", vec!["赤"]),
+                ]),
+            )
+            .is_ok(),
+            "全部に答えがそろえば通る"
         );
     }
 

@@ -631,6 +631,10 @@ async fn handle_request(
             send_rewind_refusal(outbound, card_id, NOT_FOUND.to_string(), *op).await;
             return;
         }
+        if let ClientMessage::AnswerPrompt { op, .. } = &request {
+            send_prompt_refusal(outbound, card_id, NOT_FOUND.to_string(), *op).await;
+            return;
+        }
         // **他人のカードと知らないカードを呼び分けない**（IDの総当たりで存在を
         // 調べられないように）
         //
@@ -775,18 +779,40 @@ async fn handle_request(
             card_id,
             request_id,
             answer,
+            op,
+        } => {
+            if !state.agent.exists(card_id) {
+                let message = bodiless_reason(state, identity, card_id, Attempt::Answer);
+                send_prompt_refusal(outbound, card_id, message, op).await;
+                return;
+            }
+            if let Err(message) = state
+                .agent
+                .answer_prompt(card_id, request_id, answer, op)
+                .await
+            {
+                send_prompt_refusal(outbound, card_id, message, op).await;
+            }
+        }
+
+        // 画面の中継の台から押したキー。**押した中継がまだ出ていて、画面にそのダイアログが
+        // 残っているかの確かめは向こう側が持つ**。送らなかった理由は、押した接続にだけ返す
+        ClientMessage::RelayKey {
+            card_id,
+            key,
+            requested_at,
         } => {
             if !state.agent.exists(card_id) {
                 send_error(
                     outbound,
                     Some(card_id),
-                    bodiless_reason(state, identity, card_id, Attempt::Answer),
+                    bodiless_reason(state, identity, card_id, Attempt::Send),
                     ErrorKind::Other,
                 )
                 .await;
                 return;
             }
-            if let Err(message) = state.agent.answer_prompt(card_id, request_id, answer).await {
+            if let Err(message) = state.agent.relay_key(card_id, key, requested_at).await {
                 send_error(outbound, Some(card_id), message, ErrorKind::Other).await;
             }
         }
@@ -1305,7 +1331,9 @@ async fn handle_request(
 /// 頼みを足したら、ここにも足すこと。
 fn request_op(request: &ClientMessage) -> Option<protocol::ws::OpId> {
     match request {
-        ClientMessage::Kill { op, .. } | ClientMessage::ReviveSession { op, .. } => *op,
+        ClientMessage::Kill { op, .. }
+        | ClientMessage::ReviveSession { op, .. }
+        | ClientMessage::AnswerPrompt { op, .. } => *op,
         _ => None,
     }
 }
@@ -1323,6 +1351,7 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::SetModel { card_id, .. }
         | ClientMessage::SetEffort { card_id, .. }
         | ClientMessage::AnswerPrompt { card_id, .. }
+        | ClientMessage::RelayKey { card_id, .. }
         | ClientMessage::Rewind { card_id, .. }
         | ClientMessage::SendInput { card_id, .. }
         | ClientMessage::Resize { card_id, .. }
@@ -1609,6 +1638,32 @@ async fn send_rewind_refusal(
                 stopped_screen: None,
             },
             op,
+        },
+    )
+    .await;
+}
+
+/// 確認への答えを受け口へ渡せなかった断りを返す。**印が付いた答えは、結果
+/// （`PromptResult`）として頼んだ接続にだけ返す**——通常の `Error` で返すと、頼んだ画面の
+/// 「送っています」を、どの答えへの断りかを決めて解けない。印の無い答え（古い画面）は
+/// 今までどおり `Error`
+async fn send_prompt_refusal(
+    outbound: &mpsc::Sender<Message>,
+    card_id: CardId,
+    message: String,
+    op: Option<protocol::ws::OpId>,
+) {
+    if op.is_none() {
+        send_error(outbound, Some(card_id), message, ErrorKind::Other).await;
+        return;
+    }
+    send_json(
+        outbound,
+        ServerMessage::PromptResult {
+            card_id,
+            op,
+            ok: false,
+            message,
         },
     )
     .await;

@@ -165,6 +165,10 @@ impl AskingCell {
         self.by_screen.load(Ordering::Relaxed)
     }
 
+    pub(super) fn adopt(&self) {
+        self.by_screen.store(true, Ordering::Relaxed);
+    }
+
     pub(super) fn after_hook(&self, input: &HookInput) {
         if input.event == HookEvent::Notification
             && input.notification_type() == Some(PERMISSION_PROMPT)
@@ -175,6 +179,22 @@ impl AskingCell {
 }
 
 impl Session {
+    /// 確認のフックが切れた（ターミナルで答えられた・フックが落ちた）あと、フックが立てた
+    /// 「権限確認待ち」の持ち主を画面へ渡す。**渡したときだけ `true`。**
+    ///
+    /// フックが立てた待ちは、続くフックでしか下りない。ターミナルで No を選ぶと戻すフックが
+    /// 来ないことがあり（続くのが `Stop` だけなら、`Stop` は権限確認待ちを上書きしない）、
+    /// 次の指示まで待ちの表示が残る。画面が持ち主になれば、実際のダイアログが画面から
+    /// 消えたことを確かめてから下りる。**ダイアログが残っているうちは下ろさない**。
+    pub(super) fn hand_permission_wait_to_screen(&self) -> bool {
+        let meta = self.meta.lock().expect("ロックが壊れていない");
+        if meta.status != SessionStatus::WaitingPermission {
+            return false;
+        }
+        self.asking.adopt();
+        true
+    }
+
     pub(super) fn sync_asking(&self, now: Timestamp) -> bool {
         if self.is_rewinding() {
             return false;

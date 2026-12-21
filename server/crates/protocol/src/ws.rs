@@ -268,6 +268,26 @@ pub enum ClientMessage {
         card_id: CardId,
         request_id: String,
         answer: PromptAnswer,
+        /// この答えを出した画面（CLI）が振る印。**受け口へ渡せたか（渡せなかった理由）を
+        /// [`ServerMessage::PromptResult`] が運んで返す**ので、画面は自分の答えの結果だけを
+        /// 受け取れる。確認が消えた知らせ（`prompt: null`）は、別の理由（ターミナルでの答え・
+        /// 中断）でも届くので、答えが受け取られた証拠にならない。欠けていれば古い画面
+        /// （結果は返らず、今までどおり確認が消えたことで見分ける）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<OpId>,
+    },
+    /// 画面の中継の台から押したキーを、端末へ送る（操作の強化 画面の中継）。
+    ///
+    /// **押した画面が見ていた中継（`requested_at`）が、いま配っている中継と同じで、押す直前に
+    /// 読み直した画面にまだそのダイアログがあるときだけ端末へ送る。** 違えば送らず、押した
+    /// 画面だけに「画面が変わったので送りませんでした」と断りを返す（消えた後のキーが、
+    /// 次の画面〈入力欄など〉へ入って別のものを確定するのを防ぐ）。
+    ///
+    /// `key` は `up`・`down`・`left`・`right`・`tab`・`enter`・`esc`・`1`〜`9` のどれか。
+    RelayKey {
+        card_id: CardId,
+        key: String,
+        requested_at: Timestamp,
     },
     /// 会話・コードを巻き戻す（操作の強化 rewind）。
     ///
@@ -599,6 +619,22 @@ pub enum ServerMessage {
         /// 受け取る。欠けていれば古い PC の結果（印を運ばない）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         op: Option<OpId>,
+    },
+    /// 確認への答え（[`ClientMessage::AnswerPrompt`]）が、フックの返事を待っている受け口へ
+    /// 渡せたか。揮発で、記録には残さない。
+    ///
+    /// `ok` は**受け口へ渡せた**ことだけを言う（その後に Claude が進んだかは別の問い）。
+    /// 渡せなかったとき（古い画面の答え・確認がもう無い・フックが切れていた・種類に合わない
+    /// 答えなど）は `ok: false` で、`message` に利用者へそのまま見せられる理由が入る。
+    /// 答えを出した画面だけが、自分の印（`op`）の分を受け取る。
+    PromptResult {
+        card_id: CardId,
+        /// この結果が答えている答えの印（[`ClientMessage::AnswerPrompt::op`]）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<OpId>,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -1017,6 +1053,7 @@ mod tests {
                         values: vec!["りんご".to_string(), "みかん".to_string()],
                     }],
                 },
+                op: Some(OpId::new()),
             },
             ClientMessage::AnswerPrompt {
                 card_id,
@@ -1024,6 +1061,7 @@ mod tests {
                 answer: PromptAnswer::Allow {
                     suggestion: Some(0),
                 },
+                op: None,
             },
             ClientMessage::AnswerPrompt {
                 card_id,
@@ -1032,6 +1070,7 @@ mod tests {
                     message: Some("やめて".to_string()),
                     interrupt: true,
                 },
+                op: None,
             },
             ClientMessage::AnswerPrompt {
                 card_id,
@@ -1039,6 +1078,7 @@ mod tests {
                 answer: PromptAnswer::PlanApprove {
                     mode: crate::PlanApproveMode::Auto,
                 },
+                op: None,
             },
             ClientMessage::AnswerPrompt {
                 card_id,
@@ -1046,6 +1086,12 @@ mod tests {
                 answer: PromptAnswer::PlanRevise {
                     message: "直して".to_string(),
                 },
+                op: None,
+            },
+            ClientMessage::RelayKey {
+                card_id,
+                key: "down".to_string(),
+                requested_at: 1_766_200_000_000,
             },
             ClientMessage::Rewind {
                 card_id,
@@ -1430,6 +1476,15 @@ mod tests {
                 relay: Some(ScreenRelay {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1_766_200_000_000,
+                    fading: false,
+                }),
+            },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: Some(ScreenRelay {
+                    text: "Trust this folder?".to_string(),
+                    requested_at: 1_766_200_000_000,
+                    fading: true,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -1445,6 +1500,18 @@ mod tests {
                     stopped_screen: None,
                 },
                 op: Some(OpId::new()),
+            },
+            ServerMessage::PromptResult {
+                card_id,
+                op: Some(OpId::new()),
+                ok: false,
+                message: "確認はもうありません".to_string(),
+            },
+            ServerMessage::PromptResult {
+                card_id,
+                op: None,
+                ok: true,
+                message: String::new(),
             },
             ServerMessage::ParserStatus {
                 state: ParserState::Degraded,
@@ -2004,6 +2071,7 @@ mod tests {
             answer: PromptAnswer::PlanApprove {
                 mode: crate::PlanApproveMode::Manual,
             },
+            op: None,
         })
         .unwrap();
         assert_eq!(
@@ -2026,7 +2094,33 @@ mod tests {
                     message: None,
                     interrupt: false
                 },
+                op: None,
             }
+        );
+        let op = OpId::new();
+        let text = serde_json::to_string(&ServerMessage::PromptResult {
+            card_id,
+            op: Some(op),
+            ok: false,
+            message: "確認はもうありません".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"prompt_result","card_id":"{card_id}","op":"{op}","ok":false,"message":"確認はもうありません"}}"#
+            )
+        );
+        let text = serde_json::to_string(&ServerMessage::PromptResult {
+            card_id,
+            op: None,
+            ok: true,
+            message: String::new(),
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"t":"prompt_result","card_id":"{card_id}","ok":true}}"#)
         );
 
         // 起こし直しはカードIDだけを運ぶ。**欄が増えていないこと**もここで固定する——

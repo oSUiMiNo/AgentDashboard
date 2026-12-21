@@ -27,7 +27,15 @@ pub trait Terminal {
     fn screen(&self) -> String;
     fn columns(&self) -> u16;
     fn press(&self, bytes: &[u8]) -> anyhow::Result<()>;
+    fn ended(&self) -> bool {
+        false
+    }
 }
+
+pub const OUTCOME_UNCONFIRMED: &str =
+    "巻き戻しの結果を確かめられませんでした。ターミナルの画面を見てください";
+const ERROR_LINE_LOOKBACK: usize = 6;
+const ERROR_LINE_STARTS: [&str; 5] = ["Error", "API Error", "Failed", "✗", "⚠"];
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -358,6 +366,41 @@ pub fn parse_input_box(screen: &str, columns: u16) -> Option<String> {
     }
     let text = text.trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+fn input_box_bounds(lines: &[&str]) -> Option<(usize, usize)> {
+    let bottom = lines.iter().rposition(|line| is_separator(line))?;
+    let top = lines[..bottom]
+        .iter()
+        .rposition(|line| is_separator(line))?;
+    Some((top, bottom))
+}
+
+pub fn plain_input_visible(screen: &str) -> bool {
+    let lines = clean_lines(screen);
+    let Some((top, bottom)) = input_box_bounds(&lines) else {
+        return false;
+    };
+    lines[top + 1..bottom]
+        .first()
+        .is_some_and(|first| split_cursor(first).0)
+}
+
+pub fn error_line(screen: &str) -> Option<String> {
+    let lines = clean_lines(screen);
+    let end = input_box_bounds(&lines).map_or(lines.len(), |(top, _)| top);
+    lines[..end]
+        .iter()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(ERROR_LINE_LOOKBACK)
+        .find_map(|line| {
+            let content = line.trim().trim_start_matches('⎿').trim_start();
+            ERROR_LINE_STARTS
+                .iter()
+                .any(|start| content.starts_with(start))
+                .then(|| content.to_string())
+        })
 }
 
 pub fn screen_tail(screen: &str) -> String {
@@ -761,10 +804,15 @@ pub async fn run<T: Terminal>(
         )
         .await;
     }
-    finish(terminal, timing, action).await
+    finish(terminal, timing, action, &screen).await
 }
 
-async fn finish<T: Terminal>(terminal: &T, timing: &Timing, action: RewindAction) -> RewindOutcome {
+async fn finish<T: Terminal>(
+    terminal: &T,
+    timing: &Timing,
+    action: RewindAction,
+    before: &str,
+) -> RewindOutcome {
     let summarizes = matches!(
         action,
         RewindAction::SummarizeFrom | RewindAction::SummarizeUpTo
@@ -778,22 +826,47 @@ async fn finish<T: Terminal>(terminal: &T, timing: &Timing, action: RewindAction
     let mut quiet_since: Option<tokio::time::Instant> = None;
     loop {
         let screen = terminal.screen();
+        if terminal.ended() {
+            return stopped(
+                format!("{OUTCOME_UNCONFIRMED}（ターミナルが終了しました）"),
+                Some(&screen),
+            );
+        }
         let settled = !rewind_ui_present(&screen) && !summarizing(&screen);
+        let mut settled_without_input = false;
         if settled {
             let since = *quiet_since.get_or_insert_with(tokio::time::Instant::now);
             if since.elapsed() >= timing.quiet_after {
-                let restored_text = parse_input_box(&screen, terminal.columns());
-                return RewindOutcome {
-                    ok: true,
-                    message: success_message(action),
-                    restored_text,
-                    stopped_screen: None,
-                };
+                let fresh_error =
+                    error_line(&screen).filter(|line| !before.contains(line.as_str()));
+                if plain_input_visible(&screen) {
+                    let restored_text = parse_input_box(&screen, terminal.columns());
+                    let message = match fresh_error {
+                        Some(line) => format!(
+                            "{}。ただし直後の画面に「{line}」と出ています。ターミナルで確かめてください",
+                            success_message(action)
+                        ),
+                        None => success_message(action),
+                    };
+                    return RewindOutcome {
+                        ok: true,
+                        message,
+                        restored_text,
+                        stopped_screen: None,
+                    };
+                }
+                if let Some(line) = fresh_error {
+                    return stopped(format!("{OUTCOME_UNCONFIRMED}（{line}）"), Some(&screen));
+                }
+                settled_without_input = true;
             }
         } else {
             quiet_since = None;
         }
         if tokio::time::Instant::now() >= deadline {
+            if settled_without_input {
+                return stopped(OUTCOME_UNCONFIRMED, Some(&screen));
+            }
             return stopped(
                 "確定のキーを送りましたが、巻き戻しが終わったことを画面で確かめられませんでした。ターミナルで確かめてください",
                 Some(&screen),
@@ -1123,6 +1196,24 @@ mod tests {
                 name: "一覧の行が空なら合わない",
                 menu: "",
                 head: "こんにちは",
+                expected: false,
+            },
+            Case {
+                name: "一覧の行の末尾が省略記号だけ違う別の発言も、先頭が合えば一致",
+                menu: "報告書を作ってください…",
+                head: "報告書を作ってくださいA",
+                expected: true,
+            },
+            Case {
+                name: "省略記号が続いても外す",
+                menu: "報告書を作ってください……",
+                head: "報告書を作ってくださいA",
+                expected: true,
+            },
+            Case {
+                name: "指定した本文の側の省略記号は外さない",
+                menu: "報告書を作ってくださいA",
+                head: "報告書を作ってください…",
                 expected: false,
             },
         ];
@@ -2110,6 +2201,177 @@ mod tests {
         assert!(
             terminal.inner.press_log().is_empty(),
             "待っても消えなければキーを1つも送らない"
+        );
+    }
+
+    #[test]
+    fn 普通の入力欄が見えるかを実物の画面で見分ける() {
+        for (name, screen, expected) in [
+            ("巻き戻した直後", RESTORED, true),
+            ("要約が終わった後", SUMMARIZED, true),
+            ("入力待ち", IDLE_EMPTY, true),
+            ("巻き戻しの一覧", MENU_TOP, false),
+            ("選択肢", OPTIONS_EDIT, false),
+            ("要約の最中", SUMMARIZING_SCREEN, false),
+            ("空の画面", "", false),
+            ("空白だけの画面", "\n\n   \n", false),
+        ] {
+            assert_eq!(plain_input_visible(screen), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn 成功した後の実物の画面に誤ってエラーの文を見つけない() {
+        for (name, screen) in [
+            ("巻き戻した直後", RESTORED),
+            ("要約が終わった後", SUMMARIZED),
+            ("入力待ち", IDLE_EMPTY),
+        ] {
+            assert_eq!(error_line(screen), None, "{name}");
+        }
+        let failed = format!(
+            "● 返事\n\n  ⎿  Failed to restore code: permission denied\n\n{}",
+            IDLE_EMPTY
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert_eq!(
+            error_line(&failed).as_deref(),
+            Some("Failed to restore code: permission denied")
+        );
+    }
+
+    struct Scripted {
+        screens: Mutex<Vec<String>>,
+        ended: bool,
+    }
+
+    impl Terminal for Scripted {
+        fn screen(&self) -> String {
+            let mut screens = self.screens.lock().unwrap();
+            if screens.len() > 1 {
+                screens.remove(0)
+            } else {
+                screens[0].clone()
+            }
+        }
+
+        fn columns(&self) -> u16 {
+            120
+        }
+
+        fn press(&self, _bytes: &[u8]) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn ended(&self) -> bool {
+            self.ended
+        }
+    }
+
+    fn scripted(screens: &[&str], ended: bool) -> Scripted {
+        Scripted {
+            screens: Mutex::new(screens.iter().map(|screen| screen.to_string()).collect()),
+            ended,
+        }
+    }
+
+    #[tokio::test]
+    async fn 巻き戻しの画面が消えただけでは成功と言わず_普通の入力欄が見えて初めて成功とする() {
+        for (name, screens, ended, expect_ok) in [
+            (
+                "実物：巻き戻した直後の入力欄",
+                vec![OPTIONS_EDIT, RESTORED],
+                false,
+                true,
+            ),
+            (
+                "実物：要約が終わった後の入力欄",
+                vec![SUMMARIZING_SCREEN, SUMMARIZED],
+                false,
+                true,
+            ),
+            ("画面が空になった", vec![OPTIONS_EDIT, "", ""], false, false),
+            (
+                "端末が終わった（画面には入力欄が残っている）",
+                vec![RESTORED],
+                true,
+                false,
+            ),
+        ] {
+            let terminal = scripted(&screens, ended);
+            let outcome = finish(
+                &terminal,
+                &FAST,
+                RewindAction::RestoreConversation,
+                IDLE_EMPTY,
+            )
+            .await;
+            assert_eq!(outcome.ok, expect_ok, "{name}：{outcome:?}");
+            if !expect_ok {
+                assert!(
+                    outcome.message.starts_with(OUTCOME_UNCONFIRMED),
+                    "{name}：{}",
+                    outcome.message
+                );
+                assert!(
+                    outcome.stopped_screen.is_some() || name.contains("空"),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn 入力欄が戻っても始める前に無かったエラーの文が見えるなら成功に添えて知らせ_前から在った文では知らせない() {
+        let failed = format!(
+            "● 返事\n\n  ⎿  Failed to restore code: permission denied\n\n{}",
+            IDLE_EMPTY
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let terminal = scripted(&[OPTIONS_EDIT, failed.as_str()], false);
+        let outcome = finish(&terminal, &FAST, RewindAction::RestoreBoth, IDLE_EMPTY).await;
+        assert!(outcome.ok, "{outcome:?}");
+        assert!(
+            outcome.message.contains("Failed to restore code"),
+            "{}",
+            outcome.message
+        );
+
+        let terminal = scripted(&[OPTIONS_EDIT, failed.as_str()], false);
+        let outcome = finish(&terminal, &FAST, RewindAction::RestoreBoth, &failed).await;
+        assert!(outcome.ok, "{outcome:?}");
+        assert_eq!(outcome.message, success_message(RewindAction::RestoreBoth));
+    }
+
+    #[tokio::test]
+    async fn 入力欄が戻らずエラーの文が見えるときは確かめられなかったと言い読めたエラーの文を添える() {
+        let failed = "● 返事\n\n  ⎿  Failed to restore code: permission denied\n\n";
+        let terminal = scripted(&[OPTIONS_EDIT, failed], false);
+        let outcome = finish(&terminal, &FAST, RewindAction::RestoreBoth, IDLE_EMPTY).await;
+        assert!(!outcome.ok, "{outcome:?}");
+        assert!(
+            outcome.message.starts_with(OUTCOME_UNCONFIRMED),
+            "{}",
+            outcome.message
+        );
+        assert!(
+            outcome.message.contains("Failed to restore code"),
+            "{}",
+            outcome.message
         );
     }
 

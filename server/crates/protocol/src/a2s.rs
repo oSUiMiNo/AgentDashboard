@@ -466,6 +466,26 @@ pub enum AgentMessage {
         /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
         #[serde(default)]
         supports_rewind: bool,
+        /// 巻き戻し先を**本文で歩いて確かめ**（[`crate::RewindTarget::same_text_after`]）、
+        /// 結果に**依頼の印**（`op`）を返せるか。上の16個とまったく同じ形で、名乗らない
+        /// PC へは巻き戻しを投げない。
+        ///
+        /// 古い PC は `supports_rewind` を名乗るが、本文で歩く欄も印も知らないので、
+        /// **番号だけで巻き戻して、別の発言を選び得る**。名乗りで先に断る。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_rewind_by_text: bool,
+        /// **中継の台から押すキーを、押した中継とまだ同じダイアログかを確かめてから端末へ
+        /// 送れる**か（[`ServerToAgent::RelayKey`]）。上の17個とまったく同じ形で、名乗らない
+        /// PC へは投げない。
+        ///
+        /// 古い PC は知らない種別を接続を保ったまま無視するので、投げるとキーを押しても
+        /// 何も起きない。名乗りで先に断る。
+        ///
+        /// **足しても [`A2S_VERSION`] は上げない。** 古い PC は送らないだけである。
+        #[serde(default)]
+        supports_relay_key: bool,
     },
     /// カード1枚の最新（意味は [`crate::ws::ServerMessage::SessionUpsert`] と同じ）。
     ///
@@ -547,6 +567,17 @@ pub enum AgentMessage {
         /// 答えている依頼の印。欠けていれば古い PC
         #[serde(default, skip_serializing_if = "Option::is_none")]
         op: Option<crate::ws::OpId>,
+    },
+    /// 確認への答えが受け口へ渡せたか（意味は [`crate::ws::ServerMessage::PromptResult`] と
+    /// 同じ）。揮発。**足しても [`A2S_VERSION`] は上げない。** 古いサーバは知らない種別を
+    /// 受けても接続を保つ。
+    PromptResult {
+        card_id: CardId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<crate::ws::OpId>,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
     },
     /// その PC の使用上限だけの差分更新（status 設計「便」）。
     ///
@@ -899,6 +930,20 @@ pub enum ServerToAgent {
         card_id: CardId,
         request_id: String,
         answer: PromptAnswer,
+        /// 答えを出した画面の印（[`crate::ws::ClientMessage::AnswerPrompt::op`]）。PC は
+        /// 結果（[`AgentMessage::PromptResult`]）へそのまま添えて返す。欠けていれば古いサーバ
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<crate::ws::OpId>,
+    },
+    /// 中継の台から押したキーを、端末へ送る（意味は [`crate::ws::ClientMessage::RelayKey`] と
+    /// 同じ）。**押した中継（`requested_at`）がまだ出ていて、画面にそのダイアログが残っている
+    /// ときだけ端末へ送る**。違えば送らず、理由を [`AgentMessage::Error`] で返す。
+    ///
+    /// 投げる前に**名乗り**（`supports_relay_key`）を見ること。
+    RelayKey {
+        card_id: CardId,
+        key: String,
+        requested_at: Timestamp,
     },
     /// 会話・コードを巻き戻す（意味は [`crate::ws::ClientMessage::Rewind`] と同じ）。
     ///
@@ -1303,6 +1348,8 @@ mod tests {
                 supports_effort: true,
                 supports_prompt_answer: true,
                 supports_rewind: true,
+                supports_rewind_by_text: true,
+                supports_relay_key: true,
             },
             AgentMessage::SessionUpsert {
                 session: Box::new(sample_meta()),
@@ -1358,6 +1405,7 @@ mod tests {
                 relay: Some(ScreenRelay {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1_766_200_000_000,
+                    fading: true,
                 }),
             },
             AgentMessage::ScreenRelay {
@@ -1373,6 +1421,12 @@ mod tests {
                     stopped_screen: None,
                 },
                 op: Some(crate::ws::OpId::new()),
+            },
+            AgentMessage::PromptResult {
+                card_id,
+                op: Some(crate::ws::OpId::new()),
+                ok: false,
+                message: "確認はもうありません".to_string(),
             },
             // **窓を2本入れる。** 1本だけ置くと、並びが本当に並びとして往復するのか
             // （本数を固定していないか）を誰も見ていないことになる
@@ -1550,6 +1604,12 @@ mod tests {
                 card_id,
                 request_id: "9f2c".to_string(),
                 answer: PromptAnswer::Allow { suggestion: None },
+                op: Some(crate::ws::OpId::new()),
+            },
+            ServerToAgent::RelayKey {
+                card_id,
+                key: "enter".to_string(),
+                requested_at: 1_766_200_000_000,
             },
             ServerToAgent::Rewind {
                 card_id,
@@ -2024,6 +2084,8 @@ mod tests {
             supports_effort,
             supports_prompt_answer,
             supports_rewind,
+            supports_rewind_by_text,
+            supports_relay_key,
             agent_version,
             ..
         } = parsed
@@ -2059,6 +2121,10 @@ mod tests {
         assert!(!supports_prompt_answer);
         // rewind も同じ。名乗らないホストへ投げると、結果が返らないまま待たされる
         assert!(!supports_rewind);
+        // 本文で歩く巻き戻しも同じ。名乗らないホストは番号だけで動き、別の発言を選び得る
+        assert!(!supports_rewind_by_text);
+        // 中継のキーも同じ。名乗らないホストへ投げると、押しても何も起きない
+        assert!(!supports_relay_key);
         assert_eq!(agent_version, "0.1.5");
     }
 

@@ -80,6 +80,59 @@ pub fn build_answer(spec: &AnswerSpec) -> Result<PromptAnswer, String> {
     unreachable!("上で1つだけ立っていることを確かめた")
 }
 
+fn question_texts(prompt: &PendingPrompt) -> Vec<String> {
+    prompt
+        .tool_input
+        .get("questions")
+        .and_then(Value::as_array)
+        .map(|questions| {
+            questions
+                .iter()
+                .filter_map(|question| question.get("question").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `--choose 2=選んだ値` の `2` を、いまの確認の2つ目の質問の文へ直す。
+///
+/// 質問の文に `=` が入っていると、最初の `=` で割る書き方では指定できない。番号なら指定できる。
+/// **質問の文そのものが数字だけのときは、文を優先する**（今の書き方を壊さない）。同じ質問を
+/// 番号と文の両方で指定したときは1つにまとめる（サーバは同じ質問の重複を断る）。
+pub fn resolve_question_numbers(
+    answer: PromptAnswer,
+    prompt: &PendingPrompt,
+) -> Result<PromptAnswer, String> {
+    let PromptAnswer::Question { answers } = answer else {
+        return Ok(answer);
+    };
+    let texts = question_texts(prompt);
+    let mut resolved: Vec<QuestionAnswer> = Vec::new();
+    for item in answers {
+        let question = match item.question.parse::<usize>() {
+            Ok(number) if !texts.contains(&item.question) => {
+                if number == 0 || number > texts.len() {
+                    return Err(format!(
+                        "質問 {number} はありません（質問は {} 個です。番号は1から数えます）",
+                        texts.len()
+                    ));
+                }
+                texts[number - 1].clone()
+            }
+            _ => item.question,
+        };
+        match resolved.iter_mut().find(|found| found.question == question) {
+            Some(found) => found.values.extend(item.values),
+            None => resolved.push(QuestionAnswer {
+                question,
+                values: item.values,
+            }),
+        }
+    }
+    Ok(PromptAnswer::Question { answers: resolved })
+}
+
 fn clip(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
@@ -192,25 +245,38 @@ fn answer_examples(prompt: &PendingPrompt, card: &str) -> Vec<String> {
     );
     match prompt.kind {
         PromptKind::Question => {
-            let first = prompt
+            let picks: Vec<String> = prompt
                 .tool_input
                 .get("questions")
                 .and_then(Value::as_array)
-                .and_then(|questions| questions.first())
-                .and_then(|question| {
-                    let text = question.get("question").and_then(Value::as_str)?;
-                    let label = question
-                        .get("options")
-                        .and_then(Value::as_array)
-                        .and_then(|options| options.first())
-                        .and_then(|option| option.get("label"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("選んだ値");
-                    Some(format!("{text}={label}"))
+                .map(|questions| {
+                    questions
+                        .iter()
+                        .filter_map(|question| {
+                            let text = question.get("question").and_then(Value::as_str)?;
+                            let label = question
+                                .get("options")
+                                .and_then(Value::as_array)
+                                .and_then(|options| options.first())
+                                .and_then(|option| option.get("label"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("選んだ値");
+                            Some(format!(
+                                "--choose {}",
+                                shell_quote(&format!("{text}={label}"))
+                            ))
+                        })
+                        .collect()
                 })
-                .unwrap_or_else(|| "質問文=選んだ値".to_string());
+                .unwrap_or_default();
+            let picks = if picks.is_empty() {
+                format!("--choose {}", shell_quote("質問文=選んだ値"))
+            } else {
+                picks.join(" ")
+            };
             vec![
-                format!("  {base} --choose {}", shell_quote(&first)),
+                format!("  {base} {picks}"),
+                "  （質問は全部に答える。単一選択は値を1つだけ。複数選べる質問は同じ質問を繰り返す。質問は番号でも指定できる：--choose '2=選んだ値'）".to_string(),
                 format!("  {base} --deny"),
             ]
         }
@@ -287,6 +353,75 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    fn 二問の確認() -> PendingPrompt {
+        PendingPrompt {
+            request_id: "r".to_string(),
+            kind: PromptKind::Question,
+            tool_name: "AskUserQuestion".to_string(),
+            tool_input: serde_json::json!({"questions": [
+                {"question": "式は a=b か？", "multiSelect": false,
+                 "options": [{"label": "はい"}, {"label": "いいえ"}]},
+                {"question": "色は？", "multiSelect": true,
+                 "options": [{"label": "赤"}, {"label": "青"}]}
+            ]}),
+            suggestions: vec![],
+            permission_mode: None,
+            requested_at: 0,
+        }
+    }
+
+    #[test]
+    fn 質問は番号でも指定できて同じ質問は1つにまとまる() {
+        let answer = build_answer(&AnswerSpec {
+            choose: vec![
+                "1=はい".to_string(),
+                "2=赤".to_string(),
+                "色は？=青".to_string(),
+            ],
+            ..spec()
+        })
+        .unwrap();
+        let resolved = resolve_question_numbers(answer, &二問の確認()).unwrap();
+        assert_eq!(
+            resolved,
+            PromptAnswer::Question {
+                answers: vec![
+                    QuestionAnswer {
+                        question: "式は a=b か？".to_string(),
+                        values: vec!["はい".to_string()],
+                    },
+                    QuestionAnswer {
+                        question: "色は？".to_string(),
+                        values: vec!["赤".to_string(), "青".to_string()],
+                    },
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn 範囲外の質問番号は断る() {
+        for number in ["0", "3"] {
+            let answer = build_answer(&AnswerSpec {
+                choose: vec![format!("{number}=赤")],
+                ..spec()
+            })
+            .unwrap();
+            let error = resolve_question_numbers(answer, &二問の確認()).unwrap_err();
+            assert!(error.contains("2 個"), "{error}");
+        }
+    }
+
+    #[test]
+    fn 質問の例は全部の質問を含む() {
+        let text = render_prompt(&二問の確認(), "c1");
+        assert!(
+            text.contains("--choose '式は a=b か？=はい' --choose '色は？=赤'"),
+            "{text}"
+        );
+        assert!(text.contains("質問は番号でも指定できる"), "{text}");
     }
 
     #[test]

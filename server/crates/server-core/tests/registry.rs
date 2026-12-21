@@ -2321,6 +2321,91 @@ async fn 読み直しても残量は消えない() {
     }
 }
 
+fn 確認() -> protocol::PendingPrompt {
+    protocol::PendingPrompt {
+        request_id: "r1".to_string(),
+        kind: protocol::PromptKind::Permission,
+        tool_name: "Bash".to_string(),
+        tool_input: serde_json::json!({"command": "ls"}),
+        suggestions: vec![],
+        permission_mode: None,
+        requested_at: 1,
+    }
+}
+
+/// **このサーバー自身が接続を持つカードの確認と中継は、DB の読み直しで消えない。別のサーバー由来の値は戻さない。**
+#[tokio::test]
+async fn 読み直しても自分が持つ接続の確認と中継は消えず別のサーバー由来のものは戻さない() {
+    for backend in common::backends("prompt_reload").await {
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        let mine = CardId::new();
+        let theirs = CardId::new();
+        registry.apply(&local(), upsert(mine)).await;
+        registry.apply(&local(), upsert(theirs)).await;
+        let relay = protocol::ScreenRelay {
+            text: "Do you trust this folder?\n❯ 1. Yes".to_string(),
+            requested_at: 5,
+            fading: false,
+        };
+        registry
+            .apply(
+                &local(),
+                ServerMessage::Prompt {
+                    card_id: mine,
+                    prompt: Some(確認()),
+                },
+            )
+            .await;
+        registry
+            .apply(
+                &local(),
+                ServerMessage::ScreenRelay {
+                    card_id: mine,
+                    relay: Some(relay.clone()),
+                },
+            )
+            .await;
+        registry
+            .adopt(
+                server_core::db::LOCAL_ACCOUNT_ID,
+                ServerMessage::Prompt {
+                    card_id: theirs,
+                    prompt: Some(確認()),
+                },
+            )
+            .await;
+
+        registry
+            .reload_account(server_core::db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読み直せること");
+
+        let list = registry.list(server_core::db::LOCAL_ACCOUNT_ID);
+        let find = |id: CardId| list.iter().find(|meta| meta.card_id == id).expect("在る");
+        assert_eq!(
+            find(mine).pending_prompt,
+            Some(確認()),
+            "[{}] 自分が持つ接続の確認が読み直しで消えている",
+            backend.name
+        );
+        assert_eq!(
+            find(mine).screen_relay,
+            Some(relay),
+            "[{}] 自分が持つ接続の中継が読み直しで消えている",
+            backend.name
+        );
+        assert_eq!(
+            find(theirs).pending_prompt,
+            None,
+            "[{}] 別のサーバー由来の古い確認を戻している",
+            backend.name
+        );
+    }
+}
+
 /// **エフォートの軽い便は記録の行を書き換えず、読み直しても消えず、消える向きも届くこと。**
 ///
 /// 残量（`軽い便は記録の行を書き換えない`・`読み直しても残量は消えない`）と同じ3つを、

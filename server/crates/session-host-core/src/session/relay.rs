@@ -6,6 +6,30 @@ pub const APPEAR_SETTLE_MS: i64 = 800;
 pub const DISAPPEAR_SETTLE_MS: i64 = 1_000;
 pub const WORKING_RECHECK_MS: i64 = 5_000;
 
+pub fn relay_key_bytes(key: &str) -> Option<&'static [u8]> {
+    Some(match key {
+        "up" => b"\x1b[A",
+        "down" => b"\x1b[B",
+        "right" => b"\x1b[C",
+        "left" => b"\x1b[D",
+        "tab" => b"\t",
+        "enter" => b"\r",
+        "esc" => b"\x1b",
+        "1" => b"1",
+        "2" => b"2",
+        "3" => b"3",
+        "4" => b"4",
+        "5" => b"5",
+        "6" => b"6",
+        "7" => b"7",
+        "8" => b"8",
+        "9" => b"9",
+        _ => return None,
+    })
+}
+
+pub const RELAY_KEY_STALE: &str = "画面が変わったので送りませんでした";
+
 pub fn relay_text(screen: &str) -> Option<String> {
     (asking::is_asking(screen) && !activity::is_running(screen))
         .then(|| rewind::screen_tail(screen))
@@ -109,8 +133,13 @@ impl RelayCell {
                 state.missing_since = None;
                 return Verdict::Unchanged;
             }
+            let first_missing = state.missing_since.is_none();
             let missing_since = *state.missing_since.get_or_insert(now);
             if now.saturating_sub(missing_since) < DISAPPEAR_SETTLE_MS {
+                if first_missing && let Some(current) = state.published.as_mut() {
+                    current.fading = true;
+                    return Verdict::Changed(Some(current.clone()));
+                }
                 return Verdict::Unchanged;
             }
             state.published = None;
@@ -123,13 +152,16 @@ impl RelayCell {
             return Verdict::Unchanged;
         }
         match &state.published {
-            Some(current) if current.text == candidate_text => Verdict::Unchanged,
+            Some(current) if current.text == candidate_text && !current.fading => {
+                Verdict::Unchanged
+            }
             current => {
                 let relay = ScreenRelay {
                     text: candidate_text,
                     requested_at: current
                         .as_ref()
                         .map_or(candidate_since, |current| current.requested_at),
+                    fading: false,
                 };
                 state.published = Some(relay.clone());
                 Verdict::Changed(Some(relay))
@@ -337,9 +369,15 @@ mod tests {
         assert!(read);
         assert_eq!(
             verdict,
-            Verdict::Unchanged,
-            "消えた直後は見送る（描き直しの瞬間のちらつき）"
+            Verdict::Changed(Some(ScreenRelay {
+                fading: true,
+                ..relay.clone()
+            })),
+            "消えたと最初に見た時点で、残したまま「消えかけ」の印だけ付けて配り直す"
         );
+        assert_eq!(cell.published().map(|relay| relay.fading), Some(true));
+        let (verdict, _) = observe(&cell, 4_500, 2, AFTER_TURN, true, false);
+        assert_eq!(verdict, Verdict::Unchanged, "消えかけの印は二度配らない");
         let (verdict, _) = observe(
             &cell,
             4_000 + DISAPPEAR_SETTLE_MS,
@@ -352,6 +390,38 @@ mod tests {
         assert_eq!(cell.published(), None);
         let (verdict, _) = observe(&cell, 9_000, 2, AFTER_TURN, true, false);
         assert_eq!(verdict, Verdict::Unchanged, "消えた後は何も配らない");
+    }
+
+    #[test]
+    fn 消えかけの間にダイアログが戻れば同じ中継のまま印を外して配り直す() {
+        let cell = RelayCell::default();
+        observe(&cell, 1_000, 1, PERMISSION, true, false);
+        let (verdict, _) = observe(&cell, 1_000 + APPEAR_SETTLE_MS, 1, PERMISSION, true, false);
+        let Verdict::Changed(Some(first)) = verdict else {
+            panic!("安定したら出す");
+        };
+        assert!(!first.fading);
+        let (verdict, _) = observe(&cell, 4_000, 2, AFTER_TURN, true, false);
+        assert!(matches!(
+            verdict,
+            Verdict::Changed(Some(ScreenRelay { fading: true, .. }))
+        ));
+        let (verdict, _) = observe(&cell, 4_300, 3, PERMISSION, true, false);
+        assert_eq!(
+            verdict,
+            Verdict::Changed(Some(first)),
+            "戻ったら同じ中継（同じ時刻・同じ文）で、押せる状態へ戻す"
+        );
+    }
+
+    #[test]
+    fn 押せるキーは決めた名前だけが端末のバイト列になる() {
+        assert_eq!(relay_key_bytes("down"), Some(&b"\x1b[B"[..]));
+        assert_eq!(relay_key_bytes("enter"), Some(&b"\r"[..]));
+        assert_eq!(relay_key_bytes("9"), Some(&b"9"[..]));
+        for key in ["0", "10", "ctrl-x", "ctrl-s", "", "Enter", "q"] {
+            assert_eq!(relay_key_bytes(key), None, "{key}");
+        }
     }
 
     #[test]

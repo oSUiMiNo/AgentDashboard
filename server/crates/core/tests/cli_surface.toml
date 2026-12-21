@@ -367,6 +367,12 @@ command = "session recall"
 
 [[entry]]
 kind = "ws"
+target = "ClientMessage::RelayKey"
+skip = true
+reason = "ブラウザの中継の台が、押した瞬間に見ていた中継（requested_at）を添えて送るキー。CLI は画面を読んで `session key` で端末へ直接送る（見ていた中継という材料が CLI には無い）"
+
+[[entry]]
+kind = "ws"
 target = "ClientMessage::Resize"
 command = "session resize"
 

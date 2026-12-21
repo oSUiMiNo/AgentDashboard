@@ -86,7 +86,10 @@ const TENANCY_SOURCE: &str = "crates/server-core/tests/tenancy.rs";
 // 2026-12-20：構造化ビューの rewind（`Rewind`）で1口増やした（操作の強化 設計§4-4）。
 // **鍵の内側・持ち主の門（`target_card`）を通る**。結果は `RewindOutcome` の知らせで返る。
 // CLI は `session rewind`
-const WS_VARIANTS: usize = 24;
+// 2026-12-21：画面の中継の台から押すキー（`RelayKey`）で1口増やした（レビュー対応 A2）。
+// 押した中継がまだ出ているかを向こう側が確かめてから送る。**鍵の内側・持ち主の門
+// （`target_card`）を通る**。CLI は端末へ直接送る `session key` があるので載せない
+const WS_VARIANTS: usize = 25;
 // 2026-09-05：知らせ（ベル）で4口増やした（トーストとベル設計§6-1・§10-3）。
 // 一覧・既読・1件消し・全消し。**消す道の2口は §10-3 が要求している**——
 // ベルに溜めたものを消せないと、上限で流れるまで消えない

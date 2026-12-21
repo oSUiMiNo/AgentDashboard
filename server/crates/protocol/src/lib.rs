@@ -931,6 +931,11 @@ pub struct ScreenRelay {
     pub text: String,
     /// この画面が出ていると見なした時刻（他の `Timestamp` と同じミリ秒）
     pub requested_at: Timestamp,
+    /// **ダイアログが画面から消えたのを最初に見た**ことを知らせる印。消えたと決めるまでの
+    /// ちらつき抑えの間、画面に残して配り直す（キーを押せない見た目にさせるため）。見えて
+    /// いるのに押せるように見えていた間の、押したキーが次の画面（入力欄など）へ入るのを防ぐ
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fading: bool,
 }
 
 /// rewind で選ぶ操作（TUI の選択肢の1つに当たる）。

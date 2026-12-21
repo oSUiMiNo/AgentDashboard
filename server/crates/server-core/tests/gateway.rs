@@ -2088,3 +2088,80 @@ async fn 窓読みを名乗らない古い_PC_が上限を超える中身を返�
         }
     }
 }
+
+#[tokio::test]
+async fn 本文で巻き戻し先を歩けると名乗らない古い_PC_には巻き戻しを投げずに断る() {
+    for backend in common::backends("gw-rewind-by-text").await {
+        for (by_text, 名前) in [(false, "古いPC"), (true, "新しいPC")] {
+            let gateway = TestGateway::start(backend.db.clone()).await;
+            let (token, account_id) = issue(&backend.db, &format!("テスト用{名前}")).await;
+            let mut socket = gateway
+                .connect(Some(&token), Some(A2S_PROTOCOL))
+                .await
+                .expect("繋げること");
+            let mut named = hello(名前);
+            if let AgentMessage::Hello {
+                supports_rewind,
+                supports_rewind_by_text,
+                ..
+            } = &mut named
+            {
+                *supports_rewind = true;
+                *supports_rewind_by_text = by_text;
+            }
+            socket.send(&named).await;
+            socket
+                .wait_for("名乗りの応答", |message| {
+                    matches!(message, ServerToAgent::Hello { .. })
+                })
+                .await;
+            let card_id = CardId::new();
+            socket
+                .send(&AgentMessage::SessionUpsert {
+                    session: Box::new(meta(card_id)),
+                })
+                .await;
+            wait_for_listed(&gateway.registry, account_id, "1枚出る", |listed| {
+                listed.len() == 1
+            })
+            .await;
+
+            let host = server_core::gateway::RemoteSessionHost::new(Arc::clone(&gateway.hub));
+            let target = protocol::RewindTarget {
+                nth_from_latest: 0,
+                text_head: "なんでもよい発言".to_string(),
+                same_text_after: Some(0),
+            };
+            let answer = host
+                .rewind(
+                    card_id,
+                    target,
+                    protocol::RewindAction::RestoreConversation,
+                    None,
+                )
+                .await;
+            if by_text {
+                answer.unwrap_or_else(|err| panic!("[{}] 名乗る PC へは渡る: {err}", backend.name));
+                socket
+                    .wait_for("巻き戻しの指示", |message| {
+                        matches!(message, ServerToAgent::Rewind { .. })
+                    })
+                    .await;
+            } else {
+                let message = answer.expect_err("名乗らない PC へは投げない");
+                assert_eq!(
+                    message,
+                    server_core::gateway::REWIND_BY_TEXT_UNSUPPORTED,
+                    "[{}]",
+                    backend.name
+                );
+                assert!(
+                    message.contains("更新してください"),
+                    "[{}] {message}",
+                    backend.name
+                );
+            }
+        }
+        backend.finish().await;
+    }
+}

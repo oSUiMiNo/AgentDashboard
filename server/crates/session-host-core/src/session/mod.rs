@@ -55,7 +55,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -99,6 +99,11 @@ const AUTO_SLEEP_MAX_PER_SWEEP: usize = 2;
 /// 0 にすると2つの書き込みが1回の読み取りにまとまり、TUI が貼り付けの処理で
 /// CR まで飲み込む。人の打鍵より十分速く、TUI の取りこぼしより十分遅い値にする。
 const INSTRUCTION_SETTLE: Duration = Duration::from_millis(30);
+
+pub const REWIND_TERMINAL_INPUT_REFUSED: &str =
+    "巻き戻しの操作中なので、終わるまで端末へ送れません";
+const REWIND_WAIT_FOR_SENDS: Duration = Duration::from_secs(15);
+const REWIND_WAIT_FOR_SENDS_POLL: Duration = Duration::from_millis(20);
 
 /// 折り返した入力欄の行を1行ずつ消すときの、キーとキーの間の待ち。
 const INPUT_ROW_CLEAR_GAP: Duration = Duration::from_millis(30);
@@ -1330,8 +1335,19 @@ pub struct Session {
     /// 送信される**。重なる頼みはその場で断る（[`EffortSwitchError::Busy`]）。
     effort_switching: AtomicBool,
     rewinding: AtomicBool,
+    sending: AtomicUsize,
     relay: relay::RelayCell,
     relay_sync: Mutex<()>,
+}
+
+struct SendInFlight<'a> {
+    session: &'a Session,
+}
+
+impl Drop for SendInFlight<'_> {
+    fn drop(&mut self) {
+        self.session.sending.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 struct RewindInFlight<'a> {
@@ -1790,6 +1806,20 @@ impl Session {
         Ok(())
     }
 
+    fn begin_send(&self) -> anyhow::Result<SendInFlight<'_>> {
+        self.sending.fetch_add(1, Ordering::SeqCst);
+        let guard = SendInFlight { session: self };
+        self.refuse_while_rewinding()?;
+        Ok(guard)
+    }
+
+    pub fn write_terminal_input(&self, bytes: &[u8]) -> anyhow::Result<()> {
+        if self.rewinding.load(Ordering::SeqCst) {
+            anyhow::bail!(REWIND_TERMINAL_INPUT_REFUSED);
+        }
+        self.write_input(bytes)
+    }
+
     pub fn is_rewinding(&self) -> bool {
         self.rewinding.load(Ordering::SeqCst)
     }
@@ -1830,6 +1860,15 @@ impl Session {
         let Some(_in_flight) = self.begin_rewind() else {
             return refused("ほかの巻き戻しが進んでいる最中です");
         };
+        let sends_ended = tokio::time::Instant::now() + REWIND_WAIT_FOR_SENDS;
+        while self.sending.load(Ordering::SeqCst) > 0 {
+            if tokio::time::Instant::now() >= sends_ended {
+                return refused(
+                    "指示を送っている最中なので、巻き戻しは始められません。終わってからもう一度どうぞ",
+                );
+            }
+            tokio::time::sleep(REWIND_WAIT_FOR_SENDS_POLL).await;
+        }
         rewind::run(self, target, action, timing).await
     }
 
@@ -1862,6 +1901,34 @@ impl Session {
                 Some(relay)
             }
         }
+    }
+
+    /// 中継の台から押されたキーを、押した中継がまだ出ていて、画面にそのダイアログが残って
+    /// いるときだけ端末へ送る。
+    ///
+    /// **台が見ていた中継（`requested_at`）が、いま配っている中継と同じで、消えかけでもない**
+    /// こと、**押す直前に読み直した画面がまだ選択のダイアログである**ことの両方を見る。
+    /// 中継の見張りと同じ鍵（`relay_sync`）を握ったまま確かめて送るので、確かめてから送るまでの
+    /// 間に配る中継が入れ替わらない。送らなかったときの理由は、押した画面へそのまま見せられる。
+    pub fn press_relay_key(&self, key: &str, requested_at: Timestamp) -> Result<(), String> {
+        let bytes = relay::relay_key_bytes(key)
+            .ok_or_else(|| format!("中継の台から押せないキーです（{key}）"))?;
+        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
+        let same = self
+            .relay
+            .published()
+            .is_some_and(|relay| relay.requested_at == requested_at && !relay.fading);
+        if !same || relay::relay_text(&self.rendered_screen()).is_none() {
+            tracing::info!(
+                card_id = %self.card_id,
+                key,
+                requested_at,
+                "中継のキーを送りませんでした（押した中継はもう出ていません）"
+            );
+            return Err(relay::RELAY_KEY_STALE.to_string());
+        }
+        self.write_input(bytes)
+            .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))
     }
 
     pub fn drop_screen_relay(&self) -> bool {
@@ -2254,7 +2321,7 @@ impl Session {
         text: &str,
         attachments: &[String],
     ) -> anyhow::Result<()> {
-        self.refuse_while_rewinding()?;
+        let _sending = self.begin_send()?;
         let (body, submit) = input::encode_parts_with(text, attachments);
         // 印を数えるのは**書いたあとに届いたぶんだけ**にする。末尾から探すと、前回の
         // 送信で出た印に当たって「もう出ている」と誤って進む（`answer_switch_confirmation`
@@ -2283,6 +2350,7 @@ impl Session {
                 }
             }
         }
+        self.refuse_while_rewinding()?;
         self.write_input(&submit)
     }
 
@@ -2321,7 +2389,7 @@ impl Session {
     /// **確かめられないまま確定しない。** 確定だけが通ると、**本文の無い空の送信**に
     /// なって相手のターンを1つ消費する（`await_image_marks` が確定を送らないのと同じ筋）。
     pub async fn send_command_confirmed(&self, text: &str) -> anyhow::Result<()> {
-        self.refuse_while_rewinding()?;
+        let _sending = self.begin_send()?;
         let (body, submit) = input::encode_parts(text);
         // 探す相手は**送る文そのもの**。TUI は入力欄を描き直すので、書いた直後の
         // 目盛りより後ろに必ず現れる
@@ -2335,6 +2403,7 @@ impl Session {
 
             if self.await_echo(since, needle).await {
                 tokio::time::sleep(INSTRUCTION_SETTLE).await;
+                self.refuse_while_rewinding()?;
                 self.write_input(&submit)?;
                 tracing::info!(card_id = %self.card_id, 回, "指示が届いたので確定しました");
                 return Ok(());
@@ -2967,6 +3036,10 @@ impl rewind::Terminal for Session {
 
     fn press(&self, bytes: &[u8]) -> anyhow::Result<()> {
         self.write_input(bytes)
+    }
+
+    fn ended(&self) -> bool {
+        matches!(self.status(), SessionStatus::Ended { .. })
     }
 }
 
@@ -4454,6 +4527,7 @@ impl SessionManager {
             model_switching: AtomicBool::new(false),
             effort_switching: AtomicBool::new(false),
             rewinding: AtomicBool::new(false),
+            sending: AtomicUsize::new(0),
             relay: relay::RelayCell::default(),
             relay_sync: Mutex::new(()),
             // 画面を作るかどうかは**報告先が決める**（設計§7-2・§22 読み替え2）
@@ -5695,7 +5769,28 @@ impl SessionManager {
             "確認が消えました"
         );
         session.sync_prompt_meta(self.events.as_ref());
+        if matches!(reason, prompt::PromptEnd::HookClosed)
+            && session.hand_permission_wait_to_screen()
+        {
+            tracing::info!(
+                card_id = %session.card_id,
+                "確認のフックが切れたので、権限確認待ちを下ろすかを画面のダイアログで決めます"
+            );
+        }
         true
+    }
+
+    /// 中継の台から押されたキーを端末へ送る（[`Session::press_relay_key`]）。
+    pub fn press_relay_key(
+        &self,
+        card_id: CardId,
+        key: &str,
+        requested_at: Timestamp,
+    ) -> Result<(), String> {
+        let session = self
+            .get(card_id)
+            .ok_or_else(|| "セッションが見つかりません".to_string())?;
+        session.press_relay_key(key, requested_at)
     }
 
     /// 画面からの答えを、待っているフックの受け口へ渡す（操作の強化 設計§2-3）。
@@ -5708,13 +5803,44 @@ impl SessionManager {
         request_id: &str,
         answer: &PromptAnswer,
     ) -> Result<(), String> {
-        let session = self
-            .get(card_id)
-            .ok_or_else(|| "セッションが見つかりません".to_string())?;
-        let taken = session
+        self.answer_prompt_op(card_id, request_id, answer, None)
+    }
+
+    /// [`SessionManager::answer_prompt`] に、答えを出した画面の印（`op`）を添えた形。
+    ///
+    /// **印が付いているときは、受け口へ渡せたか（渡せなかった理由）を
+    /// `ServerMessage::PromptResult` で返し、断りは `Err` にしない**（`Err` にすると、同じ
+    /// 断りが `Error` としても届き、画面が二重に知らせる）。**成功の結果は、確認が消えた知らせ
+    /// （`sync_prompt_meta`）より先に出す**——画面が、自分の答えが受け取られたことを見てから
+    /// 確認が消えるのを迎えられる。印の無い答え（古い画面）は今までどおり `Err` で返す。
+    pub fn answer_prompt_op(
+        &self,
+        card_id: CardId,
+        request_id: &str,
+        answer: &PromptAnswer,
+        op: Option<OpId>,
+    ) -> Result<(), String> {
+        let refuse = |reason: String| -> Result<(), String> {
+            if op.is_none() {
+                return Err(reason);
+            }
+            self.events.emit(ServerMessage::PromptResult {
+                card_id,
+                op,
+                ok: false,
+                message: reason,
+            });
+            Ok(())
+        };
+        let Some(session) = self.get(card_id) else {
+            return refuse("セッションが見つかりません".to_string());
+        };
+        let taken = match session
             .prompt
             .answer(request_id, |pending| prompt::build_reply(pending, answer))
-            .inspect_err(|reason| {
+        {
+            Ok(taken) => taken,
+            Err(reason) => {
                 tracing::warn!(
                     %card_id,
                     %request_id,
@@ -5722,10 +5848,14 @@ impl SessionManager {
                     %reason,
                     "確認への答えを断りました"
                 );
-                if reason.as_str() == prompt::HOOK_GONE {
+                let gone = reason.as_str() == prompt::HOOK_GONE;
+                let result = refuse(reason);
+                if gone {
                     session.sync_prompt_meta(self.events.as_ref());
                 }
-            })?;
+                return result;
+            }
+        };
         tracing::info!(
             %card_id,
             request_id = %taken.request_id,
@@ -5735,6 +5865,14 @@ impl SessionManager {
             reason = prompt::PromptEnd::Answered.as_str(),
             "確認に答えました"
         );
+        if op.is_some() {
+            self.events.emit(ServerMessage::PromptResult {
+                card_id,
+                op,
+                ok: true,
+                message: String::new(),
+            });
+        }
         session.sync_prompt_meta(self.events.as_ref());
         if session.release_permission_wait_after_answer(answer, now_ms()) {
             self.broadcast_meta(&session);

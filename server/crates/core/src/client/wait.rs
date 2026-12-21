@@ -123,11 +123,8 @@ pub const MODE_CAP: Duration = Duration::from_secs(60);
 /// エフォートの切替。**確認画面も確定待ちも無い**（`/effort <段階> s` を1行送るだけ）ので、
 /// 待つのは `statusLine` が次に確定値を告げるまで（既定3秒ごと）
 pub const EFFORT_CAP: Duration = Duration::from_secs(30);
-/// 確認への答え。答えを渡してから確認が消えた知らせが届くまでは1往復ぶん
+/// 確認への答え。答えを渡してから結果（`PromptResult`）が届くまでは1往復ぶん
 pub const PROMPT_CAP: Duration = Duration::from_secs(30);
-
-/// 確認が消えた知らせのあとに、同じ答えへの断りが続いて来ないかを待つ時間。
-pub const PROMPT_SETTLE: Duration = Duration::from_millis(500);
 /// 巻き戻し。画面を1キーずつ読む作業で、**要約は数十秒〜2分かかる**（セッションホスト側の
 /// 上限 150 秒に、メニューを開く・選ぶ時間を足した）。先に CLI が諦めないこと。**画面の待ち
 /// （`REWIND_RESULT_WAIT_MS`）と同じ長さにそろえてある**
@@ -253,14 +250,14 @@ pub enum Goal {
     /// `effort`：`statusLine` が告げたエフォートが要求した段階になる。**接続直後の写しが
     /// もう頼んだ段階なら、そこで満ちる**（もう切り替わっているので送り直しは起きない）
     EffortApplied { card: CardId, level: String },
-    /// `answer`：答えた確認が消える（`Prompt` の便が `null` になる）。
+    /// `answer`：自分の答え（印 `op`）への結果 `PromptResult` が届く。**渡せた（`ok: true`）ときだけ
+    /// 成功**で、渡せなかった（`ok: false`）ときは理由を添えて断りとして落ちる。
     ///
-    /// **`SessionUpsert` の写しでは決めない。** 接続直後の写しは、答えが断られる前に
-    /// 「確認が無い」と見えることがあり、断られたのに満ちてしまう。断りは `Error` が決める。
-    ///
-    /// **別の確認に替わったときは満たさない。** 答えが届いたのか、別の確認が先に追い出したのかを
-    /// この知らせだけでは決められないので、断りとして終え、確かめ直してもらう
-    PromptAnswered { card: CardId, request_id: String },
+    /// **確認が消えた知らせ（`Prompt` が `null`）では決めない。** それは、ターミナルでの答え・
+    /// 中断・別の画面の答えでも届くので、この答えが受け取られた証拠にならない。**写し
+    /// （`SessionUpsert`）でも決めない**（接続直後の写しは、答えが断られる前に「確認が無い」と
+    /// 見えることがある）。**別の画面の答えの結果（別の印）も聞き流す**
+    PromptAnswered { card: CardId, op: OpId },
     /// `rewind`：そのカードの `RewindOutcome` が来る。**`ok: false` はその場で断り**として落ちる
     /// （止めた画面を添える）。結果は1回きりの知らせなので、写しでは決めない。
     ///
@@ -507,18 +504,23 @@ impl Goal {
                 }
                 _ => Step::Continue,
             },
-            Self::PromptAnswered { card, request_id } => match message {
-                ServerMessage::Prompt {
+            Self::PromptAnswered { card, op } => match message {
+                ServerMessage::PromptResult {
                     card_id,
-                    prompt: None,
-                } if card_id == card => done("確認に答えました".to_string(), message),
-                ServerMessage::Prompt {
-                    card_id,
-                    prompt: Some(other),
-                } if card_id == card && &other.request_id != request_id => Step::Fail(
-                    "別の確認に替わりました。答えが届いたかは確かめられません（`session prompt` で今の確認を読み直してください）"
-                        .to_string(),
-                ),
+                    op: Some(answered),
+                    ok,
+                    message: reason,
+                } if card_id == card && answered == op => {
+                    if *ok {
+                        done("確認に答えました".to_string(), message)
+                    } else {
+                        Step::Fail(if reason.is_empty() {
+                            "答えは受け取られませんでした".to_string()
+                        } else {
+                            reason.clone()
+                        })
+                    }
+                }
                 ServerMessage::SessionUpsert { session } if session.card_id == *card => {
                     if let SessionStatus::Ended { .. } = session.status {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
@@ -1638,8 +1640,9 @@ mod tests {
     }
 
     #[test]
-    fn 確認への答えは答えた確認が消えたときに満ちる() {
+    fn 確認への答えは自分の印の結果が渡せたときだけ満ちる() {
         let card = CardId::new();
+        let op = OpId::new();
         let prompt = |id: &str| protocol::PendingPrompt {
             request_id: id.to_string(),
             kind: protocol::PromptKind::Permission,
@@ -1649,47 +1652,64 @@ mod tests {
             permission_mode: None,
             requested_at: 0,
         };
-        let mut goal = Goal::PromptAnswered {
-            card,
-            request_id: "a".to_string(),
-        };
-        // 同じ確認の出現・別のカードの消滅・接続直後の写しでは満ちない
-        assert!(matches!(
-            goal.observe(&ServerMessage::Prompt {
+        let mut goal = Goal::PromptAnswered { card, op };
+        // 確認の出現・消滅・別の確認への替わり・接続直後の写しでは決めない
+        for message in [
+            ServerMessage::Prompt {
                 card_id: card,
-                prompt: Some(prompt("a"))
-            }),
-            Step::Continue
-        ));
-        assert!(matches!(
-            goal.observe(&ServerMessage::Prompt {
-                card_id: CardId::new(),
-                prompt: None
-            }),
-            Step::Continue
-        ));
-        assert!(matches!(
-            goal.observe(&upsert(meta(card, SessionStatus::WaitingInput))),
-            Step::Continue
-        ));
-        // 答えた確認が消えたら満ちる（次の確認に替わったときも）
-        assert!(matches!(
-            goal.observe(&ServerMessage::Prompt {
+                prompt: Some(prompt("a")),
+            },
+            ServerMessage::Prompt {
                 card_id: card,
-                prompt: None
+                prompt: None,
+            },
+            ServerMessage::Prompt {
+                card_id: card,
+                prompt: Some(prompt("b")),
+            },
+            upsert(meta(card, SessionStatus::WaitingInput)),
+        ] {
+            assert!(
+                matches!(goal.observe(&message), Step::Continue),
+                "★確認が消えた知らせで答えの結果を決めている: {message:?}"
+            );
+        }
+        // 別の画面の答えの結果・別のカードの結果・印の無い結果は聞き流す
+        for (id, answered) in [
+            (card, Some(OpId::new())),
+            (card, None),
+            (CardId::new(), Some(op)),
+        ] {
+            assert!(matches!(
+                goal.observe(&ServerMessage::PromptResult {
+                    card_id: id,
+                    op: answered,
+                    ok: true,
+                    message: String::new(),
+                }),
+                Step::Continue
+            ));
+        }
+        // 断り（渡せなかった）は理由つきで失敗
+        assert!(matches!(
+            goal.observe(&ServerMessage::PromptResult {
+                card_id: card,
+                op: Some(op),
+                ok: false,
+                message: "確認はもう終わっています".to_string(),
+            }),
+            Step::Fail(ref text) if text == "確認はもう終わっています"
+        ));
+        // 渡せたら満ちる
+        assert!(matches!(
+            goal.observe(&ServerMessage::PromptResult {
+                card_id: card,
+                op: Some(op),
+                ok: true,
+                message: String::new(),
             }),
             Step::Done(_)
         ));
-        assert!(
-            matches!(
-                goal.observe(&ServerMessage::Prompt {
-                    card_id: card,
-                    prompt: Some(prompt("b"))
-                }),
-                Step::Fail(ref text) if text.contains("別の確認に替わりました")
-            ),
-            "別の確認に替わったときは成功にしない"
-        );
         // 断り（同じカード宛ての Error）は即失敗
         assert!(matches!(
             goal.observe(&ServerMessage::Error {

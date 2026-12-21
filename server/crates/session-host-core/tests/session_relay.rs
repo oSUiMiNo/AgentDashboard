@@ -264,3 +264,82 @@ async fn 巻き戻しの最中は指示を送れず_中継も出さず_終われ
     assert!(!outcome.ok, "擬似 claude には /rewind の一覧が無い");
     assert!(!session.is_rewinding(), "終わったら印が下りる");
 }
+
+#[tokio::test]
+async fn 巻き戻しの最中は端末への直接入力を断り_終われば通る() {
+    let (_manager, session, _watcher) = 起こす(HookEvent::Stop).await;
+    let timing = rewind::Timing {
+        menu_open: Duration::from_millis(1_800),
+        ..rewind::Timing::default()
+    };
+    let target = protocol::RewindTarget {
+        nth_from_latest: 0,
+        text_head: "なんでもよい発言".to_string(),
+        same_text_after: None,
+    };
+    let running = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move {
+            session
+                .rewind_with(&target, protocol::RewindAction::RestoreBoth, &timing)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(session.is_rewinding());
+    let error = session
+        .write_terminal_input(b"\r")
+        .expect_err("巻き戻しの最中は端末への直接入力を通さない");
+    assert_eq!(
+        error.to_string(),
+        session_host_core::session::REWIND_TERMINAL_INPUT_REFUSED
+    );
+
+    running.await.expect("タスクが終わる");
+    assert!(!session.is_rewinding());
+    session
+        .write_terminal_input(b"")
+        .expect("巻き戻しが終われば直接入力は通る");
+}
+
+#[tokio::test]
+async fn 先に始まった送信が終わるまで巻き戻しは端末を操作し始めない() {
+    let manager = common::manager_with(session_host_core::config::SessionHostConfig {
+        attachment_mark_wait_ms: 1_500,
+        ..Default::default()
+    });
+    let (session, _watcher) = common::start_session(&manager).await;
+    フック(&manager, &session, HookEvent::Stop);
+
+    let mark = session.scrollback_mark();
+    let sending = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move {
+            let result = session
+                .send_instruction_with("こんにちは", &["/無い場所/無い画像.png".to_string()])
+                .await;
+            let typed_by_rewind = session
+                .scrollback_since(mark, 64 * 1024)
+                .contains("/rewind");
+            (result, typed_by_rewind)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let timing = rewind::Timing {
+        menu_open: Duration::from_millis(300),
+        ..rewind::Timing::default()
+    };
+    let target = protocol::RewindTarget {
+        nth_from_latest: 0,
+        text_head: "なんでもよい発言".to_string(),
+        same_text_after: None,
+    };
+    let _ = session
+        .rewind_with(&target, protocol::RewindAction::RestoreBoth, &timing)
+        .await;
+    let (_result, typed_by_rewind) = sending.await.expect("送信のタスクが終わる");
+    assert!(
+        !typed_by_rewind,
+        "巻き戻しは、先に始まった送信が終わるまで端末へ /rewind を打たない"
+    );
+}

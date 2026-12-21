@@ -526,6 +526,19 @@ pub struct Capabilities {
     /// **投げる前にここを見る。** 名乗らない PC へ投げると、結果が返らないまま待たされる。
     #[serde(default)]
     pub supports_rewind: bool,
+    /// 巻き戻し先を**本文で歩いて確かめ、依頼の印を返せる**か。
+    ///
+    /// 上の16個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC は番号だけで動き、別の発言を巻き戻し得る。
+    #[serde(default)]
+    pub supports_rewind_by_text: bool,
+    /// **中継の台から押すキーを、押した中継とまだ同じダイアログかを確かめてから端末へ送れる**か
+    /// （[`ServerToAgent::RelayKey`]）。
+    ///
+    /// 上の17個とまったく同じ形で、**名乗りの無い古い記録は偽**として読む。
+    /// **投げる前にここを見る。** 名乗らない PC へ投げると、押しても何も起きない。
+    #[serde(default)]
+    pub supports_relay_key: bool,
 }
 
 /// 他インスタンスから回ってくる、PC への指示（設計§9-2 の `agent:{id}:cmd`）。
@@ -1624,6 +1637,14 @@ const EFFORT_UNSUPPORTED: &str = "この PC のセッションホストが古く
 const EFFORT_UNKNOWN: &str = "この PC がエフォートの切替に対応しているか確かめられませんでした。\
 少し待ってからもう一度お試しください";
 
+/// 中継の台から押したキーを、名乗らない古い PC へ投げずに断る言葉。
+const RELAY_KEY_UNSUPPORTED: &str = "この PC のセッションホストが古く、中継の台からのキーを受け付けません。\
+セッションホストを新しい版へ更新してください（ターミナルの画面からは押せます）";
+
+/// 名乗りを読めなかった（記録の失敗）ときの言葉。**古いとは言い切れない**ので別にする。
+const RELAY_KEY_UNKNOWN: &str = "この PC が中継の台からのキーに対応しているか確かめられませんでした。\
+少し待ってからもう一度お試しください";
+
 /// 確認への答えを、名乗らない古い PC へ投げずに断る言葉。**答えたつもりで何も起きない形にしない**。
 const PROMPT_ANSWER_UNSUPPORTED: &str = "この PC のセッションホストが古く、確認への答えを受け付けません。\
 セッションホストを新しい版へ更新してください。ターミナルからは答えられます";
@@ -1635,6 +1656,10 @@ const PROMPT_ANSWER_UNKNOWN: &str = "この PC が確認への答えに対応し
 /// 巻き戻しを、名乗らない古い PC へ投げずに断る言葉。**結果が返らないまま待たされる形にしない**。
 const REWIND_UNSUPPORTED: &str = "この PC のセッションホストが古く、巻き戻しを受け付けません。\
 セッションホストを新しい版へ更新してください。ターミナルの /rewind からは巻き戻せます";
+
+/// 巻き戻し先を本文で確かめられない古い PC へ投げずに断る言葉。**別の発言を巻き戻す形にしない**。
+pub const REWIND_BY_TEXT_UNSUPPORTED: &str =
+    "この PC のセッションホストが古いので巻き戻しは使えません。更新してください";
 
 /// 名乗りを読めなかった（記録の失敗）ときの言葉。**古いとは言い切れない**ので別にする。
 const REWIND_UNKNOWN: &str = "この PC が巻き戻しに対応しているか確かめられませんでした。\
@@ -2071,6 +2096,7 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         card_id: CardId,
         request_id: String,
         answer: protocol::PromptAnswer,
+        op: Option<protocol::ws::OpId>,
     ) -> Result<(), String> {
         let record = self
             .hub
@@ -2093,6 +2119,38 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
                 card_id,
                 request_id,
                 answer,
+                op,
+            },
+        )
+    }
+
+    async fn relay_key(
+        &self,
+        card_id: CardId,
+        key: String,
+        requested_at: protocol::Timestamp,
+    ) -> Result<(), String> {
+        let record = self
+            .hub
+            .registry
+            .get(card_id)
+            .ok_or_else(|| NOT_CONNECTED.to_string())?;
+        if let Some(agent_id) = record.meta().agent_id {
+            match self
+                .advertised(Need::RelayKey, record.account_id, agent_id)
+                .await
+            {
+                Some(true) => {}
+                Some(false) => return Err(RELAY_KEY_UNSUPPORTED.to_string()),
+                None => return Err(RELAY_KEY_UNKNOWN.to_string()),
+            }
+        }
+        self.relay(
+            card_id,
+            ServerToAgent::RelayKey {
+                card_id,
+                key,
+                requested_at,
             },
         )
     }
@@ -2116,6 +2174,14 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
             {
                 Some(true) => {}
                 Some(false) => return Err(REWIND_UNSUPPORTED.to_string()),
+                None => return Err(REWIND_UNKNOWN.to_string()),
+            }
+            match self
+                .advertised(Need::RewindByText, record.account_id, agent_id)
+                .await
+            {
+                Some(true) => {}
+                Some(false) => return Err(REWIND_BY_TEXT_UNSUPPORTED.to_string()),
                 None => return Err(REWIND_UNKNOWN.to_string()),
             }
         }
@@ -2648,6 +2714,10 @@ enum Need {
     /// **巻き戻しに応じられる**か。結果を `RewindOutcome` の便で返す種別なので、`route` ではなく
     /// [`RemoteSessionHost::rewind`] が名乗りを直に見る。
     Rewind,
+    RewindByText,
+    /// **中継の台のキーに応じられるか。** 答えを返さない種別なので、
+    /// [`RemoteSessionHost::relay_key`] が名乗りを直に見る。
+    RelayKey,
 }
 
 /// 答えを待つ上限（設計§23-3 の実測で決めた値）。
@@ -2814,6 +2884,8 @@ impl RemoteSessionHost {
             Need::Effort => capabilities.supports_effort,
             Need::PromptAnswer => capabilities.supports_prompt_answer,
             Need::Rewind => capabilities.supports_rewind,
+            Need::RewindByText => capabilities.supports_rewind_by_text,
+            Need::RelayKey => capabilities.supports_relay_key,
         }))
     }
 }
@@ -2986,6 +3058,8 @@ async fn agent_loop(
         supports_effort,
         supports_prompt_answer,
         supports_rewind,
+        supports_rewind_by_text,
+        supports_relay_key,
     } = hello
     else {
         // next_hello が Hello 以外を返すことはない
@@ -3033,6 +3107,8 @@ async fn agent_loop(
         supports_effort,
         supports_prompt_answer,
         supports_rewind,
+        supports_rewind_by_text,
+        supports_relay_key,
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {
@@ -3477,6 +3553,26 @@ async fn handle_report(
         AgentMessage::ScreenRelay { card_id, relay } => {
             hub.registry
                 .apply(origin, ServerMessage::ScreenRelay { card_id, relay })
+                .await;
+        }
+
+        // 確認への答えが受け口へ渡せたか。揮発で、そのまま配るだけ（`apply` の素通しの腕）
+        AgentMessage::PromptResult {
+            card_id,
+            op,
+            ok,
+            message,
+        } => {
+            hub.registry
+                .apply(
+                    origin,
+                    ServerMessage::PromptResult {
+                        card_id,
+                        op,
+                        ok,
+                        message,
+                    },
+                )
                 .await;
         }
 

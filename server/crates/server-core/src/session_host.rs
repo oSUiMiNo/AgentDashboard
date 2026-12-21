@@ -296,11 +296,29 @@ pub trait SessionHost: Send + Sync + 'static {
     /// 持つ。** 合わなければ断りを返す。リモートでは**名乗らない PC へ投げずに断る**
     /// （`supports_prompt_answer`）。リモートの断り（古い画面の答えなど）は、PC が
     /// 上へ返す `Error` で届く。
+    ///
+    /// **`op` が付いた答えの結果は、受け口へ渡せたか・渡せなかった理由とも
+    /// `ServerMessage::PromptResult`（印つき）で届く**（`Err` は「頼みを向こう側へ渡せなかった」
+    /// ときだけ）。印の無い答え（古い画面）は今までどおり、渡せなかった理由を `Err`／`Error` で返す。
     async fn answer_prompt(
         &self,
         card_id: CardId,
         request_id: String,
         answer: protocol::PromptAnswer,
+        op: Option<protocol::ws::OpId>,
+    ) -> Result<(), String>;
+
+    /// 画面の中継の台から押されたキーを、端末へ送る（操作の強化 画面の中継）。
+    ///
+    /// **押した中継（`requested_at`）がまだ出ていて、画面にそのダイアログが残っているときだけ
+    /// 送る**（確かめは向こう側が持つ）。違えば `Err`（押した画面だけに返る）。リモートでは
+    /// **名乗らない PC へ投げずに断る**（`supports_relay_key`）。PC が送らなかった理由は、PC が
+    /// 上へ返す `Error` で届く。
+    async fn relay_key(
+        &self,
+        card_id: CardId,
+        key: String,
+        requested_at: protocol::Timestamp,
     ) -> Result<(), String>;
 
     /// 会話・コードの巻き戻し（操作の強化 rewind）。

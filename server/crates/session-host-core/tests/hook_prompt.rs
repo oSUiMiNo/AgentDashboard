@@ -312,6 +312,118 @@ async fn 要求idが違う答えは断られ確認も受け口も動かない() 
     assert_eq!(本文["hookSpecificOutput"]["decision"]["message"], "だめ");
 }
 
+async fn 結果を待つ(
+    receiver: &mut broadcast::Receiver<ServerMessage>,
+    op: protocol::ws::OpId,
+) -> (bool, String) {
+    tokio::time::timeout(待ち, async {
+        loop {
+            match receiver.recv().await {
+                Ok(ServerMessage::PromptResult {
+                    op: Some(answered),
+                    ok,
+                    message,
+                    ..
+                }) if answered == op => return (ok, message),
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(err) => panic!("配信が閉じた: {err}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("答えの結果が届かなかった"))
+}
+
+#[tokio::test]
+async fn 印つきの答えは渡せたかを確認が消える知らせより先に印つきで返す() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let mut 便 = manager.subscribe_events();
+    let 文 = 要求の文(session.token(), "PermissionRequest", &権限の入力());
+    let addr = 口.addr;
+    let 待っている = tokio::spawn(async move { 送って待つ(addr, 文).await });
+    let prompt = 次の便(&mut 便, "確認の出現", |p| p.is_some())
+        .await
+        .expect("出現");
+
+    let 他の画面の印 = protocol::ws::OpId::new();
+    let 印 = protocol::ws::OpId::new();
+    manager
+        .answer_prompt_op(
+            session.card_id,
+            "ちがうid",
+            &PromptAnswer::Allow { suggestion: None },
+            Some(他の画面の印),
+        )
+        .expect("印つきの断りは Err にしない（二重に知らせない）");
+    let (ok, message) = 結果を待つ(&mut 便, 他の画面の印).await;
+    assert!(!ok, "要求 ID が違う答えは渡せない");
+    assert!(message.contains("古く"), "{message}");
+    assert!(session.meta().pending_prompt.is_some(), "確認は残る");
+
+    manager
+        .answer_prompt_op(
+            session.card_id,
+            &prompt.request_id,
+            &PromptAnswer::Allow { suggestion: None },
+            Some(印),
+        )
+        .expect("答えられること");
+    loop {
+        match tokio::time::timeout(待ち, 便.recv())
+            .await
+            .expect("届くこと")
+            .expect("配信が生きている")
+        {
+            ServerMessage::PromptResult {
+                op: Some(answered),
+                ok,
+                ..
+            } if answered == 印 => {
+                assert!(ok, "受け口へ渡せた");
+                break;
+            }
+            ServerMessage::Prompt { prompt: None, .. } => {
+                panic!("★確認が消えた知らせが、渡せた結果より先に届いた")
+            }
+            _ => {}
+        }
+    }
+    待っている.await.expect("終わること");
+    次の便(&mut 便, "確認の消滅", |p| p.is_none()).await;
+}
+
+#[tokio::test]
+async fn 印つきの答えは確認がもう無ければ渡せなかった理由を返す() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let mut 便 = manager.subscribe_events();
+    let mut stream = TcpStream::connect(口.addr).await.expect("繋がること");
+    stream
+        .write_all(要求の文(session.token(), "PermissionRequest", &権限の入力()).as_bytes())
+        .await
+        .expect("送れること");
+    let prompt = 次の便(&mut 便, "確認の出現", |p| p.is_some())
+        .await
+        .expect("出現");
+    drop(stream);
+    次の便(&mut 便, "接続断による確認の消滅", |p| {
+        p.is_none()
+    })
+    .await;
+
+    let 印 = protocol::ws::OpId::new();
+    manager
+        .answer_prompt_op(
+            session.card_id,
+            &prompt.request_id,
+            &PromptAnswer::Allow { suggestion: None },
+            Some(印),
+        )
+        .expect("印つきの断りは Err にしない");
+    let (ok, message) = 結果を待つ(&mut 便, 印).await;
+    assert!(!ok, "もう答える先が無い");
+    assert!(!message.is_empty(), "理由を添える");
+}
+
 #[tokio::test]
 async fn 待ちの上限が来たら本文なしで返して確認を消す() {
     let (manager, session, 口, _watcher) = 準備(Duration::from_millis(400)).await;
@@ -352,6 +464,71 @@ async fn フックの接続が切れたら確認を消す() {
         )
         .expect_err("もう答える先が無い");
     assert!(err.contains("ありません"), "{err}");
+}
+
+async fn 通知で待たせてからフックを切る(
+    manager: &Arc<SessionManager>,
+    session: &Arc<Session>,
+    口: &受け口,
+) {
+    let mut 便 = manager.subscribe_events();
+    let mut stream = TcpStream::connect(口.addr).await.expect("繋がること");
+    stream
+        .write_all(要求の文(session.token(), "PermissionRequest", &権限の入力()).as_bytes())
+        .await
+        .expect("送れること");
+    次の便(&mut 便, "確認の出現", |p| p.is_some()).await;
+    let 通知 = json!({
+        "notification_type": "permission_prompt",
+        "message": "Claude needs your permission to use Bash"
+    })
+    .to_string();
+    送って待つ(口.addr, 要求の文(session.token(), "Notification", &通知)).await;
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "通知でフックが権限確認待ちを立てる"
+    );
+    drop(stream);
+    次の便(&mut 便, "接続断による確認の消滅", |p| {
+        p.is_none()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ターミナルで拒否して画面にダイアログが無ければ権限確認待ちを下ろす() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    通知で待たせてからフックを切る(&manager, &session, &口).await;
+
+    for _ in 0..4 {
+        manager.sweep_once();
+    }
+    assert_ne!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "★ダイアログが消えたのに、通知が立てた権限確認待ちが残っている"
+    );
+}
+
+#[tokio::test]
+async fn フックが切れてもダイアログが画面に残っていれば権限確認待ちは下ろさない() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    session
+        .send_instruction("ask")
+        .await
+        .expect("擬似 claude へ命令を送れること");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    通知で待たせてからフックを切る(&manager, &session, &口).await;
+
+    for _ in 0..4 {
+        manager.sweep_once();
+    }
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "ダイアログが残っているうちは待ちを下ろさない"
+    );
 }
 
 fn 同じ呼び出しの入力() -> Value {

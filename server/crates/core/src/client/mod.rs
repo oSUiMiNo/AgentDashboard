@@ -1532,55 +1532,50 @@ pub async fn answer_prompt(
             ),
         });
     }
+    let answer = answer::resolve_question_numbers(answer, &prompt).map_err(|message| {
+        ClientError::Refused {
+            status: 400,
+            message,
+        }
+    })?;
     let mut ws = ws::Ws::connect(target).await?;
+    let op = protocol::ws::OpId::new();
     ws.send(&ClientMessage::AnswerPrompt {
         card_id: meta.card_id,
         request_id: prompt.request_id.clone(),
         answer,
+        op: Some(op),
     })
     .await?;
     let outcome = wait::run(
         &mut ws,
         Goal::PromptAnswered {
             card: meta.card_id,
-            request_id: prompt.request_id,
+            op,
         },
         "確認への答え",
         wait::PROMPT_CAP,
     )
-    .await;
-    let outcome = match outcome {
-        Ok(done) => match refused_after_gone(&mut ws, meta.card_id).await {
-            Some(message) => Err(ClientError::Refused {
-                status: 409,
-                message,
-            }),
-            None => Ok(done),
-        },
-        other => other,
-    };
+    .await
+    .map_err(note_answer_unconfirmed);
     ws.close().await;
     outcome
 }
 
-/// 確認が消えた知らせを受けたあと、**この答えへの断りが続いて来ないか**を短く待つ。
+/// 答えを送ったあと、結果（`PromptResult`）が届かないまま接続が切れたときの言い方。
 ///
-/// サーバは、答えを待つフックが切れていたときなど、渡せなかった答えを `Error` で断る。確認が
-/// 消えた知らせ（`Prompt` が `null`）はその断りより先に届くことがあるので、消えた知らせだけで
-/// 「答えました」と言うと、受け取られていない答えを成功と報告する。
-async fn refused_after_gone(ws: &mut ws::Ws, card: protocol::CardId) -> Option<String> {
-    let deadline = tokio::time::Instant::now() + wait::PROMPT_SETTLE;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, ws.next_event()).await {
-            Ok(Ok(ServerMessage::Error {
-                card_id: Some(errored),
-                message,
-                ..
-            })) if errored == card => return Some(message),
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) | Err(_) => return None,
-        }
+/// 切れた時点では、答えが受け口へ渡ったかを知らない。「繋げない」とだけ言うと、送り直して
+/// 二重に答えてしまう（確認がもう無ければ断られるだけだが、次の確認に答えてしまうことはない
+/// ——要求 ID が合わないため）ので、まず `session prompt` で確かめてもらう。
+fn note_answer_unconfirmed(error: ClientError) -> ClientError {
+    match error {
+        ClientError::Unreachable { target, .. } => ClientError::Unreachable {
+            target,
+            detail: "答えが届いたかは確かめられませんでした（結果が届く前に接続が切れました）。\
+                `session prompt` で、まだ待っている確認があるかを読んでから、必要なら答え直してください"
+                .to_string(),
+        },
+        other => other,
     }
 }
 

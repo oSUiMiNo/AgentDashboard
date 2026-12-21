@@ -401,6 +401,17 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
         // **`login` のほうは落とさない。** サーバは利用者の PC の `~/.claude.json` を
         // 読めないので、**ログインが変わったことを知る道がここしか無い**。落とすと
         // セルフホスト構成でだけ、別アカウントへ切り替えても値が入れ替わらない
+        ServerMessage::PromptResult {
+            card_id,
+            op,
+            ok,
+            message,
+        } => AgentMessage::PromptResult {
+            card_id: *card_id,
+            op: *op,
+            ok: *ok,
+            message: message.clone(),
+        },
         ServerMessage::RateLimits {
             agent_id: _,
             limits,
@@ -1140,6 +1151,8 @@ async fn handshake(mut socket: Socket, config: &LinkConfig) -> anyhow::Result<(S
         supports_effort: true,
         supports_prompt_answer: true,
         supports_rewind: true,
+        supports_rewind_by_text: true,
+        supports_relay_key: true,
     };
     let hello_text = serde_json::to_string(&hello)?;
     // **送りも同じ上限の中に入れる。** 相手が読まないまま詰まると、送りの `await` が
@@ -1876,8 +1889,21 @@ fn apply_command(
             card_id,
             request_id,
             answer,
+            op,
         } => {
-            if let Err(reason) = manager.answer_prompt(card_id, &request_id, &answer) {
+            if let Err(reason) = manager.answer_prompt_op(card_id, &request_id, &answer, op) {
+                report_error(manager, card_id, reason, ErrorKind::Other);
+            }
+        }
+
+        // 中継の台から押されたキー。押した中継がまだ出ていて画面にそのダイアログが残って
+        // いるときだけ端末へ送り、違えば理由を上へ返す（消えた後のキーが次の画面へ入らない）
+        ServerToAgent::RelayKey {
+            card_id,
+            key,
+            requested_at,
+        } => {
+            if let Err(reason) = manager.press_relay_key(card_id, &key, requested_at) {
                 report_error(manager, card_id, reason, ErrorKind::Other);
             }
         }
@@ -2155,7 +2181,16 @@ fn write_pty_input(manager: &Arc<SessionManager>, bytes: &[u8]) {
     let Some(session) = manager.get(frame.card_id) else {
         return;
     };
-    if let Err(err) = session.write_input(frame.payload) {
+    if let Err(err) = session.write_terminal_input(frame.payload) {
+        if session.is_rewinding() {
+            report_error(
+                manager,
+                frame.card_id,
+                format!("{err:#}"),
+                ErrorKind::SendInput,
+            );
+            return;
+        }
         tracing::warn!(
             card_id = %frame.card_id,
             "端末へ書き込めませんでした: {err:#}"
@@ -2337,6 +2372,15 @@ mod tests {
                 relay: Some(protocol::ScreenRelay {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1,
+                    fading: false,
+                }),
+            },
+            ServerMessage::ScreenRelay {
+                card_id,
+                relay: Some(protocol::ScreenRelay {
+                    text: "Trust this folder?".to_string(),
+                    requested_at: 1,
+                    fading: true,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -2352,6 +2396,12 @@ mod tests {
                     stopped_screen: None,
                 },
                 op: Some(protocol::ws::OpId::new()),
+            },
+            ServerMessage::PromptResult {
+                card_id,
+                op: Some(protocol::ws::OpId::new()),
+                ok: false,
+                message: "確認はもうありません".to_string(),
             },
         ];
 
@@ -2390,6 +2440,24 @@ mod tests {
                 ) => {
                     assert_eq!(元, 写, "写しで値が変わっている");
                     assert_eq!(元の印, 写の印, "依頼の印が写しで落ちている");
+                }
+                (
+                    ServerMessage::PromptResult {
+                        op: 元の印,
+                        ok: 元の可否,
+                        message: 元の理由,
+                        ..
+                    },
+                    AgentMessage::PromptResult {
+                        op: 写の印,
+                        ok: 写の可否,
+                        message: 写の理由,
+                        ..
+                    },
+                ) => {
+                    assert_eq!(元の印, 写の印, "答えの印が写しで落ちている");
+                    assert_eq!(元の可否, 写の可否, "渡せたかが写しで変わっている");
+                    assert_eq!(元の理由, 写の理由, "理由が写しで変わっている");
                 }
                 _ => panic!("{event:?} が別の種別へ写っている"),
             }
