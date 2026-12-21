@@ -46,13 +46,35 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+LIVE_PORT="${RUNNING_STATE_PORT:-8787}"
+
+exe_of_live_listener() {
+  local pid exe cwd
+  pid=$(ss -ltnpH "sport = :$LIVE_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+  [ -z "$pid" ] && return 1
+  exe=$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | head -1)
+  [ -z "$exe" ] && return 1
+  case "$(basename "$exe")" in agentdashboard) ;; *) return 1 ;; esac
+  if [ "${exe#/}" = "$exe" ]; then
+    cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
+    [ -z "$cwd" ] && return 1
+    exe="$cwd/${exe#./}"
+  fi
+  [ -x "$exe" ] || return 1
+  printf '%s\n' "$exe"
+}
+
 EXE=""
 EXE_ERR=""
-EXE=$(timeout 10 "$AD_BIN" --resolve 2>&1)
-EXE_RC=$?
-if [ $EXE_RC -ne 0 ]; then
-  EXE_ERR="$EXE"
-  EXE=""
+if EXE=$(exe_of_live_listener); then
+  :
+else
+  EXE=$(timeout 10 "$AD_BIN" --resolve 2>&1)
+  EXE_RC=$?
+  if [ $EXE_RC -ne 0 ]; then
+    EXE_ERR="$EXE"
+    EXE=""
+  fi
 fi
 
 if [ -n "$EXE" ]; then
@@ -77,7 +99,7 @@ fi
 RUNNING_VER=""
 RESERVED_VER=""
 LOCAL_LATEST_VER=""
-VLS=$(timeout 10 "$AD_BIN" version ls 2>&1)
+VLS=$(timeout 40 "$AD_BIN" version ls 2>&1)
 VLS_RC=$?
 if [ $VLS_RC -ne 0 ]; then
   RUNNING_VER_DISP="取れない：${VLS:-ad version ls に失敗}"
