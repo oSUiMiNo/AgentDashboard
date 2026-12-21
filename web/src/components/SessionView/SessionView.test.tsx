@@ -601,16 +601,7 @@ describe('SessionView の操作列は、区画の真上', () => {
   it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206-0342 要望6）', () => {
     show(meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい', claude_session_id: 'sess-1' }), true)
     const メモ = screen.getByTestId('memo-toggle')
-    expect(メモ.nextElementSibling).toBe(screen.getByTestId('history-search-toggle'))
-    expect(screen.getByTestId('history-search-toggle').nextElementSibling).toBe(
-      screen.getByTestId('changed-files-toggle'),
-    )
-    expect(screen.getByTestId('changed-files-toggle').nextElementSibling).toBe(
-      screen.getByTestId('subagent-toggle'),
-    )
-    expect(screen.getByTestId('subagent-toggle').nextElementSibling).toBe(
-      screen.getByTestId('branch-card'),
-    )
+    expect(メモ.nextElementSibling).toBe(screen.getByTestId('branch-card'))
     expect(メモ.className).toContain('ops-raised')
     expect(screen.getByTestId('nickname-edit').nextElementSibling).not.toBe(メモ)
     cleanup()
@@ -618,6 +609,20 @@ describe('SessionView の操作列は、区画の真上', () => {
     show(meta({ agent_connected: true, claude_session_id: 'sess-1' }))
     const 並び = screen.getByTestId('power-card').parentElement?.parentElement
     expect(並び?.contains(screen.getByTestId('memo-toggle'))).toBe(true)
+  })
+
+  it('情報を見る3つの入口は2行目の「i」のすぐ右に、検索・変更したファイル・サブエージェントの順で並ぶ', () => {
+    for (const compact of [false, true]) {
+      show(meta({ agent_connected: true, claude_session_id: 'sess-1' }), compact)
+      const 入口 = ['history-search-toggle', 'changed-files-toggle', 'subagent-toggle']
+      for (const id of 入口) {
+        expect(rowOf(id), `${id}（compact=${compact}）`).toBe('2')
+      }
+      const 群 = screen.getByTestId('history-search-toggle').parentElement!
+      expect([...群.children].map((one) => one.getAttribute('data-testid'))).toEqual(入口)
+      expect(screen.getByTestId('session-info').nextElementSibling).toBe(群)
+      cleanup()
+    }
   })
 
   it('元の会話のIDが無いうちは、メモの入口を出さない', () => {

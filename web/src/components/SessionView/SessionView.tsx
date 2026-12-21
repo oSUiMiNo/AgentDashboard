@@ -170,7 +170,7 @@ export function SessionView({
   const [サブエージェントを開いている, setサブエージェントを開いている] = useState(false)
   const [開いているサブエージェント, set開いているサブエージェント] = useState<string | null>(null)
   const 狭い画面 = useNarrowViewport()
-  const 入口の群を別の行へ = !compact && 狭い画面
+  const 情報の群を別の行へ = !compact && 狭い画面
   const [変更ファイルを開いている, set変更ファイルを開いている] = useState(false)
   const [開いている変更ファイル, set開いている変更ファイル] = useState<string | null>(null)
   const [検索を開いている, set検索を開いている] = useState(false)
@@ -294,110 +294,89 @@ export function SessionView({
   // フルパスは `title` に残すので、確かめたいときは乗せれば読める
   const 名前 = projectDisplayName(session.project, projects)
 
-  const 入口の群 = (
-                <div className={入口の群を別の行へ ? 'flex shrink-0 items-center gap-2' : 'ml-3 flex shrink-0 items-center gap-2'}>
-                  {session.claude_session_id !== null && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      ref={メモの入口}
-                      data-testid="memo-toggle"
-                      title="このセッションのメモ"
-                      aria-label="このセッションのメモ"
-                      aria-expanded={メモを開いている}
-                      onClick={() => setメモを開いている((前) => !前)}
-                      className="ops-raised shrink-0"
-                    >
-                      <NoteGlyph className="size-3.5" />
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    ref={検索の入口}
-                    data-testid="history-search-toggle"
-                    title="履歴を探す（Ctrl+F）"
-                    aria-label="履歴を探す"
-                    aria-expanded={検索を開いている && 履歴を見せている && !シートが覆っている}
-                    onClick={() => {
-                      if (検索を開いている && 履歴を見せている && !シートが覆っている) {
-                        set検索を開いている(false)
-                        return
-                      }
-                      if (シートが覆っている) {
-                        set変更ファイルを開いている(false)
-                        set開いている変更ファイル(null)
-                        setサブエージェントを開いている(false)
-                        set開いているサブエージェント(null)
-                      }
-                      setView('transcript')
-                      set検索を開いている(true)
-                      set検索の合図((前) => 前 + 1)
-                    }}
-                    className="ops-raised shrink-0"
-                  >
-                    <SearchGlyph className="size-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    ref={変更ファイルの入口}
-                    data-testid="changed-files-toggle"
-                    title="このセッションで変えたファイル"
-                    aria-label="このセッションで変えたファイル"
-                    aria-expanded={変更ファイルを開いている && 履歴を見せている}
-                    onClick={() => {
-                      set変更ファイルを開いている(!(変更ファイルを開いている && 履歴を見せている))
-                      setView('transcript')
-                      set開いている変更ファイル(null)
-                      setサブエージェントを開いている(false)
-                      set開いているサブエージェント(null)
-                    }}
-                    className="ops-raised shrink-0"
-                  >
-                    <ChangedFilesGlyph className="size-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    ref={サブエージェントの入口}
-                    data-testid="subagent-toggle"
-                    title="このセッションのサブエージェント"
-                    aria-label="このセッションのサブエージェント"
-                    aria-expanded={サブエージェントを開いている && 履歴を見せている}
-                    onClick={() => {
-                      setサブエージェントを開いている(!(サブエージェントを開いている && 履歴を見せている))
-                      setView('transcript')
-                      set開いているサブエージェント(null)
-                      set変更ファイルを開いている(false)
-                      set開いている変更ファイル(null)
-                    }}
-                    className="ops-raised relative shrink-0"
-                  >
-                    <SubagentGlyph className="size-3.5" />
-                    {実行中のサブエージェント > 0 && (
-                      <span
-                        data-testid="subagent-running-count"
-                        className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-300 px-1 text-[10px] leading-none font-semibold text-black"
-                      >
-                        {実行中のサブエージェント}
-                      </span>
-                    )}
-                  </Button>
-                  {compact && (
-                    <BranchButton
-                      busy={branching}
-                      why={枝分かれの可否}
-                      onPress={() => {
-                        branch(session.card_id, session.claude_session_id)
-                      }}
-                    />
-                  )}
-                </div>
+  const 情報の群 = (
+    <div data-ops-info="" className="flex shrink-0 items-center gap-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        ref={検索の入口}
+        data-testid="history-search-toggle"
+        title="履歴を探す（Ctrl+F）"
+        aria-label="履歴を探す"
+        aria-expanded={検索を開いている && 履歴を見せている && !シートが覆っている}
+        onClick={() => {
+          if (検索を開いている && 履歴を見せている && !シートが覆っている) {
+            set検索を開いている(false)
+            return
+          }
+          if (シートが覆っている) {
+            set変更ファイルを開いている(false)
+            set開いている変更ファイル(null)
+            setサブエージェントを開いている(false)
+            set開いているサブエージェント(null)
+          }
+          setView('transcript')
+          set検索を開いている(true)
+          set検索の合図((前) => 前 + 1)
+        }}
+        className="ops-raised shrink-0"
+      >
+        <SearchGlyph className="size-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        ref={変更ファイルの入口}
+        data-testid="changed-files-toggle"
+        title="このセッションで変えたファイル"
+        aria-label="このセッションで変えたファイル"
+        aria-expanded={変更ファイルを開いている && 履歴を見せている}
+        onClick={() => {
+          set変更ファイルを開いている(!(変更ファイルを開いている && 履歴を見せている))
+          setView('transcript')
+          set開いている変更ファイル(null)
+          setサブエージェントを開いている(false)
+          set開いているサブエージェント(null)
+        }}
+        className="ops-raised shrink-0"
+      >
+        <ChangedFilesGlyph className="size-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        ref={サブエージェントの入口}
+        data-testid="subagent-toggle"
+        title="このセッションのサブエージェント"
+        aria-label={
+          実行中のサブエージェント > 0
+            ? `このセッションのサブエージェント（${実行中のサブエージェント}体が実行中）`
+            : 'このセッションのサブエージェント'
+        }
+        aria-expanded={サブエージェントを開いている && 履歴を見せている}
+        onClick={() => {
+          setサブエージェントを開いている(!(サブエージェントを開いている && 履歴を見せている))
+          setView('transcript')
+          set開いているサブエージェント(null)
+          set変更ファイルを開いている(false)
+          set開いている変更ファイル(null)
+        }}
+        className={`ops-raised shrink-0 ${実行中のサブエージェント > 0 ? 'w-auto min-w-7 gap-1 px-1.5' : ''}`}
+      >
+        <SubagentGlyph className="size-3.5" />
+        {実行中のサブエージェント > 0 && (
+          <span
+            data-testid="subagent-running-count"
+            className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
+          >
+            {実行中のサブエージェント}
+          </span>
+        )}
+      </Button>
+    </div>
   )
 
   return (
@@ -793,7 +772,35 @@ export function SessionView({
                 置き場所は §39.6 の並びに従い、**見せ方を変える群と始末する群の間**へ
                 1つの群として挟む——枝を作るのはどちらでもなく「増やす」操作である
               */}
-              {!入口の群を別の行へ && 入口の群}
+              {(session.claude_session_id !== null || compact) && (
+                <div className="ml-3 flex shrink-0 items-center gap-2">
+                  {session.claude_session_id !== null && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      ref={メモの入口}
+                      data-testid="memo-toggle"
+                      title="このセッションのメモ"
+                      aria-label="このセッションのメモ"
+                      aria-expanded={メモを開いている}
+                      onClick={() => setメモを開いている((前) => !前)}
+                      className="ops-raised shrink-0"
+                    >
+                      <NoteGlyph className="size-3.5" />
+                    </Button>
+                  )}
+                  {compact && (
+                    <BranchButton
+                      busy={branching}
+                      why={枝分かれの可否}
+                      onPress={() => {
+                        branch(session.card_id, session.claude_session_id)
+                      }}
+                    />
+                  )}
+                </div>
+              )}
               <div className="ml-3 flex shrink-0 items-center gap-2">
                 <PowerButton
                   on={revivable.kind === 'live'}
@@ -833,12 +840,6 @@ export function SessionView({
               </div>
             </div>
           </div>
-
-          {入口の群を別の行へ && (
-            <div data-ops-extra="" className="flex items-center justify-end gap-2">
-              {入口の群}
-            </div>
-          )}
 
           {/*
             **3行目は「そのセッションをどう動かすか」の行**（設計§2）。
@@ -920,6 +921,7 @@ export function SessionView({
               usage={isEnded(session.status) ? null : (session.context_usage ?? null)}
               cost={session.cost ?? null}
             />
+            {!情報の群を別の行へ && 情報の群}
             {/* **更新間隔だけが残る。** ボタンは1行目の操作の群へ移った（設計§17-6） */}
             <div className="ml-auto shrink-0">
               <ScreenInterval
@@ -928,6 +930,11 @@ export function SessionView({
               />
             </div>
           </div>
+          {情報の群を別の行へ && (
+            <div data-ops-extra="" className="flex items-center">
+              {情報の群}
+            </div>
+          )}
         </div>
         {/* 表示していない側もマウントしたまま隠す（作り直さないため） */}
         <SubagentSheetContext.Provider
