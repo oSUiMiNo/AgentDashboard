@@ -2329,7 +2329,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn 入力欄が戻っても始める前に無かったエラーの文が見えるなら成功に添えて知らせ_前から在った文では知らせない() {
+    async fn 入力欄が戻っても始める前に無かったエラーの文が見えるなら成功に添えて知らせ_前から在った文では知らせない()
+     {
         let failed = format!(
             "● 返事\n\n  ⎿  Failed to restore code: permission denied\n\n{}",
             IDLE_EMPTY
@@ -2358,7 +2359,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn 入力欄が戻らずエラーの文が見えるときは確かめられなかったと言い読めたエラーの文を添える() {
+    async fn 入力欄が戻らずエラーの文が見えるときは確かめられなかったと言い読めたエラーの文を添える()
+     {
         let failed = "● 返事\n\n  ⎿  Failed to restore code: permission denied\n\n";
         let terminal = scripted(&[OPTIONS_EDIT, failed], false);
         let outcome = finish(&terminal, &FAST, RewindAction::RestoreBoth, IDLE_EMPTY).await;
