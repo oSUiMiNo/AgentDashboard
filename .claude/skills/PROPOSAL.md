@@ -21,6 +21,7 @@
 | 15 | [ ] | 2026-1206-0946 | ec6cef0c-1197-4cd5-9aa4-82b325f0a19b | Rust の試験 hooks_state「メインが走っていれば作業中のまま動かない」が、重い時（混み具合7.6）に1回だ… |
 | 18 | [ ] | 2026-1214-1738 | a1790ec0-6f76-47cb-9284-6501891c6e4c | sandbox-dashboard（仮のダッシュボード）に、会話の記録（JSONL）を履歴として流し込む口を足す。中で … |
 | 19 | [ ] | 2026-1214-1739 | a1790ec0-6f76-47cb-9284-6501891c6e4c | make ci（と make test）に、Rust の試験の同時実行数を外から渡す口を足す（例：scripts/car… |
+| 20 | [ ] | 2026-1221-1340 | a1790ec0-6f76-47cb-9284-6501891c6e4c | 画面試験で WebSocket の便を画面の中で注入する仕掛け（注入した質問・中継を、本物のサーバの session_u… |
 <!-- proposal_submit:summary-rows -->
 
 ---
@@ -125,6 +126,12 @@
 担当イシュー：構造化ビューで、回答と吹き出し以外を数秒見せてから畳みへしまう（ファイルの変更は差分で見せる）
 背景：他のセッションと同じ PC で流すとき、Rust の試験の同時実行数を6本までに絞りたかったが、Makefile は nextest を固定の形で呼び、scripts/cargo は NEXTEST_TEST_THREADS をコンテナへ渡さない。作業役は make ci の中身（make lint → ./scripts/cargo nextest run -j 6 → make build）を手で並べ直して流した。手で並べると、make ci の中身が変わったときに食い違う
 特記事項：無し
+### 20
+提案：画面試験で WebSocket の便を画面の中で注入する仕掛け（注入した質問・中継を、本物のサーバの session_upsert・prompt・screen_relay の便より優先させる onmessage の包み）を、web/e2e/helpers.ts へ1つにまとめ、prompt-dock.spec.ts と rewind-relay.spec.ts の2つの写しを置き換える
+担当イシュー：構造化ビュー強化
+背景：注入した台が、起こした直後のセッションについてサーバが送る session_upsert（pending_prompt 無し）で約0.1秒後に下ろされ、prompt-dock の画面試験が時々落ちていた（「次へ」の試験は8回中5回）。2026-12-21 に2つの spec の仕掛けにそれぞれ同じ包みを足して直した（8回とも通過）
+特記事項：新しく注入で台を出す spec を書く人が、写しのどちらかを探して真似る形のままだと、包みを付け忘れて同じ競り合いを踏む
+
 <!-- proposal_submit:detail-sections -->
 
 ---
