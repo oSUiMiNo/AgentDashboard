@@ -3,6 +3,8 @@ import type { MessageOrigin, Node, NodeId, SessionStatus, TreeNode } from './pro
 import {
   REWIND_OPTIONS,
   computeRewindTargets,
+  headsMatch,
+  newOpId,
   optionsFor,
   rewindBlockOf,
   textHeadOf,
@@ -29,13 +31,19 @@ function assistant(id: string, parent: string | null): TreeNode {
   return node(id, parent, { kind: 'assistant_text', text: '返事' })
 }
 
-function tool(id: string, parent: string | null, name: string): TreeNode {
+function tool(
+  id: string,
+  parent: string | null,
+  name: string,
+  input: unknown = {},
+  status: 'ok' | 'error' | 'pending' = 'ok',
+): TreeNode {
   return node(id, parent, {
     kind: 'tool_call',
     name,
-    input: {},
+    input,
     result: null,
-    status: 'ok',
+    status,
     subagent: null,
   })
 }
@@ -215,6 +223,135 @@ describe('編集がある発言の判定', () => {
   })
 })
 
+describe('同じ本文の発言を見分ける数', () => {
+  const sameAfter = (targets: ReturnType<typeof computeRewindTargets>, id: string) =>
+    targets.get(id)?.target.same_text_after
+
+  it('同じ枝で、その発言より後ろにある、同じ本文の人の発言の数を送る', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, 'お願いします、続きをやって'),
+        assistant('a1', null),
+        human('u2', null, '別のお願いをここに書きます'),
+        assistant('a2', null),
+        human('u3', null, 'お願いします、続きをやって'),
+        assistant('a3', null),
+        human('u4', null, 'お願いします、続きをやって'),
+      ]),
+    )
+    expect(sameAfter(targets, 'u1')).toBe(2)
+    expect(sameAfter(targets, 'u2')).toBe(0)
+    expect(sameAfter(targets, 'u3')).toBe(1)
+    expect(sameAfter(targets, 'u4')).toBe(0)
+  })
+
+  it('スラッシュコマンドは数えない（サーバは一覧のコマンドの行を本文で飛ばす）', () => {
+    tick = 0
+    const slash = node('u-cmd', 'a1', {
+      kind: 'user_message',
+      text: '/model haiku',
+      origin: { kind: 'human' },
+      command: { typed: '/model haiku' },
+    })
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '一つ目のお願いです'),
+        assistant('a1', null),
+        slash,
+        human('u2', null, '一つ目のお願いです'),
+      ]),
+    )
+    expect([...targets.keys()]).toEqual(['u1', 'u2'])
+    expect(sameAfter(targets, 'u1')).toBe(1)
+  })
+
+  it('空白の違いと、本文が長い方の先頭と一致する短い方は同じ本文として数える（サーバの突き合わせと同じ）', () => {
+    expect(headsMatch('a   b  c  dddd eeee', 'a b c dddd eeee')).toBe(true)
+    expect(headsMatch('AskUserQuestion の選択肢に preview を付けて', 'AskUserQuestion の選択肢に')).toBe(true)
+    expect(headsMatch('こんにちは、とだけ答えて', 'さようなら、とだけ答えて')).toBe(false)
+    expect(headsMatch('こん', 'こんにちは、とだけ答えて')).toBe(false)
+    expect(headsMatch('はい', 'はい')).toBe(true)
+    expect(headsMatch('', 'はい')).toBe(false)
+  })
+
+  it('最新の枝より前の同じ本文は数えない', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('old', null, '同じお願いを何度もします', { branch: 0 }),
+        human('new1', null, '同じお願いを何度もします', { branch: 1 }),
+        human('new2', null, '同じお願いを何度もします', { branch: 1 }),
+      ]),
+    )
+    expect(sameAfter(targets, 'new1')).toBe(1)
+    expect(sameAfter(targets, 'new2')).toBe(0)
+  })
+})
+
+describe('戻るファイルの名前', () => {
+  it('その発言から後（同じ枝）で、編集の道具が変えたファイルを重ならずに並べる', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '最初の発言です'),
+        assistant('a1', null),
+        tool('t1', 'a1', 'Edit', { file_path: '/work/a.ts' }),
+        human('u2', null, '二つ目の発言です'),
+        assistant('a2', null),
+        tool('t2', 'a2', 'Write', { file_path: '/work/b.ts' }),
+        tool('t3', 'a2', 'Edit', { file_path: '/work/a.ts' }),
+        human('u3', null, '三つ目の発言です'),
+        assistant('a3', null),
+        tool('t4', 'a3', 'NotebookEdit', { notebook_path: '/work/n.ipynb' }),
+      ]),
+    )
+    expect(targets.get('u1')?.editedFiles).toEqual(['/work/a.ts', '/work/b.ts', '/work/n.ipynb'])
+    expect(targets.get('u2')?.editedFiles).toEqual(['/work/a.ts', '/work/b.ts', '/work/n.ipynb'])
+    expect(targets.get('u3')?.editedFiles).toEqual(['/work/n.ipynb'])
+  })
+
+  it('失敗した編集・実行中の編集・パスが読めない編集は、名前に入れない', () => {
+    tick = 0
+    const targets = computeRewindTargets(
+      sourceOf([
+        human('u1', null, '最初の発言です'),
+        assistant('a1', null),
+        tool('t1', 'a1', 'Edit', { file_path: '/work/failed.ts' }, 'error'),
+        tool('t2', 'a1', 'Edit', { file_path: '/work/pending.ts' }, 'pending'),
+        tool('t3', 'a1', 'Edit', {}),
+        tool('t4', 'a1', 'Edit', { file_path: '/work/ok.ts' }),
+      ]),
+    )
+    expect(targets.get('u1')?.editedFiles).toEqual(['/work/ok.ts'])
+    expect(targets.get('u1')?.hasEdits).toBe(true)
+  })
+
+  it('編集が無ければ空', () => {
+    tick = 0
+    const targets = computeRewindTargets(sourceOf([human('u1', null, '何もしない発言'), assistant('a1', null)]))
+    expect(targets.get('u1')?.editedFiles).toEqual([])
+  })
+})
+
+describe('依頼の印', () => {
+  it('UUID の形で、呼ぶたびに違う（安全なオリジンでない画面でも作れる）', () => {
+    const shape = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    expect(newOpId()).toMatch(shape)
+    expect(newOpId()).not.toBe(newOpId())
+    const original = globalThis.crypto
+    Object.defineProperty(globalThis, 'crypto', {
+      value: { getRandomValues: original.getRandomValues.bind(original) },
+      configurable: true,
+    })
+    try {
+      expect(newOpId()).toMatch(shape)
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: original, configurable: true })
+    }
+  })
+})
+
 describe('選択肢の出し分けと断る理由', () => {
   it('編集の無い発言では、コードに触る2つを出さない', () => {
     expect(optionsFor(false).map((option) => option.action)).toEqual([
@@ -232,9 +369,14 @@ describe('選択肢の出し分けと断る理由', () => {
     ])
   })
 
-  it('コードを戻す選択肢の説明に、戻る範囲の限りを書く', () => {
+  it('コードを戻す選択肢の説明は、実物の確認画面と同じく、ファイルが丸ごと戻り後の変更も消えると言う', () => {
     for (const option of REWIND_OPTIONS.filter((one) => one.touchesCode)) {
+      expect(option.description).toContain('丸ごと')
+      expect(option.description).toContain('他のセッションの編集')
+      expect(option.description).toContain('消えます')
       expect(option.description).toContain('Bash')
+      expect(option.description).not.toContain('戻りません）')
+      expect(option.description).not.toContain('他のセッションや自分の編集は戻りません')
     }
   })
 

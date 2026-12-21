@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { ActionButton, ChoiceFace } from '@/components/PromptDock/parts'
 import { RewindGlyph } from '@/components/ui/glyphs'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { splitPath } from '@/lib/changedFiles'
 import type { CardId, NodeId, RewindAction } from '@/lib/protocol'
 import {
   NO_CODE_OPTIONS_NOTE,
   REWIND_BLOCK_REASON,
+  newOpId,
   optionsFor,
   rewindBlockOf,
   type RewindTargetInfo,
@@ -16,6 +18,7 @@ import { isSubagentView, useRewindTarget } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
 const HEAD_PREVIEW_LENGTH = 40
+const FILES_SHOWN = 5
 
 function headPreview(text: string): string {
   const chars = Array.from(text.replace(/\s+/g, ' ').trim())
@@ -26,6 +29,44 @@ function headPreview(text: string): string {
 
 function confirmLabel(action: RewindAction | null): string {
   return action === 'summarize_from' || action === 'summarize_up_to' ? '要約する' : '巻き戻す'
+}
+
+function RestoredFiles({ files }: { files: readonly string[] }) {
+  const shown = files.slice(0, FILES_SHOWN)
+  const rest = files.length - shown.length
+  return (
+    <div
+      data-testid="rewind-files"
+      className="bg-background/60 flex min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2"
+    >
+      <p className="text-xs break-words text-amber-300">
+        {files.length > 0
+          ? `この発言より後に Claude が編集したファイル（${files.length} 件）は、丸ごと元の中身に戻ります`
+          : 'ファイルは丸ごと元の中身に戻ります。履歴からは、戻るファイルの名前を読み取れませんでした'}
+      </p>
+      {files.length > 0 && (
+        <ul data-testid="rewind-files-list" className="flex min-w-0 flex-col gap-0.5">
+          {shown.map((path) => {
+            const { name, dir } = splitPath(path)
+            return (
+              <li key={path} title={path} className="flex min-w-0 items-baseline gap-2 text-xs">
+                <span className="shrink-0 font-mono">{name}</span>
+                <span className="text-muted-foreground min-w-0 truncate">{dir}</span>
+              </li>
+            )
+          })}
+          {rest > 0 && (
+            <li data-testid="rewind-files-rest" className="text-muted-foreground text-xs">
+              ほか {rest} 件
+            </li>
+          )}
+        </ul>
+      )}
+      <p className="text-muted-foreground text-xs break-words">
+        この後に、あなたや他のセッションが変えた分も消えます。Bash で変えた別のファイルは戻りません
+      </p>
+    </div>
+  )
 }
 
 function RewindMenu({
@@ -57,12 +98,13 @@ function RewindMenu({
     if (picked === null || block !== null) {
       return
     }
-    const sent = useWsStore.getState().rewind(cardId, info.target, picked)
+    const op = newOpId()
+    const sent = useWsStore.getState().rewind(cardId, info.target, picked, op)
     if (!sent) {
       pushCardNotice(cardId, 'サーバへ繋がっていないので、巻き戻せませんでした')
       return
     }
-    markRewindRunning(cardId, info.text)
+    markRewindRunning(cardId, info.text, op)
     onDone()
   }
 
@@ -103,6 +145,9 @@ function RewindMenu({
           />
         ))}
       </div>
+      {picked !== null && options.some((option) => option.action === picked && option.touchesCode) && (
+        <RestoredFiles files={info.editedFiles} />
+      )}
       {!info.hasEdits && (
         <p data-testid="rewind-no-code" className="text-muted-foreground text-xs break-words">
           {NO_CODE_OPTIONS_NOTE}

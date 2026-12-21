@@ -47,7 +47,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
   }
 
   const label = currentLabel(todos)
-  const complete = todos.done === todos.items.length
+  const complete = todos.done === todos.items.length && todos.updating === 0
 
   return (
     <div ref={rootRef} data-testid="todo-panel" className="todo-panel relative mb-1.5 flex w-fit max-w-full justify-start">
@@ -61,6 +61,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
               key={item.key}
               data-testid="todo-item"
               data-status={item.status}
+              data-updating={item.updating ? 'true' : undefined}
               className="flex min-w-0 items-start gap-2 rounded px-1 py-1 text-sm"
             >
               <span
@@ -82,6 +83,11 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
               >
                 {item.content}
               </span>
+              {item.updating && (
+                <span data-testid="todo-updating" className="text-muted-foreground shrink-0 text-xs">
+                  更新中
+                </span>
+              )}
             </div>
           ))}
         </div>

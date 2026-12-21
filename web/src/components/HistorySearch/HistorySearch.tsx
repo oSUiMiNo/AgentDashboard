@@ -66,6 +66,7 @@ interface Props {
   cardId: CardId
   wrapperRef: RefObject<HTMLDivElement | null>
   enabled: boolean
+  hidden?: boolean
   open: boolean
   focusSignal: number
   onOpen: () => void
@@ -73,7 +74,7 @@ interface Props {
   onJump: (jump: TranscriptJump) => void
 }
 
-export function HistorySearch({ cardId, wrapperRef, enabled, open, focusSignal, onOpen, onClose, onJump }: Props) {
+export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, open, focusSignal, onOpen, onClose, onJump }: Props) {
   const latest = useRef({ enabled, onOpen })
   latest.current = { enabled, onOpen }
 
@@ -140,6 +141,7 @@ export function HistorySearch({ cardId, wrapperRef, enabled, open, focusSignal, 
     <HistorySearchBar
       cardId={cardId}
       wrapperRef={wrapperRef}
+      hidden={hidden}
       focusSignal={focusSignal}
       onClose={onClose}
       onJump={onJump}
@@ -150,10 +152,11 @@ export function HistorySearch({ cardId, wrapperRef, enabled, open, focusSignal, 
 function HistorySearchBar({
   cardId,
   wrapperRef,
+  hidden,
   focusSignal,
   onClose,
   onJump,
-}: Pick<Props, 'cardId' | 'wrapperRef' | 'focusSignal' | 'onClose' | 'onJump'>) {
+}: Pick<Props, 'cardId' | 'wrapperRef' | 'focusSignal' | 'onClose' | 'onJump'> & { hidden: boolean }) {
   const owner = useId()
   const version = useNodesVersion(cardId)
   const cacheRef = useRef<ReturnType<typeof createEntryCache> | null>(null)
@@ -241,7 +244,7 @@ function HistorySearchBar({
 
   useEffect(() => {
     const tree = treeOf(wrapperRef.current)
-    if (!tree || normalizeQuery(term) === '') {
+    if (hidden || !tree || normalizeQuery(term) === '') {
       clearMarks(owner)
       return
     }
@@ -267,7 +270,7 @@ function HistorySearchBar({
       cancelAnimationFrame(frame)
       clearMarks(owner)
     }
-  }, [wrapperRef, owner, term])
+  }, [wrapperRef, owner, term, hidden])
 
   useEffect(() => {
     scheduleRef.current?.()
@@ -279,7 +282,8 @@ function HistorySearchBar({
   return (
     <div
       data-testid="history-search"
-      className="bg-popover absolute top-2 right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg px-1.5 py-1 shadow-[var(--lift-1)]"
+      hidden={hidden}
+      className="bg-popover absolute top-2 right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg px-1.5 py-1 shadow-[var(--lift-1)] [&[hidden]]:hidden"
       onKeyDown={(event) => {
         const action = findKeyAction({
           key: event.key,

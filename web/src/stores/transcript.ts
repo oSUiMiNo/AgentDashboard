@@ -590,6 +590,27 @@ function branchOf(state: CardState, id: string): number {
   return item ? effectiveBranch(item, state.rewound) : 0
 }
 
+function latestRootBranch(state: CardState): number {
+  const roots = state.children.get(ROOT) ?? []
+  return roots.reduce((max, id) => Math.max(max, branchOf(state, id)), 0)
+}
+
+export function isInRewoundBranch(cardId: CardId, nodeId: NodeId): boolean {
+  const state = cards.get(cardId)
+  if (!state || !state.byId.has(nodeId)) {
+    return false
+  }
+  const seen = new Set<string>()
+  let top: string = nodeId
+  let parent = state.byId.get(nodeId)?.parent ?? null
+  while (parent !== null && !seen.has(parent) && state.byId.has(parent)) {
+    seen.add(parent)
+    top = parent
+    parent = state.byId.get(parent)?.parent ?? null
+  }
+  return branchOf(state, top) < latestRootBranch(state)
+}
+
 /**
  * 試験からだけ、行の段階を差し込む口（設計§10）。
  *
@@ -1031,7 +1052,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   const roots = state.children.get(ROOT) ?? []
   // 巻き戻すと同じファイルに2つ目の根が生える（設計§16）。最新の枝だけを主役にし、
   // それより前は1行にまとめて畳む。捨てはしないので、開けば元どおり読める
-  const latest = roots.reduce((max, id) => Math.max(max, branchOf(state, id)), 0)
+  const latest = latestRootBranch(state)
   const rewound = roots.filter((id) => branchOf(state, id) < latest)
 
   if (rewound.length > 0) {
@@ -1511,7 +1532,7 @@ export function useRunningSubagentCount(cardId: CardId): number {
   )
 }
 
-const NO_TODOS: TodoSummary = { items: [], done: 0, current: null }
+const NO_TODOS: TodoSummary = { items: [], done: 0, updating: 0, current: null }
 
 function insideSubagent(state: CardState, item: TreeNode): boolean {
   const seen = new Set<NodeId>()
@@ -1559,7 +1580,10 @@ function sameTargetInfo(a: RewindTargetInfo, b: RewindTargetInfo): boolean {
     a.hasEdits === b.hasEdits &&
     a.text === b.text &&
     a.target.nth_from_latest === b.target.nth_from_latest &&
-    a.target.text_head === b.target.text_head
+    a.target.text_head === b.target.text_head &&
+    a.target.same_text_after === b.target.same_text_after &&
+    a.editedFiles.length === b.editedFiles.length &&
+    a.editedFiles.every((path, index) => path === b.editedFiles[index])
   )
 }
 
@@ -1685,6 +1709,38 @@ export function queuedTexts(cardId: CardId): string[] {
     }
   }
   return texts
+}
+
+export function queuedItems(cardId: CardId): { id: string; text: string }[] {
+  const state = cards.get(cardId)
+  if (!state) {
+    return []
+  }
+  const items: { id: string; text: string }[] = []
+  for (const [id, item] of state.byId) {
+    if (item.node.kind === 'queued_message' && !item.node.taken) {
+      items.push({ id, text: item.node.text })
+    }
+  }
+  return items
+}
+
+export function takenQueuedIds(cardId: CardId): Set<string> {
+  const state = cards.get(cardId)
+  const taken = new Set<string>()
+  if (!state) {
+    return taken
+  }
+  for (const [id, item] of state.byId) {
+    if (item.node.kind === 'queued_message' && item.node.taken) {
+      taken.add(id)
+    }
+  }
+  return taken
+}
+
+export function onQueuedChange(cardId: CardId, listener: () => void): () => void {
+  return subscribe(cardId, listener)
 }
 
 export function queuedTailIdOf(rows: readonly FlatRow[]): string | null {

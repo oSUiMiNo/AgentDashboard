@@ -150,13 +150,77 @@ describe('背景で起こしたサブエージェント（isAsync）の実行中
 describe('経過の表示', () => {
   it('実行中は今まで、終わったものは最後の動きまで', () => {
     const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0 }
-    expect(elapsedMs({ ...base, running: true }, 11_000)).toBe(10_000)
-    expect(elapsedMs({ ...base, running: false }, 11_000)).toBe(5_000)
+    expect(elapsedMs({ ...base, running: true, outcome: 'running' }, 11_000)).toBe(10_000)
+    expect(elapsedMs({ ...base, running: false, outcome: 'completed' }, 11_000)).toBe(5_000)
   })
 
   it('秒・分・時間で短く書く', () => {
     expect(formatElapsedShort(4_000)).toBe('4秒')
     expect(formatElapsedShort(65_000)).toBe('1分05秒')
     expect(formatElapsedShort(3_660_000)).toBe('1時間01分')
+  })
+})
+
+describe('終わり方（レビュー対応 C3）', () => {
+  const asyncLauncher = (agentId: string) =>
+    ({
+      kind: 'tool_call',
+      name: 'Agent',
+      input: { description: '背景' },
+      result: { agentId, isAsync: true, status: 'async_launched' },
+      status: 'ok',
+      subagent: null,
+    }) as Node
+  const notice = (agentId: string, status: string): Node => ({
+    kind: 'user_message',
+    text: `<task-notification>\n<task-id>${agentId}</task-id>\n<status>${status}</status>\n</task-notification>`,
+    origin: { kind: 'task_notification' },
+  })
+  const background = (status: string) => {
+    const { nodes, children } = build([
+      item('t1', null, asyncLauncher('abc'), 1_000),
+      item('agent:abc', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }, 1_100),
+      item('abc-x', 'agent:abc', tool('Bash'), 2_000),
+      item('n1', null, notice('abc', status), 3_000),
+    ])
+    return deriveSubagents(nodes, children)[0]
+  }
+
+  it.each([
+    ['completed', 'completed'],
+    ['failed', 'failed'],
+    ['cancelled', 'cancelled'],
+    ['killed', 'unknown'],
+  ])('背景の知らせの status=%s は %s', (status, outcome) => {
+    expect(background(status).outcome).toBe(outcome)
+    expect(background(status).running).toBe(false)
+  })
+
+  it('背景の知らせが来るまでは running', () => {
+    const { nodes, children } = build([
+      item('t1', null, asyncLauncher('abc'), 1_000),
+      item('agent:abc', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }, 1_100),
+    ])
+    expect(deriveSubagents(nodes, children)[0].outcome).toBe('running')
+  })
+
+  it('手前で終わった呼び出しは、起こした側の結果で完了・失敗が決まる', () => {
+    const failedLauncher = { ...(launcher('ok', '失敗した')), status: 'error' } as Node
+    const { nodes, children } = build([
+      item('t1', null, failedLauncher, 1_000),
+      item('agent:a1', 't1', { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 1_100),
+      item('t2', null, launcher('ok', '成功した'), 2_000),
+      item('agent:a2', 't2', { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 2_100),
+    ])
+    const [first, second] = deriveSubagents(nodes, children)
+    expect(first.outcome).toBe('failed')
+    expect(second.outcome).toBe('completed')
+  })
+
+  it('起こした側が見つからなければ、結果不明', () => {
+    const { nodes, children } = build([
+      item('agent:a1', null, { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 1_100),
+    ])
+    expect(deriveSubagents(nodes, children)[0].outcome).toBe('unknown')
   })
 })

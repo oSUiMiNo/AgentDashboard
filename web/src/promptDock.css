@@ -263,7 +263,7 @@
 }
 
 @media (pointer: coarse) {
-  .todo-toggle, .prompt-dock button:not([data-testid='diff-open-file']), .subagent-sheet > div:first-child button {
+  .todo-toggle, .prompt-dock button:not([data-testid='diff-open-file']), .subagent-sheet > div:first-child button, [data-testid='queued-actions'] button {
     min-height: 44px;
     min-width: 44px;
   }

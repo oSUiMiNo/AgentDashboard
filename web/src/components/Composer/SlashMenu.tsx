@@ -27,7 +27,9 @@
  * 沈めるのに `opacity` を使うと、**重なった裏の文字が透ける**（設計§6-2。実際に起きた）。
  * 色は `color-mix` で**不透明に**混ぜる。
  */
+import { useEffect, useRef } from 'react'
 import type { SlashCandidate } from '@/lib/slashCandidates'
+import { keepSelectedInView, useMenuRoom } from './useMenuRoom'
 
 /**
  * 一度に出す行数の上限（`DESIGN.md` §15.2）。
@@ -100,14 +102,21 @@ export function SlashMenu({
   // 「読めませんでした」が出る**（実際にそうなっていた）
   const 読めなかったを主文にする =
     見せる.length === 0 && (collected ?? candidates.length) === 0 && unreadable > 0
+  const 枠 = useRef<HTMLDivElement>(null)
+  const 一覧 = useRef<HTMLUListElement>(null)
+  const 余地 = useMenuRoom(枠)
+  useEffect(() => {
+    keepSelectedInView(一覧.current, selected)
+  }, [selected, 余地])
 
   return (
     <div
+      ref={枠}
       data-testid="slash-menu"
       // **入力欄の上に重ねる。** `bottom-full` で器の外へ出すので、器の高さは動かない
-      className="absolute bottom-full left-0 z-50 mb-1 w-full overflow-hidden rounded-md border shadow-md"
+      className="absolute bottom-full left-0 z-50 mb-1 flex w-full flex-col overflow-hidden rounded-md border shadow-md"
       // 地は不透明に塗る。**`opacity` は使わない**——裏の文字が透ける（設計§6-2）
-      style={{ background: 'var(--color-popover)' }}
+      style={{ background: 'var(--color-popover)', maxHeight: 余地 ?? undefined }}
     >
       {/*
         **あいまいで当たったときだけ、一言添える**（設計§20-6）。理由は2つ——
@@ -125,7 +134,12 @@ export function SlashMenu({
       )}
 
       {見せる.length > 0 && (
-        <ul role="listbox" aria-label="スラッシュコマンドの候補" className="p-1">
+        <ul
+          ref={一覧}
+          role="listbox"
+          aria-label="スラッシュコマンドの候補"
+          className="min-h-0 flex-1 overflow-y-auto p-1"
+        >
           {見せる.map((candidate, index) => {
             const 選択中 = index === selected
             return (
@@ -201,7 +215,7 @@ export function SlashMenu({
         **一覧が全部でないことを、隠さない**（設計§5・§6-4）。切ったぶん・読めなかった
         ぶん・打ち切られたぶんは、それぞれ別の理由なので別に言う
       */}
-      <div className="text-muted-foreground border-t px-2 py-1 text-[0.65rem] leading-tight">
+      <div className="text-muted-foreground shrink-0 border-t px-2 py-1 text-[0.65rem] leading-tight">
         {溢れ > 0 && <p data-testid="slash-menu-more">ほか {溢れ} 件あります</p>}
         {truncated && (
           <p data-testid="slash-menu-truncated">

@@ -45,6 +45,8 @@ import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { useCoarsePointer, useLandscape } from '@/lib/pointer'
 import { openKeyboard, sendTerminalKey, useSelecting } from '@/lib/terminalBridge'
+import { useRewindView } from '@/stores/rewind'
+import { useSessionPrompt, useSessionRelay } from '@/stores/sessions'
 
 interface Props {
   cardId: CardId
@@ -92,10 +94,18 @@ export function InputDock({
   // 端末を見ていないときも偽にする——出せない場面で画面を読む理由が無い
   const watching = coarse && !compact && terminalShown
   const selecting = useSelecting(cardId, watching)
+  const prompt = useSessionPrompt(cardId) ?? null
+  const relay = useSessionRelay(cardId) ?? null
+  const rewind = useRewindView(cardId)
+  const stopped = rewind.outcome !== null && !rewind.outcome.ok && rewind.outcome.stopped_screen != null
+  const answering = prompt !== null || relay !== null || stopped
   // **終了したカードでは出さない。** 層のほうは `!ended` を見ていたのに、こちらが
   // 見ていなかったので、**十字が無いのに「表示しました」と読み上げていた**
   const show =
-    watching && !ended && (status.kind === 'waiting_permission' || selecting)
+    watching &&
+    !ended &&
+    !answering &&
+    (status.kind === 'waiting_permission' || selecting)
 
   // 消える要素にフォーカスがあるなら、消える前に常在の Esc へ移す（設計§12）
   useEffect(() => {

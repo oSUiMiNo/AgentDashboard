@@ -4,8 +4,30 @@ import { ChevronGlyph, CloseGlyph } from '@/components/ui/glyphs'
 import { TranscriptTree } from '@/components/TranscriptTree/TranscriptTree'
 import type { CardId, NodeId } from '@/lib/protocol'
 import { useNow } from '@/lib/sessions'
-import { elapsedMs, formatElapsedShort, type SubagentEntry } from '@/lib/subagents'
+import { elapsedMs, formatElapsedShort, type SubagentEntry, type SubagentOutcome } from '@/lib/subagents'
 import { mountSubagentView, subagentViewId, useSubagents } from '@/stores/transcript'
+
+const OUTCOME_FACE: Record<SubagentOutcome, { word: string; tone: string }> = {
+  running: { word: '実行中', tone: 'bg-amber-300/20 text-amber-200' },
+  completed: { word: '完了', tone: 'bg-foreground/10 text-foreground' },
+  failed: { word: '失敗', tone: 'bg-red-400/20 text-red-300' },
+  cancelled: { word: '取り消し', tone: 'bg-foreground/10 text-muted-foreground' },
+  unknown: { word: '結果不明', tone: 'bg-foreground/10 text-muted-foreground' },
+}
+
+function OutcomeGlyph({ outcome }: { outcome: SubagentOutcome }) {
+  if (outcome === 'running') {
+    return <span aria-hidden className="operation-pulse" />
+  }
+  if (outcome === 'completed') {
+    return <span aria-hidden className="operation-done" />
+  }
+  return (
+    <span aria-hidden className="leading-none">
+      {outcome === 'unknown' ? '?' : '✕'}
+    </span>
+  )
+}
 
 function entryTitle(entry: SubagentEntry): string {
   return entry.name ?? entry.agentType
@@ -28,18 +50,17 @@ function EntryButton({
       type="button"
       data-testid="subagent-entry"
       data-running={entry.running ? 'true' : 'false'}
+      data-outcome={entry.outcome}
       onClick={onPick}
       className="subagent-entry prompt-face focus-visible:ring-ring flex w-full min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
     >
       <span className="flex w-full min-w-0 items-center gap-2">
         <span
           data-testid="subagent-state"
-          className={`inline-flex min-w-20 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${
-            entry.running ? 'bg-amber-300/20 text-amber-200' : 'bg-foreground/10 text-foreground'
-          }`}
+          className={`inline-flex min-w-20 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${OUTCOME_FACE[entry.outcome].tone}`}
         >
-          <span aria-hidden className={entry.running ? 'operation-pulse' : 'operation-done'} />
-          {entry.running ? '実行中' : '完了'}
+          <OutcomeGlyph outcome={entry.outcome} />
+          {OUTCOME_FACE[entry.outcome].word}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{entryTitle(entry)}</span>
       </span>

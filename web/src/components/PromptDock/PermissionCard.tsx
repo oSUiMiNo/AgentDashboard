@@ -4,11 +4,58 @@ import type { CardId, PendingPrompt } from '@/lib/protocol'
 import {
   displayToolName,
   permissionBody,
+  type ArgEntry,
   suggestionView,
   suggestionsOf,
   type PermissionBody,
 } from './promptModel'
 import { ActionButton, MessageBox, PromptFrame, VariantRow, usePromptSender } from './parts'
+
+const LONG_VALUE_CHARS = 120
+
+function isLong(text: string): boolean {
+  return text.length > LONG_VALUE_CHARS || text.includes('\n')
+}
+
+function ArgList({ entries, testId }: { entries: readonly ArgEntry[]; testId: string }) {
+  return (
+    <dl
+      data-testid={testId}
+      className="bg-background/60 flex max-h-56 min-w-0 flex-col gap-1.5 overflow-auto rounded-lg px-3 py-2 text-xs"
+    >
+      {entries.length === 0 && <p className="text-muted-foreground">引数はありません</p>}
+      {entries.map((entry) => (
+        <div key={entry.name} className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-muted-foreground font-mono break-all">{entry.name}</dt>
+          <dd className="min-w-0">
+            {isLong(entry.text) ? (
+              <details>
+                <summary className="cursor-pointer font-mono break-all">
+                  {entry.text.split('\n')[0].slice(0, 60)}…（{entry.text.length} 文字・開くと全文）
+                </summary>
+                <pre className="mt-1 font-mono break-words whitespace-pre-wrap">{entry.text}</pre>
+              </details>
+            ) : (
+              <span className="font-mono break-all whitespace-pre-wrap">{entry.text}</span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function ExtraArgs({ entries }: { entries: readonly ArgEntry[] }) {
+  if (entries.length === 0) {
+    return null
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-muted-foreground text-xs">ほかの引数</p>
+      <ArgList entries={entries} testId="prompt-extra-args" />
+    </div>
+  )
+}
 
 function BodyView({ body }: { body: PermissionBody }) {
   switch (body.kind) {
@@ -24,6 +71,7 @@ function BodyView({ body }: { body: PermissionBody }) {
           >
             {body.command}
           </pre>
+          <ExtraArgs entries={body.extras} />
         </div>
       )
     case 'diff':
@@ -33,6 +81,23 @@ function BodyView({ body }: { body: PermissionBody }) {
           {body.replaceAll && (
             <p className="text-muted-foreground text-xs">ファイル内の同じ文字列をすべて置き換えます</p>
           )}
+          <ExtraArgs entries={body.extras} />
+        </div>
+      )
+    case 'write':
+      return (
+        <div data-testid="prompt-write" className="flex flex-col gap-1.5">
+          <p className="font-mono text-xs break-all">{body.filePath}</p>
+          <p className="text-muted-foreground text-xs">
+            書き込む全文（同じ名前のファイルがあれば中身は置き換わります）
+          </p>
+          <pre
+            data-testid="prompt-write-content"
+            className="bg-background/60 max-h-56 overflow-auto rounded-lg px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
+          >
+            {body.content}
+          </pre>
+          <ExtraArgs entries={body.extras} />
         </div>
       )
     case 'url':
@@ -46,8 +111,11 @@ function BodyView({ body }: { body: PermissionBody }) {
               {body.prompt}
             </p>
           )}
+          <ExtraArgs entries={body.extras} />
         </div>
       )
+    case 'args':
+      return <ArgList entries={body.entries} testId="prompt-args" />
     case 'json':
       return (
         <pre
@@ -70,7 +138,10 @@ export function PermissionCard({ cardId, prompt }: { cardId: CardId; prompt: Pen
   const deny = (message: string | null) => send({ kind: 'deny', message, interrupt: false })
   const denyWithReason = () => {
     const text = reason.trim()
-    deny(text === '' ? null : text)
+    if (sending || text === '') {
+      return
+    }
+    deny(text)
   }
 
   return (

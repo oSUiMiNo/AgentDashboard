@@ -55,12 +55,29 @@ const relay: ScreenRelay = { text: '選択', requested_at: 1 }
 const history = (): TreeNode[] => [
   row('u1', null, { kind: 'user_message', text: '編集を頼む発言', origin: { kind: 'human' } }),
   row('a1', 'u1', { kind: 'assistant_text', text: '直しました' }),
-  row('t1', 'a1', { kind: 'tool_call', name: 'Edit', input: {}, result: null, status: 'ok', subagent: null }),
+  row('t1', 'a1', {
+    kind: 'tool_call',
+    name: 'Edit',
+    input: { file_path: '/work/p/src/app.ts' },
+    result: null,
+    status: 'ok',
+    subagent: null,
+  }),
+  row('t1b', 'a1', {
+    kind: 'tool_call',
+    name: 'Write',
+    input: { file_path: '/work/p/README.md' },
+    result: null,
+    status: 'ok',
+    subagent: null,
+  }),
   row('u2', 'a1', { kind: 'user_message', text: '質問するだけの発言', origin: { kind: 'human' } }),
   row('a2', 'u2', { kind: 'assistant_text', text: '答えました' }),
 ]
 
-let rewind: ReturnType<typeof vi.fn<(cardId: string, target: unknown, action: string) => boolean>>
+let rewind: ReturnType<
+  typeof vi.fn<(cardId: string, target: unknown, action: string, op: string) => boolean>
+>
 
 async function open(status: SessionStatus = { kind: 'waiting_input' }) {
   act(() => applySessionSnapshot([metaOf(status)]))
@@ -125,11 +142,33 @@ describe('人の発言の「ここへ巻き戻す…」', () => {
     fireEvent.click(run)
     expect(rewind).toHaveBeenCalledWith(
       CARD,
-      { nth_from_latest: 1, text_head: '編集を頼む発言' },
+      { nth_from_latest: 1, text_head: '編集を頼む発言', same_text_after: 0 },
       'restore_conversation',
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
     )
     expect(getRewindView(CARD).running).toBe(true)
     await waitFor(() => expect(screen.queryByTestId('rewind-menu')).toBeNull())
+  })
+
+  it('コードに触れる選択肢を選ぶと、戻るファイルの名前と「後の変更も消える」を、押す前に出す', async () => {
+    await open()
+    const menu = await openMenuOf(0)
+    expect(within(menu).queryByTestId('rewind-files')).toBeNull()
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話だけ戻す/ }))
+    expect(within(menu).queryByTestId('rewind-files')).toBeNull()
+    fireEvent.click(within(menu).getByRole('radio', { name: /会話もコードも戻す/ }))
+    const files = within(menu).getByTestId('rewind-files')
+    const names = within(files)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+    expect(names).toHaveLength(2)
+    expect(names.join('|')).toContain('app.ts')
+    expect(names.join('|')).toContain('README.md')
+    expect(files).toHaveTextContent('この後に、あなたや他のセッションが変えた分も消えます')
+    fireEvent.click(within(menu).getByRole('radio', { name: /コードだけ戻す/ }))
+    expect(within(menu).getByTestId('rewind-files')).toBeInTheDocument()
+    fireEvent.click(within(menu).getByRole('radio', { name: /ここから先を要約/ }))
+    expect(within(menu).queryByTestId('rewind-files')).toBeNull()
   })
 
   it('要約を選ぶと確定ボタンの言葉が「要約する」になる', async () => {
@@ -138,7 +177,12 @@ describe('人の発言の「ここへ巻き戻す…」', () => {
     fireEvent.click(within(menu).getByRole('radio', { name: /ここから先を要約/ }))
     expect(within(menu).getByTestId('rewind-run')).toHaveTextContent('要約する')
     fireEvent.click(within(menu).getByTestId('rewind-run'))
-    expect(rewind).toHaveBeenCalledWith(CARD, { nth_from_latest: 0, text_head: '質問するだけの発言' }, 'summarize_from')
+    expect(rewind).toHaveBeenCalledWith(
+      CARD,
+      { nth_from_latest: 0, text_head: '質問するだけの発言', same_text_after: 0 },
+      'summarize_from',
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
+    )
   })
 
   it('線が切れていて送れなかったときは、実行中にしない', async () => {

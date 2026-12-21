@@ -49,7 +49,7 @@ function 会話(): TreeNode[] {
   ]
 }
 
-function Harness({ onShow = () => {} }: { onShow?: (id: NodeId) => void }) {
+function Harness({ onShow = () => true }: { onShow?: (id: NodeId) => boolean }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [open, setOpen] = useState(true)
   return open ? (
@@ -123,12 +123,33 @@ describe('変更したファイルのシート（構造化ビュー強化 設計
   it('「履歴で見る」で、その変更のノードを渡す', async () => {
     const user = userEvent.setup()
     const shown: NodeId[] = []
-    render(<Harness onShow={(id) => shown.push(id)} />)
+    render(
+      <Harness
+        onShow={(id) => {
+          shown.push(id)
+          return true
+        }}
+      />,
+    )
     appendNodes(CARD, 会話())
     await waitFor(() => expect(screen.getAllByTestId('changed-file-entry')).toHaveLength(3))
     await user.click(screen.getAllByTestId('changed-file-entry')[2]!)
     await user.click((await screen.findAllByTestId('file-change-show'))[1]!)
     expect(shown).toEqual(['e2'])
+  })
+
+  it('「履歴で見る」で行を出せなかったら、シートは閉じず、理由を出す', async () => {
+    const user = userEvent.setup()
+    render(<Harness onShow={() => false} />)
+    appendNodes(CARD, 会話())
+    await waitFor(() => expect(screen.getAllByTestId('changed-file-entry')).toHaveLength(3))
+    await user.click(screen.getAllByTestId('changed-file-entry')[2]!)
+    await user.click((await screen.findAllByTestId('file-change-show'))[0]!)
+    expect(screen.getByTestId('changed-files-reveal-failed')).toBeInTheDocument()
+    expect(screen.queryByTestId('closed')).toBeNull()
+    await user.click(screen.getByTestId('changed-files-back'))
+    await user.click(screen.getAllByTestId('changed-file-entry')[2]!)
+    expect(screen.queryByTestId('changed-files-reveal-failed')).toBeNull()
   })
 
   it('Esc は、詳細なら一覧へ、一覧なら閉じる', async () => {

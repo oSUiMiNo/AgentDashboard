@@ -73,14 +73,16 @@ describe('画面の中継・巻き戻しの線の形', () => {
       const message: ClientMessage = {
         t: 'rewind',
         card_id: CARD_ID,
-        target: { nth_from_latest: 2, text_head: '先頭' },
+        target: { nth_from_latest: 2, text_head: '先頭', same_text_after: 1 },
         action,
+        op: '9d2b8e0c-0000-4000-8000-000000000001',
       }
       expect(JSON.parse(JSON.stringify(message))).toEqual({
         t: 'rewind',
         card_id: CARD_ID,
-        target: { nth_from_latest: 2, text_head: '先頭' },
+        target: { nth_from_latest: 2, text_head: '先頭', same_text_after: 1 },
         action,
+        op: '9d2b8e0c-0000-4000-8000-000000000001',
       })
     }
   })

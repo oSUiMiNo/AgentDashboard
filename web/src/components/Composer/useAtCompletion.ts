@@ -58,8 +58,14 @@ export function useAtCompletion({ text, caret, host, cwd, disabled }: Args): AtC
 
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [index, setIndex] = useState<ProjectIndex>(EMPTY_INDEX)
-  const [selected, setSelected] = useState<number | null>(null)
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (dismissedFor !== null && dismissedFor !== text) {
+      setDismissedFor(null)
+    }
+  }, [dismissedFor, text])
 
   useEffect(() => {
     if (key === null || dirPath === null) {
@@ -111,8 +117,16 @@ export function useAtCompletion({ text, caret, host, cwd, disabled }: Args): AtC
 
   const queryText = query?.query ?? null
   useEffect(() => {
-    setSelected(null)
+    setSelectedPath(null)
   }, [queryText])
+
+  const selectedIndex = useMemo(() => {
+    if (selectedPath === null) {
+      return null
+    }
+    const found = candidates.findIndex((candidate) => candidate.path === selectedPath)
+    return found < 0 ? null : found
+  }, [selectedPath, candidates])
 
   const open =
     query !== null && candidates.length > 0 && dismissedFor !== text
@@ -121,9 +135,9 @@ export function useAtCompletion({ text, caret, host, cwd, disabled }: Args): AtC
     open,
     query,
     candidates,
-    selected: selected === null ? null : Math.min(selected, Math.max(0, candidates.length - 1)),
+    selected: selectedIndex,
     partial: wantsIndex && index.done && index.partial,
-    select: setSelected,
+    select: (next) => setSelectedPath(next === null ? null : (candidates[next]?.path ?? null)),
     dismiss: (forText) => setDismissedFor(forText ?? text),
   }
 }

@@ -18,6 +18,7 @@ import {
   buildFoldRuns,
   getNode,
   getRows,
+  isInRewoundBranch,
   toggleActivity,
   toggleBody,
   toggleFold,
@@ -80,9 +81,7 @@ function openOneBlocker(cardId: CardId, rows: readonly FlatRow[], chain: readonl
 
   const rewound = rows.find((row): row is RewoundRow => row.kind === 'rewound')
   if (rewound && !rewound.expanded) {
-    const branch = getNode(cardId, chain[0]!)?.branch ?? 0
-    const latest = rows.reduce((max, row) => (row.kind === 'node' ? Math.max(max, row.branch) : max), 0)
-    if (branch < latest) {
+    if (isInRewoundBranch(cardId, chain[0]!)) {
       toggleRewound(cardId)
       return true
     }

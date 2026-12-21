@@ -1266,26 +1266,47 @@ describe('画面の中継・巻き戻しの便', () => {
     await カードを1枚立てる()
     const sent = useWsStore
       .getState()
-      .rewind(CARD, { nth_from_latest: 1, text_head: '先頭' }, 'restore_conversation')
+      .rewind(
+        CARD,
+        { nth_from_latest: 1, text_head: '先頭', same_text_after: 0 },
+        'restore_conversation',
+        'op-1',
+      )
     expect(sent).toBe(true)
     expect(latest().requests().at(-1)).toEqual({
       t: 'rewind',
       card_id: CARD,
-      target: { nth_from_latest: 1, text_head: '先頭' },
+      target: { nth_from_latest: 1, text_head: '先頭', same_text_after: 0 },
       action: 'restore_conversation',
+      op: 'op-1',
     })
   })
 
   it('rewind_outcome の便は、巻き戻しの結果として画面の状態に入る', async () => {
     await カードを1枚立てる()
-    markRewindRunning(CARD)
+    markRewindRunning(CARD, undefined, 'op-1')
     latest().deliver({
       t: 'rewind_outcome',
       card_id: CARD,
       outcome: { ok: false, message: '止めました', restored_text: null, stopped_screen: '画面の末尾' },
+      op: 'op-1',
     })
     expect(getRewindView(CARD).running).toBe(false)
     expect(getRewindView(CARD).outcome?.stopped_screen).toBe('画面の末尾')
+    resetRewindViews()
+  })
+
+  it('別の画面が頼んだ巻き戻しの結果は、こちらの「巻き戻しています」を解かない', async () => {
+    await カードを1枚立てる()
+    markRewindRunning(CARD, undefined, 'mine')
+    latest().deliver({
+      t: 'rewind_outcome',
+      card_id: CARD,
+      outcome: { ok: false, message: '別の画面の断り', restored_text: null, stopped_screen: null },
+      op: 'theirs',
+    })
+    expect(getRewindView(CARD).running).toBe(true)
+    expect(getRewindView(CARD).outcome).toBeNull()
     resetRewindViews()
   })
 })

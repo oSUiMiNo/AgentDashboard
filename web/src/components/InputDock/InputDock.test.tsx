@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { InputDock } from './InputDock'
-import type { SessionStatus } from '@/lib/protocol'
+import type { PendingPrompt, ScreenRelay, SessionMeta, SessionStatus } from '@/lib/protocol'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import {
   hasWatcher,
   HIDE_SETTLE_MS,
@@ -479,5 +480,80 @@ describe('キーボードボタン', () => {
     dock()
 
     expect(fireEvent.mouseDown(screen.getByTestId('keyboard-key'))).toBe(true)
+  })
+})
+
+function metaWith(patch: Partial<SessionMeta>): SessionMeta {
+  return {
+    card_id: CARD,
+    project: { host: 'local', cwd: '/work/p', name: 'p' },
+    claude_session_id: null,
+    resumed_from: null,
+    permission_mode: null,
+    model: null,
+    model_label: null,
+    model_requested: null,
+    status: { kind: 'waiting_permission' },
+    subagent_active: 0,
+    last_activity_at: 1_700_000_000_000,
+    last_assistant_message: null,
+    created_at: 1_700_000_000_000,
+    hooks_seen: true,
+    agent_id: null,
+    agent_connected: true,
+    account: null,
+    toml_account: null,
+    session_title: null,
+    position: 0,
+    nickname: null,
+    branched_from: null,
+    context_usage: null,
+    rate_limits: null,
+    cost: null,
+    ...patch,
+  } as unknown as SessionMeta
+}
+
+const PERMISSION: PendingPrompt = {
+  request_id: 'req-1',
+  kind: 'permission',
+  tool_name: 'Bash',
+  tool_input: { command: 'npm test' },
+  suggestions: [],
+  requested_at: 1,
+}
+
+const RELAY: ScreenRelay = { text: '  ❯ 1. Yes\n    2. No', requested_at: 1 }
+
+describe('応答の台が出ているあいだは、十字ボタンを出さない', () => {
+  afterEach(() => {
+    clearSessions()
+  })
+
+  it('許可待ちの台が出ているあいだは、権限確認の印があっても十字を出さない', async () => {
+    applySessionSnapshot([metaWith({ pending_prompt: PERMISSION })])
+    dock({ kind: 'waiting_permission' })
+
+    await screen.findByTestId('prompt-dock')
+    expect(dpad()).not.toBeInTheDocument()
+    expect(screen.getByTestId('dpad-live')).toHaveTextContent('')
+  })
+
+  it('台が消えると、権限確認の印で十字が戻る', async () => {
+    applySessionSnapshot([metaWith({ pending_prompt: PERMISSION })])
+    dock({ kind: 'waiting_permission' })
+    await screen.findByTestId('prompt-dock')
+
+    act(() => applySessionSnapshot([metaWith({ pending_prompt: null })]))
+
+    expect(dpad()).toBeInTheDocument()
+  })
+
+  it('画面の中継の台が出ているあいだも、十字を出さない', async () => {
+    applySessionSnapshot([metaWith({ screen_relay: RELAY })])
+    dock({ kind: 'waiting_permission' })
+
+    await screen.findByTestId('screen-relay')
+    expect(dpad()).not.toBeInTheDocument()
   })
 })

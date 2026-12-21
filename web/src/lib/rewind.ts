@@ -1,3 +1,4 @@
+import { inputPathOf } from '@/lib/changedFiles'
 import { isMachine } from '@/lib/messageOrigin'
 import type { NodeId, RewindAction, RewindTarget, SessionStatus, TreeNode } from '@/lib/protocol'
 import { turnRunning } from '@/lib/escRestore'
@@ -24,7 +25,7 @@ export const REWIND_OPTIONS: readonly RewindOption[] = [
     action: 'restore_both',
     label: '会話もコードも戻す',
     description:
-      'この発言を送る前の状態へ、会話とファイルを戻します。戻るのは Claude がファイルの編集の道具で変えた分だけです（Bash で変えたもの・他のセッションや自分の編集は戻りません）',
+      'この発言を送る前の状態へ、会話とファイルを戻します。ファイルは丸ごとこの発言の前の中身へ戻るので、この後に誰が変えた分（あなたの手直し・他のセッションの編集）も消えます。Bash で変えた別のファイルは戻りません',
     touchesCode: true,
   },
   {
@@ -37,7 +38,7 @@ export const REWIND_OPTIONS: readonly RewindOption[] = [
     action: 'restore_code',
     label: 'コードだけ戻す',
     description:
-      'ファイルだけをこの発言の前の状態へ戻します。会話は今のままです（Bash で変えたもの・他のセッションや自分の編集は戻りません）',
+      'ファイルだけを、この発言の前の中身へ丸ごと戻します。会話は今のままです。この後に誰が変えた分（あなたの手直し・他のセッションの編集）も消えます。Bash で変えた別のファイルは戻りません',
     touchesCode: true,
   },
   {
@@ -62,6 +63,36 @@ export interface RewindTargetInfo {
   target: RewindTarget
   text: string
   hasEdits: boolean
+  editedFiles: readonly string[]
+}
+
+const HEADS_BUCKET_CHARS = 8
+
+function collapseSpaces(text: string): string {
+  return text.split(/\s+/).filter((word) => word !== '').join(' ')
+}
+
+export function headsMatch(first: string, second: string): boolean {
+  const left = Array.from(collapseSpaces(first))
+  const right = Array.from(collapseSpaces(second))
+  if (left.length === 0 || right.length === 0) {
+    return false
+  }
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left]
+  const required = Math.min(HEADS_BUCKET_CHARS, longer.length)
+  if (shorter.length < required) {
+    return false
+  }
+  for (let index = 0; index < shorter.length; index += 1) {
+    if (shorter[index] !== longer[index]) {
+      return false
+    }
+  }
+  return true
+}
+
+function headBucket(head: string): string {
+  return Array.from(collapseSpaces(head)).slice(0, HEADS_BUCKET_CHARS).join('')
 }
 
 export function optionsFor(hasEdits: boolean): readonly RewindOption[] {
@@ -160,25 +191,79 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
   const activeIds = new Set(active.map((item) => item.id))
 
   const edited = new Set<NodeId>()
+  const pathsByOwner = new Map<NodeId, Set<string>>()
   for (const item of source.byId.values()) {
     if (item.node.kind !== 'tool_call' || !EDIT_TOOL_NAMES.has(item.node.name)) {
       continue
     }
     const owner = ownerPromptAt(humans, rootTsOf(source, item))
-    if (owner !== null && activeIds.has(owner.id)) {
-      edited.add(owner.id)
+    if (owner === null || !activeIds.has(owner.id)) {
+      continue
+    }
+    edited.add(owner.id)
+    if (item.node.status === 'error' || item.node.status === 'pending') {
+      continue
+    }
+    const path = inputPathOf(item.node.input)
+    if (path !== null) {
+      let paths = pathsByOwner.get(owner.id)
+      if (!paths) {
+        paths = new Set()
+        pathsByOwner.set(owner.id, paths)
+      }
+      paths.add(path)
     }
   }
 
-  const result = new Map<NodeId, RewindTargetInfo>()
-  active.forEach((item, index) => {
+  const newestFirst: RewindTargetInfo[] = []
+  const laterHeads = new Map<string, string[]>()
+  const filesFromHere = new Set<string>()
+  for (let index = active.length - 1; index >= 0; index -= 1) {
+    const item = active[index]
     const text = item.node.kind === 'user_message' ? item.node.text : ''
-    result.set(item.id, {
+    const head = textHeadOf(text)
+    const bucket = headBucket(head)
+    const later = laterHeads.get(bucket) ?? []
+    const sameTextAfter = later.filter((other) => headsMatch(other, head)).length
+    later.push(head)
+    laterHeads.set(bucket, later)
+    for (const path of pathsByOwner.get(item.id) ?? []) {
+      filesFromHere.add(path)
+    }
+    newestFirst.push({
       nodeId: item.id,
-      target: { nth_from_latest: active.length - 1 - index, text_head: textHeadOf(text) },
+      target: {
+        nth_from_latest: active.length - 1 - index,
+        text_head: head,
+        same_text_after: sameTextAfter,
+      },
       text,
       hasEdits: edited.has(item.id),
+      editedFiles: [...filesFromHere].sort(),
     })
-  })
+  }
+  const result = new Map<NodeId, RewindTargetInfo>()
+  for (let index = newestFirst.length - 1; index >= 0; index -= 1) {
+    result.set(newestFirst[index].nodeId, newestFirst[index])
+  }
   return result
+}
+
+export function newOpId(): string {
+  const cryptoApi = globalThis.crypto
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID()
+  }
+  const bytes = new Uint8Array(16)
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    cryptoApi.getRandomValues(bytes)
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256)
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }

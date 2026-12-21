@@ -316,7 +316,17 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return false
     }
     setText(restored)
-    inputRef.current?.focus()
+    const active = document.activeElement
+    const typingElsewhere =
+      active instanceof HTMLElement &&
+      active !== inputRef.current &&
+      (active.isContentEditable ||
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement)
+    if (!typingElsewhere) {
+      inputRef.current?.focus()
+    }
     return true
   }
 

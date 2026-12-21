@@ -142,12 +142,13 @@ export function ChangedFilesSheet({
   selected: string | null
   onSelect: (path: string | null) => void
   onClose: () => void
-  onShowInHistory: (nodeId: NodeId) => void
+  onShowInHistory: (nodeId: NodeId) => boolean
 }) {
   const version = useNodesVersion(cardId)
   const summary = useMemo(() => deriveChangedFiles(getNodes(cardId)), [cardId, version])
   const rootRef = useRef<HTMLElement>(null)
   const [shown, setShown] = useState(FIRST_PAGE)
+  const [notFound, setNotFound] = useState(false)
   const current = selected === null ? undefined : summary.files.find((file) => file.path === selected)
 
   useEffect(() => {
@@ -156,10 +157,15 @@ export function ChangedFilesSheet({
 
   useEffect(() => {
     setShown(FIRST_PAGE)
+    setNotFound(false)
   }, [selected])
 
   const show = (nodeId: NodeId) => {
-    onShowInHistory(nodeId)
+    if (!onShowInHistory(nodeId)) {
+      setNotFound(true)
+      return
+    }
+    setNotFound(false)
     if (rootRef.current && getComputedStyle(rootRef.current).position === 'absolute') {
       onClose()
     }
@@ -219,6 +225,15 @@ export function ChangedFilesSheet({
           data-testid="changed-files-detail"
           className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-[var(--dock-h,0px)]"
         >
+          {notFound && (
+            <p
+              data-testid="changed-files-reveal-failed"
+              role="status"
+              className="bg-muted/30 text-muted-foreground shrink-0 rounded-lg px-3 py-2 text-xs"
+            >
+              この変更の行は、履歴で見つかりませんでした
+            </p>
+          )}
           {current.changes.slice(0, shown).map((change) => (
             <ChangeView key={change.nodeId} change={change} onShowInHistory={show} />
           ))}

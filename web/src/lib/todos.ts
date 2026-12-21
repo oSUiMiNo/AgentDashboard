@@ -7,11 +7,13 @@ export interface TodoItem {
   content: string
   activeForm: string | null
   status: TodoStatus
+  updating: boolean
 }
 
 export interface TodoSummary {
   items: TodoItem[]
   done: number
+  updating: number
   current: TodoItem | null
 }
 
@@ -67,81 +69,130 @@ function taskIdInText(value: string): string | null {
   return match ? match[1] : null
 }
 
-export function summarizeTodos(calls: readonly ToolCall[]): TodoSummary {
-  let items: TodoItem[] = []
-  let created = 0
-  for (const call of calls) {
-    const input = asRecord(call.input)
-    if (call.name === 'TodoWrite') {
-      const todos = input?.todos
-      if (!Array.isArray(todos)) {
-        continue
-      }
-      items = todos.flatMap((raw, index): TodoItem[] => {
-        const record = asRecord(raw)
-        const content = text(record?.content) ?? text(record?.activeForm)
-        const status = asStatus(record?.status)
-        if (content === null || status === null) {
-          return []
-        }
-        return [
-          {
-            key: `todo:${index}`,
-            content,
-            activeForm: text(record?.activeForm),
-            status,
-          },
-        ]
-      })
-      created = 0
-      continue
+interface Fold {
+  items: TodoItem[]
+  created: number
+}
+
+function foldCall(state: Fold, call: ToolCall): Fold {
+  const input = asRecord(call.input)
+  let { items, created } = state
+  if (call.name === 'TodoWrite') {
+    const todos = input?.todos
+    if (!Array.isArray(todos)) {
+      return state
     }
-    if (call.name === 'TaskCreate') {
-      const subject = text(input?.subject) ?? text(input?.description)
-      if (subject === null) {
-        continue
+    items = todos.flatMap((raw, index): TodoItem[] => {
+      const record = asRecord(raw)
+      const content = text(record?.content) ?? text(record?.activeForm)
+      const status = asStatus(record?.status)
+      if (content === null || status === null) {
+        return []
       }
-      created += 1
-      const taskId = createdTaskId(call.result) ?? String(created)
-      items = [
-        ...items.filter((item) => item.key !== `task:${taskId}`),
+      return [
         {
-          key: `task:${taskId}`,
-          content: subject,
-          activeForm: text(input?.activeForm),
-          status: 'pending',
+          key: `todo:${index}`,
+          content,
+          activeForm: text(record?.activeForm),
+          status,
+          updating: false,
         },
       ]
-      continue
+    })
+    return { items, created: 0 }
+  }
+  if (call.name === 'TaskCreate') {
+    const subject = text(input?.subject) ?? text(input?.description)
+    if (subject === null) {
+      return state
     }
-    if (call.name === 'TaskUpdate') {
-      const taskId = input?.taskId === undefined ? null : String(input.taskId)
-      if (taskId === null) {
-        continue
-      }
-      const key = `task:${taskId}`
-      if (input?.status === 'deleted') {
-        items = items.filter((item) => item.key !== key)
-        continue
-      }
-      const status = asStatus(input?.status)
-      const subject = text(input?.subject)
-      const activeForm = text(input?.activeForm)
-      items = items.map((item) =>
-        item.key === key
-          ? {
-              ...item,
-              status: status ?? item.status,
-              content: subject ?? item.content,
-              activeForm: activeForm ?? item.activeForm,
-            }
-          : item,
-      )
+    created += 1
+    const taskId = createdTaskId(call.result) ?? String(created)
+    items = [
+      ...items.filter((item) => item.key !== `task:${taskId}`),
+      {
+        key: `task:${taskId}`,
+        content: subject,
+        activeForm: text(input?.activeForm),
+        status: 'pending',
+        updating: false,
+      },
+    ]
+    return { items, created }
+  }
+  if (call.name === 'TaskUpdate') {
+    const taskId = input?.taskId === undefined ? null : String(input.taskId)
+    if (taskId === null) {
+      return state
+    }
+    const key = `task:${taskId}`
+    if (input?.status === 'deleted') {
+      return { items: items.filter((item) => item.key !== key), created }
+    }
+    const status = asStatus(input?.status)
+    const subject = text(input?.subject)
+    const activeForm = text(input?.activeForm)
+    items = items.map((item) =>
+      item.key === key
+        ? {
+            ...item,
+            status: status ?? item.status,
+            content: subject ?? item.content,
+            activeForm: activeForm ?? item.activeForm,
+          }
+        : item,
+    )
+    return { items, created }
+  }
+  return state
+}
+
+function sameItem(a: TodoItem, b: TodoItem): boolean {
+  return a.status === b.status && a.content === b.content && a.activeForm === b.activeForm
+}
+
+function overlayPending(confirmed: readonly TodoItem[], tentative: readonly TodoItem[]): TodoItem[] {
+  const byKey = new Map(confirmed.map((item) => [item.key, item]))
+  const keys = new Set(tentative.map((item) => item.key))
+  const out: TodoItem[] = confirmed.map((item) => {
+    const next = tentative.find((one) => one.key === item.key)
+    return next === undefined || sameItem(item, next) ? item : { ...item, updating: true }
+  })
+  for (const item of out) {
+    if (!keys.has(item.key)) {
+      Object.assign(item, { updating: true })
     }
   }
+  for (const item of tentative) {
+    if (!byKey.has(item.key)) {
+      out.push({ ...item, status: 'pending', updating: true })
+    }
+  }
+  return out
+}
+
+export function summarizeTodos(calls: readonly ToolCall[]): TodoSummary {
+  let confirmed: Fold = { items: [], created: 0 }
+  let tentative: Fold | null = null
+  for (const call of calls) {
+    if (call.status === 'error') {
+      continue
+    }
+    if (call.status === 'pending') {
+      tentative = foldCall(tentative ?? confirmed, call)
+      continue
+    }
+    confirmed = foldCall(confirmed, call)
+    if (tentative !== null) {
+      tentative = foldCall(tentative, call)
+    }
+  }
+  const items =
+    tentative === null ? confirmed.items : overlayPending(confirmed.items, tentative.items)
   return {
     items,
     done: items.filter((item) => item.status === 'completed').length,
+    updating: items.filter((item) => item.updating).length,
     current: items.find((item) => item.status === 'in_progress') ?? null,
   }
 }
@@ -150,6 +201,9 @@ export function currentLabel(summary: TodoSummary): string {
   const current = summary.current
   if (current !== null) {
     return current.activeForm ?? current.content
+  }
+  if (summary.updating > 0) {
+    return '更新を反映しています'
   }
   if (summary.items.length > 0 && summary.done === summary.items.length) {
     return 'すべて完了しました'

@@ -268,12 +268,18 @@ export type RewindAction =
 /**
  * 巻き戻す先の発言。**TUI の発言の一覧と、画面の履歴を突き合わせるための2つの手がかり**。
  *
- * `nth_from_latest` は TUI の一覧の最新を 0 とした順番、`text_head` は本文の先頭 60 文字まで。
- * 画面側が人の発言を数え違えても、サーバが `text_head` で確かめられる。
+ * `nth_from_latest` は TUI の一覧の最新を 0 とした順番（古い PC だけがこれで動く）、`text_head` は
+ * 本文の先頭 60 文字まで。サーバは `same_text_after` が付いていれば番号を見ず、本文で探す。
  */
 export interface RewindTarget {
   nth_from_latest: number
   text_head: string
+  /**
+   * 同じ枝で、この発言より後ろにある、同じ本文の先頭（`text_head`）の人の発言の数。付けると、
+   * サーバは `nth_from_latest` を見ずに、一覧を最新の側から1行ずつ読んで本文で探す
+   * （`/model` のようなコマンドの行が一覧に挟まっても、別の発言を巻き戻さない）。
+   */
+  same_text_after?: number
 }
 
 /** 巻き戻しの結果（操作の強化 設計§4-4）。 */
@@ -778,7 +784,14 @@ export type ClientMessage =
    * **サーバが1キーごとに画面を確かめて実行する**ので、結果は `rewind_outcome` で返る。
    * 画面は送ったあと、その便が届くまで「巻き戻しています…」を出す。
    */
-  | { t: 'rewind'; card_id: CardId; target: RewindTarget; action: RewindAction }
+  | {
+      t: 'rewind'
+      card_id: CardId
+      target: RewindTarget
+      action: RewindAction
+      /** この依頼を出した画面が振る印。結果と断りが運んで返す */
+      op: string
+    }
 
 /** サーバ → ブラウザ。 */
 export type ServerMessage =
@@ -908,7 +921,7 @@ export type ServerMessage =
    */
   | { t: 'screen_relay'; card_id: CardId; relay: ScreenRelay | null }
   /** 巻き戻しの結果（設計§4-4）。成功も失敗も、実行を頼んだ画面のカードへ届く */
-  | { t: 'rewind_outcome'; card_id: CardId; outcome: RewindOutcome }
+  | { t: 'rewind_outcome'; card_id: CardId; outcome: RewindOutcome; op?: string }
 
 /**
  * アプリ全体の知らせ1件（トーストとベル設計§4-1・§6-1）。

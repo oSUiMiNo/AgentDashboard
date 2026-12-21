@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AtCandidate } from '@/lib/atCandidates'
 import { AtMenu } from './AtMenu'
 import { MAX_VISIBLE } from './SlashMenu'
@@ -102,5 +102,28 @@ describe('@ の候補の一覧', () => {
     const menu = screen.getByTestId('at-menu')
     expect(menu.style.background).toContain('--color-popover')
     expect(menu.className).not.toMatch(/opacity/)
+  })
+})
+
+describe('低い画面（レビュー対応 C7）', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('入力欄の上に残った高さに合わせて一覧の高さを抑え、一覧の中でスクロールできる', () => {
+    const anchor = document.createElement('div')
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({ top: 220, bottom: 260, left: 0, right: 0, width: 0, height: 40, x: 0, y: 220, toJSON: () => ({}) })
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(anchor)
+    描く({ candidates: Array.from({ length: 12 }, (_, i) => 候補(`f${i}.md`)) })
+    const menu = screen.getByTestId('at-menu')
+    expect(menu.style.maxHeight).toBe('216px')
+    expect(screen.getByRole('listbox').className).toContain('overflow-y-auto')
+  })
+
+  it('キーで選んだ行を見える所へ運ぶ', () => {
+    const scroll = vi.fn()
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scroll)
+    描く({ candidates: Array.from({ length: 12 }, (_, i) => 候補(`f${i}.md`)), selected: 5 })
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
   })
 })

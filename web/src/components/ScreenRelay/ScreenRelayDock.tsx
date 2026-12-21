@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { CopyMessageButton } from '@/components/TranscriptTree/CopyMessageButton'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import { RELAY_DIGIT_KEYS } from '@/lib/keys'
@@ -11,6 +11,9 @@ import { useSessionPrompt, useSessionRelay } from '@/stores/sessions'
 
 export const RELAY_TITLE = 'ターミナルが選択を待っています'
 export const STOPPED_TITLE = '巻き戻しを、途中で止めました'
+export const STOPPED_RECORD_LABEL = '止めた時点の画面'
+export const STOPPED_RECORD_NOTE =
+  '止めた時点の記録です。ここからは操作できません。いまのターミナルは入力待ちに戻っているので、確かめたいときはターミナルの画面を見てください'
 export const OUTCOME_AUTO_CLOSE_MS = 15_000
 
 interface RelayKey {
@@ -45,6 +48,22 @@ function hasNumberedOptions(text: string): boolean {
   return lines.some((line, index) => numbered.test(line) && numbered.test(lines[index + 1] ?? ''))
 }
 
+const CURSOR_LINE = /^\s*[❯\u25B6]/u
+
+function cursorLineIndexOf(lines: readonly string[]): number {
+  return lines.findLastIndex((line) => CURSOR_LINE.test(line))
+}
+
+function bringIntoView(container: HTMLElement, row: HTMLElement) {
+  const box = container.getBoundingClientRect()
+  const line = row.getBoundingClientRect()
+  if (line.top < box.top) {
+    container.scrollTop -= box.top - line.top
+  } else if (line.bottom > box.bottom) {
+    container.scrollTop += line.bottom - box.bottom
+  }
+}
+
 function KeyButton({ cardId, entry }: { cardId: CardId; entry: RelayKey }) {
   return (
     <button
@@ -60,6 +79,49 @@ function KeyButton({ cardId, entry }: { cardId: CardId; entry: RelayKey }) {
   )
 }
 
+function ScreenText({ text, scroller }: { text: string; scroller: React.RefObject<HTMLDivElement | null> }) {
+  const cursorRef = useRef<HTMLSpanElement>(null)
+  const lines = text.split('\n')
+  const cursorIndex = cursorLineIndexOf(lines)
+  const cursorKey = cursorIndex < 0 ? '' : `${cursorIndex}:${lines[cursorIndex]}`
+
+  useEffect(() => {
+    const container = scroller.current
+    const row = cursorRef.current
+    if (container && row) {
+      bringIntoView(container, row)
+    }
+  }, [cursorKey, scroller])
+
+  if (cursorIndex < 0) {
+    return (
+      <pre
+        data-testid="relay-screen"
+        className="bg-background/60 min-w-0 shrink-0 rounded-lg px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+      >
+        {text}
+      </pre>
+    )
+  }
+  const before = lines.slice(0, cursorIndex).map((line) => `${line}\n`).join('')
+  const after = lines
+    .slice(cursorIndex + 1)
+    .map((line) => `\n${line}`)
+    .join('')
+  return (
+    <pre
+      data-testid="relay-screen"
+      className="bg-background/60 min-w-0 shrink-0 rounded-lg px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+    >
+      {before}
+      <span ref={cursorRef} data-testid="relay-cursor-line">
+        {lines[cursorIndex]}
+      </span>
+      {after}
+    </pre>
+  )
+}
+
 function RelayPanel({
   cardId,
   title,
@@ -67,6 +129,7 @@ function RelayPanel({
   note,
   onClose,
   testId,
+  record = false,
 }: {
   cardId: CardId
   title: string
@@ -74,16 +137,18 @@ function RelayPanel({
   note?: string
   onClose?: () => void
   testId: string
+  record?: boolean
 }) {
+  const scroller = useRef<HTMLDivElement>(null)
   return (
     <section
       data-testid={testId}
-      aria-label={SCREEN_RELAY_STATUS_LABEL}
+      aria-label={record ? STOPPED_RECORD_LABEL : SCREEN_RELAY_STATUS_LABEL}
       className="prompt-dock bg-popover flex max-h-[min(58dvh,30rem)] min-w-0 flex-col gap-2 rounded-xl p-3 shadow-[var(--lift-1)]"
     >
       <header className="flex min-w-0 shrink-0 items-center gap-2">
         <span className="prompt-state">
-          {SCREEN_RELAY_STATUS_LABEL}
+          {record ? STOPPED_RECORD_LABEL : SCREEN_RELAY_STATUS_LABEL}
         </span>
         <h2 data-testid="relay-title" className="min-w-0 flex-1 truncate text-sm font-medium">
           {title}
@@ -100,36 +165,41 @@ function RelayPanel({
           </button>
         )}
       </header>
-      <div data-edge-fade="" className="prompt-body flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <div
+        ref={scroller}
+        data-edge-fade=""
+        className="prompt-body flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto"
+      >
         {note && (
           <p data-testid="relay-note" className="text-xs break-words text-amber-300">
             {note}
           </p>
         )}
-        <pre
-          data-testid="relay-screen"
-          className="bg-background/60 min-w-0 shrink-0 rounded-lg px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
-        >
-          {text}
-        </pre>
+        <ScreenText text={text} scroller={scroller} />
       </div>
-      <div className="prompt-actions flex flex-col gap-1.5">
-        <div data-testid="relay-keys-control" className={KEY_GRID}>
-          {CONTROL_KEYS.map((entry) => (
-            <KeyButton key={entry.key} cardId={cardId} entry={entry} />
-          ))}
-        </div>
-        {hasNumberedOptions(text) && (
-          <div data-testid="relay-keys-digit" className={KEY_GRID}>
-            {DIGIT_KEYS.map((entry) => (
+      {record ? (
+        <p data-testid="relay-record-note" className="text-muted-foreground text-xs break-words">
+          {STOPPED_RECORD_NOTE}
+        </p>
+      ) : (
+        <div className="prompt-actions flex flex-col gap-1.5">
+          <div data-testid="relay-keys-control" className={KEY_GRID}>
+            {CONTROL_KEYS.map((entry) => (
               <KeyButton key={entry.key} cardId={cardId} entry={entry} />
             ))}
           </div>
-        )}
-        <p className="text-muted-foreground text-xs break-words">
-          押したキーは、そのままターミナルへ届きます。画面が変わると上の文字も新しくなります
-        </p>
-      </div>
+          {hasNumberedOptions(text) && (
+            <div data-testid="relay-keys-digit" className={KEY_GRID}>
+              {DIGIT_KEYS.map((entry) => (
+                <KeyButton key={entry.key} cardId={cardId} entry={entry} />
+              ))}
+            </div>
+          )}
+          <p className="text-muted-foreground text-xs break-words">
+            押したキーは、そのままターミナルへ届きます。画面が変わると上の文字も新しくなります
+          </p>
+        </div>
+      )}
     </section>
   )
 }
@@ -184,7 +254,17 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
   const failedNote = outcome !== null && !outcome.ok ? outcome.message : undefined
   const liveRelay = prompt === null && relay !== null
   const stoppedText =
-    !liveRelay && outcome !== null && !outcome.ok ? (outcome.stopped_screen ?? null) : null
+    prompt === null && relay === null && outcome !== null && !outcome.ok
+      ? (outcome.stopped_screen ?? null)
+      : null
+
+  const staleRecord =
+    prompt !== null && outcome !== null && !outcome.ok && outcome.stopped_screen !== null
+  useEffect(() => {
+    if (staleRecord) {
+      dismissRewindOutcome(cardId)
+    }
+  }, [staleRecord, cardId])
 
   return (
     <>
@@ -210,6 +290,7 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
           text={stoppedText}
           note={failedNote}
           onClose={() => dismissRewindOutcome(cardId)}
+          record
         />
       )}
       {view.running && (
@@ -243,7 +324,7 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
           )}
         </NoticeStrip>
       )}
-      {outcome !== null && !outcome.ok && stoppedText === null && !liveRelay && (
+      {outcome !== null && !outcome.ok && stoppedText === null && !liveRelay && !staleRecord && (
         <NoticeStrip cardId={cardId} tone="warn" testId="rewind-outcome">
           <p data-testid="rewind-outcome-message" className="text-sm break-words text-amber-300">
             {outcome.message}

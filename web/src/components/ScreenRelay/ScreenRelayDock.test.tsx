@@ -2,7 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as bridge from '@/lib/composerBridge'
 import * as terminal from '@/lib/terminalBridge'
-import type { PendingPrompt, RewindOutcome, ScreenRelay, SessionMeta } from '@/lib/protocol'
+import {
+  SCREEN_RELAY_STATUS_LABEL,
+  type PendingPrompt,
+  type RewindOutcome,
+  type ScreenRelay,
+  type SessionMeta,
+} from '@/lib/protocol'
 import {
   applySessionSnapshot,
   clearSessions,
@@ -65,6 +71,11 @@ const permission: PendingPrompt = {
 
 function outcome(extra: Partial<RewindOutcome> = {}): RewindOutcome {
   return { ok: true, message: '巻き戻しました', restored_text: null, stopped_screen: null, ...extra }
+}
+
+function deliver(result: RewindOutcome) {
+  markRewindRunning(CARD)
+  applyRewindOutcome(CARD, result)
 }
 
 let keys: ReturnType<typeof vi.fn<typeof terminal.sendTerminalKey>>
@@ -153,6 +164,38 @@ describe('画面の中継の台', () => {
     ])
   })
 
+  it('長い中継では、選んでいる行（❯）を見える所へ運び、カーソルが動くたびに追う', async () => {
+    const rectOf = (top: number, bottom: number) =>
+      ({ top, bottom, left: 0, right: 100, width: 100, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+    const longText = (cursor: number) =>
+      Array.from({ length: 30 }, (_, index) => `${index === cursor ? ' ❯' : '  '} ${index + 1}. 選択肢`).join('\n')
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'relay-cursor-line') {
+        return rectOf(400, 420)
+      }
+      if (this.dataset.edgeFade !== undefined) {
+        return rectOf(0, 100)
+      }
+      return rectOf(0, 0)
+    })
+    render(<ScreenRelayDock cardId={CARD} />)
+    act(() => patchSessionRelay(CARD, { ...relay, text: longText(25) }))
+    const scroller = (await screen.findByTestId('relay-screen')).parentElement!
+    await waitFor(() => expect(scroller.scrollTop).toBe(320))
+    expect(screen.getByTestId('relay-cursor-line')).toHaveTextContent('26. 選択肢')
+    scroller.scrollTop = 0
+    act(() => patchSessionRelay(CARD, { ...relay, text: longText(26) }))
+    await waitFor(() => expect(scroller.scrollTop).toBe(320))
+    expect(screen.getByTestId('relay-cursor-line')).toHaveTextContent('27. 選択肢')
+  })
+
+  it('❯ が無い中継は、そのまま全文を出す（運ぶ行が無い）', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    act(() => patchSessionRelay(CARD, { ...relay, text: '  1) 続ける\n  2) やめる' }))
+    expect((await screen.findByTestId('relay-screen')).textContent).toBe('  1) 続ける\n  2) やめる')
+    expect(screen.queryByTestId('relay-cursor-line')).toBeNull()
+  })
+
   it('応答の台の待ちがあるあいだは、中継を出さない（応答の台が優先）', async () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() => patchSessionRelay(CARD, relay))
@@ -169,7 +212,7 @@ describe('巻き戻しの実行中・結果', () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() => markRewindRunning(CARD))
     expect(await screen.findByTestId('rewind-running')).toHaveTextContent('巻き戻しています…')
-    act(() => applyRewindOutcome(CARD, outcome()))
+    act(() => deliver(outcome()))
     await waitFor(() => expect(screen.queryByTestId('rewind-running')).toBeNull())
     expect(screen.getByTestId('rewind-outcome-message')).toHaveTextContent('巻き戻しました')
   })
@@ -177,13 +220,13 @@ describe('巻き戻しの実行中・結果', () => {
   it('成功の知らせは、閉じるか、しばらくたつと消える', async () => {
     vi.useFakeTimers()
     render(<ScreenRelayDock cardId={CARD} />)
-    act(() => applyRewindOutcome(CARD, outcome()))
+    act(() => deliver(outcome()))
     expect(screen.getByTestId('rewind-outcome')).toBeInTheDocument()
     act(() => {
       vi.advanceTimersByTime(OUTCOME_AUTO_CLOSE_MS + 10)
     })
     expect(screen.queryByTestId('rewind-outcome')).toBeNull()
-    act(() => applyRewindOutcome(CARD, outcome()))
+    act(() => deliver(outcome()))
     fireEvent.click(screen.getByTestId('rewind-outcome-close'))
     expect(screen.queryByTestId('rewind-outcome')).toBeNull()
   })
@@ -191,7 +234,7 @@ describe('巻き戻しの実行中・結果', () => {
   it('入力欄へ戻せたときは、そう書き、使用中の注意は出さない', () => {
     vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
     render(<ScreenRelayDock cardId={CARD} />)
-    act(() => applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' })))
+    act(() => deliver(outcome({ restored_text: 'もとの文' })))
     expect(screen.getByTestId('rewind-outcome')).toHaveTextContent('この発言を、入力欄へ戻しました')
     expect(screen.queryByTestId('rewind-kept-note')).toBeNull()
   })
@@ -200,7 +243,7 @@ describe('巻き戻しの実行中・結果', () => {
     vi.useFakeTimers()
     vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('in_use')
     render(<ScreenRelayDock cardId={CARD} />)
-    act(() => applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' })))
+    act(() => deliver(outcome({ restored_text: 'もとの文' })))
     expect(screen.getByTestId('rewind-kept-note')).toHaveTextContent('入力欄は使用中なので、戻していません')
     expect(screen.getByTestId('rewind-copy-text')).toBeInTheDocument()
     act(() => {
@@ -209,28 +252,54 @@ describe('巻き戻しの実行中・結果', () => {
     expect(screen.getByTestId('rewind-kept-note')).toBeInTheDocument()
   })
 
-  it('失敗して画面を持って止まったときは、中継と同じ見た目で画面を見せ、キーを押せる', async () => {
+  it('失敗して画面を持って止まったときは、止めた時点の記録として見せる。キーは送れず、見出しも「選択待ち」ではない', async () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() =>
-      applyRewindOutcome(
-        CARD,
+      deliver(
         outcome({ ok: false, message: '想定と違う画面だったので止めました', stopped_screen: '  Rewind\n  ❯ 1. 何か' }),
       ),
     )
     const panel = await screen.findByTestId('screen-relay-stopped')
     expect(within(panel).getByTestId('relay-screen').textContent).toBe('  Rewind\n  ❯ 1. 何か')
     expect(within(panel).getByTestId('relay-note')).toHaveTextContent('想定と違う画面だったので止めました')
-    expect(within(panel).getAllByTestId('relay-key')).toHaveLength(16)
-    fireEvent.click(within(panel).getByRole('button', { name: 'Escキーを送る' }))
-    expect(keys).toHaveBeenCalledWith(CARD, 'esc')
+    expect(within(panel).queryAllByTestId('relay-key')).toHaveLength(0)
+    expect(within(panel).queryByRole('button', { name: 'Escキーを送る' })).toBeNull()
+    expect(within(panel).getByTestId('relay-record-note')).toHaveTextContent('操作できません')
+    expect(panel).not.toHaveTextContent(SCREEN_RELAY_STATUS_LABEL)
+    expect(panel).toHaveTextContent('止めた時点の画面')
+    expect(keys).not.toHaveBeenCalled()
     fireEvent.click(within(panel).getByTestId('relay-close'))
     expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
     dismissRewindOutcome(CARD)
   })
 
+  it('止めた時点の記録は、新しい応答の台の待ちが届くと外れ、応答の台の見出しを押し下げない', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    act(() =>
+      deliver(outcome({ ok: false, message: '止めました', stopped_screen: '  Rewind\n  ❯ 1. 何か' })),
+    )
+    await screen.findByTestId('screen-relay-stopped')
+    act(() => patchSessionPrompt(CARD, permission))
+    await waitFor(() => expect(screen.queryByTestId('screen-relay-stopped')).toBeNull())
+    expect(screen.queryByTestId('rewind-outcome')).toBeNull()
+    act(() => patchSessionPrompt(CARD, null))
+    expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
+  })
+
+  it('止めた時点の記録は、新しい中継が届くと外れ、台は中継だけになる', async () => {
+    render(<ScreenRelayDock cardId={CARD} />)
+    act(() => deliver(outcome({ ok: false, message: '止めました', stopped_screen: '前の画面' })))
+    await screen.findByTestId('screen-relay-stopped')
+    act(() => patchSessionRelay(CARD, relay))
+    await screen.findByTestId('screen-relay')
+    expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
+    act(() => patchSessionRelay(CARD, null))
+    expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
+  })
+
   it('失敗で画面が無ければ、説明だけの知らせを出す', () => {
     render(<ScreenRelayDock cardId={CARD} />)
-    act(() => applyRewindOutcome(CARD, outcome({ ok: false, message: 'うまくいきませんでした' })))
+    act(() => deliver(outcome({ ok: false, message: 'うまくいきませんでした' })))
     expect(screen.getByTestId('rewind-outcome-message')).toHaveTextContent('うまくいきませんでした')
     expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
   })
@@ -238,9 +307,7 @@ describe('巻き戻しの実行中・結果', () => {
   it('失敗のあとに生きた中継が出ているときは、台は1つ（中継）で、失敗の説明を添える', async () => {
     render(<ScreenRelayDock cardId={CARD} />)
     act(() => patchSessionRelay(CARD, relay))
-    act(() =>
-      applyRewindOutcome(CARD, outcome({ ok: false, message: '止めました', stopped_screen: '同じ画面' })),
-    )
+    act(() => deliver(outcome({ ok: false, message: '止めました', stopped_screen: '同じ画面' })))
     await screen.findByTestId('screen-relay')
     expect(screen.queryByTestId('screen-relay-stopped')).toBeNull()
     expect(screen.getByTestId('relay-note')).toHaveTextContent('止めました')

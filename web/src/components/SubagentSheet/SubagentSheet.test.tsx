@@ -160,4 +160,30 @@ describe('サブエージェントのシート（構造化ビュー強化 設計
     render(<Harness />)
     expect(screen.getByTestId('subagent-empty')).toBeInTheDocument()
   })
+
+  it('失敗・取り消し・結果不明は、完了と別の言葉で出る', async () => {
+    render(<Harness />)
+    const 背景 = (id: string, status: string | null, at: number): TreeNode[] => [
+      node(`t-${id}`, null, { kind: 'tool_call', name: 'Agent', input: { description: id }, result: { agentId: id, isAsync: true }, status: 'ok', subagent: null }, at),
+      node(`agent:${id}`, `t-${id}`, { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, at + 1),
+      ...(status === null
+        ? []
+        : [
+            node(
+              `n-${id}`,
+              null,
+              {
+                kind: 'user_message',
+                text: `<task-notification><task-id>${id}</task-id><status>${status}</status></task-notification>`,
+                origin: { kind: 'task_notification' },
+              } as Node,
+              at + 10,
+            ),
+          ]),
+    ]
+    appendNodes(CARD, [...背景('f', 'failed', 100), ...背景('c', 'cancelled', 200), ...背景('x', 'killed', 300), ...背景('d', 'completed', 400)])
+    await waitFor(() => expect(screen.getAllByTestId('subagent-entry')).toHaveLength(4))
+    const words = screen.getAllByTestId('subagent-state').map((one) => one.textContent)
+    expect(words).toEqual(['✕失敗', '✕取り消し', '?結果不明', '完了'])
+  })
 })

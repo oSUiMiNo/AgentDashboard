@@ -82,6 +82,21 @@ describe('revealNode', () => {
     expect(rowOf('old-u')).toBeDefined()
   })
 
+  it('巻き戻した後の枝が同じ番号(0)でも、巻き戻し前の発言を枝を開いて出す', async () => {
+    await 届ける([
+      node('old-u', null, { kind: 'user_message', text: '巻き戻す前の発言' }, 1_000, 0),
+      node('old-a', 'old-u', { kind: 'assistant_text', text: '巻き戻す前の返答' }, 1_500, 0),
+      node('new-u', null, { kind: 'user_message', text: '巻き戻した後の発言', supersedes: 'old-u' }, 2_000, 0),
+    ])
+    expect(rowOf('old-u')).toBeUndefined()
+
+    expect(revealNode(CARD, 'old-u')).toBe(true)
+    expect(rowOf('old-u')).toBeDefined()
+
+    expect(revealNode(CARD, 'old-a')).toBe(true)
+    expect(rowOf('old-a')).toBeDefined()
+  })
+
   it('サブエージェントの中の本文を、入れ子と畳みを順に開いて出す', async () => {
     await 届ける([
       node('u1', null, { kind: 'user_message', text: '子に任せて' }, 1_000),

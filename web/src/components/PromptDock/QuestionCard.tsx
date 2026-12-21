@@ -157,6 +157,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
   const items = parseQuestions(prompt.tool_input)
   const [drafts, setDrafts] = useState<QuestionDraft[]>(() => items.map(() => EMPTY_DRAFT))
   const [active, setActive] = useState(0)
+  const anchor = useRef<HTMLSpanElement>(null)
   const { sending, send } = usePromptSender(cardId, prompt)
 
   const multi = items.length > 1
@@ -171,9 +172,17 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
     }
     send({ kind: 'question', answers: buildQuestionAnswers(items, drafts) })
   }
+  const goTo = (index: number) => {
+    const own = anchor.current?.closest<HTMLElement>('[data-testid="prompt-dock"]') ?? null
+    const holder = document.activeElement
+    if (own !== null && holder instanceof HTMLElement && own.contains(holder)) {
+      own.focus({ preventScroll: true })
+    }
+    setActive(index)
+  }
   const advance = () => {
     if (multi && active < summaryIndex) {
-      setActive(active + 1)
+      goTo(active + 1)
       return
     }
     submit()
@@ -254,6 +263,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
         )
       }
     >
+      <span ref={anchor} hidden />
       {items.length === 0 && (
         <p className="text-muted-foreground text-sm">質問の中身を読み取れませんでした。ターミナルで答えてください。</p>
       )}
@@ -267,7 +277,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
               data-testid="prompt-tab"
               data-answered={answered[index]}
               aria-selected={active === index}
-              onClick={() => setActive(index)}
+              onClick={() => goTo(index)}
               className="prompt-tab prompt-face focus-visible:ring-ring flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium outline-none focus-visible:ring-2"
             >
               <span
@@ -285,7 +295,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
             role="tab"
             data-testid="prompt-tab-summary"
             aria-selected={onSummary}
-            onClick={() => setActive(summaryIndex)}
+            onClick={() => goTo(summaryIndex)}
             className="prompt-tab prompt-face focus-visible:ring-ring flex min-h-8 items-center rounded-lg px-2.5 text-xs font-medium outline-none focus-visible:ring-2"
           >
             まとめて送る
@@ -300,7 +310,7 @@ export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: Pendi
               <li key={item.question}>
                 <button
                   type="button"
-                  onClick={() => setActive(index)}
+                  onClick={() => goTo(index)}
                   className="prompt-face focus-visible:ring-ring flex w-full flex-col items-start rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
                 >
                   <span className="text-muted-foreground text-xs break-words">{item.question}</span>

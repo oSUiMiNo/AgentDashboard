@@ -3,7 +3,7 @@ import { parseQuestions } from './promptModel'
 
 type ToolCallNode = Extract<Node, { kind: 'tool_call' }>
 
-export type AskOutcome = 'pending' | 'answered' | 'unanswered' | 'declined'
+export type AskOutcome = 'pending' | 'answered' | 'unanswered' | 'declined' | 'failed'
 
 export interface AskLine {
   header: string
@@ -14,6 +14,29 @@ export interface AskLine {
 export interface AskReading {
   outcome: AskOutcome
   lines: AskLine[]
+  reason: string | null
+}
+
+const DECLINED_TEXT =
+  /doesn't want to proceed with this tool use|User rejected tool use|rejected \(eg\.|interrupted by user|Declined to answer/i
+
+function resultText(result: unknown): string | null {
+  if (typeof result === 'string') {
+    return result
+  }
+  if (result === null || result === undefined) {
+    return null
+  }
+  return JSON.stringify(result, null, 2) ?? null
+}
+
+function failureReason(result: unknown): string | null {
+  const text = resultText(result)
+  if (text === null) {
+    return null
+  }
+  const cleaned = text.replace(/<\/?tool_use_error>/g, '').trim()
+  return cleaned === '' ? null : cleaned
 }
 
 const ANSWER_PAIR = /"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g
@@ -51,12 +74,20 @@ export function readAskUserQuestion(node: ToolCallNode): AskReading {
     answer: answers?.[item.question] ?? null,
   }))
   if (node.status === 'pending') {
-    return { outcome: 'pending', lines }
+    return { outcome: 'pending', lines, reason: null }
   }
   if (node.status === 'error') {
-    return { outcome: 'declined', lines }
+    const text = resultText(node.result)
+    if (text !== null && DECLINED_TEXT.test(text)) {
+      return { outcome: 'declined', lines, reason: null }
+    }
+    return { outcome: 'failed', lines, reason: failureReason(node.result) }
   }
-  return { outcome: lines.some((line) => line.answer !== null) ? 'answered' : 'unanswered', lines }
+  return {
+    outcome: lines.some((line) => line.answer !== null) ? 'answered' : 'unanswered',
+    lines,
+    reason: null,
+  }
 }
 
 export function askOutcomeLabel(outcome: AskOutcome): string | null {
@@ -65,6 +96,8 @@ export function askOutcomeLabel(outcome: AskOutcome): string | null {
       return '回答待ち'
     case 'declined':
       return '辞退した'
+    case 'failed':
+      return '質問できませんでした'
     case 'unanswered':
       return '答えなし'
     case 'answered':

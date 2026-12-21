@@ -230,7 +230,7 @@ interface WsState {
    * **楽観更新しない。** 結果は `rewind_outcome` の便で届く（成功も失敗も）。**送れたら真**
    * （線が切れているときは偽）。「巻き戻しています…」の印は呼ぶ側が `markRewindRunning` で立てる。
    */
-  rewind: (cardId: CardId, target: RewindTarget, action: RewindAction) => boolean
+  rewind: (cardId: CardId, target: RewindTarget, action: RewindAction, op: string) => boolean
   /**
    * 過去の CLI セッションを指定して、新しいカードで起こす（名前付け設計§9-4）。
    *
@@ -733,7 +733,8 @@ export const useWsStore = create<WsState>((set) => ({
   answerPrompt: (cardId, requestId, answer) =>
     send({ t: 'answer_prompt', card_id: cardId, request_id: requestId, answer }),
 
-  rewind: (cardId, target, action) => send({ t: 'rewind', card_id: cardId, target, action }),
+  rewind: (cardId, target, action, op) =>
+    send({ t: 'rewind', card_id: cardId, target, action, op }),
 
   recall: (claudeSessionId, mode = null, agentId = null) =>
     // 宛先は**選ばれているときだけ**載せる（`spawn` と同じ形）。null のときは
@@ -861,7 +862,7 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'rewind_outcome':
       // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ
-      applyRewindOutcome(message.card_id, message.outcome)
+      applyRewindOutcome(message.card_id, message.outcome, message.op)
       break
     case 'rate_limits':
       // **宛先はカードではなくアカウント内の全ブラウザ**（status設計「便」）。

@@ -38,6 +38,7 @@ describe('巻き戻しの実行中と結果', () => {
 
   it('入力欄が空なら、戻る本文を入力欄へ入れる', () => {
     const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))
     expect(restore).toHaveBeenCalledWith(CARD, 'もとの文')
     expect(getRewindView(CARD).rewoundText).toBe('restored')
@@ -59,32 +60,38 @@ describe('巻き戻しの実行中と結果', () => {
 
   it('入力欄が使用中なら上書きせず、「戻していない」を残す', () => {
     vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('in_use')
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))
     expect(getRewindView(CARD).rewoundText).toBe('kept')
   })
 
   it('入力欄そのものが無いカードでも、本文を捨てない（戻していない扱い）', () => {
     vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('no_composer')
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))
     expect(getRewindView(CARD).rewoundText).toBe('kept')
   })
 
   it('本文が無い・失敗のときは、入力欄に触らない', () => {
     const restore = vi.spyOn(bridge, 'requestRewoundTextRestore')
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ restored_text: null }))
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ restored_text: '', ok: true }))
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome({ ok: false, restored_text: '文', stopped_screen: '画面' }))
     expect(restore).not.toHaveBeenCalled()
     expect(getRewindView(CARD).outcome?.stopped_screen).toBe('画面')
   })
 
   it('閉じると印が消える', () => {
+    markRewindRunning(CARD)
     applyRewindOutcome(CARD, outcome())
     dismissRewindOutcome(CARD)
     expect(getRewindView(CARD).outcome).toBeNull()
   })
 
-  it('結果が届かないまま待ち切ったら、失敗として知らせる（実行中のまま居座らない）', () => {
+  it('結果が届かないまま待ち切ったら、失敗と言い切らず確かめられなかったと知らせる（実行中のまま居座らない）', () => {
     markRewindRunning(CARD)
     vi.advanceTimersByTime(REWIND_RESULT_WAIT_MS + 1)
     const view = getRewindView(CARD)
@@ -95,6 +102,12 @@ describe('巻き戻しの実行中と結果', () => {
       restored_text: null,
       stopped_screen: null,
     })
+    expect(OUTCOME_LOST_MESSAGE).toContain('確かめられませんでした')
+    expect(OUTCOME_LOST_MESSAGE).toContain('終わっているかもしれない')
+  })
+
+  it('画面の待ちは、サーバーの要約の待ち（150 秒）と、そこへ足す開く・選ぶ時間より長い', () => {
+    expect(REWIND_RESULT_WAIT_MS).toBeGreaterThan(150_000 + 6_000 + 4_000 + 5_000)
   })
 
   it('結果が先に届いたら、待ち切りの知らせは出ない', () => {
@@ -102,5 +115,57 @@ describe('巻き戻しの実行中と結果', () => {
     applyRewindOutcome(CARD, outcome())
     vi.advanceTimersByTime(REWIND_RESULT_WAIT_MS + 1)
     expect(getRewindView(CARD).outcome?.message).toBe('巻き戻しました')
+  })
+})
+
+describe('別の画面が頼んだ巻き戻しの結果を受け取らない', () => {
+  it('自分の印と違う結果は、実行中の印も入力欄も動かさない', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    markRewindRunning(CARD, 'もとの文', 'mine')
+    applyRewindOutcome(CARD, outcome({ restored_text: '別の文' }), 'theirs')
+    expect(restore).not.toHaveBeenCalled()
+    expect(getRewindView(CARD).running).toBe(true)
+    expect(getRewindView(CARD).outcome).toBeNull()
+    applyRewindOutcome(CARD, outcome({ ok: false, message: '別の画面の断り' }), 'theirs')
+    expect(getRewindView(CARD).running).toBe(true)
+    expect(getRewindView(CARD).outcome).toBeNull()
+  })
+
+  it('頼んでいない画面は、印つきの結果も印なしの結果も受け取らない', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }), 'theirs')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }))
+    expect(restore).not.toHaveBeenCalled()
+    expect(getRewindView(CARD).outcome).toBeNull()
+    expect(getRewindView(CARD).rewoundText).toBe('none')
+  })
+
+  it('自分の印の結果は受け取り、入力欄へ戻す', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    markRewindRunning(CARD, undefined, 'mine')
+    applyRewindOutcome(CARD, outcome({ restored_text: 'もとの文' }), 'mine')
+    expect(restore).toHaveBeenCalledWith(CARD, 'もとの文')
+    expect(getRewindView(CARD).running).toBe(false)
+  })
+
+  it('印を運ばない古い PC の結果は、頼んで待っている画面だけが受け取る', () => {
+    markRewindRunning(CARD, undefined, 'mine')
+    applyRewindOutcome(CARD, outcome({ message: '古い PC の結果' }))
+    expect(getRewindView(CARD).outcome?.message).toBe('古い PC の結果')
+  })
+
+  it('待ち切ったあとに自分の印の結果が遅れて届いても、受け取る', () => {
+    markRewindRunning(CARD, undefined, 'mine')
+    vi.advanceTimersByTime(REWIND_RESULT_WAIT_MS + 1)
+    expect(getRewindView(CARD).outcome?.message).toBe(OUTCOME_LOST_MESSAGE)
+    applyRewindOutcome(CARD, outcome({ message: '遅れて終わりました' }), 'mine')
+    expect(getRewindView(CARD).outcome?.message).toBe('遅れて終わりました')
+  })
+
+  it('始めるまえの断りも、印つきの結果として届き、実行中を解く', () => {
+    markRewindRunning(CARD, undefined, 'mine')
+    applyRewindOutcome(CARD, outcome({ ok: false, message: 'セッションが見つかりません' }), 'mine')
+    expect(getRewindView(CARD).running).toBe(false)
+    expect(getRewindView(CARD).outcome?.message).toBe('セッションが見つかりません')
   })
 })

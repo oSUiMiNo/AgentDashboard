@@ -261,6 +261,31 @@ describe('質問のカード', () => {
     })
   })
 
+  it('自由入力で答えて Enter で次の質問へ進んでも、台にフォーカスが残り、数字キーが効く', async () => {
+    await show(multiQuestions)
+    fireEvent.click(screen.getByTestId('prompt-free-toggle'))
+    const input = await screen.findByTestId('prompt-free-input')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'ぶどう' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
+    fireEvent.keyDown(document.activeElement as Element, { key: '1' })
+    expect(screen.getByRole('checkbox', { name: /赤/ })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('まとめの画面から質問へ戻っても、フォーカスは台に残る', async () => {
+    await show(multiQuestions)
+    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    const row = within(screen.getByTestId('prompt-summary')).getAllByRole('button')[0] as HTMLElement
+    row.focus()
+    fireEvent.click(row)
+
+    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
+  })
+
   it('選び直すと前の選択は外れる（単一選択）', async () => {
     await show(singleQuestion)
     fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
@@ -416,6 +441,27 @@ describe('権限確認のカード', () => {
     })
   })
 
+  it('理由が空白だけなら、Ctrl+Enter でも拒否は送られない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
+    const reason = await screen.findByTestId('prompt-deny-reason')
+    fireEvent.change(reason, { target: { value: '   ' } })
+    fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(reason, { key: 'Enter', metaKey: true })
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('送信中は、理由つきの拒否の Ctrl+Enter も二重に送らない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
+    const reason = await screen.findByTestId('prompt-deny-reason')
+    fireEvent.change(reason, { target: { value: '理由' } })
+    fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true })
+    await screen.findByTestId('prompt-sending')
+    fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
   it('Edit は差分、WebFetch は URL、そのほかは整形した JSON を出す', async () => {
     const edit: PendingPrompt = {
       ...bashPermission,
@@ -437,15 +483,93 @@ describe('権限確認のカード', () => {
     expect(screen.getByTestId('prompt-url')).toHaveTextContent('https://example.com/a')
   })
 
-  it('知らないツールは整形した JSON のまま出す', async () => {
+  it('知らないツールは、全部の引数を名前と値で出す', async () => {
     await show({
       ...bashPermission,
       tool_name: 'mcp__srv__do',
-      tool_input: { a: 1 },
+      tool_input: { a: 1, nested: { b: [1, 2] } },
       suggestions: [],
     })
     expect(screen.getByTestId('prompt-title')).toHaveTextContent('srv')
-    expect(screen.getByTestId('prompt-json').textContent).toContain('"a": 1')
+    const args = screen.getByTestId('prompt-args')
+    expect(within(args).getByText('a')).toBeInTheDocument()
+    expect(args.textContent).toContain('1')
+    expect(args.textContent).toContain('nested')
+    expect(args.textContent).toContain('"b"')
+  })
+
+  it('url と command を持つ知らないツールは、専用の見せ方にせず、ほかの引数も落とさない', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'mcp__http__request',
+      tool_input: {
+        url: 'https://example.com/api',
+        method: 'DELETE',
+        body: '{"id": 7}',
+        command: 'rm',
+      },
+      suggestions: [],
+    })
+    expect(screen.queryByTestId('prompt-url')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-command')).not.toBeInTheDocument()
+    const args = screen.getByTestId('prompt-args')
+    for (const text of ['https://example.com/api', 'method', 'DELETE', 'body', '{"id": 7}', 'command', 'rm']) {
+      expect(args.textContent).toContain(text)
+    }
+  })
+
+  it('専用の見せ方の道具でも、見せていない引数が残るなら「ほかの引数」に出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'Bash',
+      tool_input: { command: 'ls', description: '一覧', timeout: 600000, dangerouslyDisableSandbox: true },
+      suggestions: [],
+    })
+    const extra = screen.getByTestId('prompt-extra-args')
+    expect(extra.textContent).toContain('timeout')
+    expect(extra.textContent).toContain('600000')
+    expect(extra.textContent).toContain('dangerouslyDisableSandbox')
+    expect(extra.textContent).toContain('true')
+    expect(extra.textContent).not.toContain('command')
+  })
+
+  it('WebFetch の url 以外の引数も、ほかの引数に出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'WebFetch',
+      tool_input: { url: 'https://example.com/a', prompt: '要約して', extra_flag: 'x' },
+      suggestions: [],
+    })
+    expect(screen.getByTestId('prompt-url')).toHaveTextContent('https://example.com/a')
+    expect(screen.getByTestId('prompt-extra-args').textContent).toContain('extra_flag')
+  })
+
+  it('長い値は畳んであり、開けば全文が読める', async () => {
+    const long = 'x'.repeat(400)
+    await show({
+      ...bashPermission,
+      tool_name: 'mcp__srv__do',
+      tool_input: { payload: long },
+      suggestions: [],
+    })
+    const args = screen.getByTestId('prompt-args')
+    const folded = args.querySelector('details')
+    expect(folded).not.toBeNull()
+    expect(folded?.textContent).toContain(long)
+  })
+
+  it('Write は架空の差分でなく、書き込む全文として出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'Write',
+      tool_input: { file_path: '/work/a.txt', content: 'one\ntwo' },
+      suggestions: [],
+    })
+    expect(screen.queryByTestId('prompt-diff')).not.toBeInTheDocument()
+    const write = screen.getByTestId('prompt-write')
+    expect(write.textContent).toContain('/work/a.txt')
+    expect(screen.getByTestId('prompt-write-content').textContent).toBe('one\ntwo')
+    expect(write.textContent).toContain('同じ名前のファイルがあれば中身は置き換わります')
   })
 })
 

@@ -1,4 +1,7 @@
+import { taskNotificationOutcome, type TaskOutcome } from '@/lib/machineMessage'
 import type { NodeId, TreeNode } from '@/lib/protocol'
+
+export type SubagentOutcome = 'running' | TaskOutcome
 
 export interface SubagentEntry {
   id: NodeId
@@ -9,6 +12,7 @@ export interface SubagentEntry {
   lastAt: number
   toolCount: number
   running: boolean
+  outcome: SubagentOutcome
 }
 
 type Nodes = ReadonlyMap<NodeId, TreeNode>
@@ -55,8 +59,13 @@ export function descendantIds(children: Children, rootId: NodeId): NodeId[] {
 
 const TASK_ID = /<task-id>([^<]+)<\/task-id>/
 
-function stoppedAtByAgent(nodes: Nodes): Map<string, number> {
-  const stopped = new Map<string, number>()
+interface Stop {
+  at: number
+  outcome: TaskOutcome
+}
+
+function stoppedByAgent(nodes: Nodes): Map<string, Stop> {
+  const stopped = new Map<string, Stop>()
   for (const item of nodes.values()) {
     const inner = item.node
     if (inner.kind !== 'user_message' || inner.origin?.kind !== 'task_notification') {
@@ -66,7 +75,10 @@ function stoppedAtByAgent(nodes: Nodes): Map<string, number> {
     if (id === undefined) {
       continue
     }
-    stopped.set(id, Math.max(stopped.get(id) ?? 0, item.ts))
+    const before = stopped.get(id)
+    if (before === undefined || item.ts >= before.at) {
+      stopped.set(id, { at: item.ts, outcome: taskNotificationOutcome(inner.text) ?? 'unknown' })
+    }
   }
   return stopped
 }
@@ -83,9 +95,22 @@ function launchedInBackground(parent: TreeNode | undefined, agentId: string): bo
   return record.isAsync === true && record.agentId === agentId
 }
 
+function outcomeOf(parent: TreeNode | undefined, stop: Stop | undefined): TaskOutcome {
+  if (stop !== undefined) {
+    return stop.outcome
+  }
+  if (parent?.node.kind !== 'tool_call') {
+    return 'unknown'
+  }
+  if (parent.node.status === 'error') {
+    return 'failed'
+  }
+  return parent.node.status === 'ok' ? 'completed' : 'unknown'
+}
+
 export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry[] {
   const entries: SubagentEntry[] = []
-  const stopped = stoppedAtByAgent(nodes)
+  const stopped = stoppedByAgent(nodes)
   for (const item of nodes.values()) {
     if (item.node.kind !== 'subagent') {
       continue
@@ -106,9 +131,11 @@ export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry
       }
     }
     const agentId = item.id.startsWith('agent:') ? item.id.slice('agent:'.length) : item.id
-    const stoppedAt = stopped.get(agentId)
+    const stop = stopped.get(agentId)
     const backgroundRunning =
-      launchedInBackground(parent, agentId) && (stoppedAt === undefined || lastAt > stoppedAt)
+      launchedInBackground(parent, agentId) && (stop === undefined || lastAt > stop.at)
+    const running =
+      (parent?.node.kind === 'tool_call' && parent.node.status === 'pending') || backgroundRunning
     entries.push({
       id: item.id,
       agentType: item.node.agent_type,
@@ -117,8 +144,8 @@ export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry
       startedAt: item.ts,
       lastAt,
       toolCount,
-      running:
-        (parent?.node.kind === 'tool_call' && parent.node.status === 'pending') || backgroundRunning,
+      running,
+      outcome: running ? 'running' : outcomeOf(parent, stop),
     })
   }
   return entries.sort((a, b) => a.startedAt - b.startedAt)

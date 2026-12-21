@@ -55,7 +55,7 @@ export interface ChangedFiles {
 
 export const NO_CHANGED_FILES: ChangedFiles = { files: [], failed: 0, pending: 0 }
 
-function inputPathOf(input: unknown): string | null {
+export function inputPathOf(input: unknown): string | null {
   if (typeof input !== 'object' || input === null) {
     return null
   }

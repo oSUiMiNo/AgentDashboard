@@ -7,8 +7,15 @@ import { TodoPanel } from './TodoPanel'
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 
-function call(id: string, parent: string | null, name: string, input: unknown, result: unknown = null): TreeNode {
-  const inner: Node = { kind: 'tool_call', name, input, result, status: 'ok', subagent: null }
+function call(
+  id: string,
+  parent: string | null,
+  name: string,
+  input: unknown,
+  result: unknown = null,
+  status: 'ok' | 'pending' | 'error' = 'ok',
+): TreeNode {
+  const inner: Node = { kind: 'tool_call', name, input, result, status, subagent: null }
   return { id, parent, node: inner, ts: 1, branch: 0 }
 }
 
@@ -125,5 +132,22 @@ describe('固定の「やること」（構造化ビュー強化 設計§4-3）'
     ])
     await new Promise((resolve) => setTimeout(resolve, 80))
     expect(screen.queryByTestId('todo-panel')).toBeNull()
+  })
+
+  it('失敗した完了の更新では完了にならず、結果待ちの更新は「更新中」と出る', async () => {
+    const user = userEvent.setup()
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [
+      作る('c1', '調べる', '調べています'),
+      call('s1', null, 'TaskUpdate', { taskId: '1', status: 'completed' }, 'エラー', 'error'),
+    ])
+    await waitFor(() => expect(screen.getByTestId('todo-count')).toHaveTextContent('0/1 完了'))
+    expect(screen.getByTestId('todo-toggle')).not.toHaveTextContent('すべて完了しました')
+    expect(screen.getByTestId('todo-toggle').querySelector('.operation-done')).toBeNull()
+    appendNodes(CARD, [call('s2', null, 'TaskUpdate', { taskId: '1', status: 'completed' }, null, 'pending')])
+    await waitFor(() => expect(screen.getByTestId('todo-toggle')).toHaveTextContent('更新を反映しています'))
+    expect(screen.getByTestId('todo-toggle').querySelector('.operation-done')).toBeNull()
+    await user.click(screen.getByTestId('todo-toggle'))
+    expect(screen.getByTestId('todo-updating')).toHaveTextContent('更新中')
   })
 })

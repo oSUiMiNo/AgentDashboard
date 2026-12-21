@@ -1011,6 +1011,58 @@ describe('SessionView のターミナルのトグル', () => {
   })
 })
 
+describe('ターミナル表示のときの入口と、狭い区画のシート（レビュー対応 C5・C6）', () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ settings: settingsFixture(), loading: false })
+    clearSessions()
+    applySessionSnapshot([meta()])
+  })
+
+  it.each(['subagent-toggle', 'changed-files-toggle', 'history-search-toggle'])(
+    'ターミナル表示で %s を押すと、構造化ビューへ切り替わってから開く',
+    async (id) => {
+      renderView()
+      await userEvent.click(screen.getByTestId('terminal-toggle'))
+      expect(screen.getByTestId('session-view')).toHaveAttribute('data-view', 'terminal')
+      await userEvent.click(screen.getByTestId(id))
+      expect(screen.getByTestId('session-view')).toHaveAttribute('data-view', 'transcript')
+      expect(screen.getByTestId(id)).toHaveAttribute('aria-expanded', 'true')
+    },
+  )
+
+  it('シートを開いたままターミナルへ切り替えると、入口は閉じた状態に見え、押すと開き直る', async () => {
+    renderView()
+    await userEvent.click(screen.getByTestId('subagent-toggle'))
+    expect(screen.getByTestId('subagent-toggle')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(screen.getByTestId('terminal-toggle'))
+    expect(screen.getByTestId('subagent-toggle')).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(screen.getByTestId('subagent-toggle'))
+    expect(screen.getByTestId('session-view')).toHaveAttribute('data-view', 'transcript')
+    expect(screen.getByTestId('subagent-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('subagent-sheet')).toBeInTheDocument()
+  })
+
+  it('狭い区画でシートが覆っている間は、検索の枠を隠して検索語を覚え、背後を操作の対象から外す', async () => {
+    const real = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('@container')) {
+        return { width: 400, height: 600, top: 0, left: 0, right: 400, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }
+      }
+      return real.call(this)
+    })
+    renderView()
+    await userEvent.click(screen.getByTestId('history-search-toggle'))
+    await userEvent.type(screen.getByTestId('history-search-input'), 'abc')
+    await userEvent.click(screen.getByTestId('subagent-toggle'))
+    await waitFor(() => expect(screen.getByTestId('history-search')).toHaveAttribute('hidden'))
+    expect(screen.getByTestId('transcript-tree').closest('[inert]')).not.toBeNull()
+    await userEvent.click(screen.getByTestId('subagent-close'))
+    await waitFor(() => expect(screen.getByTestId('history-search')).not.toHaveAttribute('hidden'))
+    expect(screen.getByTestId('history-search-input')).toHaveValue('abc')
+    expect(screen.getByTestId('transcript-tree').closest('[inert]')).toBeNull()
+  })
+})
+
 describe('SessionView の ✕（閉じる）', () => {
   function show(compact = false) {
     clearSessions()

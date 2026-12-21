@@ -2,11 +2,15 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
   archiveAll,
+  fireHook,
+  keyPayload,
   openDashboard,
   openSession,
   showTerminal,
   showTranscript,
   spawnSession,
+  takeSentFrames,
+  watchSentFrames,
 } from './helpers'
 
 /**
@@ -368,4 +372,35 @@ test('390px の幅でも台が横にはみ出さない', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0)
   await page.waitForTimeout(400)
   await page.screenshot({ path: 'test-results/prompt-dock-390.png' })
+})
+
+test.describe('タッチ', () => {
+  test.use({ hasTouch: true })
+
+  test('390px・ターミナル表示：許可待ちで台が出ているあいだは十字を出さず、拒否の押下が Enter にならない', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 780 })
+    await watchSentFrames(page)
+    await openDashboard(page)
+    const tile = await spawnSession(page)
+    const cardId = (await tile.getAttribute('data-card-id'))!
+    await openSession(page, tile)
+    await showTerminal(page)
+    await fireHook(page, 'Notification', '{"notification_type":"permission_prompt"}')
+    await expect(page.getByTestId('dpad-slot')).toHaveAttribute('data-shown', 'true')
+
+    await deliverPrompt(page, cardId, PERMISSION)
+    const dock = page.getByTestId('prompt-dock')
+    await expect(dock).toBeVisible()
+    await expect(page.getByTestId('dpad-slot')).toHaveAttribute('data-shown', 'false')
+    await expect(page.getByTestId('dpad')).toHaveCount(0)
+
+    await takeSentFrames(page)
+    const deny = (await page.getByTestId('prompt-deny').boundingBox())!
+    await page.touchscreen.tap(deny.x + deny.width / 2, deny.y + deny.height / 2)
+
+    await expect.poll(async () => (await captured(page)).sent.length).toBe(1)
+    expect(JSON.parse((await captured(page)).sent[0]).answer).toMatchObject({ kind: 'deny' })
+    const sent = await takeSentFrames(page)
+    expect(sent.keys.map((key) => keyPayload(key).join())).not.toContain('13')
+  })
 })

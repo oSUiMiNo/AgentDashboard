@@ -167,10 +167,16 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     await takeSentFrames(page)
 
     await page.getByTestId('queued-cancel').click()
-
-    await expect(page.getByTestId('composer-input')).toHaveValue('あとで直して')
+    await expect(page.getByTestId('queued-cancel')).toBeDisabled()
+    await expect(page.getByTestId('queued-send-now')).toBeDisabled()
+    await expect(page.getByTestId('composer-input')).toHaveValue('')
     const sent = await takeSentFrames(page)
     expect(sent.keys).toHaveLength(1)
+    await showTerminal(page)
+    await dequeue(page)
+    await showTranscript(page)
+
+    await expect(page.getByTestId('composer-input')).toHaveValue('あとで直して')
     const bytes = keyPayload(sent.keys[0])
     expect([bytes.join()]).toEqual(expect.arrayContaining([expect.stringMatching(/^27,(91|79),65$/)]))
   })
@@ -180,6 +186,9 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     await 待ちを作る(page)
     await page.getByTestId('composer-input').fill('書きかけ')
     await page.getByTestId('queued-cancel').click()
+    await showTerminal(page)
+    await dequeue(page)
+    await showTranscript(page)
     await expect(page.getByTestId('composer-input')).toHaveValue('書きかけ\nあとで直して')
   })
 
@@ -450,5 +459,25 @@ test.describe('固定の「やること」（設計§4-3）', () => {
     expect(一覧.x + 一覧.width).toBeLessThanOrEqual(390)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
     await 撮る(page, 'todo-open-390')
+  })
+})
+
+test.describe('待っている指示の操作（タッチ）', () => {
+  test.use({ hasTouch: true })
+
+  test('390px：2つのボタンの押し面が、タッチの指で押せる高さ（44px 以上）', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await startSession(page)
+    await showTerminal(page)
+    await fireHook(page, 'SessionStart')
+    await enqueue(page, 'あとで直して')
+    await showTranscript(page)
+    await expect(
+      page.locator('[data-testid="transcript-row"][data-kind="queued_message"]'),
+    ).toHaveCount(1, 届くまで)
+    for (const id of ['queued-cancel', 'queued-send-now']) {
+      const height = await page.getByTestId(id).evaluate((el) => (el as HTMLElement).offsetHeight)
+      expect(height, `${id} の高さ`).toBeGreaterThanOrEqual(44)
+    }
   })
 })

@@ -87,9 +87,23 @@ describe('権限確認の本文', () => {
   it('Write は差分に、WebFetch は URL に、それ以外は JSON になる', () => {
     expect(
       permissionBody('Write', { file_path: '/a.txt', content: 'hi' }).kind,
+    ).toBe('write')
+    expect(
+      permissionBody('Edit', { file_path: '/a.txt', old_string: 'a', new_string: 'b' }).kind,
     ).toBe('diff')
     expect(permissionBody('WebFetch', { url: 'https://x.test' }).kind).toBe('url')
-    expect(permissionBody('Foo', { a: 1 })).toMatchObject({ kind: 'json' })
+    expect(permissionBody('Foo', { a: 1 })).toMatchObject({ kind: 'args' })
+    expect(permissionBody('Foo', null)).toMatchObject({ kind: 'json' })
+  })
+
+  it('url や command を持っても、道具が分かっていなければ専用の見せ方にしない', () => {
+    expect(permissionBody('mcp__s__r', { url: 'https://x.test', method: 'POST' }).kind).toBe('args')
+    expect(permissionBody('mcp__s__r', { command: 'ls', cwd: '/' }).kind).toBe('args')
+  })
+
+  it('専用の見せ方で見せていない引数は extras に残る', () => {
+    const body = permissionBody('Bash', { command: 'ls', description: 'd', timeout: 5 })
+    expect(body).toMatchObject({ kind: 'command', extras: [{ name: 'timeout', text: '5' }] })
   })
 
   it('MCP のツール名は「サーバ › ツール」に直す', () => {

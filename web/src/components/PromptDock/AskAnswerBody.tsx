@@ -23,6 +23,14 @@ export function AskAnswerBody({ node }: { node: Extract<Node, { kind: 'tool_call
       {reading.lines.length === 0 && (
         <li className="text-muted-foreground text-xs">{outcomeLabel ?? '質問の中身を読み取れませんでした'}</li>
       )}
+      {reading.outcome === 'failed' && reading.reason !== null && (
+        <li
+          data-testid="ask-failure-reason"
+          className="text-muted-foreground max-h-40 overflow-auto text-xs break-words whitespace-pre-wrap"
+        >
+          {reading.reason}
+        </li>
+      )}
     </ul>
   )
 }

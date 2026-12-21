@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { Composer } from './Composer'
 import { dropDraft } from '@/lib/drafts'
-import { requestEscRestore, requestQueueFill } from '@/lib/composerBridge'
+import { requestEscRestore, requestQueueFill, requestRewoundTextRestore } from '@/lib/composerBridge'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -888,6 +888,37 @@ describe('Esc で入力欄へ戻す（構造化ビュー強化 設計§4-1）', 
     })
     expect(戻った).toBe(false)
     expect(入力欄の字()).toBe('')
+  })
+
+  it('巻き戻した本文は、空の入力欄へ入れて入力欄を選ぶ。使用中なら上書きしない', async () => {
+    状態つきで置く(動いている)
+    let 結果 = ''
+    act(() => {
+      結果 = requestRewoundTextRestore(CARD, 'もとの発言')
+    })
+    expect(結果).toBe('restored')
+    expect(入力欄の字()).toBe('もとの発言')
+    expect(document.activeElement).toBe(screen.getByTestId('composer-input'))
+    act(() => {
+      結果 = requestRewoundTextRestore(CARD, '別の発言')
+    })
+    expect(結果).toBe('in_use')
+    expect(入力欄の字()).toBe('もとの発言')
+  })
+
+  it('別の入力欄（許可の理由など）に打っている最中は、巻き戻した本文を入れても、そちらから選択を奪わない', async () => {
+    状態つきで置く(動いている)
+    const 別の欄 = document.createElement('input')
+    document.body.appendChild(別の欄)
+    別の欄.focus()
+    let 結果 = ''
+    act(() => {
+      結果 = requestRewoundTextRestore(CARD, 'もとの発言')
+    })
+    expect(結果).toBe('restored')
+    expect(入力欄の字()).toBe('もとの発言')
+    expect(document.activeElement).toBe(別の欄)
+    別の欄.remove()
   })
 
   it('待っている指示を入力欄へ入れる依頼は、空なら入れ、字があれば後ろへ足す', async () => {

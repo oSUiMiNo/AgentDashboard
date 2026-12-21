@@ -2,10 +2,10 @@ import { useSyncExternalStore } from 'react'
 import { requestRewoundTextRestore } from '@/lib/composerBridge'
 import type { CardId, RewindOutcome } from '@/lib/protocol'
 
-export const REWIND_RESULT_WAIT_MS = 120_000
+export const REWIND_RESULT_WAIT_MS = 210_000
 
 export const OUTCOME_LOST_MESSAGE =
-  '巻き戻しの結果が届きませんでした。ターミナルの画面を確かめてください'
+  '巻き戻しの結果を確かめられませんでした。終わっているかもしれないので、ターミナルの画面を見てください'
 
 export type RewoundTextState = 'none' | 'restored' | 'kept'
 
@@ -19,6 +19,7 @@ const IDLE: RewindView = { running: false, outcome: null, rewoundText: 'none' }
 
 const views = new Map<CardId, RewindView>()
 const exactTexts = new Map<CardId, string>()
+const ops = new Map<CardId, string>()
 const timers = new Map<CardId, ReturnType<typeof setTimeout>>()
 const listeners = new Map<CardId, Set<() => void>>()
 
@@ -51,12 +52,17 @@ function clearTimer(cardId: CardId) {
   }
 }
 
-export function markRewindRunning(cardId: CardId, exactText?: string) {
+export function markRewindRunning(cardId: CardId, exactText?: string, op?: string) {
   clearTimer(cardId)
   if (exactText === undefined) {
     exactTexts.delete(cardId)
   } else {
     exactTexts.set(cardId, exactText)
+  }
+  if (op === undefined) {
+    ops.delete(cardId)
+  } else {
+    ops.set(cardId, op)
   }
   views.set(cardId, { running: true, outcome: null, rewoundText: 'none' })
   timers.set(
@@ -87,8 +93,19 @@ export function exactRestoredText(restored: string, exact: string | undefined): 
   return restored
 }
 
-export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome) {
+function isMine(cardId: CardId, answered: string | undefined): boolean {
+  if (answered !== undefined) {
+    return ops.get(cardId) === answered
+  }
+  return views.get(cardId)?.running === true
+}
+
+export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome, answered?: string) {
+  if (!isMine(cardId, answered)) {
+    return
+  }
   clearTimer(cardId)
+  ops.delete(cardId)
   const exact = exactTexts.get(cardId)
   exactTexts.delete(cardId)
   let rewoundText: RewoundTextState = 'none'
@@ -103,6 +120,7 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome) {
 export function dismissRewindOutcome(cardId: CardId) {
   clearTimer(cardId)
   exactTexts.delete(cardId)
+  ops.delete(cardId)
   if (views.delete(cardId)) {
     notify(cardId)
   }
@@ -126,5 +144,6 @@ export function resetRewindViews() {
   }
   timers.clear()
   exactTexts.clear()
+  ops.clear()
   views.clear()
 }

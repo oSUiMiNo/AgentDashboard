@@ -71,6 +71,33 @@ describe('AskUserQuestion の履歴の行', () => {
     expect(screen.getAllByTestId('ask-answer-value')[0]).toHaveTextContent('辞退した')
   })
 
+  it('拒否の結果の文（記録の実物）は、どの形でも「辞退した」と読む', () => {
+    const rejected =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+    expect(readAskUserQuestion(call({ status: 'error', result: rejected })).outcome).toBe('declined')
+    expect(readAskUserQuestion(call({ status: 'error', result: 'User rejected tool use' })).outcome).toBe(
+      'declined',
+    )
+  })
+
+  it('道具そのものの失敗は「辞退した」とせず、質問できなかったことと理由を出す', () => {
+    const reason =
+      "<tool_use_error>InputValidationError: Only an option's label and description are shown here, not previews.</tool_use_error>"
+    const node = call({ status: 'error', result: reason })
+    const reading = readAskUserQuestion(node)
+    expect(reading.outcome).toBe('failed')
+    expect(reading.reason).toContain('InputValidationError')
+    expect(askSummary(node)).toBe('質問できませんでした')
+    render(<AskAnswerBody node={node} />)
+    expect(screen.getByTestId('ask-answer')).toHaveAttribute('data-outcome', 'failed')
+    expect(screen.getByTestId('ask-failure-reason')).toHaveTextContent('InputValidationError')
+    expect(screen.queryByText('辞退した')).not.toBeInTheDocument()
+  })
+
+  it('理由の文が取れないエラーでも、辞退とは言わない', () => {
+    expect(readAskUserQuestion(call({ status: 'error', result: null })).outcome).toBe('failed')
+  })
+
   it('まだ待っているものは「回答待ち」', () => {
     expect(askSummary(call({ status: 'pending' }))).toBe('回答待ち')
   })

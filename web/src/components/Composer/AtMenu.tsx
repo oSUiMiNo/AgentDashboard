@@ -1,5 +1,7 @@
+import { useEffect, useRef } from 'react'
 import type { AtCandidate } from '@/lib/atCandidates'
 import { MAX_VISIBLE } from './SlashMenu'
+import { keepSelectedInView, useMenuRoom } from './useMenuRoom'
 
 interface Props {
   candidates: readonly AtCandidate[]
@@ -12,14 +14,26 @@ interface Props {
 export function AtMenu({ candidates, selected, partial, onPick, onHover }: Props) {
   const 見せる = candidates.slice(0, MAX_VISIBLE)
   const 溢れ = candidates.length - 見せる.length
+  const 枠 = useRef<HTMLDivElement>(null)
+  const 一覧 = useRef<HTMLUListElement>(null)
+  const 余地 = useMenuRoom(枠)
+  useEffect(() => {
+    keepSelectedInView(一覧.current, selected)
+  }, [selected, 余地])
 
   return (
     <div
+      ref={枠}
       data-testid="at-menu"
-      className="absolute bottom-full left-0 z-50 mb-1 w-full overflow-hidden rounded-md border shadow-md"
-      style={{ background: 'var(--color-popover)' }}
+      className="absolute bottom-full left-0 z-50 mb-1 flex w-full flex-col overflow-hidden rounded-md border shadow-md"
+      style={{ background: 'var(--color-popover)', maxHeight: 余地 ?? undefined }}
     >
-      <ul role="listbox" aria-label="ファイルとフォルダの候補" className="p-1">
+      <ul
+        ref={一覧}
+        role="listbox"
+        aria-label="ファイルとフォルダの候補"
+        className="min-h-0 flex-1 overflow-y-auto p-1"
+      >
         {見せる.map((candidate, index) => {
           const 選択中 = index === selected
           return (
@@ -68,7 +82,7 @@ export function AtMenu({ candidates, selected, partial, onPick, onHover }: Props
       </ul>
 
       {(溢れ > 0 || partial) && (
-        <div className="text-muted-foreground border-t px-2 py-1 text-[0.65rem] leading-tight">
+        <div className="text-muted-foreground shrink-0 border-t px-2 py-1 text-[0.65rem] leading-tight">
           {溢れ > 0 && <p data-testid="at-menu-more">ほか {溢れ} 件あります</p>}
           {partial && (
             <p data-testid="at-menu-partial">

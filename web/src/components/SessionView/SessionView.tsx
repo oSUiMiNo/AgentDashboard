@@ -102,6 +102,7 @@ import { revealNode } from '@/stores/historyReveal'
 import { nextJumpNonce } from '@/lib/historySearch'
 import { useNarrowViewport } from '@/lib/pointer'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
+import { SHEET_BESIDE_MIN_PX, useContainerBelow } from '@/lib/containerNarrow'
 
 type View = 'transcript' | 'terminal'
 
@@ -176,6 +177,8 @@ export function SessionView({
   const [検索の合図, set検索の合図] = useState(0)
   const [跳ぶ先, set跳ぶ先] = useState<TranscriptJump | null>(null)
   const 履歴の枠 = useRef<HTMLDivElement>(null)
+  const 履歴の区画 = useRef<HTMLDivElement>(null)
+  const 区画が狭い = useContainerBelow(履歴の区画, SHEET_BESIDE_MIN_PX)
   const 検索の入口 = useRef<HTMLButtonElement>(null)
   const 変更ファイルの入口 = useRef<HTMLButtonElement>(null)
   const 実行中のサブエージェント = useRunningSubagentCount(cardId)
@@ -184,6 +187,9 @@ export function SessionView({
   // 履歴が主役。**横並びも同じ**（「PJT専用画面の既定を構造化ビューにする」。2026-11-30 に
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
   const [view, setView] = useState<View>('transcript')
+  const 履歴を見せている = view === 'transcript'
+  const シートが覆っている =
+    履歴を見せている && 区画が狭い && (変更ファイルを開いている || サブエージェントを開いている)
   // PJT 専用画面と**同じ部品・同じ経路**（設計§28）。開閉の記憶も共有する
   const [filesOpen, toggleFiles] = useFilesPanel()
   // ✕ の行き先（設計§7）。**履歴の件数では判定しない**——判断そのものは
@@ -313,9 +319,9 @@ export function SessionView({
                     data-testid="history-search-toggle"
                     title="履歴を探す（Ctrl+F）"
                     aria-label="履歴を探す"
-                    aria-expanded={検索を開いている}
+                    aria-expanded={検索を開いている && 履歴を見せている}
                     onClick={() => {
-                      if (検索を開いている) {
+                      if (検索を開いている && 履歴を見せている) {
                         set検索を開いている(false)
                         return
                       }
@@ -335,9 +341,10 @@ export function SessionView({
                     data-testid="changed-files-toggle"
                     title="このセッションで変えたファイル"
                     aria-label="このセッションで変えたファイル"
-                    aria-expanded={変更ファイルを開いている}
+                    aria-expanded={変更ファイルを開いている && 履歴を見せている}
                     onClick={() => {
-                      set変更ファイルを開いている((前) => !前)
+                      set変更ファイルを開いている(!(変更ファイルを開いている && 履歴を見せている))
+                      setView('transcript')
                       set開いている変更ファイル(null)
                       setサブエージェントを開いている(false)
                       set開いているサブエージェント(null)
@@ -354,9 +361,10 @@ export function SessionView({
                     data-testid="subagent-toggle"
                     title="このセッションのサブエージェント"
                     aria-label="このセッションのサブエージェント"
-                    aria-expanded={サブエージェントを開いている}
+                    aria-expanded={サブエージェントを開いている && 履歴を見せている}
                     onClick={() => {
-                      setサブエージェントを開いている((前) => !前)
+                      setサブエージェントを開いている(!(サブエージェントを開いている && 履歴を見せている))
+                      setView('transcript')
                       set開いているサブエージェント(null)
                       set変更ファイルを開いている(false)
                       set開いている変更ファイル(null)
@@ -924,15 +932,21 @@ export function SessionView({
           }}
         >
           <div
+            ref={履歴の区画}
             inert={幕}
             className={`@container relative flex min-h-0 flex-1 gap-3 ${view === 'transcript' ? '' : 'hidden'}`}
           >
-            <div ref={履歴の枠} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <div
+              ref={履歴の枠}
+              inert={シートが覆っている}
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+            >
               <TranscriptTree key={session.card_id} cardId={session.card_id} jump={跳ぶ先} />
               <HistorySearch
                 cardId={session.card_id}
                 wrapperRef={履歴の枠}
-                enabled={view === 'transcript'}
+                enabled={view === 'transcript' && !シートが覆っている}
+                hidden={シートが覆っている}
                 open={検索を開いている}
                 focusSignal={検索の合図}
                 onOpen={() => {
@@ -957,9 +971,11 @@ export function SessionView({
                   変更ファイルの入口.current?.focus()
                 }}
                 onShowInHistory={(nodeId) => {
-                  if (revealNode(session.card_id, nodeId)) {
-                    set跳ぶ先({ nodeId, nonce: nextJumpNonce() })
+                  if (!revealNode(session.card_id, nodeId)) {
+                    return false
                   }
+                  set跳ぶ先({ nodeId, nonce: nextJumpNonce() })
+                  return true
                 }}
               />
             )}

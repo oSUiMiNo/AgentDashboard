@@ -166,7 +166,11 @@ test('単独画面：編集のある発言から巻き戻し、頼みが rewind 
   await expect(menu.getByTestId('rewind-run')).toBeDisabled()
   await 撮る(page, 'single-menu-with-edits')
 
+  await menu.getByRole('radio', { name: /会話だけ戻す/ }).click()
+  await expect(menu.getByTestId('rewind-files')).toHaveCount(0)
   await menu.getByRole('radio', { name: /会話もコードも戻す/ }).click()
+  await expect(menu.getByTestId('rewind-files')).toBeVisible()
+  await expect(menu.getByTestId('rewind-files')).toContainText('この後に、あなたや他のセッションが変えた分も消えます')
   await 撮る(page, 'single-menu-picked')
   await menu.getByTestId('rewind-run').click()
 
@@ -174,16 +178,27 @@ test('単独画面：編集のある発言から巻き戻し、頼みが rewind 
   expect((await rewinds(page))[0]).toEqual({
     t: 'rewind',
     card_id: cardId,
-    target: { nth_from_latest: 1, text_head: expect.stringContaining(見本の先頭) },
+    target: { nth_from_latest: 1, text_head: expect.stringContaining(見本の先頭), same_text_after: 0 },
     action: 'restore_both',
+    op: expect.stringMatching(/^[0-9a-f-]{36}$/),
   })
+  const op = ((await rewinds(page))[0] as { op: string }).op
   await expect(page.getByTestId('rewind-running')).toHaveText('巻き戻しています…')
   await 撮る(page, 'single-running')
 
   await deliver(page, {
     t: 'rewind_outcome',
     card_id: cardId,
+    outcome: { ok: true, message: '別の画面の結果', restored_text: '別の画面の本文', stopped_screen: null },
+    op: '00000000-0000-4000-8000-000000000000',
+  })
+  await expect(page.getByTestId('rewind-running')).toHaveText('巻き戻しています…')
+  await expect(page.getByTestId('composer-input')).toHaveValue('')
+  await deliver(page, {
+    t: 'rewind_outcome',
+    card_id: cardId,
     outcome: { ok: true, message: '会話とコードを戻しました', restored_text: 'もとの発言', stopped_screen: null },
+    op,
   })
   await expect(page.getByTestId('rewind-running')).toHaveCount(0)
   await expect(page.getByTestId('composer-input')).toHaveValue('もとの発言')
@@ -207,12 +222,14 @@ test('単独画面：編集の無い発言は3択で理由が出る。入力欄�
     target: { nth_from_latest: 0, text_head: 二つ目 },
     action: 'summarize_up_to',
   })
+  const op = ((await rewinds(page))[0] as { op: string }).op
 
   await page.getByTestId('composer-input').fill('いま打っている途中')
   await deliver(page, {
     t: 'rewind_outcome',
     card_id: cardId,
     outcome: { ok: true, message: '戻しました', restored_text: '戻る本文', stopped_screen: null },
+    op,
   })
   await expect(page.getByTestId('rewind-kept-note')).toHaveText('入力欄は使用中なので、戻していません')
   await expect(page.getByTestId('composer-input')).toHaveValue('いま打っている途中')
@@ -333,9 +350,14 @@ test('状態の言葉：中継のあいだは「選択待ち」', async ({ page 
   await expect(page.getByTestId('tile-tag').first()).not.toContainText('選択待ち')
 })
 
-test('途中で止まった巻き戻しは、中継と同じ見た目で画面を出し、キーで続けられる', async ({ page }) => {
+test('途中で止まった巻き戻しは、止めた時点の記録として画面を出す。キーは送れず、閉じられる', async ({ page }) => {
   const cardId = await startSession(page)
-  await showTranscript(page)
+  await 履歴を作る(page)
+  const menu = await openMenu(page, 1)
+  await menu.getByRole('radio', { name: /会話だけ戻す/ }).click()
+  await menu.getByTestId('rewind-run').click()
+  await expect.poll(async () => (await rewinds(page)).length).toBe(1)
+  const op = ((await rewinds(page))[0] as { op: string }).op
   await deliver(page, {
     t: 'rewind_outcome',
     card_id: cardId,
@@ -345,16 +367,36 @@ test('途中で止まった巻き戻しは、中継と同じ見た目で画面�
       restored_text: null,
       stopped_screen: ' Rewind\n ❯ 1. Restore conversation\n   2. Never mind',
     },
+    op,
   })
   const dock = page.getByTestId('screen-relay-stopped')
   await expect(dock).toBeVisible()
   await expect(dock.getByTestId('relay-note')).toContainText('想定と違う画面')
+  await expect(dock).toContainText('止めた時点の画面')
+  await expect(dock).not.toContainText('選択待ち')
+  await expect(dock.getByTestId('relay-key')).toHaveCount(0)
   await 撮る(page, 'single-stopped')
-  await takeSentFrames(page)
-  await dock.locator('[data-key="esc"]').click()
-  await expect.poll(async () => (await takeSentFrames(page)).keys.length).toBeGreaterThan(0)
   await dock.getByTestId('relay-close').click()
   await expect(dock).toHaveCount(0)
+})
+
+test('始める前に断られた巻き戻しも、印つきの結果で「巻き戻しています」を解く', async ({ page }) => {
+  const cardId = await startSession(page)
+  await 履歴を作る(page)
+  const menu = await openMenu(page, 1)
+  await menu.getByRole('radio', { name: /会話だけ戻す/ }).click()
+  await menu.getByTestId('rewind-run').click()
+  await expect.poll(async () => (await rewinds(page)).length).toBe(1)
+  const op = ((await rewinds(page))[0] as { op: string }).op
+  await expect(page.getByTestId('rewind-running')).toBeVisible()
+  await deliver(page, {
+    t: 'rewind_outcome',
+    card_id: cardId,
+    outcome: { ok: false, message: 'そのセッションは見つかりません', restored_text: null, stopped_screen: null },
+    op,
+  })
+  await expect(page.getByTestId('rewind-running')).toHaveCount(0)
+  await expect(page.getByTestId('rewind-outcome-message')).toHaveText('そのセッションは見つかりません')
 })
 
 test('PJT 専用画面の横並び：区画ごとに入口と台が出る', async ({ page }) => {
@@ -401,6 +443,27 @@ test('390px：番号の無い中継は制御キーだけで、改行のない長
   await expect(screen).toHaveCSS('white-space', 'pre-wrap')
   await dock.evaluate(async (el) => { await Promise.all(el.getAnimations().map((a) => a.finished)) })
   await page.screenshot({ path: testInfo.outputPath('relay-unnumbered-390.png') })
+})
+
+test('390px：長い中継でも、選んでいる行（❯）とキーが同時に見える所へ運ばれる', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  const rows = Array.from({ length: 40 }, (_, index) => `${index === 33 ? ' ❯' : '  '} ${index + 1}. とても長い選択肢の文言がここに入ります`)
+  const text = `Rewind\n${rows.join('\n')}`
+  const dock = page.getByTestId('screen-relay')
+  await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: { ...RELAY, text } }], () =>
+    expect(dock.getByTestId('relay-cursor-line')).toBeVisible({ timeout: 3000 }),
+  )
+  await expect(async () => {
+    const inside = await dock.evaluate((el) => {
+      const row = el.querySelector('[data-testid="relay-cursor-line"]')!.getBoundingClientRect()
+      const scroller = el.querySelector('[data-edge-fade]')!.getBoundingClientRect()
+      return row.top >= scroller.top - 1 && row.bottom <= scroller.bottom + 1
+    })
+    expect(inside).toBe(true)
+  }).toPass({ timeout: 5000 })
+  await expect(dock.getByTestId('relay-key').first()).toBeVisible()
 })
 
 test('390px：入口のメニューも中継の台も横にはみ出さない', async ({ page }) => {

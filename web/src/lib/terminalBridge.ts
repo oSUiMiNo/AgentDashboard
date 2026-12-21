@@ -373,9 +373,9 @@ export function hasKeyboard(cardId: CardId): boolean {
  *
  * 受け口が無いカードへの依頼は黙って捨てる（閉じた直後に届いたぶんで壊さない）。
  */
-export function sendTerminalKey(cardId: CardId, key: TerminalKey): void {
+export function sendTerminalKey(cardId: CardId, key: TerminalKey): boolean {
   if (!terminals.has(cardId)) {
-    return
+    return false
   }
   let queue = queues.get(cardId)
   if (!queue) {
@@ -384,6 +384,7 @@ export function sendTerminalKey(cardId: CardId, key: TerminalKey): void {
   }
   queue.keys.push(key)
   pump(cardId)
+  return true
 }
 
 function pump(cardId: CardId): void {

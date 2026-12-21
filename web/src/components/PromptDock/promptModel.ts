@@ -98,13 +98,35 @@ export function displayToolName(toolName: string): string {
   return parts.length >= 3 ? `${parts[1]} › ${parts.slice(2).join('__')}` : toolName
 }
 
+export interface ArgEntry {
+  name: string
+  text: string
+}
+
 export type PermissionBody =
-  | { kind: 'command'; command: string; description: string | null }
-  | { kind: 'diff'; source: DiffSource; replaceAll: boolean }
-  | { kind: 'url'; url: string; prompt: string | null }
+  | { kind: 'command'; command: string; description: string | null; extras: ArgEntry[] }
+  | { kind: 'diff'; source: DiffSource; replaceAll: boolean; extras: ArgEntry[] }
+  | { kind: 'write'; filePath: string; content: string; extras: ArgEntry[] }
+  | { kind: 'url'; url: string; prompt: string | null; extras: ArgEntry[] }
+  | { kind: 'args'; entries: ArgEntry[] }
   | { kind: 'json'; text: string }
 
-const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
+const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit'])
+const COMMAND_TOOLS = new Set(['Bash', 'PowerShell'])
+const URL_TOOLS = new Set(['WebFetch'])
+
+function argText(value: unknown): string {
+  if (typeof value === 'string') {
+    return value
+  }
+  return JSON.stringify(value, null, 2) ?? String(value)
+}
+
+function entriesOf(input: Record<string, unknown>, skip: ReadonlySet<string> = new Set()): ArgEntry[] {
+  return Object.entries(input)
+    .filter(([name]) => !skip.has(name))
+    .map(([name, value]) => ({ name, text: argText(value) }))
+}
 
 function linesOf(text: string): string[] {
   if (text === '') {
@@ -130,32 +152,30 @@ function hunkOf(oldText: string, newText: string) {
   }
 }
 
+const DIFF_SHOWN = new Set([
+  'file_path',
+  'notebook_path',
+  'old_string',
+  'new_string',
+  'edits',
+  'replace_all',
+])
+
 function diffBody(toolName: string, input: Record<string, unknown>): PermissionBody | null {
   if (!EDIT_TOOLS.has(toolName)) {
     return null
   }
   const filePath = asString(input.file_path) ?? asString(input.notebook_path) ?? ''
-  if (toolName === 'Write') {
-    const content = asString(input.content)
-    if (content === null) {
-      return null
-    }
-    const source = toDiffSource({
-      filePath,
-      originalFile: '',
-      structuredPatch: [hunkOf('', content)],
-    })
-    return source === null ? null : { kind: 'diff', source, replaceAll: false }
-  }
   const pairs: { oldText: string; newText: string }[] = []
   if (Array.isArray(input.edits)) {
     for (const entry of input.edits) {
       const record = asRecord(entry)
       const oldText = asString(record?.old_string)
       const newText = asString(record?.new_string)
-      if (oldText !== null && newText !== null) {
-        pairs.push({ oldText, newText })
+      if (oldText === null || newText === null) {
+        return null
       }
+      pairs.push({ oldText, newText })
     }
   } else {
     const oldText = asString(input.old_string)
@@ -172,24 +192,51 @@ function diffBody(toolName: string, input: Record<string, unknown>): PermissionB
     originalFile: 'edit',
     structuredPatch: pairs.map((pair) => hunkOf(pair.oldText, pair.newText)),
   })
-  return source === null ? null : { kind: 'diff', source, replaceAll: input.replace_all === true }
+  return source === null
+    ? null
+    : {
+        kind: 'diff',
+        source,
+        replaceAll: input.replace_all === true,
+        extras: entriesOf(input, DIFF_SHOWN),
+      }
 }
+
+const WRITE_SHOWN = new Set(['file_path', 'content'])
 
 export function permissionBody(toolName: string, toolInput: unknown): PermissionBody {
   const input = asRecord(toolInput)
   if (input !== null) {
     const command = asString(input.command)
-    if (command !== null) {
-      return { kind: 'command', command, description: asString(input.description) }
+    if (command !== null && COMMAND_TOOLS.has(toolName)) {
+      return {
+        kind: 'command',
+        command,
+        description: asString(input.description),
+        extras: entriesOf(input, new Set(['command', 'description'])),
+      }
+    }
+    if (toolName === 'Write') {
+      const content = asString(input.content)
+      const filePath = asString(input.file_path)
+      if (content !== null && filePath !== null) {
+        return { kind: 'write', filePath, content, extras: entriesOf(input, WRITE_SHOWN) }
+      }
     }
     const diff = diffBody(toolName, input)
     if (diff !== null) {
       return diff
     }
     const url = asString(input.url)
-    if (url !== null) {
-      return { kind: 'url', url, prompt: asString(input.prompt) }
+    if (url !== null && URL_TOOLS.has(toolName)) {
+      return {
+        kind: 'url',
+        url,
+        prompt: asString(input.prompt),
+        extras: entriesOf(input, new Set(['url', 'prompt'])),
+      }
     }
+    return { kind: 'args', entries: entriesOf(input) }
   }
   return { kind: 'json', text: JSON.stringify(toolInput ?? null, null, 2) }
 }

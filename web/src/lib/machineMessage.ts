@@ -271,16 +271,36 @@ function tidy(text: string): string {
  * **知らない値はそのまま出す**——丸めると記録が名乗ったことを捨てる。
  */
 function statusLabel(status: string): string {
-  switch (status.trim()) {
+  switch (outcomeOfStatus(status)) {
     case 'completed':
       return '✓ 完了'
     case 'failed':
       return '✕ 失敗'
     case 'cancelled':
       return '✕ 取り消し'
-    default:
+    case 'unknown':
       return status.trim()
   }
+}
+
+export type TaskOutcome = 'completed' | 'failed' | 'cancelled' | 'unknown'
+
+export function outcomeOfStatus(status: string): TaskOutcome {
+  switch (status.trim()) {
+    case 'completed':
+      return 'completed'
+    case 'failed':
+      return 'failed'
+    case 'cancelled':
+      return 'cancelled'
+    default:
+      return 'unknown'
+  }
+}
+
+export function taskNotificationOutcome(text: string): TaskOutcome | null {
+  const status = inner(text, 'status') ?? inner(text, 'event')
+  return status === null ? null : outcomeOfStatus(status)
 }
 
 /**

@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TreeNode } from '@/lib/protocol'
 import * as bridge from '@/lib/composerBridge'
 import * as terminal from '@/lib/terminalBridge'
 import { TranscriptTree } from './TranscriptTree'
+import { resetQueueOps, QUEUE_CONFIRM_MS, CANCEL_TIMEOUT_MESSAGE } from '@/lib/queueActions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
@@ -34,13 +35,15 @@ let fill: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   clearAllTranscripts()
   useWsStore.setState({ subscribeTranscript: () => () => {} } as never)
-  keys = vi.fn()
+  keys = vi.fn(() => true)
   vi.spyOn(terminal, 'sendTerminalKey').mockImplementation(keys)
   fill = vi.spyOn(bridge, 'requestQueueFill').mockReturnValue(true)
 })
 
 afterEach(() => {
+  resetQueueOps()
   clearAllTranscripts()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -87,16 +90,42 @@ describe('待ちの行の操作（構造化ビュー強化 設計§4-1）', () =
     expect(within(もっと as HTMLElement).queryByTestId('queued-actions')).not.toBeNull()
   })
 
-  it('取り消して入力欄へ戻す：端末へ ↑ を送り、読まれていない待ち全部を順に入力欄へ渡す', async () => {
+  it('取り消して入力欄へ戻す：端末へ ↑ を送り、待ちが読まれた知らせが来てから、読まれていない待ち全部を入力欄へ渡す', async () => {
     await 描く([発言, 待ち('一つ目', 0), 待ち('読まれた', 1, true), 待ち('三つ目', 2)], 3)
     await userEvent.click(screen.getByTestId('queued-cancel'))
     expect(keys.mock.calls).toEqual([[CARD, 'up']])
-    expect(fill).toHaveBeenCalledWith(CARD, ['一つ目', '三つ目'])
+    expect(fill).not.toHaveBeenCalled()
+    appendNodes(CARD, [待ち('一つ目', 0, true), 待ち('三つ目', 2, true)])
+    await waitFor(() => expect(fill).toHaveBeenCalledWith(CARD, ['一つ目', '三つ目']))
+    expect(fill).toHaveBeenCalledTimes(1)
+  })
+
+  it('取り消し：続けて2回押しても、戻すのは1回。処理中は2つのボタンとも押せない', async () => {
+    await 描く([発言, 待ち('一つ目', 0)], 2)
+    const user = userEvent.setup()
+    await user.dblClick(screen.getByTestId('queued-cancel'))
+    expect(keys.mock.calls).toEqual([[CARD, 'up']])
+    expect(screen.getByTestId('queued-cancel')).toBeDisabled()
+    expect(screen.getByTestId('queued-send-now')).toBeDisabled()
+    appendNodes(CARD, [待ち('一つ目', 0, true)])
+    await waitFor(() => expect(fill).toHaveBeenCalledTimes(1))
+  })
+
+  it('取り消し：待ちが消えなければ、入力欄へは戻さず、理由を出してボタンを戻す', async () => {
+    await 描く([発言, 待ち('一つ目', 0)], 2)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByTestId('queued-cancel'))
+    await act(async () => {
+      vi.advanceTimersByTime(QUEUE_CONFIRM_MS)
+    })
+    expect(screen.getByTestId('queued-action-error')).toHaveTextContent(CANCEL_TIMEOUT_MESSAGE)
+    expect(screen.getByTestId('queued-cancel')).toBeEnabled()
+    expect(fill).not.toHaveBeenCalled()
   })
 
   it('今すぐ送る：端末へ Ctrl+X のあと Ctrl+S を送る。入力欄へは何も渡さない', async () => {
     await 描く([発言, 待ち('急ぎ', 0)], 2)
-    await userEvent.click(screen.getByTestId('queued-send-now'))
+    await userEvent.dblClick(screen.getByTestId('queued-send-now'))
     expect(keys.mock.calls).toEqual([
       [CARD, 'ctrl-x'],
       [CARD, 'ctrl-s'],
