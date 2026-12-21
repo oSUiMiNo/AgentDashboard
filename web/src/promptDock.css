@@ -21,11 +21,30 @@
 }
 
 .prompt-release {
-  position: absolute;
+  display: none;
   pointer-events: none;
-  translate: 0 calc(-100% - 0.5rem);
-  transform-origin: 1.5rem top;
-  border-radius: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  height: 2.75rem;
+  margin: 0 0.75rem 0.75rem;
+  transform-origin: center bottom;
+  background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.prompt-release svg {
+  color: var(--accent-solid);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .session-dock-float .prompt-release:not([hidden]) {
+    display: flex;
+  }
+}
+
+[data-quiet] .session-dock-float .prompt-release {
+  display: none;
 }
 
 .prompt-face {
@@ -263,7 +282,8 @@
 }
 
 @media (pointer: coarse) {
-  .todo-toggle, .prompt-dock button:not([data-testid='diff-open-file']), .subagent-sheet > div:first-child button, [data-testid='queued-actions'] button {
+  .todo-toggle, .prompt-dock button:not([data-testid='diff-open-file']), [data-testid='queued-actions'] button,
+  .session-sheet-heading button, .session-sheet [data-testid='file-change-show'], .session-sheet [data-testid='changed-files-more'] {
     min-height: 44px;
     min-width: 44px;
   }
@@ -307,11 +327,11 @@
     animation: rewind-close 180ms cubic-bezier(.4,0,.2,1);
   }
 
-  .subagent-sheet {
-    animation: subagent-reveal 200ms cubic-bezier(.2,.8,.2,1);
+  .session-sheet {
+    animation: session-sheet-reveal 200ms cubic-bezier(.2,.8,.2,1);
   }
 
-  .subagent-sheet [data-testid='subagent-content'], .todo-current {
+  .session-sheet-detail, .todo-current {
     animation: operation-advance 160ms cubic-bezier(.2,.8,.2,1);
   }
 
@@ -324,7 +344,19 @@
   }
 }
 
-[data-quiet] :is(.prompt-dock, .prompt-face, .prompt-mark, .prompt-action, .operation-pulse, .operation-done, .subagent-sheet, .todo-current, .todo-progress, [data-testid='todo-list'], [data-testid='subagent-content']),
+@media (prefers-reduced-motion: reduce) {
+  .session-sheet-heading button {
+    transition: none;
+    translate: none;
+  }
+}
+
+[data-quiet] .session-sheet-heading button {
+  transition: none;
+  translate: none;
+}
+
+[data-quiet] :is(.prompt-dock, .prompt-face, .prompt-mark, .prompt-action, .operation-pulse, .operation-done, .session-sheet, .session-sheet-detail, .todo-current, .todo-progress, [data-testid='todo-list']),
 [data-quiet] .operation-busy::before {
   animation: none;
   transition: none;
@@ -356,7 +388,7 @@
   to { transform: scale(.3); clip-path: inset(50% round 10px); }
 }
 
-@keyframes subagent-reveal {
+@keyframes session-sheet-reveal {
   from { clip-path: inset(0 0 0 96% round 10px); }
   to { clip-path: inset(0 round 0); }
 }

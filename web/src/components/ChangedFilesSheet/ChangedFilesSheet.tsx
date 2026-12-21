@@ -41,7 +41,7 @@ const FIRST_PAGE = 20
 function Delta({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="shrink-0 tabular-nums">
-      <span className="text-emerald-400">+{added}</span> <span className="text-red-400">−{removed}</span>
+      <span className="text-emerald-400">+{added}</span> <span className="text-red-300">−{removed}</span>
     </span>
   )
 }
@@ -55,12 +55,12 @@ function FileButton({ file, onPick }: { file: ChangedFile; onPick: () => void })
       data-path={file.path}
       title={file.path}
       onClick={onPick}
-      className="bg-muted/30 hover:bg-muted/60 flex w-full min-w-0 flex-col gap-1 rounded-lg px-3 py-2 text-left"
+      className="prompt-face focus-visible:ring-ring flex w-full min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
     >
       <span className="flex min-w-0 items-center gap-2">
         <span
           data-testid="changed-file-count"
-          className="bg-foreground/10 text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
+          className="bg-foreground/10 text-foreground shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
         >
           {file.changes.length} 回
         </span>
@@ -187,9 +187,9 @@ export function ChangedFilesSheet({
           onClose()
         }
       }}
-      className="bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
+      className="session-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
     >
-      <div className="bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
+      <div className="session-sheet-heading bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
         {current && (
           <Button
             type="button"
@@ -223,7 +223,7 @@ export function ChangedFilesSheet({
       {current ? (
         <div
           data-testid="changed-files-detail"
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-[var(--dock-h,0px)]"
+          className="session-sheet-detail flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-[var(--dock-h,0px)]"
         >
           {notFound && (
             <p

@@ -244,6 +244,49 @@ test.describe('履歴の検索（設計§4-7）', () => {
   })
 })
 
+test.describe('シートの動きとタッチ操作', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('2つのシートで開く動き・詳細の動き・戻ると閉じるの大きさが揃う', async ({ page }) => {
+    await 始める(page)
+    const motion = (target: Locator) => target.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return [style.animationName, style.animationDuration]
+    })
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion })
+      const still = reducedMotion === 'reduce'
+      for (const [kind, entry, detail] of [
+        ['subagent', 'subagent-entry', 'subagent-content'],
+        ['changed-files', 'changed-file-entry', 'changed-files-detail'],
+      ]) {
+        await page.getByTestId(`${kind}-toggle`).click()
+        const sheet = page.getByTestId(`${kind}-sheet`)
+        const close = sheet.getByTestId(`${kind}-close`)
+        await expect(close).toBeVisible()
+        expect.soft(await motion(sheet)).toEqual(still ? ['none', '0s'] : ['session-sheet-reveal', '0.2s'])
+        const item = sheet.getByTestId(entry).first()
+        await expect(item).toBeVisible(届くまで)
+        const row = (await item.boundingBox())!
+        expect.soft(Math.min(row.width, row.height)).toBeGreaterThanOrEqual(44)
+        await item.tap()
+        const back = sheet.getByTestId(`${kind}-back`)
+        await expect(back).toBeVisible()
+        expect.soft(await motion(sheet.getByTestId(detail))).toEqual(still ? ['none', '0s'] : ['operation-advance', '0.16s'])
+        for (const control of [back, close]) {
+          const box = (await control.boundingBox())!
+          expect.soft(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+          expect.soft(box.x + box.width).toBeLessThanOrEqual(390)
+        }
+        await back.tap()
+        await expect(sheet.getByTestId(entry).first()).toBeVisible()
+        await close.tap()
+        await expect(sheet).toHaveCount(0)
+      }
+    }
+  })
+})
+
 test.describe('変更したファイルの一覧（設計§4-7）', () => {
   test('ファイルごとの回数・追加と削除の合計が出て、1つ選ぶと差分が時刻順に出る。失敗は含めない', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })

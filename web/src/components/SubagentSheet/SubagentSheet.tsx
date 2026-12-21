@@ -115,9 +115,9 @@ export function SubagentSheet({
           onClose()
         }
       }}
-      className="subagent-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
+      className="session-sheet subagent-sheet bg-background absolute inset-0 z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
     >
-      <div className="bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
+      <div className="session-sheet-heading bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
         {current && (
           <Button
             type="button"
@@ -149,7 +149,7 @@ export function SubagentSheet({
         </Button>
       </div>
       {current ? (
-        <div data-testid="subagent-content" className="flex min-h-0 flex-1 flex-col">
+        <div data-testid="subagent-content" className="session-sheet-detail flex min-h-0 flex-1 flex-col">
           <SubagentContent cardId={cardId} nodeId={current.id} />
         </div>
       ) : (

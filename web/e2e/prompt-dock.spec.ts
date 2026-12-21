@@ -168,6 +168,8 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
 
   await deliverPrompt(page, cardId, null)
   await expect(dock).toHaveCount(0)
+  await expect(page.locator('.prompt-release')).toBeHidden()
+  await expect(page.locator('.prompt-release')).toHaveText('')
 })
 
 test('質問の登場・数字での選択・送信中と、動きを減らす設定', async ({ page }, testInfo) => {
@@ -207,6 +209,9 @@ test('質問の登場・数字での選択・送信中と、動きを減らす�
   expect((await captured(page)).sent).toHaveLength(1)
   await page.screenshot({ path: testInfo.outputPath('question-sending.png') })
   const release = page.locator('.prompt-release')
+  await expect(release).not.toBeVisible()
+  const composer = page.getByTestId('composer')
+  const before = (await composer.boundingBox())!
   await release.evaluate((el) => {
     const observer = new MutationObserver(() => {
       const exit = el.getAnimations().find((animation) => animation.id === 'prompt-release')
@@ -223,6 +228,33 @@ test('質問の登場・数字での選択・送信中と、動きを減らす�
   await expect(release).toBeVisible()
   expect(await release.evaluate((el) => el.querySelectorAll('button, input, textarea').length)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('question-release-85.png') })
+  expect(await release.textContent()).toBe('みかん')
+  await expect(release).toHaveAttribute('inert', '')
+  await expect(release).toHaveAttribute('aria-hidden', 'true')
+  const receipt = (await release.boundingBox())!
+  expect(receipt.y + receipt.height).toBeLessThanOrEqual(before.y)
+  expect(receipt.y).toBeGreaterThanOrEqual(before.y - 64)
+  expect((await composer.boundingBox())!.y).toBe(before.y)
+  const fold = await release.evaluate((el) => {
+    const exit = el.getAnimations().find((animation) => animation.id === 'prompt-release')!
+    const middle = el.getBoundingClientRect().top
+    const clip = getComputedStyle(el).clipPath
+    exit.currentTime = 0
+    const start = el.getBoundingClientRect().top
+    const open = getComputedStyle(el).clipPath
+    exit.currentTime = 175
+    return { start, middle, end: el.getBoundingClientRect().top, clip, open }
+  })
+  expect(fold.start).toBeLessThan(fold.middle)
+  expect(fold.middle).toBeLessThan(fold.end)
+  expect(fold.clip).not.toBe(fold.open)
+  await deliverPrompt(page, cardId, PERMISSION)
+  await expect(dock).toHaveAttribute('data-kind', 'permission')
+  await expect(release).toBeHidden()
+  await expect(release).toHaveText('')
+  await deliverPrompt(page, cardId, null)
+  await expect(dock).toHaveCount(0)
+  expect(await release.evaluate((el) => el.getAnimations().length)).toBe(0)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await deliverPrompt(page, cardId, { ...QUESTION, request_id: 'req-q-2' })
   await expect(dock).toBeVisible()
@@ -232,6 +264,13 @@ test('質問の登場・数字での選択・送信中と、動きを減らす�
   await expect(dock.getByRole('radio', { name: /りんご/ })).toBeChecked()
   expect(await dock.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('question-still.png') })
+  await page.keyboard.press('Enter')
+  await expect(dock.getByTestId('prompt-sending')).toBeVisible()
+  await deliverPrompt(page, cardId, null)
+  await expect(dock).toHaveCount(0)
+  await expect(release).not.toBeVisible()
+  expect(await release.evaluate((el) => el.getAnimations().length)).toBe(0)
+  expect(await release.textContent()).toBe('')
 })
 
 test('単独画面：ターミナル表示でも台が出る', async ({ page }) => {

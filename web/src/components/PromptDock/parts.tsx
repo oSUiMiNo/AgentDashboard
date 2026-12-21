@@ -1,11 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEventHandler, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import type { KeyboardEventHandler, ReactNode, RefObject } from 'react'
 import type { CardId, PendingPrompt, PromptAnswer } from '@/lib/protocol'
 import { promptStatusLabel } from '@/lib/protocol'
 import { pushCardNotice, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 
+export type PendingReply = { cardId: CardId; answer: PromptAnswer }
+export const OutgoingAnswer = createContext<RefObject<PendingReply | null> | null>(null)
+
 export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
+  const outgoing = useContext(OutgoingAnswer)
   const [sending, setSending] = useState(false)
   const notices = useCardNotices(cardId)
   const newestOf = (list: typeof notices) => list.reduce((max, notice) => Math.max(max, notice.seq), 0)
@@ -15,9 +19,10 @@ export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
     const newest = newestOf(notices)
     if (newest > lastSeq.current) {
       lastSeq.current = newest
+      if (outgoing) outgoing.current = null
       setSending(false)
     }
-  }, [notices])
+  }, [notices, outgoing])
 
   const send = (answer: PromptAnswer) => {
     if (sending) {
@@ -28,6 +33,7 @@ export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
       pushCardNotice(cardId, 'サーバへ繋がっていないので、答えを送れませんでした')
       return
     }
+    if (outgoing) outgoing.current = { cardId, answer }
     setSending(true)
   }
 
@@ -51,24 +57,6 @@ export function PromptFrame({
 }) {
   const label = promptStatusLabel(prompt.kind)
   const frame = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    const element = frame.current
-    const release = element?.previousElementSibling
-    if (!element || !(release instanceof HTMLElement) || !release.matches('.prompt-release')) return
-    release.getAnimations?.().forEach((animation) => animation.cancel())
-    return () => {
-      if (element.dataset.sending !== 'true' || !element.closest('.session-dock-float')) return
-      if (element.closest('[data-quiet]') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-      const { offsetWidth: width, offsetHeight: height } = element
-      if (!width || !height || !release.animate) return
-      const size = { width: `${width}px`, height: `${height}px` }
-      release.animate([
-        { ...size, transform: 'scale(1)', backgroundColor: 'var(--popover)' },
-        { ...size, transform: 'scale(.23, .14)', backgroundColor: 'color-mix(in srgb, var(--accent-solid) 32%, var(--popover))', offset: .78 },
-        { ...size, transform: 'scale(0)', backgroundColor: 'var(--accent-solid)' },
-      ], { duration: 180, easing: 'cubic-bezier(.4,0,.2,1)', id: 'prompt-release' })
-    }
-  }, [])
   useEffect(() => {
     const element = frame.current
     if (prompt.kind !== 'question' || !element || document.activeElement !== document.body) return
