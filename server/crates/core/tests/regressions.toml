@@ -3020,6 +3020,26 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "@ の候補を選んだ後で候補が並び直ったときでも、選んだファイルのまま入る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.at.test.tsx", name = "選んだあとに候補が並び直っても、選んだファイルのまま入る" },
+]
+breaks_when = "useAtCompletion.ts で選択をパスではなく候補の何番目かで持つ形へ戻すと、並び直した後に docs/report.txt が入って名指しの試験が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "Esc で閉じた @ の候補は、利用者が文字を変えたときには同じ文字へ打ち戻しても開き直る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.at.test.tsx", name = "Esc で閉じたあと、同じ文字へ打ち戻すと開き直る" },
+]
+breaks_when = "useAtCompletion.ts で閉じた記憶を、文字が変わっても消さない形へ戻すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "しまうとき、札は要約の増える種類の件数へ着地し、要約が長くて件数が横に遠い場合でも退避せずに届き、既存の語は跳ばずに横へ滑る"
 gate        = "e2e"
 tests       = [
@@ -3173,6 +3193,36 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "巻き戻した後の枝が同じ番号のときでも、検索から巻き戻し前の発言を開いて出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/historyReveal.test.ts", name = "巻き戻した後の枝が同じ番号(0)でも、巻き戻し前の発言を枝を開いて出す" },
+]
+breaks_when = "historyReveal.ts の巻き戻し済みの判定を、共用の isInRewoundBranch でなく元の枝の番号の比べに戻すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "巻き戻しの一覧にコマンドの行が挟まるときでも、番号ではなく本文で正しい発言へ止まる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "コマンドの行が一覧に挟まっても番号に頼らず本文で正しい行へ止まる" },
+]
+breaks_when = "（未検証）same_text_after を使わず nth_from_latest で歩く旧い経路へ戻すと、コマンドの行の分だけずれて名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "巻き戻しの開始で入力欄に折り返した文が残っているときでも、行の数だけ消してから /rewind を打つ"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "折り返した入力が残っていても全部消してから始める" },
+]
+breaks_when = "rewind.rs の open_menu で消す回数を1回に戻すと、名指しの試験が落ちる（直す係が当てて確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "幅で切れた1行でも全文を開け、新規書き込みの16行はプレビューと詳細に重複しない／差分を見せている最中に動きの設定を変えても収納できる"
 gate        = "e2e"
 tests       = [
@@ -3180,6 +3230,17 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "差分から実際のファイルを開き、表示の途中で動きの設定を変えても収納できる" },
 ]
 breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、名指しの「幅で切れた1行も全文を開ける。新規書き込みの16行は…」が「expect(second.locator('[data-line-kind=\"insert\"]')).toHaveCount(16)」で落ちる（Expected: 16・Received: 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "応答の台か中継の台が出ているときは、タッチの十字ボタンを出さない（拒否のつもりの押下が端末の Enter にならない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/InputDock/InputDock.test.tsx", name = "許可待ちの台が出ているあいだは、権限確認の印があっても十字を出さない" },
+  { file = "web/src/components/InputDock/InputDock.test.tsx", name = "画面の中継の台が出ているあいだも、十字を出さない" },
+]
+breaks_when = "InputDock.tsx で十字を出す条件から、応答の台・中継の台の有無を外すと、名指しの2本が落ちる（直す係が直す前の版で2本落ちるのを見た）"
 verified    = true
 
 [[entry]]
@@ -3218,6 +3279,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "横に隠れた区画では新着を受け取り続け、戻ると最新4件だけを見せる" },
 ]
 breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変えると、名指しの「横に隠れた区画では…」が「expect(target.locator(thinking)).toHaveCount(4)」で落ちる（Expected: 4・Received: 6）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "理由を付けて拒否する欄が空白だけのときは、Ctrl+Enter でも拒否を送らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "理由が空白だけなら、Ctrl+Enter でも拒否は送られない" },
+]
+breaks_when = "PermissionCard.tsx でキーの送信をボタンと別の関数（空の確かめが無い）へ戻すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
 verified    = true
 
 [[entry]]
@@ -3261,6 +3332,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "答えを待つ確認があるとき、別の動き手（サブエージェント）の道具のフックや、遅れて届いた同じ呼び出しの前フックでは確認を消さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "別の動き手の道具のフックでは確認は消えない" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "遅れて届いた同じ呼び出しの道具の前フックでは確認は消えない" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同じ動き手の別の呼び出しの道具の前フックなら確認は消える" },
+]
+breaks_when = "prompt.rs の確認を消す判定を、PreToolUse・PostToolUse なら照合せずに常に消す形（0.1.201 の prompt_ending_event）へ戻すと、「別の動き手の道具のフックでは確認は消えない」が落ちる（直す係が当てて確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "編集のある発言から巻き戻したとき、頼みが rewind で出て、結果が入力欄へ戻る"
 gate        = "e2e"
 tests       = [
@@ -3278,6 +3361,16 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "長い差分は16行で切り、「続きを読む」で全文になる" },
 ]
 breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、TranscriptTree.fold.test.tsx の「長い差分は16行で切り…」が「expect(preview.querySelectorAll('[data-line-kind]')).toHaveLength(16)」で落ちる（expected length 16, got 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "自由入力で答えて Enter で次の質問へ進んだときでも、台にフォーカスが残り数字キーが効く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "自由入力で答えて Enter で次の質問へ進んでも、台にフォーカスが残り、数字キーが効く" },
+]
+breaks_when = "QuestionCard.tsx の goTo でフォーカスを台へ戻す処理を外すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
 verified    = true
 
 [[entry]]
@@ -3322,6 +3415,16 @@ tests       = [
 ]
 breaks_when = "（未検証）Session::release_permission_wait_after_answer の呼び出しを外すと、拒否のあとも権限確認待ちが残り、名指しのテストが落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "質問の道具が辞退以外の理由で失敗したときは、辞退したと出さずに質問できなかったことと理由を出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/askAnswer.test.tsx", name = "道具そのものの失敗は「辞退した」とせず、質問できなかったことと理由を出す" },
+]
+breaks_when = "askAnswer.ts でエラーの結果をすべて辞退として読む形へ戻すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
