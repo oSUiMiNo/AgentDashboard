@@ -286,6 +286,13 @@ reason = "大きさの指定は次に開いたときにまた届く。カード�
 
 [[entry]]
 path = "server/crates/session-host-core/src/link.rs"
+fn = "change_model_table"
+expr = '''self.outgoing.send(Outgoing::ModelTable(message))'''
+class = "send"
+reason = "線が切れているだけ。別名の覚えと版の表は、繋ぎ直しの名乗りでも運ばれる"
+
+[[entry]]
+path = "server/crates/session-host-core/src/link.rs"
 fn = "emit"
 expr = '''self.outgoing.send(Outgoing::Volatile(message))'''
 class = "send"
@@ -297,13 +304,6 @@ fn = "kill_answered"
 expr = '''self.outgoing.send(Outgoing::Volatile(message))'''
 class = "send"
 reason = "線が切れているだけ。終了の答えは繋ぎ直しても送り直さないが、待つ CLI は時間切れで終わり、止まったとは言わない（実装レビュー第6回 Astra 1）"
-
-[[entry]]
-path = "server/crates/session-host-core/src/link.rs"
-fn = "model_aliases_changed"
-expr = '''self.outgoing.send(Outgoing::ModelTable(message))'''
-class = "send"
-reason = "同上。別名の表は繋ぎ直しの名乗りでも運ばれる"
 
 [[entry]]
 path = "server/crates/session-host-core/src/link.rs"

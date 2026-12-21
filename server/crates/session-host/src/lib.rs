@@ -165,8 +165,8 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
     });
     tracing::info!("フックの受信口: http://127.0.0.1:{hook_port}");
 
-    // 2. 起動している CLI へ問い合わせる2つ。子プロセスの起動と大きなファイル読みなので、
-    // まとめてブロッキング用のスレッドへ逃がす（ローカルモードと同じ理由）。
+    // 2. 起動している CLI へ問い合わせる2つ。子プロセスの起動なので、まとめて
+    // ブロッキング用のスレッドへ逃がす（ローカルモードと同じ理由）。
     //
     // **名乗りより先に要る。** 受け付ける権限モードは Hello でサーバへ渡すので
     // （§21 読み替え1）、繋ぐ前に分かっていなければならない
@@ -176,7 +176,7 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
         let settings_path = config.claude_settings_path.clone();
         tokio::task::spawn_blocking(move || {
             let modes = permission::supported_modes(&program);
-            let catalog = ModelCatalog::resolve(&program, Some(state_dir));
+            let catalog = ModelCatalog::open(&program, Some(state_dir));
             // CLI の `/model` の行の材料。**読めなければ null** で、画面は組み込みだけになる
             let picker = model_picker::resolve(settings_path.as_deref());
             (modes, catalog, picker)
@@ -238,17 +238,27 @@ async fn run_async(cli: Cli) -> anyhow::Result<()> {
         Arc::clone(&parser),
         Arc::clone(&config),
         ops,
-        catalog.cli_version().to_string(),
+        catalog.snapshot().cli_version,
     );
 
     // モデルの表は接続直後に送る（§13-4）。**サーバは中身を解釈しない**ので、
     // 形をこちらで決めて丸ごと渡す
+    let startup = catalog.snapshot();
     link.set_model_table(
-        catalog.cli_version().to_string(),
-        serde_json::to_value(catalog.models())?,
+        startup.cli_version,
+        serde_json::to_value(startup.models)?,
         serde_json::to_value(manager.aliases().all())?,
         picker,
     );
+    // 別名の版は裏で CLI へ聞き、変わったら表を送り直す（CLI は起動中にも更新される）
+    catalog.watch({
+        let link = Arc::clone(&link);
+        move |next| {
+            if let Ok(models) = serde_json::to_value(next.models) {
+                link.model_catalog_changed(next.cli_version, models);
+            }
+        }
+    });
 
     // 5. 繋ぎ始める。ここから先は切れても繋ぎ直し続ける（§6-3）
     link.attach(Arc::clone(&manager), offsets);

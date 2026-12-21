@@ -268,6 +268,52 @@ describe('選択欄に並べる行', () => {
     }
   })
 
+  const 今の版: ModelCatalogEntry[] = [
+    { id: 'claude-opus-5-6', family: 'opus', display_name: 'Opus 5.6' },
+    { id: 'claude-haiku-5-5', family: 'haiku', display_name: 'Haiku 5.5' },
+  ]
+  const 説明 = (value: string) =>
+    MODELS.find((entry) => entry.value === value)!.description
+
+  it('組み込みの行の説明は、CLI が答えた版が先頭に付く', () => {
+    const choices = modelChoices([], 今の版, {
+      options: [{ model: 'sol', label: 'Sol', description: 'GPT-6.3 · 速い' }],
+    })
+    const of = (value: string) =>
+      choices.find((choice) => choice.value === value)!.description
+
+    expect(of('opus')).toBe(`Opus 5.6 · ${説明('opus')}`)
+    expect(of('haiku')).toBe(`Haiku 5.5 · ${説明('haiku')}`)
+    // 版を聞けていない系統・特定のモデルを指さない行・設定の行はそのまま
+    expect(of('sonnet')).toBe(説明('sonnet'))
+    expect(of('default')).toBe(説明('default'))
+    expect(of('sol')).toBe('GPT-6.3 · 速い')
+  })
+
+  it('覚えていた実測が古い版でも、説明には出さない', () => {
+    const 古い実測: ModelAliasSeen[] = [
+      { alias: 'opus', id: 'claude-opus-5-5', display_name: 'Opus 5.5' },
+      { alias: 'sonnet', id: 'claude-sonnet-5', display_name: 'Sonnet 5' },
+    ]
+    const choices = modelChoices(古い実測, 今の版)
+    const of = (value: string) =>
+      choices.find((choice) => choice.value === value)!.description
+
+    expect(of('opus')).toBe(`Opus 5.6 · ${説明('opus')}`)
+    expect(of('sonnet')).toBe(説明('sonnet'))
+  })
+
+  it('通称を作れない id は説明にだけ出し、項目名にはしない', () => {
+    const choices = modelChoices(
+      [],
+      [{ id: 'gateway-opus', family: 'opus', display_name: 'gateway-opus' }],
+    )
+    const opus = choices.find((choice) => choice.value === 'opus')!
+
+    expect(opus.label).toBe('Opus')
+    expect(opus.description).toBe(`gateway-opus · ${説明('opus')}`)
+  })
+
   it('設定が無い・壊れているときは組み込みだけで並べる', () => {
     expect(modelChoices([], [], null).map((choice) => choice.value)).toContain(
       'opus',

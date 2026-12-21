@@ -18,15 +18,16 @@
  * 2. **環境によって違う。** 別名の解決先はプロバイダで変わる（`opus` は Anthropic API
  *    なら Opus 5、Microsoft Foundry なら Opus 4.6）。1つの表に正しい版番号は書けない
  *
- * 版番号は2つの経路で画面に出る。どちらも**表からではなく実測から**来る。
+ * 版番号は表からではなく CLI から来る。
  *
- * モデル欄では利用者の依頼（2026-12-18）により版番号を表示しない。選択時も別名を CLI へ送るため、
- * 最新版への追随は変わらない。
+ * モデル欄では利用者の依頼（2026-12-18）により、項目名と閉じた表示に版番号を出さない。版は
+ * 組み込みの行の説明の先頭に出す（`Opus 5.6 · …`）。選択時は別名を CLI へ送るため、最新版への
+ * 追随は変わらない。
  *
  * | 何 | どこから |
  * |---|---|
  * | いま動いているモデルの名前 | CLI が `statusLine` でくれる `display_name`（設計§4） |
- * | 選択肢の表示（`Opus 5`） | その別名で切り替えた結果を覚えたもの（設計§12） |
+ * | 組み込みの行の説明の版（`Opus 5.6`） | その PC のセッションホストが CLI へ別名を聞いた答え（設計§13）。**切り替えた結果の覚えは使わない**（次に切り替えるまで前の版のまま） |
  *
  * # 組み込みの後ろに並ぶ行は、CLI と同じ材料から取る
  *
@@ -59,16 +60,16 @@ export interface ModelInfo {
   /**
    * CLI の対応表でいう系統名（設計§13）。
    *
-   * ここが埋まっていれば、**まだ一度も選んでいなくても**「その系統でいちばん新しい
-   * モデル」の名前を出せる（`opus` → `Opus 5`）。実測が来たらそちらが優先される。
+   * ここが埋まっていれば、**まだ一度も選んでいなくても**、CLI がいま答える版を
+   * 説明の先頭に出せる（`opus` → `Opus 5.6`）。
    */
   family?: string
 }
 
 /**
- * CLI 自身から取り出した、正式名と通称の対応表1件（設計§13）。
+ * CLI へ別名を聞いた答え1件（設計§13）。`family` が聞いた別名。
  *
- * `claude-opus-5` → `Opus 5`。**こちらが持っている表ではない**ので古びない。
+ * `opus` → `claude-opus-5-6` / `Opus 5.6`。**こちらが持っている表ではない**ので古びない。
  */
 export interface ModelCatalogEntry {
   id: ModelId
@@ -258,11 +259,10 @@ function newestOfFamily(
  * | 順 | 出どころ | 例 |
  * |---|---|---|
  * | 1 | その別名で切り替えて CLI が名乗った値（実測） | `Opus 5 (1M context)` |
- * | 2 | CLI の対応表から引いた「その系統の最新」（推測） | `Opus 5` |
+ * | 2 | CLI へ別名を聞いた答え（通称を作れた id のときだけ） | `Opus 5.6` |
  * | 3 | こちらの表のラベル（何も分からないとき） | `Opus` |
  *
- * 2 が推測なのは「別名＝その系統の最新」と決めつけているため。たいてい合っているが、
- * 組織の設定で候補が絞られていれば外れる。だから**実測が来たら必ずそちらへ寄せる**。
+ * 実測があるうちはそちらを先に使う（そのセッション群が実際に名乗った値）。
  *
  * [`ModelInfo.fixed`] が `false` の別名（`既定`）はどの段階も使わない。
  * 解決先が状況で変わるので、1つの名前に決めると嘘になる。
@@ -284,7 +284,8 @@ export function modelOptionLabel(
 
   if (info.family) {
     const newest = newestOfFamily(info.family, catalog)
-    if (newest) {
+    // 通称を作れなかった id（`display_name` が id のまま）を項目名にしない
+    if (newest && newest.display_name !== newest.id) {
       return newest.display_name
     }
   }
@@ -310,6 +311,9 @@ export function modelOptionLabel(
  *
  * 設定の行の名前と説明は**そのまま使う**。CLI のピッカーに出ているのと同じ文字に
  * なるので、画面と CLI で見え方が食い違わない。値が組み込みと同じ行は二重に並べない。
+ *
+ * 組み込みの行の説明には、CLI がいま答える版を先頭に付ける（`Opus 5.6 · …`）。
+ * **実測（`seen`）は使わない**——前に切り替えたときの版なので古びる。
  */
 export function modelChoices(
   seen: ModelAliasSeen[],
@@ -339,12 +343,19 @@ export function modelChoices(
   const sources: ModelInfo[] = replace
     ? MODELS.filter((entry) => entry.value === 'default')
     : MODELS
-  const builtin: ModelChoice[] = sources.map((entry) => ({
-    value: entry.value,
-    label: modelOptionLabel(entry.value, seen, catalog),
-    description: entry.description,
-    fixed: entry.fixed,
-  }))
+  const builtin: ModelChoice[] = sources.map((entry) => {
+    const current = entry.family
+      ? newestOfFamily(entry.family, catalog)
+      : undefined
+    return {
+      value: entry.value,
+      label: modelOptionLabel(entry.value, seen, catalog),
+      description: current
+        ? `${current.display_name} · ${entry.description}`
+        : entry.description,
+      fixed: entry.fixed,
+    }
+  })
 
   const used = new Set(builtin.map((choice) => choice.value))
   return [...builtin, ...custom.filter((choice) => !used.has(choice.value))]

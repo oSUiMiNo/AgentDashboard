@@ -271,6 +271,29 @@ impl SessionHostLink {
         *self.model_table.lock().expect("ロックが壊れていない") = Some(table);
         let _ = self.outgoing.send(Outgoing::ModelTable(message));
     }
+
+    /// 別名の版の表が変わった（CLI の更新など）。別名の覚えと `modelPicker` は
+    /// 持っているものをそのまま添えて送り直す。
+    pub fn model_catalog_changed(&self, cli_version: String, catalog: serde_json::Value) {
+        self.change_model_table(|table| {
+            table.cli_version = cli_version;
+            table.catalog = catalog;
+        });
+    }
+
+    fn change_model_table(&self, change: impl FnOnce(&mut ModelTable)) {
+        let message = {
+            let mut table = self.model_table.lock().expect("ロックが壊れていない");
+            // まだ表を持っていないなら、送る形にできない（起動直後の一瞬だけ）。
+            // 次の接続で改めて全部送るので、ここで作りかけを送る必要は無い
+            let Some(table) = table.as_mut() else {
+                return;
+            };
+            change(table);
+            table.message()
+        };
+        let _ = self.outgoing.send(Outgoing::ModelTable(message));
+    }
 }
 
 impl EventSink for SessionHostLink {
@@ -316,17 +339,7 @@ impl EventSink for SessionHostLink {
     }
 
     fn model_aliases_changed(&self, aliases: serde_json::Value) {
-        let message = {
-            let mut table = self.model_table.lock().expect("ロックが壊れていない");
-            // まだ表を持っていないなら、送る形にできない（起動直後の一瞬だけ）。
-            // 次の接続で改めて全部送るので、ここで作りかけを送る必要は無い
-            let Some(table) = table.as_mut() else {
-                return;
-            };
-            table.aliases = aliases;
-            table.message()
-        };
-        let _ = self.outgoing.send(Outgoing::ModelTable(message));
+        self.change_model_table(|table| table.aliases = aliases);
     }
 
     /// **この報告先が居ることが、セルフホストモードであることの定義**（設計§7-2・§22 読み替え2）。

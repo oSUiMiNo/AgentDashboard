@@ -1,80 +1,86 @@
-//! 正式名と通称の対応表を、起動している CLI 自身から取り出す（設計§13）。
+//! 別名（`opus` など）が今どの版かを、起動している CLI 自身へ聞く（設計§13）。
 //!
-//! # なぜバイナリを読むのか
+//! # なぜ CLI へ聞くのか
 //!
-//! 画面に `Opus 5` のような**版番号つきの名前**を出したいが、`claude-opus-5` から
-//! `Opus 5` を作るのは**こちらでやってはいけない**。版番号の付け方は CLI 側の都合で、
-//! 実際 `claude-haiku-4-5-20251001` のように日付が付くものもあれば付かないものもある。
-//!
-//! 取得の経路を3つ比べた。
+//! 画面に `Opus 5.6` のような**版番号つきの名前**を出したい。別名の解決先は CLI の版と
+//! 利用者の環境で変わるので、こちらで表を持つことはできない。
 //!
 //! | 経路 | 可否 |
 //! |---|---|
 //! | `claude --help` の choices | **無い。** `--model` は自由文字列で、権限モードとはここが違う |
-//! | 公式ドキュメント | ネットワークとセッションホストが要る。別名の**意味**を追うにはこちらだが、対応表には重い |
-//! | **CLI バイナリの中の表** | 起動している CLI 自身が持っている。実測で17件・0.2秒・無料 |
+//! | 切り替えた結果の覚え（[`crate::model_aliases`]） | **古びる。** 次に切り替えるまで前の版のまま |
+//! | CLI の実行ファイルの中の表 | **取れない。** 2.1.354 で中身がバイトコードになった |
+//! | **CLI へ別名を指定して起こし、名乗りを読む** | 今の実体が返る。API を呼ばず料金は 0 |
 //!
-//! 3つ目を採る。**いま動いている CLI の真実**なので、ドキュメントより確かでもある。
+//! `-p /cost` はモデルへ問い合わせずに終わるが、最初の `init` の行には
+//! `--model` の別名を解決した正式名が載る。利用者の `~/.claude/settings.json` の
+//! `model` も変わらない（`--model` はその起動にだけ効く）。
 //!
-//! # 公式の入口ではない、という前提で書く
+//! # なぜ id から名前を作るのか
 //!
-//! バンドルされた JS の中の文字列を拾っているだけなので、**書き方が変われば取れなくなる**。
-//! だから次の2つを守る。
+//! `init` の行が名乗るのは id（`claude-opus-5-6`）だけで、通称は付いてこない。
+//! **`claude-<系統>-<主>[-<副>]` の形にだけ名前を作り**、合わなければ id をそのまま出す
+//! （推測で作らない）。
 //!
-//! - **取れなくても何も壊れない。** 空の対応表として扱い、画面は別名のラベル
-//!   （`Opus`）を出す。切り替えて実測すればそちらが優先される（設計§12）
-//! - **推測を実測より優先しない。** ここから引いた名前は「たぶんこれ」でしかない
+//! # いつ聞き直すか
 //!
-//! # いつ取り直すか
-//!
-//! **CLI のバージョンが変わったとき。** ラインナップが変わるのはそのときだけで、
-//! 逆に言えばそれ以外では変わらない。取った結果は状態ディレクトリへ残し、
-//! 同じバージョンなら読むだけで済ませる。
+//! CLI は**起動中にも自動更新される**。起動直後に1回聞き、その後は実体（パスと更新時刻）を
+//! 定期に見て変わっていれば聞き直す。利用者の環境の変更にも追いつけるよう、変わらなくても
+//! 時間を置いて聞き直す。待ち受けの開始は待たせない（[`ModelCatalog::watch`] は裏で回る）。
 
 use crate::jsonfile;
+use crate::session::lifecycle;
 use serde::{Deserialize, Serialize};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, SystemTime};
+use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::time::{Instant, MissedTickBehavior};
 
 /// 状態ディレクトリに置くファイル名。
 const FILE_NAME: &str = "model-catalog.json";
 
-/// 一度に読むバイト数。275MB を丸ごとメモリへ載せないための分割。
-const CHUNK: usize = 4 * 1024 * 1024;
+/// 版を聞く別名。画面の組み込みの行と同じ顔ぶれ。
+const ALIASES: [&str; 4] = ["opus", "fable", "sonnet", "haiku"];
 
-/// 分割の境目で目印が割れないように重ねる長さ。
-///
-/// 拾う1件は長くても200バイト程度なので、これだけ重ねれば跨いでも拾える。
-const OVERLAP: usize = 512;
+/// 1回の問い合わせを待つ上限。
+const ASK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// CLI の実体が変わっていないかを見る間隔。
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// 実体が変わらなくても聞き直す間隔。
+const ASK_AGAIN_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// 対応表1件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEntry {
-    /// CLI が名乗る正式名（`claude-opus-5`）
+    /// CLI が名乗る正式名（`claude-opus-5-6`）
     pub id: String,
-    /// 系統（`opus`）。別名からいちばん新しいものを引くのに使う
+    /// 聞いた別名（`opus`）。画面はこれで組み込みの行と突き合わせる
     pub family: String,
-    /// 画面に出す通称（`Opus 5`）
+    /// 画面に出す通称（`Opus 5.6`）
     pub display_name: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Stored {
-    /// 取ったときの CLI のバージョン。変わったら取り直す
-    cli_version: String,
-    models: Vec<CatalogEntry>,
+/// ある時点の対応表と、それを聞いた CLI の版。状態ディレクトリへ控える形もこれ。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogSnapshot {
+    /// CLI の版。**読めなければ空**
+    pub cli_version: String,
+    /// 鍵の名前を `models` にしないのは、実行ファイルを走査していた頃の控えを
+    /// 読み込まないため（古い控えは読めずに空扱いになる）
+    #[serde(rename = "answered")]
+    pub models: Vec<CatalogEntry>,
 }
 
-/// 取り出した対応表。
-#[derive(Debug, Default)]
+/// CLI へ聞いた対応表。**clone しても同じ表を指す。**
+#[derive(Debug, Clone, Default)]
 pub struct ModelCatalog {
-    models: Vec<CatalogEntry>,
-    /// 取り出したときの CLI の版。**読めなければ空**。
-    ///
-    /// ここで持って回るのは、**同じプロセスで版を2回読む意味が無い**から。
-    /// 自己修復は「CLI が上がったか」を見るのに同じ値を要るが、別々に読むと
-    /// CLI をもう1回起こすことになる（設計§14 の契機はバージョン変化）。
-    cli_version: String,
+    program: String,
+    state_dir: Option<PathBuf>,
+    current: Arc<RwLock<CatalogSnapshot>>,
 }
 
 impl ModelCatalog {
@@ -83,105 +89,230 @@ impl ModelCatalog {
         Self::default()
     }
 
-    pub fn models(&self) -> &[CatalogEntry] {
-        &self.models
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.models.is_empty()
-    }
-
-    /// 対応表を取り出したときの CLI の版。読めなければ空文字。
-    pub fn cli_version(&self) -> &str {
-        &self.cli_version
-    }
-
-    /// 状態ディレクトリのキャッシュを使いつつ、必要なら CLI から取り直す。
-    ///
-    /// **失敗しても空で返る。** 対応表が無くても切替も表示も動く（別名のラベルが
-    /// 出るだけ）ので、ここで起動を止める理由が無い。
-    ///
-    /// 版を読むのはここだけ。取れた値は [`Self::cli_version`] から配る。
-    pub fn resolve(program: &str, state_dir: Option<PathBuf>) -> Self {
-        let cli_version = cli_version(program).unwrap_or_default();
-        let models = load_models(program, state_dir, &cli_version);
+    /// 決まった中身の表を作る（CLI へは聞かない）。
+    pub fn fixed(models: Vec<CatalogEntry>) -> Self {
         Self {
-            models,
-            cli_version,
+            current: Arc::new(RwLock::new(CatalogSnapshot {
+                cli_version: String::new(),
+                models,
+            })),
+            ..Self::default()
         }
     }
-}
 
-/// 保存してある対応表をそのまま使ってよいか。
-///
-/// | 保存した版 | いま読めた版 | 判断 |
-/// |---|---|---|
-/// | 同じ | — | 使う |
-/// | 違う | 読めた | 取り直す（ラインナップが変わったかもしれない） |
-/// | 何でも | **読めない（空）** | **使う** |
-///
-/// 最後の行が要点。ラッパースクリプト越しに起動している等で `--version` が読めないと、
-/// 版を比べようがない。**比べられないことを理由に毎回275MBを読み直すより、前回の結果を
-/// 使うほうがよい** — 表が古くて困るのは画面のラベルだけで、実際に切り替えれば実測が
-/// 上書きする（設計§12）。
-fn cache_is_usable(cached: &Stored, version: &str) -> bool {
-    if cached.models.is_empty() {
-        return false;
+    /// CLI の版を読み、版が同じ控えがあれば載せる。**別名はまだ聞かない**
+    /// （聞くのは [`Self::watch`]）。
+    pub fn open(program: &str, state_dir: Option<PathBuf>) -> Self {
+        let version = cli_version(program).unwrap_or_default();
+        let cached = state_dir
+            .as_deref()
+            .map(|dir| jsonfile::load_or_default::<CatalogSnapshot>(&dir.join(FILE_NAME)))
+            .filter(|cached| cache_is_usable(cached, &version));
+        let current = cached.unwrap_or(CatalogSnapshot {
+            cli_version: version,
+            models: Vec::new(),
+        });
+        Self {
+            program: program.to_string(),
+            state_dir,
+            current: Arc::new(RwLock::new(current)),
+        }
     }
-    version.is_empty() || cached.cli_version == version
-}
 
-/// キャッシュか CLI のバイナリから対応表を決める。
-fn load_models(program: &str, state_dir: Option<PathBuf>, version: &str) -> Vec<CatalogEntry> {
-    let path = state_dir.map(|dir| dir.join(FILE_NAME));
+    /// いまの表。
+    pub fn snapshot(&self) -> CatalogSnapshot {
+        self.current.read().expect("ロックが壊れていない").clone()
+    }
 
-    if let Some(path) = path.as_deref() {
-        let cached = jsonfile::load_or_default::<Stored>(path);
-        if cache_is_usable(&cached, version) {
-            if version.is_empty() {
-                // 黙って使うと「なぜ古い表が出るのか」を追えなくなる
-                tracing::info!(
-                    "CLI の版を読めないので、保存してあるモデル対応表をそのまま使います（{} 件・保存時 CLI {}）",
-                    cached.models.len(),
-                    cached.cli_version,
-                );
-            } else {
-                tracing::debug!(
-                    "モデル対応表をキャッシュから読みました（{} 件・CLI {version}）",
-                    cached.models.len()
-                );
+    /// 裏で聞き続ける。表が変わるたびに `on_change` を呼ぶ。
+    pub fn watch<F>(&self, on_change: F) -> tokio::task::JoinHandle<()>
+    where
+        F: Fn(CatalogSnapshot) + Send + 'static,
+    {
+        let catalog = self.clone();
+        tokio::spawn(async move {
+            let mut asked: Option<(Option<Binary>, Instant)> = None;
+            let mut ticks = tokio::time::interval(CHECK_INTERVAL);
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                let binary = identify(&catalog.program);
+                let last = asked.as_ref().map(|(seen, at)| (seen, at.elapsed()));
+                if !is_due(last, &binary) {
+                    continue;
+                }
+                let replaced = last.is_some_and(|(seen, _)| *seen != binary);
+                if catalog.refresh(replaced).await {
+                    on_change(catalog.snapshot());
+                }
+                asked = Some((binary, Instant::now()));
             }
-            return cached.models;
+        })
+    }
+
+    /// 全部の別名を聞き直す。表が変わったら `true`。
+    ///
+    /// `replaced` は CLI の実体が入れ替わったか。入れ替わった（または版が変わった）ときは、
+    /// 聞けなかった別名の前の答えを引き継がない——古い版を今の版として出さないため。
+    async fn refresh(&self, replaced: bool) -> bool {
+        let program = self.program.clone();
+        let version = tokio::task::spawn_blocking(move || cli_version(&program))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let before = self.snapshot();
+        let same_cli = !replaced && version == before.cli_version;
+
+        let mut models = Vec::new();
+        for alias in ALIASES {
+            match ask(&self.program, alias, self.state_dir.as_deref()).await {
+                Some(id) => models.push(CatalogEntry {
+                    display_name: display_name(&id),
+                    family: alias.to_string(),
+                    id,
+                }),
+                None if same_cli => {
+                    models.extend(before.models.iter().find(|m| m.family == alias).cloned());
+                }
+                None => tracing::debug!("別名 {alias} の版を CLI へ聞けませんでした"),
+            }
         }
-    }
 
-    let Some(binary) = locate(program) else {
-        tracing::debug!("CLI の実体を見つけられないので、モデル対応表は空のままにします");
-        return Vec::new();
-    };
-    let models = extract(&binary);
-    if models.is_empty() {
+        let next = CatalogSnapshot {
+            cli_version: version,
+            models,
+        };
+        if next == before {
+            return false;
+        }
         tracing::info!(
-            path = %binary.display(),
-            "CLI からモデル対応表を取り出せませんでした。別名のラベルで表示します"
+            "別名の版を CLI へ聞きました（CLI {}）: {}",
+            next.cli_version,
+            next.models
+                .iter()
+                .map(|entry| format!("{}={}", entry.family, entry.id))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
-        return Vec::new();
+        *self.current.write().expect("ロックが壊れていない") = next.clone();
+        if let Some(dir) = self.state_dir.as_deref() {
+            jsonfile::save(&dir.join(FILE_NAME), &next);
+        }
+        true
+    }
+}
+
+/// 控えてある対応表を起動直後に使ってよいか。**CLI の版が同じときだけ。**
+fn cache_is_usable(cached: &CatalogSnapshot, version: &str) -> bool {
+    !cached.models.is_empty() && !version.is_empty() && cached.cli_version == version
+}
+
+/// CLI の実体。パスと更新時刻。
+type Binary = (PathBuf, Option<SystemTime>);
+
+/// いま起こすと動く実行ファイルを引く。**子プロセスは起こさない。**
+fn identify(program: &str) -> Option<Binary> {
+    let found = lifecycle::locate_program(program, std::env::var_os("PATH").as_deref())?;
+    let real = std::fs::canonicalize(found).ok()?;
+    let modified = std::fs::metadata(&real)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    Some((real, modified))
+}
+
+/// 聞き直すときか。`last` は前に聞いたときの実体と、それからの経過。
+fn is_due<T: PartialEq>(last: Option<(&T, Duration)>, now: &T) -> bool {
+    last.is_none_or(|(seen, since)| seen != now || since >= ASK_AGAIN_INTERVAL)
+}
+
+/// 別名を指定して CLI を起こし、`init` の行の `model` を読む。
+///
+/// 読めたら子は止める（残さない）。CLI が無い・答えないときは `None`。
+async fn ask(program: &str, alias: &str, cwd: Option<&Path>) -> Option<String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(["-p", "/cost", "--model", alias])
+        .args(["--output-format", "stream-json", "--verbose"])
+        .args(["--no-session-persistence", "--strict-mcp-config"])
+        .args(["--disable-slash-commands", "--tools", "", "--no-chrome"])
+        .args(["--settings", r#"{"disableAllHooks":true}"#])
+        // 本物のセッションと同じ環境で解決させる
+        .env_clear()
+        .envs(lifecycle::sanitized_env())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(dir) = cwd {
+        if let Err(err) = std::fs::create_dir_all(dir) {
+            tracing::debug!(path = %dir.display(), "作業フォルダを作れません: {err}");
+            return None;
+        }
+        command.current_dir(dir);
     }
 
-    tracing::info!(
-        "モデル対応表を {} 件取り出しました（CLI {version}）",
-        models.len()
-    );
-    if let Some(path) = path.as_deref() {
-        jsonfile::save(
-            path,
-            &Stored {
-                cli_version: version.to_string(),
-                models: models.clone(),
-            },
-        );
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let answer = tokio::time::timeout(ASK_TIMEOUT, async move {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(id) = model_of_init(&line) {
+                return Some(id);
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Err(err) = child.kill().await {
+        tracing::debug!("版を聞いた CLI を止められません: {err}");
     }
-    models
+    answer
+}
+
+/// 出力の1行が `init` なら、その `model`。
+fn model_of_init(line: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    if value["type"] != "system" || value["subtype"] != "init" {
+        return None;
+    }
+    value["model"]
+        .as_str()
+        .filter(|model| !model.is_empty())
+        .map(str::to_string)
+}
+
+/// id から通称を作る。**形に合わなければ id のまま。**
+fn display_name(id: &str) -> String {
+    name_from_id(id).unwrap_or_else(|| id.to_string())
+}
+
+/// `claude-<系統>-<主>[-<副>]`（末尾の日付と `[1m]` は版に含めない）を `Opus 5.6` の形にする。
+fn name_from_id(id: &str) -> Option<String> {
+    let id = id.strip_suffix("[1m]").unwrap_or(id);
+    let mut parts = id.strip_prefix("claude-")?.split('-');
+    let family = parts.next()?;
+    let mut version: Vec<&str> = parts.collect();
+
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if version
+        .last()
+        .is_some_and(|part| part.len() == 8 && digits(part))
+    {
+        version.pop();
+    }
+    if !(1..=2).contains(&version.len())
+        || !version.iter().all(|part| part.len() <= 2 && digits(part))
+        || !family.bytes().all(|b| b.is_ascii_lowercase())
+    {
+        return None;
+    }
+
+    let mut letters = family.chars();
+    let head = letters.next()?.to_ascii_uppercase();
+    Some(format!("{head}{} {}", letters.as_str(), version.join(".")))
 }
 
 /// `<program> --version` を1回だけ叩いて版を読む。
@@ -206,248 +337,187 @@ pub fn cli_version(program: &str) -> Option<String> {
     (!version.is_empty()).then_some(version)
 }
 
-/// 実行ファイルの実体を探す。シンボリックリンクは辿る。
-fn locate(program: &str) -> Option<PathBuf> {
-    let direct = Path::new(program);
-    if direct.is_absolute() || program.contains('/') {
-        return std::fs::canonicalize(direct).ok();
-    }
-    // PATH を順に見る。`which` を呼ぶより依存が少ない
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
-        .and_then(|found| std::fs::canonicalize(found).ok())
-}
-
-/// 実行ファイルを分割して読みながら、対応表を拾う。
-fn extract(binary: &Path) -> Vec<CatalogEntry> {
-    let Ok(mut file) = std::fs::File::open(binary) else {
-        return Vec::new();
-    };
-    let mut found: Vec<CatalogEntry> = Vec::new();
-    let mut buffer = vec![0u8; CHUNK];
-    let mut carry: Vec<u8> = Vec::new();
-
-    loop {
-        let read = match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(_) => break,
-        };
-        let mut window = std::mem::take(&mut carry);
-        window.extend_from_slice(&buffer[..read]);
-
-        for entry in scan(&window) {
-            if !found.iter().any(|known| known.id == entry.id) {
-                found.push(entry);
-            }
-        }
-
-        // 次の塊との境目で割れないよう、末尾を持ち越す
-        let keep = window.len().min(OVERLAP);
-        carry = window[window.len() - keep..].to_vec();
-    }
-    found
-}
-
-/// バイト列から `{id:"…",family:"…",display_name:"…"}` を拾う。
-///
-/// **並び順に依存している。** 崩れたら1件も拾えないが、それは「取れなかった」として
-/// 扱えばよく、誤った対応を作るよりずっとよい。
-fn scan(window: &[u8]) -> Vec<CatalogEntry> {
-    const HEAD: &[u8] = br#"{id:"claude-"#;
-    const FAMILY: &[u8] = br#"",family:""#;
-    const NAME: &[u8] = br#"",display_name:""#;
-
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    while let Some(offset) = find(&window[at..], HEAD) {
-        let start = at + offset + HEAD.len() - "claude-".len();
-        at = start;
-
-        let Some((id, rest)) = take_until(window, start, FAMILY) else {
-            continue;
-        };
-        let Some((family, rest)) = take_until(window, rest, NAME) else {
-            continue;
-        };
-        let Some((display_name, rest)) = take_until_quote(window, rest) else {
-            continue;
-        };
-        at = rest;
-
-        // 拾えたものが文字列として妥当かだけ確かめる。中身の意味は問わない
-        if !id.is_empty() && !family.is_empty() && !display_name.is_empty() {
-            out.push(CatalogEntry {
-                id,
-                family,
-                display_name,
-            });
-        }
-    }
-    out
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-/// `from` から `marker` の手前までを文字列として取り出し、marker の直後の位置を返す。
-fn take_until(window: &[u8], from: usize, marker: &[u8]) -> Option<(String, usize)> {
-    let offset = find(&window[from..], marker)?;
-    // 目印が遠すぎるなら、別のレコードを跨いで拾っている
-    if offset > 64 {
-        return None;
-    }
-    let text = std::str::from_utf8(&window[from..from + offset]).ok()?;
-    Some((text.to_string(), from + offset + marker.len()))
-}
-
-/// `from` から次の `"` までを取り出す。
-fn take_until_quote(window: &[u8], from: usize) -> Option<(String, usize)> {
-    take_until(window, from, b"\"")
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(non_snake_case)]
 
     use super::*;
 
-    /// 実物のバンドルから採った並び（設計§13）。前後に無関係なコードが続く。
-    const SAMPLE: &str = concat!(
-        r#"cache_read:0.1}},models:[{id:"claude-3-5-haiku",family:"haiku",display_name:"Haiku 3.5","#,
-        r#"provider_ids:{first_party:"claude-3-5-haiku-20241022"}},"#,
-        r#"{id:"claude-haiku-4-5",family:"haiku",display_name:"Haiku 4.5",knowledge_cutoff:"February 2025"},"#,
-        r#"{id:"claude-opus-5",family:"opus",display_name:"Opus 5",capabilities:[]},"#,
-        r#"{id:"claude-fable-5",family:"fable",display_name:"Fable 5"}]"#,
-    );
+    // ---- 名前の作り -------------------------------------------------------------
 
     #[test]
-    fn 実物の並びから対応表を拾える() {
-        let found = scan(SAMPLE.as_bytes());
-        assert_eq!(found.len(), 4, "実際: {found:?}");
+    fn idが決まった形なら版つきの名前になる() {
+        assert_eq!(display_name("claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(display_name("claude-haiku-5-5"), "Haiku 5.5");
+        assert_eq!(display_name("claude-fable-5"), "Fable 5");
+    }
+
+    #[test]
+    fn 末尾の日付と100万の印は版に含めない() {
+        assert_eq!(display_name("claude-haiku-4-5-20251001"), "Haiku 4.5");
+        assert_eq!(display_name("claude-sonnet-4-20250514"), "Sonnet 4");
+        assert_eq!(display_name("claude-opus-4-6[1m]"), "Opus 4.6");
+    }
+
+    #[test]
+    fn 形に合わないidはそのまま出す() {
+        for id in [
+            "claude-3-5-haiku-20241022",
+            "claude-opus",
+            "claude-opus-5-6-preview",
+            "us.anthropic.claude-opus-4-6-v1",
+            "gpt-6.3-astra",
+        ] {
+            assert_eq!(display_name(id), id);
+        }
+    }
+
+    #[test]
+    fn initの行だけからmodelを読む() {
         assert_eq!(
-            found[3],
-            CatalogEntry {
-                id: "claude-fable-5".to_string(),
-                family: "fable".to_string(),
-                display_name: "Fable 5".to_string(),
-            }
+            model_of_init(r#"{"type":"system","subtype":"init","model":"claude-opus-5-6"}"#),
+            Some("claude-opus-5-6".to_string())
         );
+        assert_eq!(model_of_init(r#"{"type":"assistant","model":"x"}"#), None);
+        assert_eq!(model_of_init("Warning: something"), None);
+    }
+
+    // ---- 聞き直す判断 -----------------------------------------------------------
+
+    #[test]
+    fn 起動直後と実体が変わったときと時間が経ったときに聞き直す() {
+        let soon = Duration::from_secs(60);
+        assert!(is_due(None, &1), "起動直後");
+        assert!(!is_due(Some((&1, soon)), &1), "変わっていない");
+        assert!(is_due(Some((&1, soon)), &2), "実体が変わった");
+        assert!(is_due(Some((&1, ASK_AGAIN_INTERVAL)), &1), "時間が経った");
     }
 
     #[test]
-    fn 日付つきのidも通称も欠けずに拾える() {
-        // `claude-haiku-4-5-20251001` のように日付が付くものがある。
-        // **id から版番号を作ってはいけない**ことの根拠でもある
-        let text = r#"{id:"claude-haiku-4-5-20251001",family:"haiku",display_name:"Haiku 4.5"}"#;
-        let found = scan(text.as_bytes());
-        assert_eq!(found[0].id, "claude-haiku-4-5-20251001");
-        assert_eq!(found[0].display_name, "Haiku 4.5");
+    fn 控えはCLIの版が同じときだけ使う() {
+        let cached = CatalogSnapshot {
+            cli_version: "2.1.354".to_string(),
+            models: vec![CatalogEntry {
+                id: "claude-opus-5-6".to_string(),
+                family: "opus".to_string(),
+                display_name: "Opus 5.6".to_string(),
+            }],
+        };
+        assert!(cache_is_usable(&cached, "2.1.354"));
+        assert!(!cache_is_usable(&cached, "2.1.355"));
+        assert!(!cache_is_usable(&cached, ""));
+        assert!(!cache_is_usable(&CatalogSnapshot::default(), ""));
     }
 
-    #[test]
-    fn 並びが崩れていたら1件も拾わない() {
-        // 誤った対応を作るくらいなら、何も拾わないほうがよい
-        let text = r#"{id:"claude-opus-5",display_name:"Opus 5",family:"opus"}"#;
-        assert!(scan(text.as_bytes()).is_empty());
+    // ---- 偽の CLI へ聞く --------------------------------------------------------
+
+    /// 別名ごとの答えを持つ偽の CLI を置く。答えの無い別名には何も名乗らない。
+    fn fake_cli(dir: &Path, version: &str, answers: &[(&str, &str)]) -> String {
+        std::fs::create_dir_all(dir).expect("一時ディレクトリを作れること");
+        let cases: String = answers
+            .iter()
+            .map(|(alias, id)| {
+                format!(
+                    "  {alias}) echo '{{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"{id}\"}}'; exec sleep 30;;\n"
+                )
+            })
+            .collect();
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = --version ]; then echo '{version} (Claude Code)'; exit 0; fi\n\
+             case \"$4\" in\n{cases}esac\n"
+        );
+        let path = dir.join("claude");
+        // 実行ファイルは子の sh に書かせる。テストの並走で、書き込み中の fd を別の fork が
+        // 受け継ぐと起動が `Text file busy` になる
+        let status = std::process::Command::new("sh")
+            .args(["-c", r#"printf %s "$1" > "$2" && chmod 755 "$2""#, "sh"])
+            .arg(&script)
+            .arg(&path)
+            .status()
+            .expect("sh を起こせること");
+        assert!(status.success());
+        path.to_string_lossy().into_owned()
     }
 
-    #[test]
-    fn 関係のないバイト列からは何も拾わない() {
-        assert!(scan(b"").is_empty());
-        assert!(scan(b"claude-opus-5 is a model").is_empty());
-        // 目印だけあって中身が続かない
-        assert!(scan(br#"{id:"claude-"#).is_empty());
-    }
-
-    #[test]
-    fn 同じidは重複させない() {
-        let text = format!("{SAMPLE}{SAMPLE}");
-        let mut found: Vec<CatalogEntry> = Vec::new();
-        for entry in scan(text.as_bytes()) {
-            if !found.iter().any(|known| known.id == entry.id) {
-                found.push(entry);
-            }
-        }
-        assert_eq!(found.len(), 4);
-    }
-
-    #[test]
-    fn 実体を見つけられなければ空で返る() {
-        // 擬似 claude を相手にしたテストでも、ここで落ちてはいけない
-        let catalog = ModelCatalog::resolve("この名前の実行ファイルは無い", None);
-        assert!(catalog.is_empty());
-    }
-
-    #[test]
-    fn 対応表を持たない実行ファイルからは空で返る() {
-        // 擬似 claude がまさにこれ。空でも切替と表示は動く
-        let catalog = ModelCatalog::resolve("sh", None);
-        assert!(catalog.is_empty());
-    }
-
-    // ---- キャッシュを使ってよいかの判断 -----------------------------------------
-
-    fn stored(version: &str, count: usize) -> Stored {
-        Stored {
-            cli_version: version.to_string(),
-            models: (0..count)
-                .map(|index| CatalogEntry {
-                    id: format!("claude-model-{index}"),
-                    family: "model".to_string(),
-                    display_name: format!("Model {index}"),
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn 版が同じならキャッシュを使う() {
-        assert!(cache_is_usable(&stored("2.1.220", 3), "2.1.220"));
-    }
-
-    #[test]
-    fn 版が違えば取り直す() {
-        // ラインナップが変わるのはバージョンが上がったときだけ（設計§13）
-        assert!(!cache_is_usable(&stored("2.1.220", 3), "2.2.0"));
-    }
-
-    #[test]
-    fn 版が読めないときはキャッシュを使う() {
-        // **比べられないことを理由に毎回275MBを読み直さない。**
-        // ラッパースクリプト越しだと `--version` が読めず、以前はここで必ず走査していた
-        assert!(cache_is_usable(&stored("2.1.220", 3), ""));
-        assert!(cache_is_usable(&stored("", 3), ""));
-    }
-
-    #[test]
-    fn 表が空ならキャッシュを使わない() {
-        // 「取れなかった」を覚え込んで永久に空を返し続けてはいけない
-        assert!(!cache_is_usable(&stored("2.1.220", 0), "2.1.220"));
-        assert!(!cache_is_usable(&stored("", 0), ""));
-    }
-
-    #[test]
-    fn 版が読めなくてもキャッシュがあれば走査せずに返る() {
-        // 実体を見つけられない実行ファイル＝走査は絶対にできない。それでも表が返るなら、
-        // キャッシュだけで済ませたことになる
+    fn work_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "agentdashboard-catalog-cache-{}",
+            "agentdashboard-catalog-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("一時ディレクトリを作れること");
-        crate::jsonfile::save(&dir.join(FILE_NAME), &stored("2.1.220", 2));
+        dir
+    }
 
-        let catalog = ModelCatalog::resolve("この名前の実行ファイルは無い", Some(dir.clone()));
+    fn names(snapshot: &CatalogSnapshot) -> Vec<(&str, &str)> {
+        snapshot
+            .models
+            .iter()
+            .map(|entry| (entry.family.as_str(), entry.display_name.as_str()))
+            .collect()
+    }
 
-        assert_eq!(catalog.models().len(), 2, "実際: {:?}", catalog.models());
-        assert_eq!(catalog.cli_version(), "", "版は読めていないこと");
+    #[tokio::test]
+    async fn 裏で聞いて変わったら知らせる() {
+        let dir = work_dir("watch");
+        let program = fake_cli(
+            &dir,
+            "2.1.354",
+            &[
+                ("opus", "claude-opus-5-6"),
+                ("haiku", "claude-haiku-4-5-20251001"),
+            ],
+        );
+        let catalog = ModelCatalog::open(&program, Some(dir.join("state")));
+        assert_eq!(catalog.snapshot().cli_version, "2.1.354");
+        assert!(catalog.snapshot().models.is_empty(), "開くだけでは聞かない");
+
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let task = catalog.watch(move |snapshot| {
+            sender.send(snapshot).expect("受け手が居ること");
+        });
+        let told = tokio::time::timeout(Duration::from_secs(20), receiver.recv())
+            .await
+            .expect("知らせが来ること")
+            .expect("知らせがあること");
+        task.abort();
+
+        assert_eq!(names(&told), [("opus", "Opus 5.6"), ("haiku", "Haiku 4.5")]);
+        assert_eq!(told, catalog.snapshot());
+        // 控えは、同じ版の次の起動で聞く前から使える
+        let again = ModelCatalog::open(&program, Some(dir.join("state")));
+        assert_eq!(again.snapshot(), told);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn 聞けなかった別名はCLIが同じときだけ前の答えを残す() {
+        let dir = work_dir("replace");
+        let both = [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5")];
+        let program = fake_cli(&dir, "2.1.353", &both);
+        let catalog = ModelCatalog::open(&program, Some(dir.join("state")));
+        assert!(catalog.refresh(false).await);
+
+        fake_cli(&dir, "2.1.353", &[("opus", "claude-opus-5-5")]);
+        assert!(!catalog.refresh(false).await, "同じ CLI なら前の答えのまま");
+        assert_eq!(catalog.snapshot().models.len(), 2);
+
+        fake_cli(&dir, "2.1.354", &[("opus", "claude-opus-5-6")]);
+        assert!(catalog.refresh(false).await);
+        assert_eq!(catalog.snapshot().cli_version, "2.1.354");
+        assert_eq!(names(&catalog.snapshot()), [("opus", "Opus 5.6")]);
+
+        // 版が同じでも実体が入れ替わったなら残さない
+        fake_cli(&dir, "2.1.354", &[]);
+        assert!(catalog.refresh(true).await);
+        assert!(catalog.snapshot().models.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn CLIが無ければ空のまま() {
+        let catalog = ModelCatalog::open("この名前の実行ファイルは無い", None);
+        assert!(!catalog.refresh(false).await);
+        assert_eq!(catalog.snapshot(), CatalogSnapshot::default());
     }
 }

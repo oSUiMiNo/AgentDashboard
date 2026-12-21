@@ -401,6 +401,20 @@ verified    = false
 
 [[entry]]
 issue       = "クローズ/LLMモデル切り替えUI"
+behavior    = "モデル選択欄を開いたとき、組み込みの行の説明の先頭に CLI がいま答える版を出し、前に切り替えたときに覚えた古い版は出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/models.test.ts", name = "組み込みの行の説明は、CLI が答えた版が先頭に付く" },
+  { file = "web/src/lib/models.test.ts", name = "覚えていた実測が古い版でも、説明には出さない" },
+  { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "一覧を開くと表を取り直し、CLI がいま答える版を説明の先頭に出す" },
+  { file = "server/crates/session-host-core/src/model_catalog.rs", name = "裏で聞いて変わったら知らせる" },
+  { file = "server/crates/session-host-core/src/model_catalog.rs", name = "聞けなかった別名はCLIが同じときだけ前の答えを残す" },
+]
+breaks_when = "models.ts の modelChoices で組み込みの行の description を元の説明だけに戻すと、上の web の説明の試験が落ちる。model_catalog.rs の refresh で CLI が変わっても前の答えを引き継ぐ形（`None if same_cli` の条件を常に真）にすると「聞けなかった別名はCLIが同じときだけ前の答えを残す」が落ちる（どちらも壊して見た）"
+verified    = true
+
+[[entry]]
+issue       = "クローズ/LLMモデル切り替えUI"
 behavior    = "同じモデルを選んだときは、切り替えの指示を送らない"
 gate        = "unit"
 tests       = [

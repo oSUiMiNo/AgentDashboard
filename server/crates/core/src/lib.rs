@@ -599,18 +599,17 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
     // 起動している CLI へ問い合わせる2つを、まとめてブロッキング用のスレッドへ逃がす。
     //
     // - 受け付ける権限モード（`--help`。設計§3）
-    // - 正式名と通称の対応表（バイナリの走査。設計§13）
+    // - CLI の版と、同じ版で控えた別名の版の表（`--version`。設計§13）
     //
-    // どちらも子プロセスの起動と大きなファイル読みで、**待ち受けを始める前とはいえ
-    // async の上で直接やる仕事ではない**。対応表の走査は版が読めない環境だと
-    // 275MB を頭から読むことがある。なお `--help` も対応表もモデルへ問い合わせないので
-    // クォータは使わない
+    // どちらも子プロセスの起動なので、**待ち受けを始める前とはいえ async の上で直接やる
+    // 仕事ではない**。別名の版を CLI へ聞くのは裏で回す（待ち受けを待たせない）。
+    // どれもモデルへ問い合わせないのでクォータは使わない
     let (available_modes, catalog) = {
         let program = manager.program().to_string();
         let state_dir = agent_config.resolved_state_dir();
         tokio::task::spawn_blocking(move || {
             let modes = session::permission::supported_modes(&program);
-            let catalog = model_catalog::ModelCatalog::resolve(&program, Some(state_dir));
+            let catalog = model_catalog::ModelCatalog::open(&program, Some(state_dir));
             (modes, catalog)
         })
         .await?
@@ -623,11 +622,13 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let settings = Arc::new(settings::SettingsStore::with_version(
+    let startup_cli_version = catalog.snapshot().cli_version;
+    // 画面は設定を読むたびに表を見るので、変わったことを知らせる相手は居ない
+    catalog.watch(|_| {});
+    let settings = Arc::new(settings::SettingsStore::with_catalog(
         &agent_config,
         available_modes,
-        catalog.models().to_vec(),
-        catalog.cli_version().to_string(),
+        catalog,
     ));
 
     // 「作業中」の表示のまま実はハングしている、という見落としを防ぐ見張り（設計§5）
@@ -664,8 +665,8 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
         Arc::clone(&parser),
         Arc::clone(&agent_config),
         ops,
-        // 版は対応表を取り出したときに読んである。ここで読み直すと CLI を2回起こす
-        catalog.cli_version().to_string(),
+        // 版は起動時に読んである。ここで読み直すと CLI を2回起こす
+        startup_cli_version,
     );
 
     // 版の入れ替えの前後でメモリを測る一式（設計§25）。器を渡す前に借りておく

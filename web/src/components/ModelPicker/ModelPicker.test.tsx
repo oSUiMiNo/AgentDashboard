@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ModelPicker } from './ModelPicker'
 import type { SessionMeta } from '@/lib/protocol'
@@ -287,6 +287,40 @@ describe('ModelPicker', () => {
     expect(screen.getByRole('option', { name: 'Fable' })).toHaveTextContent(
       '長く走らせる',
     )
+  })
+
+  it('一覧を開くと表を取り直し、CLI がいま答える版を説明の先頭に出す', async () => {
+    // CLI は起動中にも更新されるので、開いた時点の表を読む。古い実測（5.5）は出さない
+    const 表 = (version: string) =>
+      settingsFixture({
+        available_modes: ['default'],
+        ...localModelTable(
+          [{ alias: 'opus', id: 'claude-opus-5-5', display_name: 'Opus 5.5' }],
+          [
+            {
+              id: `claude-opus-${version.replace('.', '-')}`,
+              family: 'opus',
+              display_name: `Opus ${version}`,
+            },
+          ],
+        ),
+      })
+    useSettingsStore.setState({ settings: 表('5.5'), loading: false })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(表('5.6')))),
+    )
+    applySessionSnapshot([meta(CARD)])
+    render(<ModelPicker cardId={CARD} />)
+    await 開く()
+
+    const opus = screen
+      .getAllByTestId('model-option')
+      .find((option) => option.dataset.value === 'opus')!
+    await waitFor(() => expect(opus).toHaveTextContent('Opus 5.6 · 複雑な仕事'))
+    expect(opus).not.toHaveTextContent('5.5')
+    expect(opus.children[0]).toHaveTextContent(/^Opus$/)
+    expect(fetch).toHaveBeenCalledWith('/api/settings')
   })
 
   it('その PC の設定 modelPicker の行が、CLI の /model と同じ並びで出る', async () => {
