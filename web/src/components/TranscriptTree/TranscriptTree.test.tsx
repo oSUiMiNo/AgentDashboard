@@ -1094,8 +1094,8 @@ describe('誰が入れたか', () => {
 
   it('知らない名乗りは、その名前のまま出る', async () => {
     // 丸めると**記録が名乗ったことを捨てる**ことになる（設計§2-3）
-    const row = await 出す(機械('調整', { kind: 'other', name: 'coordinator' }))
-    expect(row.getByTestId('origin-label').textContent).toBe('coordinator')
+    const row = await 出す(機械('調整', { kind: 'other', name: 'future-kind' }))
+    expect(row.getByTestId('origin-label').textContent).toBe('future-kind')
   })
 
   it('機械が入れたものは11行で畳まれる', async () => {

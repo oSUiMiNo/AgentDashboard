@@ -5,7 +5,7 @@
 //! 知らない構造に出会うたびに止まる作りにすると、CLI が更新された翌日に構造化ビューが
 //! 丸ごと死ぬ。知らないものは知らないまま運び、[`protocol::Node::Unknown`] へ落とす。
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// 表示対象のメッセージ種別。
 const MESSAGE_TYPES: &[&str] = &["user", "assistant"];
@@ -15,6 +15,8 @@ const MESSAGE_TYPES: &[&str] = &["user", "assistant"];
 /// **捨ててはいけない。** 実データでは `assistant` の `parentUuid` が `attachment` を
 /// 指す例が多数あり（実測96件）、素通しで破棄すると以降の応答が丸ごと画面から消える。
 const TRANSPARENT_TYPES: &[&str] = &["attachment", "system"];
+
+const ABSORBED_PROMPT_TYPE: &str = "attachment";
 
 /// `uuid` を持たず、ツリーにも置かないが、**読んだ値をセッションの属性として渡す**種別。
 ///
@@ -156,6 +158,54 @@ impl Record {
     /// 対応は本体と相棒の**並び**で取る。
     pub fn prompt_id(&self) -> Option<&str> {
         self.raw.get("promptId")?.as_str()
+    }
+
+    pub fn absorbed_prompt(&self) -> Option<Record> {
+        if self.record_type != ABSORBED_PROMPT_TYPE {
+            return None;
+        }
+        let attachment = self.raw.get("attachment")?;
+        if attachment.get("type")?.as_str()? != "queued_command" {
+            return None;
+        }
+        let content = attachment.get("prompt")?;
+        if !content.is_string() && !content.is_array() {
+            return None;
+        }
+        let mut raw = json!({ "message": { "role": "user", "content": content } });
+        for key in ["origin", "isMeta", "inlinedImagePaths"] {
+            if let Some(value) = attachment.get(key) {
+                raw[key] = value.clone();
+            }
+        }
+        Some(Record {
+            raw,
+            record_type: self.record_type.clone(),
+            uuid: self.uuid.clone(),
+            parent_uuid: self.parent_uuid.clone(),
+            ts: self.ts,
+            version: self.version.clone(),
+            is_sidechain: self.is_sidechain,
+            agent_id: self.agent_id.clone(),
+            broken: false,
+        })
+    }
+
+    pub fn is_absorbed_prompt(&self) -> bool {
+        self.record_type == ABSORBED_PROMPT_TYPE
+    }
+
+    pub fn image_paths(&self) -> Vec<&str> {
+        self.raw
+            .get("inlinedImagePaths")
+            .and_then(Value::as_array)
+            .map(|paths| {
+                paths
+                    .iter()
+                    .map(|path| path.as_str().unwrap_or_default())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// 真偽の欄を読む。**欄ごと無ければ `false`**。

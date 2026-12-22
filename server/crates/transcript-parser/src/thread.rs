@@ -371,6 +371,9 @@ impl SessionThreader {
         match record.kind() {
             Kind::Message => self.feed_message(source, record, ts),
             Kind::Transparent => {
+                if let Some(prompt) = record.absorbed_prompt() {
+                    return self.feed_message(source, &prompt, ts);
+                }
                 // 表示はしないが、鎖は繋いでおく。ここで切ると、後続の未知レコードが
                 // 「どのあたりで起きたか」を見失って根に散らばる
                 let parent = self.resolve(source, record.parent_uuid.as_deref());
@@ -546,6 +549,8 @@ impl SessionThreader {
         // API のエラーとして書かれたか（設計§14）。**こちらもレコードにつき1回**
         // ——印はレコードに付くので、中のブロックが何本あっても答えは同じ
         let api_error = record.is_api_error();
+        let absorbed = record.is_absorbed_prompt();
+        let mut image_paths = record.image_paths().into_iter();
         let uuid = record.uuid.clone().unwrap_or_else(|| self.synthetic_id());
         let mut emitted = Vec::new();
         let mut last_emitted: Option<NodeId> = None;
@@ -556,6 +561,7 @@ impl SessionThreader {
         if root.is_none()
             && record.parent_uuid.is_none()
             && !record.is_sidechain
+            && !absorbed
             && blocks
                 .iter()
                 // **スラッシュコマンドも会話の根になる。** セッションの1通目が
@@ -622,8 +628,10 @@ impl SessionThreader {
                     // **合図(a)**：待っていた同じ本文を畳む（設計§4-1）。**行列の出入り
                     // だけを見ていると足りない**——本物の `user` レコードが `dequeue` より
                     // 先に書かれる場面があり、その間ずっと同じ本文が2つ並ぶ
-                    let retired = self.retire_matching(source, &text, root.clone(), ts, branch);
-                    emitted.extend(retired);
+                    if !absorbed {
+                        let retired = self.retire_matching(source, &text, root.clone(), ts, branch);
+                        emitted.extend(retired);
+                    }
                     let node = TreeNode {
                         id: node_id.clone(),
                         parent: root.clone(),
@@ -668,7 +676,10 @@ impl SessionThreader {
                         id: node_id.clone(),
                         parent: root.clone(),
                         node: Node::Image {
-                            path: None,
+                            path: image_paths
+                                .next()
+                                .filter(|path| !path.is_empty())
+                                .map(str::to_string),
                             media_type,
                             file_name: None,
                         },
@@ -804,7 +815,9 @@ impl SessionThreader {
         };
         let known = self.file(source).human_children.get(&parent);
         let supersedes = match known {
-            Some((first, node)) if *first != uuid => Some(node.clone()),
+            Some((first, node)) if *first != uuid && !record.is_absorbed_prompt() => {
+                Some(node.clone())
+            }
             _ => None,
         };
         HumanFork {
@@ -1472,6 +1485,155 @@ mod tests {
         assert_eq!(nodes[0].id, NodeId("queue:s1:0".into()));
         // 根へ置く。読まれた本物も根へ出るので、待ちも根が正しい位置（設計§5-1）
         assert!(nodes[0].parent.is_none());
+    }
+
+    fn 途中で読まれた(uuid: &str, prompt: &str, extra: &str) -> String {
+        format!(
+            r#"{{"type":"attachment","uuid":"{uuid}","parentUuid":"a1","attachment":{{"type":"queued_command","prompt":{prompt},"commandMode":"prompt"{extra}}}}}"#
+        )
+    }
+
+    #[test]
+    fn 作業の途中に読まれた待ちは_消えずに本人の発言として残る() {
+        let mut threader = SessionThreader::new();
+        feed(&mut threader, &queue("enqueue", Some("あとで直して")));
+        let gone = feed(&mut threader, &queue("remove", Some("あとで直して")));
+        assert_eq!(kinds(&gone), ["queued-taken"]);
+        let nodes = feed(
+            &mut threader,
+            &途中で読まれた(
+                "q1",
+                r#""あとで直して""#,
+                r#","origin":{"kind":"human"},"humanTurn":true"#,
+            ),
+        );
+        assert_eq!(nodes.len(), 1, "★読まれた追加の指示が履歴から消えた");
+        assert_eq!(nodes[0].id, NodeId("q1.0".into()));
+        let Node::UserMessage {
+            text,
+            origin,
+            supersedes,
+            ..
+        } = &nodes[0].node
+        else {
+            panic!("発言になること: {:?}", nodes[0].node);
+        };
+        assert_eq!(text, "あとで直して");
+        assert_eq!(*origin, protocol::MessageOrigin::Human);
+        assert!(supersedes.is_none());
+    }
+
+    #[test]
+    fn 作業の途中に読まれた画像つきの指示は_文と画像の置き場所を持つ() {
+        let mut threader = SessionThreader::new();
+        let nodes = feed(
+            &mut threader,
+            &途中で読まれた(
+                "q1",
+                r#"[{"type":"text","text":"[Image #1] [Image #2]"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA"}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"BB"}}]"#,
+                r#","origin":{"kind":"human"},"imagePasteIds":[1,2],"inlinedImagePaths":["/tmp/a.png","/tmp/b.png"]"#,
+            ),
+        );
+        let paths: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match &node.node {
+                Node::Image { path, .. } => Some(path.as_deref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(paths, [Some("/tmp/a.png"), Some("/tmp/b.png")]);
+    }
+
+    #[test]
+    fn 作業の途中に届いた連絡と報告は_機械の名乗りを持つ() {
+        let mut threader = SessionThreader::new();
+        for (uuid, kind, expected) in [
+            (
+                "q1",
+                r#"{"kind":"peer","name":"別の会話"}"#,
+                protocol::MessageOrigin::Peer {
+                    name: Some("別の会話".into()),
+                },
+            ),
+            (
+                "q2",
+                r#"{"kind":"task-notification"}"#,
+                protocol::MessageOrigin::TaskNotification,
+            ),
+        ] {
+            let nodes = feed(
+                &mut threader,
+                &途中で読まれた(
+                    uuid,
+                    r#""本文""#,
+                    &format!(r#","isMeta":true,"origin":{kind}"#),
+                ),
+            );
+            let Some(Node::UserMessage { origin, .. }) = nodes.first().map(|node| &node.node)
+            else {
+                panic!("行になること");
+            };
+            assert_eq!(*origin, expected);
+        }
+    }
+
+    #[test]
+    fn 同じ文を2つ待たせて1つだけ途中で読まれても_残りは待ちのまま() {
+        let mut threader = SessionThreader::new();
+        feed(&mut threader, &queue("enqueue", Some("続けて")));
+        feed(&mut threader, &queue("enqueue", Some("続けて")));
+        feed(&mut threader, &queue("remove", Some("続けて")));
+        let nodes = feed(
+            &mut threader,
+            &途中で読まれた("q1", r#""続けて""#, r#","origin":{"kind":"human"}"#),
+        );
+        assert_eq!(kinds(&nodes).len(), 1, "2つ目の待ちを巻き添えで畳まない");
+        let rest = feed(&mut threader, &queue("dequeue", None));
+        assert_eq!(rest[0].id, NodeId("queue:s1:1".into()));
+    }
+
+    #[test]
+    fn 途中で読まれた指示に親が無くても_会話の始まりと数えず枝を増やさない() {
+        let mut threader = SessionThreader::new();
+        feed(
+            &mut threader,
+            r#"{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"お願い"}}"#,
+        );
+        let line = 途中で読まれた("q1", r#""足して""#, r#","origin":{"kind":"human"}"#)
+            .replace(r#""parentUuid":"a1""#, r#""parentUuid":null"#);
+        let nodes = feed(&mut threader, &line);
+        assert_eq!(
+            nodes[0].branch, 0,
+            "★それまでの会話を巻き戻し前の枝にしてしまう"
+        );
+    }
+
+    #[test]
+    fn 同じ親から続けて読まれた指示を_巻き戻しと数えない() {
+        let mut threader = SessionThreader::new();
+        for uuid in ["q1", "q2"] {
+            let nodes = feed(
+                &mut threader,
+                &途中で読まれた(uuid, r#""足して""#, r#","origin":{"kind":"human"}"#),
+            );
+            let Node::UserMessage { supersedes, .. } = &nodes[0].node else {
+                panic!("発言になること");
+            };
+            assert!(supersedes.is_none(), "★前の指示を古い枝として畳んでしまう");
+        }
+    }
+
+    #[test]
+    fn 指示でない添付は_今までどおり行にしない() {
+        let mut threader = SessionThreader::new();
+        for line in [
+            r#"{"type":"attachment","uuid":"x1","attachment":{"type":"deferred_tools_record"}}"#,
+            r#"{"type":"attachment","uuid":"x2","attachment":{"type":"queued_command"}}"#,
+            r#"{"type":"attachment","uuid":"x3"}"#,
+        ] {
+            assert!(feed(&mut threader, line).is_empty(), "{line}");
+        }
     }
 
     #[test]

@@ -53,6 +53,7 @@ pub const JSONL_FAILED_PREFIX: &str = "[fake-claude] jsonl-failed: ";
 pub const QUEUED_PREFIX: &str = "[fake-claude] queued: ";
 /// `dequeue` が待ち行列から1件取り出したことを示す行。
 pub const DEQUEUED_MARKER: &str = "[fake-claude] dequeued";
+pub const ABSORBED_MARKER: &str = "[fake-claude] absorbed";
 /// `said` が本物の発言レコードを1件書いたことを示す行頭。
 pub const SAID_PREFIX: &str = "[fake-claude] said: ";
 /// `replied` がアシスタントの発言レコードを1件書いたことを示す行頭。

@@ -505,7 +505,10 @@ export async function spawnSession(
   await group.getByTestId('spawn-mode').selectOption('')
   await group.getByTestId('spawn-button').click()
   await expect
-    .poll(async () => (await serverCardIds(page)).filter((id) => !beforeIds.includes(id)).length)
+    .poll(async () => (await serverCardIds(page)).filter((id) => !beforeIds.includes(id)).length, {
+      message: '頼んだセッションのカードが、サーバに増えること',
+      timeout: 30_000,
+    })
     .toBe(1)
 
   const afterIds = await serverCardIds(page)
@@ -736,6 +739,11 @@ export async function dequeue(page: Page) {
   await expectTerminalToContain(page, '[fake-claude] dequeued')
 }
 
+export async function absorb(page: Page, text: string) {
+  await typeLine(page, `absorbed ${text}`)
+  await expectTerminalToContain(page, '[fake-claude] absorbed')
+}
+
 /** 擬似 claude に、読まれた指示を本物の発言レコードとして書かせる。 */
 export async function say(page: Page, text: string) {
   await typeLine(page, `said ${text}`)
@@ -805,6 +813,7 @@ export async function archiveAll(page: Page) {
         break
       }
       await page.goto(`/s/${remaining[0]}`)
+      await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open')
       /*
         **まず止めて、それから外す**（帯の設計§14-2）。
 

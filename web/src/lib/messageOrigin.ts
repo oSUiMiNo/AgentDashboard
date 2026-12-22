@@ -99,6 +99,11 @@ export function isMachine(node: Node): boolean {
   return origin.kind !== 'unmarked' && origin.kind !== 'human'
 }
 
+const OTHER_LABELS: Partial<Record<string, string>> = {
+  coordinator: '親からの追加の指示',
+  unclassified: '追加の指示',
+}
+
 /**
  * 畳んだ見出しに出す名乗り（設計§1-1）。
  *
@@ -124,7 +129,7 @@ export function originLabel(origin: MessageOrigin): string {
     case 'interrupted':
       return '中断（人が止めた印）'
     case 'other':
-      return origin.name
+      return OTHER_LABELS[origin.name] ?? origin.name
     default:
       return ''
   }

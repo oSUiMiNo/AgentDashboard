@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import {
+  absorb,
   archiveAll,
   dequeue,
   enqueue,
@@ -300,12 +301,14 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
 
     await page.getByTestId('queued-send-now').click()
 
+    const 集める: string[] = []
     await expect
-      .poll(async () => (await takeSentFrames(page)).keys.length, { timeout: 5_000 })
-      .toBeGreaterThanOrEqual(0)
-    const sent = await takeSentFrames(page)
-    const all = sent.keys.map((key) => keyPayload(key).join())
-    expect(all.length === 0 || all.join('|') === '24|19').toBe(true)
+      .poll(async () => {
+        const sent = await takeSentFrames(page)
+        集める.push(...sent.keys.map((key) => keyPayload(key).join()))
+        return 集める.join('|')
+      })
+      .toBe('24|19')
   })
 
   test('今すぐ送る：送ったバイトが 0x18・0x13 の順', async ({ page }) => {
@@ -330,6 +333,37 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     await dequeue(page)
     await showTranscript(page)
     await expect(page.getByTestId('queued-actions')).toHaveCount(0, 届くまで)
+  })
+
+  test('作業の途中に読まれたら、灰色の行が青い吹き出しに変わって残る', async ({ page }) => {
+    await startSession(page)
+    await 待ちを作る(page)
+    const 待ち = page.locator('[data-testid="transcript-row"][data-kind="queued_message"]')
+    const 灰色 = await 待ち.getByTestId('user-bubble').evaluate((el) => getComputedStyle(el).backgroundColor)
+    await showTerminal(page)
+    await absorb(page, 'あとで直して')
+    await showTranscript(page)
+    const 発言 = page.locator('[data-testid="transcript-row"][data-kind="user_message"]').filter({ hasText: 'あとで直して' })
+    await expect(発言).toHaveCount(1, 届くまで)
+    await expect(発言).toBeVisible()
+    await expect(待ち).toHaveCount(0)
+    await expect
+      .poll(() => 発言.getByTestId('user-bubble').evaluate((el) => getComputedStyle(el).backgroundColor))
+      .not.toBe(灰色)
+    await page.reload()
+    await showTranscript(page)
+    await expect(発言).toHaveCount(1, 届くまで)
+  })
+
+  test('貼り付けの前後に付く目印の行は、吹き出しに出ない', async ({ page }) => {
+    await startSession(page)
+    await showTerminal(page)
+    await fireHook(page, 'SessionStart')
+    await absorb(page, '見て\\n<pasted_content id="e5e9">\\n貼った文\\n</pasted_content id="e5e9">')
+    await showTranscript(page)
+    const 発言 = page.locator('[data-testid="transcript-row"][data-kind="user_message"]').filter({ hasText: '貼った文' })
+    await expect(発言).toHaveCount(1, 届くまで)
+    await expect(発言).not.toContainText('pasted_content')
   })
 
   test('390px：2つの操作が同じ幅で並び、画面からはみ出さない', async ({ page }) => {

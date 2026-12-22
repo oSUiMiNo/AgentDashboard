@@ -783,7 +783,7 @@ pub async fn run<T: Terminal>(
         .any(|label| label == action.tui_label())
     {
         let message = if action.touches_code() {
-            "その発言にはファイルの編集が無いので、コードを戻す選択肢がありません"
+            "その発言では、コードを戻す選択肢を Claude Code が出していません。後にファイルの編集が無いか、作業の途中に読まれた発言です"
         } else {
             "その発言ではこの操作を選べません"
         };

@@ -62,7 +62,12 @@ describe('名乗り', () => {
 
   it('知らない名乗りは、名前をそのまま出す', () => {
     // 丸めると**記録が名乗ったことを捨てる**ことになる（設計§2-3）
-    expect(originLabel({ kind: 'other', name: 'coordinator' })).toBe('coordinator')
+    expect(originLabel({ kind: 'other', name: 'future-kind' })).toBe('future-kind')
+  })
+
+  it('親や送り主の分からない追加の指示は、日本語で名乗る', () => {
+    expect(originLabel({ kind: 'other', name: 'coordinator' })).toBe('親からの追加の指示')
+    expect(originLabel({ kind: 'other', name: 'unclassified' })).toBe('追加の指示')
   })
 
   it('人と名乗り無しは、名乗りを出さない', () => {
