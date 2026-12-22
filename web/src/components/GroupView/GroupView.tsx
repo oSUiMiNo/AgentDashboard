@@ -201,7 +201,8 @@ export function GroupView({ host, project }: Props) {
               toggleFiles()
             }
           }}
-          className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
+          data-edge-fade=""
+          className="min-w-0 overflow-hidden text-[15px] font-semibold tracking-wide whitespace-nowrap"
           title={project}
         >
           {名前}

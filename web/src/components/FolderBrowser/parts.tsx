@@ -340,7 +340,7 @@ export function FolderRow({
           右クリック（長押し）のメニューにも見出しとして出している**（下記）。
           幅が狭くていちばん見切れるのがスマホなので、片方だけでは主戦場が救われない。
       */}
-      <span title={entry.name} className="min-w-0 truncate">
+      <span title={entry.name} data-edge-fade="" className="min-w-0 overflow-hidden whitespace-nowrap">
         {entry.name}
       </span>
       {ツリー

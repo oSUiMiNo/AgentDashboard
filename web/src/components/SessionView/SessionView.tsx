@@ -477,7 +477,8 @@ export function SessionView({
           <h2
             ref={題の的}
             data-testid="project-name"
-            className="min-w-0 truncate text-[15px] font-semibold tracking-wide"
+            data-edge-fade=""
+            className="min-w-0 overflow-hidden text-[15px] font-semibold tracking-wide whitespace-nowrap"
             title={session.project}
           >
             {名前}

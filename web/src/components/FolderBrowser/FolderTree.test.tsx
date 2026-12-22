@@ -273,6 +273,18 @@ afterEach(() => {
 });
 
 describe("展開と畳み", () => {
+  it("行の名前は「…」で切らず、あふれた端をぼかす箱に載せる", async () => {
+    偽の口(基本);
+    置く();
+    await 出るまで(`${ROOT}/MyDocs`);
+    for (const path of [`${ROOT}/MyDocs`, `${ROOT}/計画.md`]) {
+      const 名前 = 要る行(path).querySelector<HTMLElement>("[data-edge-fade]");
+      expect(名前?.textContent).toBe(path.slice(path.lastIndexOf("/") + 1));
+      expect(名前?.classList.contains("truncate")).toBe(false);
+      expect(名前?.classList.contains("overflow-hidden")).toBe(true);
+    }
+  });
+
   it("フォルダを押すとその場で展開して子が1段下に出て、もう一度押すと畳んで子の一覧が木から外れる", async () => {
     偽の口(基本);
     置く();
