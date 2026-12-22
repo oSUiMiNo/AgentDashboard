@@ -1213,6 +1213,25 @@ test('行のどこを押しても開く（記号だけが押せるのではな�
   await expect(まとめ行).toHaveAttribute('data-expanded', 'true')
 })
 
+for (const 高さ of [720, 420]) {
+  test(`履歴のいちばん下で畳みを開いても、押した見出しは同じ場所に残る（画面の高さ ${高さ}px）`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 高さ })
+    await startSession(page)
+    await showTerminal(page)
+    await fireHook(page, 'SessionStart')
+    await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
+    await showTranscript(page)
+    const 畳み = page.locator('[data-kind="fold"]').first()
+    await expect(畳み).toBeVisible(届くまで)
+    const 上端 = () => 畳み.evaluate((el) => el.getBoundingClientRect().top)
+    const 前 = await 上端()
+    await 畳み.locator('button').first().click()
+    await expect(畳み).toHaveAttribute('data-expanded', 'true')
+    await page.waitForTimeout(600)
+    expect(Math.abs((await 上端()) - 前)).toBeLessThanOrEqual(4)
+  })
+}
+
 test('本文を選んでも、行が開いてしまわない', async ({ page }) => {
   // **押して開く**と**選んでコピーする**は両立しないといけない。本文をドラッグした
   // だけで開くと、読んだところを引用できなくなる（テスト計画フェーズ5）
@@ -1758,7 +1777,7 @@ test('スラッシュコマンドは打った形で出て、生のタグが1文�
   expect(全文).not.toContain('command-args')
 })
 
-test('コマンドの展開は、開くと同じ吹き出しの中に出る', async ({ page }) => {
+test('短いコマンドの展開は、畳まずに同じ吹き出しの中に出る', async ({ page }) => {
   await startSession(page)
   await showTerminal(page)
   await fireHook(page, 'SessionStart')
@@ -1770,11 +1789,8 @@ test('コマンドの展開は、開くと同じ吹き出しの中に出る', as
     .filter({ hasText: '/sample-skill-1 calc.py' })
   await expect(コマンド行).toHaveCount(1, 届くまで)
 
-  // 畳んでいるあいだは打った形だけ
-  await expect(コマンド行.getByText('指定されたファイルを読み')).toHaveCount(0)
-
-  await コマンド行.getByTestId('body-toggle').click()
   await expect(コマンド行.getByText('指定されたファイルを読み')).toBeVisible(届くまで)
+  await expect(コマンド行.getByTestId('body-toggle')).toHaveCount(0)
 })
 
 

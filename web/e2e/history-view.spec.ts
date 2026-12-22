@@ -38,6 +38,17 @@ async function 現在の当たり(page: Page, 木: Locator) {
   })
 }
 
+async function 全部届いてから探す(区画: Page | Locator) {
+  const 欄 = 区画.getByTestId('history-search-input')
+  const 件数 = 区画.getByTestId('history-search-count')
+  await 欄.fill(探す語)
+  await expect(件数).toContainText(`/ ${当たりの数}`, 届くまで)
+  await 欄.fill('')
+  await expect(件数).toHaveText('')
+  await 欄.fill(探す語)
+  await expect(件数).toHaveText(`${当たりの数} / ${当たりの数}`, 届くまで)
+}
+
 test.describe('履歴の検索（設計§4-7）', () => {
   test('履歴の中の Ctrl+F で開き、畳み・サブエージェントの中の当たりも順に出して、印を見える所へ運ぶ', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -100,8 +111,7 @@ test.describe('履歴の検索（設計§4-7）', () => {
     await page.getByTestId('history-search-toggle').click()
     const 枠 = page.getByTestId('history-search')
     await expect(枠).toBeVisible()
-    await page.getByTestId('history-search-input').fill(探す語)
-    await expect(page.getByTestId('history-search-count')).toHaveText(`${当たりの数} / ${当たりの数}`, 届くまで)
+    await 全部届いてから探す(page)
     const 箱 = (await 枠.boundingBox())!
     expect(箱.x).toBeGreaterThanOrEqual(0)
     expect(箱.x + 箱.width).toBeLessThanOrEqual(390)
@@ -123,8 +133,7 @@ test.describe('履歴の検索（設計§4-7）', () => {
     const 区画 = page.getByTestId('session-view').first()
     await expect(区画).toBeVisible(届くまで)
     await 区画.getByTestId('history-search-toggle').click()
-    await 区画.getByTestId('history-search-input').fill(探す語)
-    await expect(区画.getByTestId('history-search-count')).toHaveText(`${当たりの数} / ${当たりの数}`, 届くまで)
+    await 全部届いてから探す(区画)
     await 撮る(page, 'search-pjt-side-by-side')
   })
 })
@@ -248,6 +257,35 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await 中身.getByTestId('changed-files-back').click()
     await expect(中身).toHaveCount(0)
   })
+
+  for (const 幅 of [1280, 390]) {
+    test(`${幅}px：「i」の窓の中に件数つきの入口があり、押すと窓と入れ替わりに「i」の下へ一覧が開く`, async ({ page }) => {
+      await page.setViewportSize({ width: 幅, height: 844 })
+      await 始める(page)
+      await expect(page.getByTestId('session-ops').getByTestId('changed-files-toggle')).toHaveCount(0)
+      const 印 = page.getByTestId('session-info')
+      await 印.click()
+      const 窓 = page.getByTestId('session-info-card')
+      const 入口 = 窓.getByTestId('changed-files-toggle')
+      await expect(入口.getByTestId('changed-files-count')).toHaveText('2 件')
+      const 窓の箱 = (await 窓.boundingBox())!
+      expect(窓の箱.x).toBeGreaterThanOrEqual(7)
+      expect(窓の箱.x + 窓の箱.width, '画面の端に付かない').toBeLessThanOrEqual(幅 - 7)
+      expect(await 窓.evaluate((el) => el.scrollHeight - el.clientHeight), '窓の中で送らずに全部見える').toBeLessThanOrEqual(1)
+      await 撮る(page, `session-info-window-${幅}`)
+      await 入口.click()
+      await expect(窓).toHaveCount(0)
+      const 一覧 = page.getByTestId('changed-files-picker')
+      await expect(一覧.getByTestId('changed-file-entry')).toHaveCount(2)
+      const 印の箱 = (await 印.boundingBox())!
+      const 一覧の箱 = (await 一覧.boundingBox())!
+      expect(一覧の箱.y).toBeGreaterThanOrEqual(印の箱.y + 印の箱.height)
+      expect(一覧の箱.y - (印の箱.y + 印の箱.height)).toBeLessThanOrEqual(12)
+      await page.keyboard.press('Escape')
+      await expect(一覧).toHaveCount(0)
+      await expect(印).toBeFocused()
+    })
+  }
 
   test('PJT 専用画面の横並びでも、入口があり一覧が開く', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 })

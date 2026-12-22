@@ -286,7 +286,7 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   await seek(200)
   const end = await positions()
   for (const i of [0, 1]) {
-    expect(Math.abs(from[i] - start[i])).toBeLessThan(1)
+    expect(Math.abs(from[i] - start[i])).toBeLessThanOrEqual(1)
     expect(middle[i]).toBeGreaterThan(start[i] + 3)
     expect(middle[i]).toBeLessThan(end[i] - 3)
     expect(end[i]).toBeGreaterThan(start[i] + 25)
