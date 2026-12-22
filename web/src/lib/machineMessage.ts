@@ -193,6 +193,19 @@ export function peerNameOf(text: string): string | null {
   return name ? name : null
 }
 
+const HANDBACK = /<agent-message from="([^"]+)">\s*\[Subagent hand-back\]/u
+const HANDBACK_PREAMBLE = /^\s*\[Subagent hand-back\][^\n]*The report follows:[ \t]*\n/u
+const DELIVERED_ELSEWHERE = /^\s*This agent's report was delivered to you as a message from "[^"]*"[^\n]*not repeated here\.\s*$/u
+
+export function handbackAgentOf(text: string): string | null {
+  return HANDBACK.exec(text)?.[1] ?? null
+}
+
+function withoutPreamble(body: string): string {
+  if (!HANDBACK_PREAMBLE.test(body)) return body
+  return body.replace(HANDBACK_PREAMBLE, '').replace(/^ {2}/gmu, '')
+}
+
 /**
  * 包みを剥がして、読める本文にする。
  *
@@ -340,7 +353,8 @@ function formatTaskNotification(text: string): string {
   // **あれは機械が付けた注意書きだが、包みの中身ではない**（レポート§4-1）
   const outside = tidy(dropTag(text, 'task-notification'))
 
-  return tidy([outside, head, result ?? ''].filter((piece) => piece !== '').join('\n\n'))
+  const report = result === null || DELIVERED_ELSEWHERE.test(result) ? '' : result
+  return tidy([outside, head, report].filter((piece) => piece !== '').join('\n\n'))
 }
 
 /**
@@ -363,7 +377,7 @@ function formatTaskNotification(text: string): string {
  */
 function formatCrossSession(text: string): string {
   const body = inner(text, 'agent-message') ?? inner(text, 'cross-session-message')
-  return body === null ? text : tidy(body)
+  return body === null ? text : tidy(withoutPreamble(body))
 }
 
 /**

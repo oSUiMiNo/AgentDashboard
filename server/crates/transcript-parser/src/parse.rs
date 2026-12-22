@@ -48,6 +48,20 @@ const NOISE_TYPES: &[&str] = &[
     // 対話モードでしか現れないため、ヘッドレスで採ったフィクスチャには入っていない
     "file-history-delta",
     "summary",
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "atis-latch",
+    "session-owner",
+    "call-started",
+    "tools-used",
+    "data-flow-records",
+    "data-flow-incomplete",
+    "derived-from",
+    "cost-state",
+    "custom-title",
+    "agent-name",
 ];
 
 /// レコードの扱い方。
@@ -367,6 +381,29 @@ mod tests {
         // 「不明なイベント」が履歴へ混ざる
         assert_eq!(classify("file-history-snapshot"), Kind::Noise);
         assert_eq!(classify("file-history-delta"), Kind::Noise);
+    }
+
+    #[test]
+    fn 通信の控えなど会話ではない記録はノイズとして捨てる() {
+        for 種別 in [
+            "api-request",
+            "api-request-blob",
+            "api-request-route",
+            "api-request-shape",
+            "atis-latch",
+            "session-owner",
+            "call-started",
+            "tools-used",
+            "data-flow-records",
+            "data-flow-incomplete",
+            "derived-from",
+            "cost-state",
+            "custom-title",
+            "agent-name",
+        ] {
+            assert_eq!(classify(種別), Kind::Noise, "{種別}");
+        }
+        assert_eq!(classify("これから増える種別"), Kind::Unknown);
     }
 
     #[test]

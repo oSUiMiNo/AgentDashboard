@@ -779,6 +779,9 @@ describe('まとめ行の文言', () => {
   it('1つなら名前、複数なら件数', () => {
     expect(activitySummary({ ...空, edited: ['auth.rs'] })).toBe('編集済み auth.rs')
     expect(activitySummary({ ...空, edited: ['a.rs', 'b.rs'] })).toBe('編集済み 2個のファイル')
+    expect(activitySummary({ ...空, edited: ['src/a.rs', 'src/a.rs'], read: ['b.rs', 'c.rs', 'b.rs'] })).toBe(
+      '編集済み a.rs, 読み取り 2個のファイル',
+    )
     expect(activitySummary({ ...空, read: ['a.rs'] })).toBe('読み取り a.rs')
     expect(activitySummary({ ...空, read: ['a.rs', 'b.rs'] })).toBe('読み取り 2個のファイル')
   })

@@ -12,7 +12,7 @@
  * しきい値ではなく種別を渡す」としているのと同じ作法である。
  */
 
-import { formatMachineBody, peerNameOf, wholeMachineShapeOf } from './machineMessage'
+import { formatMachineBody, handbackAgentOf, peerNameOf, wholeMachineShapeOf } from './machineMessage'
 import { assertNever } from './never'
 import type { MessageOrigin, Node } from './protocol'
 
@@ -47,6 +47,9 @@ export function originOf(node: Node): MessageOrigin {
   if (node.kind !== 'user_message') {
     return { kind: 'unmarked' }
   }
+  if (node.origin?.kind === 'peer' && handbackAgentOf(node.text) !== null) {
+    return { kind: 'task_notification' }
+  }
   return node.origin ?? { kind: 'unmarked' }
 }
 
@@ -62,7 +65,7 @@ function queuedOrigin(text: string): MessageOrigin {
     case 'task_notification':
       return { kind: 'task_notification' }
     case 'cross_session':
-      return { kind: 'peer', name: peerNameOf(text) }
+      return handbackAgentOf(text) !== null ? { kind: 'task_notification' } : { kind: 'peer', name: peerNameOf(text) }
     // 写し・フックの通知・断り書き・`/context` の報告は、どれも
     // **機械が文脈のために差し込んだもの**
     case 'history':

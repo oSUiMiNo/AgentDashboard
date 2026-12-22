@@ -638,20 +638,22 @@ function baseName(path: string): string {
  */
 export function activitySummary(input: ActivitySummaryInput): string {
   const parts: string[] = []
+  const edited = [...new Set(input.edited)]
+  const read = [...new Set(input.read)]
 
-  if (input.edited.length === 1) {
-    parts.push(`編集済み ${baseName(input.edited[0])}`)
-  } else if (input.edited.length > 1) {
-    parts.push(`編集済み ${input.edited.length}個のファイル`)
+  if (edited.length === 1) {
+    parts.push(`編集済み ${baseName(edited[0])}`)
+  } else if (edited.length > 1) {
+    parts.push(`編集済み ${edited.length}個のファイル`)
   }
   // コマンドは1件でも件数で書く。短い名前が無いため（設計§3-1）
   if (input.ran > 0) {
     parts.push(`実行済み ${input.ran}件のコマンド`)
   }
-  if (input.read.length === 1) {
-    parts.push(`読み取り ${baseName(input.read[0])}`)
-  } else if (input.read.length > 1) {
-    parts.push(`読み取り ${input.read.length}個のファイル`)
+  if (read.length === 1) {
+    parts.push(`読み取り ${baseName(read[0])}`)
+  } else if (read.length > 1) {
+    parts.push(`読み取り ${read.length}個のファイル`)
   }
   if (input.used > 0) {
     parts.push(`使用済み ${input.used}個のツール`)

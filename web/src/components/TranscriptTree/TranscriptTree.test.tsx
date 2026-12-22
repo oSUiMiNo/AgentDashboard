@@ -1069,6 +1069,29 @@ describe('誰が入れたか', () => {
     )
   })
 
+  it('サブエージェントの報告は、どの作業の報告かを名札に出す', async () => {
+    appendNodes(CARD, [
+      node('t1', null, {
+        kind: 'tool_call',
+        name: 'Agent',
+        input: { description: '見出しを読む', prompt: '読んで' },
+        result: null,
+        status: 'ok',
+        subagent: null,
+      }),
+      node('agent:a6bf', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+    ])
+    const row = await 出す(
+      機械(
+        '<agent-message from="a6bf">\n[Subagent hand-back] The text below is the final report. The report follows:\n  2件です\n</agent-message>',
+        { kind: 'peer', name: 'general-purpose' },
+      ),
+    )
+    expect(row.getByTestId('origin-label').textContent).toBe('サブエージェントの報告「見出しを読む」')
+    expect(row.getByTestId('user-bubble')).toHaveTextContent('2件です')
+    expect(row.getByTestId('user-bubble')).not.toHaveTextContent('hand-back')
+  })
+
   it('知らない名乗りは、その名前のまま出る', async () => {
     // 丸めると**記録が名乗ったことを捨てる**ことになる（設計§2-3）
     const row = await 出す(機械('調整', { kind: 'other', name: 'coordinator' }))

@@ -69,9 +69,9 @@ import {
   originOf,
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
-import { getNode, ownerCardOf, toggleCommand, toggleRaw } from '@/stores/transcript'
+import { getNode, ownerCardOf, toggleCommand, toggleRaw, useSubagents } from '@/stores/transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
-import { machineShapeOf } from '@/lib/machineMessage'
+import { handbackAgentOf, machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
 import { QueuedActions } from './QueuedActions'
@@ -786,6 +786,7 @@ function RowBody({
       // ためで、無いと帯がページの地へ直に透ける（要望③の実体）。**片方だけ直さないこと**
       return (
         <MarkdownBody
+          cardId={cardId}
           // **打った形は本文に入らない**（設計§11-4）。押せる部品として `head` が
           // 別に描くので、本文へ混ぜると同じ字が2つ並ぶ。継ぐ判断は `bodyTextOf` が
           // 持つ——ここで `if` を書かない
@@ -836,6 +837,7 @@ function RowBody({
       // 器も持たせない（`shell="none"`）——帯はこの器なしの箱にも敷ける
       return (
         <MarkdownBody
+          cardId={cardId}
           text={bodyTextOf(node)}
           row={row}
           shell="none"
@@ -957,7 +959,13 @@ function SentAt({ ts, className = '' }: { ts: number; className?: string }) {
   )
 }
 
+function ReporterName({ cardId, agent }: { cardId: CardId; agent: string }) {
+  const name = useSubagents(ownerCardOf(cardId)).find((entry) => entry.id === `agent:${agent}`)?.name
+  return name ? `「${name}」` : null
+}
+
 function MarkdownBody({
+  cardId,
   text,
   copyText,
   row,
@@ -968,6 +976,7 @@ function MarkdownBody({
   rewind,
   onToggleBody,
 }: {
+  cardId: CardId
   text: string
   /** 写す全文。**渡したときだけ**コピーのボタンを出す（`CopyMessageButton`） */
   copyText?: string
@@ -1035,7 +1044,9 @@ function MarkdownBody({
   //
   // **待ちより先に決める。** 待ちの灰色は機械の地を上書きしうるので、順序が要る（下記）
   const machine = isMachine(row.node)
-  const label = machine ? originLabel(originOf(row.node)) : ''
+  const answered = row.node.kind === 'user_message' && machineShapeOf(row.node.text) === 'local_command_stdout'
+  const label = !machine ? '' : answered ? 'コマンドの結果' : originLabel(originOf(row.node))
+  const reporter = row.node.kind === 'user_message' ? handbackAgentOf(row.node.text) : null
 
   // **待ちの灰色は、人の行にだけ当てる**（設計§17-4）。
   //
@@ -1180,6 +1191,7 @@ function MarkdownBody({
           {label !== '' && (
             <div data-testid="origin-label" className="mb-1 text-[11px] font-medium">
               {label}
+              {reporter !== null && <ReporterName cardId={cardId} agent={reporter} />}
             </div>
           )}
           {inner}

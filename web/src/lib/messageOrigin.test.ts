@@ -213,6 +213,18 @@ describe('待ちの行の名乗り', () => {
     expect(originLabel(originOf(node))).toBe('他セッションから（a-54）')
   })
 
+  it('サブエージェントの報告は、他セッションからの連絡ではなく報告と名乗る（待ちの行でも同じ）', () => {
+    const 報告 =
+      '<agent-message from="a6bf21a1">\n[Subagent hand-back] The text below is the final report. The report follows:\n  2件です\n</agent-message>'
+    expect(originOf({ kind: 'user_message', text: 報告, origin: { kind: 'peer', name: 'general-purpose' } })).toEqual({
+      kind: 'task_notification',
+    })
+    expect(originOf(待ち(報告))).toEqual({ kind: 'task_notification' })
+    expect(
+      originOf({ kind: 'user_message', text: '連絡です', origin: { kind: 'peer', name: 'general-purpose' } }),
+    ).toEqual({ kind: 'peer', name: 'general-purpose' })
+  })
+
   it('閉じていない包みは、人の側へ倒れる', () => {
     // **開いた本人で閉じていること**まで見る。壊れた字で機械側へ落とさない
     expect(isMachine(待ち('<task-notification><status>completed</status>'))).toBe(false)

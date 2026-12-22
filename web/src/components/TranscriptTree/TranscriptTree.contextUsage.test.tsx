@@ -81,6 +81,8 @@ describe('/context の報告を絵で出す', () => {
     // 間に合っていないだけで通る——**空振りする形**である（実際に一度踏んだ）
     await waitFor(() => expect(screen.getAllByTestId('transcript-row').length).toBe(1))
     expect(screen.queryByTestId('context-usage-card')).toBeNull()
+    expect(screen.getByTestId('transcript-row')).toHaveTextContent('コマンドの結果')
+    expect(screen.getByTestId('transcript-row')).not.toHaveTextContent('差し込まれた文')
   })
 
   it('絵は開閉の記号を持たない——畳みは既存の仕掛けが担う', async () => {
