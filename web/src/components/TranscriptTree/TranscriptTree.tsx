@@ -149,6 +149,12 @@ export function TranscriptTree({
     [cardId, subscribeTranscript],
   )
 
+  const 位置をそろえる = useCallback(() => {
+    if (scrollRef.current && 仮想化.current) {
+      仮想化.current.scrollOffset = scrollRef.current.scrollTop
+    }
+  }, [])
+
   /*
     行へ渡す手は**同一性を保つ**。`TranscriptRow` は `memo` で包んであるが、ここで
     毎回新しい関数を作ると props が変わったことになり、**包んだ意味が消える**。
@@ -159,6 +165,7 @@ export function TranscriptTree({
   */
   const onToggle = useCallback(
     (target: FlatRow) => {
+      位置をそろえる()
       switch (target.kind) {
         case 'rewound':
           return toggleRewound(cardId)
@@ -199,7 +206,7 @@ export function TranscriptTree({
           return toggleNode(cardId, target.id)
       }
     },
-    [cardId],
+    [cardId, 位置をそろえる],
   )
   /*
     **開け閉めの間だけ、末尾の錨を黙らせる**（細かい修正 項目10）。
@@ -226,6 +233,7 @@ export function TranscriptTree({
   useEffect(() => () => 末尾を見届ける.current?.(), [])
   const onToggleBody = useCallback(
     (target: NodeRow) => {
+      位置をそろえる()
       // `target` は押す**前**の姿。`bodyOpen` は切り替わる前の値である
       const 手 = planBodyToggle(
         target.bodyOpen,
@@ -241,7 +249,7 @@ export function TranscriptTree({
       setAnchorSuppressed(true)
       toggleBody(cardId, target.id)
     },
-    [cardId],
+    [cardId, 位置をそろえる],
   )
 
   // カードを切り替えたら控えは捨てる。別の会話の位置へ戻ってはいけない

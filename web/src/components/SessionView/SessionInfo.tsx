@@ -85,6 +85,7 @@ export function SessionInfo({
       <PopoverContent
         data-testid="session-info-card"
         align="center"
+        collisionPadding={8}
         className="w-max max-w-[min(22rem,90vw)] min-w-56 p-3"
         onCloseAutoFocus={(event) => {
           if (一覧へ渡した.current) {

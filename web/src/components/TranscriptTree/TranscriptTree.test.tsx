@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { MessageOrigin, Node, TreeNode } from '@/lib/protocol'
-import { BODY_FOLD_GRACE_LINES, BODY_FOLD_LINES, BODY_FOLD_LINES_THINKING } from '@/lib/markdown'
+import { BODY_FOLD_GRACE_LINES, BODY_FOLD_LINES, BODY_FOLD_LINES_THINKING, foldDecisionOf } from '@/lib/markdown'
 import { TranscriptTree } from './TranscriptTree'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
@@ -214,6 +214,7 @@ describe('構造化ビュー', () => {
     // サブエージェントを開く → その中の活動も、同じ規則で畳みの一行になる
     await userEvent.click(within(rowsOf('subagent')[0]).getByRole('button'))
     await openFolds()
+    fireEvent.scroll(screen.getByTestId('transcript-tree'), { target: { scrollTop: 100_000 } })
     const inner = rowsOf('activity').find((row) => (row.textContent ?? '').includes('README.md'))
     if (!inner) {
       throw new Error('サブエージェントの中のまとめ行が無い')
@@ -1136,6 +1137,21 @@ describe('誰が入れたか', () => {
     expect(body.textContent).not.toContain('/sample-skill-1 calc.py')
     // **生のタグが1文字も出ない**
     expect(body.textContent).not.toContain('command-name')
+    expect(body.textContent).toContain('指定されたファイルを読め。')
+    expect(row.queryByTestId('body-toggle')).not.toBeInTheDocument()
+  })
+
+  it('コマンドの中身が3行を超えるときだけ、3行を見せて「続きを読む」を出す', async () => {
+    const 中身 = (行数: number): Node => ({
+      kind: 'user_message',
+      text: '/sample-skill-1',
+      origin: { kind: 'human' },
+      command: { typed: '/sample-skill-1', expansion: linesOf(行数) },
+    })
+    expect(foldDecisionOf(中身(3))).toEqual({ fold: false, lines: 3 })
+    expect(foldDecisionOf(中身(4))).toEqual({ fold: true, lines: 3 })
+    const row = await 出す(中身(4))
+    expect(row.getByTestId('body-toggle')).toBeInTheDocument()
   })
 
   it('展開が無いコマンドでも、打った形は消えない', async () => {

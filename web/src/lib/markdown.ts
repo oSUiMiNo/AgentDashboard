@@ -968,14 +968,17 @@ export const REHYPE_PLUGINS = [rehypeLineBreaks]
  * [`foldDecision`] は表そのもので、こちらはそれを行に当てる薄い層である。**表は
  * 1つのまま**——ここでしきい値を引き直さない。
  *
- * スラッシュコマンドだけは表を通さない。**畳んだ頭を「打った形」に固定する**ので、
- * 実効行数ではなく打った行の高さがそのまま答えになる。こうすると
- * 「畳んだ頭＝打った形／開くと展開」が**既にある「続きを読む」にそのまま乗る**
- * ——新しいトグルを作らずに済む。
+ * スラッシュコマンドだけは表を通さない。打った形は本文の外に別の部品で出る（設計§11-4）ので、
+ * 数えるのは展開の行数だけで、[`COMMAND_FOLD_LINES`] を超えたときだけ畳む。
  */
+export const COMMAND_FOLD_LINES = 3
+
 export function foldDecisionOf(node: Node): FoldDecision {
   if (node.kind === 'user_message' && node.command?.expansion) {
-    return { fold: true, lines: effectiveLines(node.text) }
+    const total = effectiveLines(node.command.expansion)
+    return total > COMMAND_FOLD_LINES
+      ? { fold: true, lines: COMMAND_FOLD_LINES }
+      : { fold: false, lines: total }
   }
   return foldDecision(bodyTextOf(node), foldKindOf(node))
 }
