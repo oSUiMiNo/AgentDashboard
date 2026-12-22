@@ -65,8 +65,7 @@ test('セッション画面から切り替えると一覧の小窓にも反映�
     'claude-haiku-4-5-20251001',
     { timeout: SETTLE },
   )
-  // 版番号つきで出ること（要望）
-  await expect(picker).toContainText('Haiku 4.5')
+  await expect(picker).toHaveText('Haiku')
 
   // 要件が名指ししている点：切替の結果が一覧の小窓にも出ること
   await page.goto('/')

@@ -95,7 +95,7 @@ async function 打ち直す(面: Locator, 新しい字: string) {
     await 編集欄.click()
     await 編集欄.press('Control+a')
     await 編集欄.press('Backspace')
-    await expect(編集欄).toHaveText('')
+    await expect(編集欄).toHaveText('', { timeout: 1_000 })
   }).toPass({ timeout: 20_000 })
   await 編集欄.pressSequentially(新しい字)
   await 編集欄.press('Control+Enter')
@@ -910,10 +910,12 @@ async function 全体メモを片付ける(面: Locator, 印: string) {
   await 上段を開く(面)
   const 対象 = 面.getByTestId('memo-bubble').filter({ hasText: 印 })
   for (let i = 0; i < 10 && (await 対象.count()) > 0; i += 1) {
+    const 残り = await 対象.count()
     await 操作を押す(対象.first(), 'memo-edit')
     await 面.getByTestId('memo-remove').click()
     await 面.getByTestId('memo-remove-confirm').click()
     await expect(面.getByTestId('memo-editing')).toHaveCount(0, { timeout: 20_000 })
+    await expect.poll(() => 対象.count(), { timeout: 20_000 }).toBeLessThan(残り)
   }
   await expect(対象).toHaveCount(0, { timeout: 20_000 })
 }

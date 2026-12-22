@@ -59,7 +59,9 @@ async fn 前方一致の短いIDで一件に絞れる() {
     let target = target_of(&server);
     let (session, _watcher) = common::start_session(&server.manager).await;
     server
-        .wait_for_listed("1枚が載る", |listed| listed.len() == 1)
+        .wait_for_listed("1枚が載り、名乗りも届き終わる", |listed| {
+            listed.len() == 1 && listed[0].model.is_some() && listed[0].rate_limits.is_some()
+        })
         .await;
 
     // UUID の先頭8文字（画面や `session ls` に出る形そのまま）で絞る

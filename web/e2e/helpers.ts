@@ -17,6 +17,8 @@ import type { Terminal } from '@xterm/xterm'
 /** 擬似 claude は作業ディレクトリの中身を見ないので、一時ディレクトリで足りる。 */
 export const WORK_DIR = os.tmpdir()
 
+export const shotPath = (name: string) => path.join(os.homedir(), '.cache/AgentDashboard-work', name)
+
 /** ゴールデンフィクスチャの置き場所（リポジトリ直下の `fixtures/`）。 */
 export const FIXTURES = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -502,7 +504,9 @@ export async function spawnSession(
   await group.getByTestId('spawn-open').click()
   await group.getByTestId('spawn-mode').selectOption('')
   await group.getByTestId('spawn-button').click()
-  await expect(page.getByTestId('session-tile')).toHaveCount(beforeIds.length + 1)
+  await expect
+    .poll(async () => (await serverCardIds(page)).filter((id) => !beforeIds.includes(id)).length)
+    .toBe(1)
 
   const afterIds = await serverCardIds(page)
   const spawned = afterIds.find((id) => !beforeIds.includes(id))
