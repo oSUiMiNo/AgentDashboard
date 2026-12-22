@@ -247,9 +247,9 @@ pub enum ClientMessage {
     },
     /// 走っているセッションのエフォート（モデルがどれだけ考えるか）を切り替える。
     ///
-    /// 実体は TUI へ `/effort <段階> s` を送ること。**末尾の `s` は「このセッションの間だけ」
-    /// の印**で、付けないと `~/.claude/settings.json` に保存されて以後の全セッションの
-    /// 既定を汚す。`level` は [`crate::EFFORT_LEVELS`] の5つのどれかで、**それ以外は
+    /// 実体は TUI の `/effort` の画面を開き、段階を動かして「このセッションの間だけ」の
+    /// キーで確定すること。保存のキーや `/effort <段階>` は `~/.claude/settings.json` に
+    /// 残って以後の全セッションの既定を汚すので使わない。`level` は [`crate::EFFORT_LEVELS`] の5つのどれかで、**それ以外は
     /// 受け取る側が断る**（`ultracode`・空・空白や改行入りなど）。
     ///
     /// 着いたかどうかは [`ServerMessage::Effort`]（`statusLine` が告げた確定値）で分かる。
@@ -283,7 +283,10 @@ pub enum ClientMessage {
     /// 画面だけに「画面が変わったので送りませんでした」と断りを返す（消えた後のキーが、
     /// 次の画面〈入力欄など〉へ入って別のものを確定するのを防ぐ）。
     ///
-    /// `key` は `up`・`down`・`left`・`right`・`tab`・`enter`・`esc`・`1`〜`9` のどれか。
+    /// `key` は `up`・`down`・`left`・`right`・`tab`・`shift+tab`・`enter`・`esc`・`space`・
+    /// `backspace`・`delete`・`home`・`end`・`pageup`・`pagedown`・`1`〜`9`・`ctrl+a`〜`ctrl+z`
+    /// （`c`・`d`・`g`・`z` は断る）・`text:<1〜64文字。制御文字は断る>`・`pick:<行の文>`・
+    /// `pick@<配った text の何行目か（0始まり）>:<行の文>` のどれか。
     RelayKey {
         card_id: CardId,
         key: String,
@@ -1477,6 +1480,8 @@ mod tests {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1_766_200_000_000,
                     fading: false,
+                    rev: None,
+                    styled: None,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -1485,6 +1490,8 @@ mod tests {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1_766_200_000_000,
                     fading: true,
+                    rev: None,
+                    styled: None,
                 }),
             },
             ServerMessage::ScreenRelay {

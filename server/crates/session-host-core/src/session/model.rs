@@ -38,6 +38,8 @@ pub const SWITCH_CONFIRM_MARKERS: &[&str] = &[
     "cached for the current model",
 ];
 
+pub const SWITCH_AFFIRMATIVE: [&str; 1] = ["yes, switch"];
+
 /// 端末の内容が、モデル切替の確認画面かどうか。
 pub fn looks_like_confirmation(screen: &str) -> bool {
     let plain = squeeze(&strip_ansi(screen)).to_lowercase();

@@ -1,0 +1,40 @@
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ /model
+  ⎿  Kept model as Haiku 5.5
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /agents
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /plugin
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Memory
+
+  ❯ Auto-memory  on
+    for every project on this computer that has no setting of its own
+
+  ❯ User instructions                        Saved in ~/.claude/CLAUDE.md
+    ~/.claude/rules/sample-rule-one-two.md   Saved in ~/.claude/CLAUDE.md
+    ~/.claude/rules/sample-rule-3.md         Saved in ~/.claude/CLAUDE.md
+    ~/.claude/rules/rule-4.md                Saved in ~/.claude/CLAUDE.md
+    .claude/CLAUDE.md
+    Project instructions                     Checked in at ./CLAUDE.md
+    Open auto-memory folder
+
+  Learn more: https://code.claude.com/docs/en/memory
+
+  ↑/↓ to navigate · enter to select · esc to close

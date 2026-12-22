@@ -1876,7 +1876,7 @@ fn apply_command(
             });
         }
 
-        // エフォートの切替。`/effort <段階> s` を1行送るだけで、待つものが無い。
+        // エフォートの切替。`/effort` の画面を開いて動かすので1秒ほどかかる。
         // 段階の検査と画面の読み取り確認は `Session::request_effort` が持つ
         ServerToAgent::SetEffort { card_id, level } => {
             let manager = Arc::clone(manager);
@@ -2386,6 +2386,8 @@ mod tests {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1,
                     fading: false,
+                    rev: None,
+                    styled: None,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -2394,6 +2396,8 @@ mod tests {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1,
                     fading: true,
+                    rev: None,
+                    styled: None,
                 }),
             },
             ServerMessage::ScreenRelay {

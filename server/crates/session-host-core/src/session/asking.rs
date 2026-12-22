@@ -263,6 +263,32 @@ impl Session {
         moved
     }
 
+    pub(super) fn release_asking_with_relay(&self, now: Timestamp) -> bool {
+        if !self.asking.owns() {
+            return false;
+        }
+        let (asking, running, tail) = self.read_asking();
+        if asking {
+            return false;
+        }
+        let mut meta = self.meta.lock().expect("ロックが壊れていない");
+        let mut by_screen = self.asking.owns();
+        let moved = state::sync_asking(&mut meta, false, running, now, &mut by_screen);
+        self.asking.by_screen.store(by_screen, Ordering::Relaxed);
+        if !moved {
+            return false;
+        }
+        self.asking.gone_streak.store(0, Ordering::Relaxed);
+        tracing::info!(
+            card_id = %self.card_id,
+            after = ?meta.status,
+            running,
+            tail = %tail,
+            "選択画面の中継を下ろしたので、画面が立てた権限確認待ちも下ろした"
+        );
+        true
+    }
+
     fn read_asking(&self) -> (bool, bool, String) {
         let cell = &self.asking;
         let mark = self.scrollback_mark();

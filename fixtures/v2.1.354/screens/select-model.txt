@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/work/sample
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+    2.  Opus                   Opus 5.6 · For complex work and everyday tasks
+    3.  Fable                  Fable 5.2 · For your toughest challenges
+    4.  Sonnet                 Sonnet 5.6 · Most efficient for simpler tasks
+  ❯ 5.  Haiku ✔                Haiku 5.5 · Fastest for quick answers
+    6.  Astra                  Extra-A · Our most capable and intuitive model. · Sample subscription · auto-sync
+    7.  Sol                    Extra-B · Fast, go-to model for coding and everyday work. · Sample subscription ·
+                               auto-sync
+    8.  Terra                  Extra-C · Efficient model that excels at visual understanding and computer use. ·
+                               Sample subscription · auto-sync
+    9.  Luna                   Extra-D · Fast and affordable model for easier tasks. · Sample subscription ·
+                               auto-sync
+    10. DeepSeek               Extra-E · Sample subscription · auto-sync
+    ↓ 4 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

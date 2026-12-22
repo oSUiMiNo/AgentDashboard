@@ -705,6 +705,13 @@ impl A2s {
         }
     }
 
+    async fn wait_for_footer(&self, session: &session_host_core::session::Session) {
+        self.wait_until("端末にフッタが出る", || {
+            session.scrollback_text().contains("manual mode on")
+        })
+        .await;
+    }
+
     /// セッションホスト自身のフック受信口を叩く（**サーバの口ではない**。設計§5-3）。
     async fn post_hook(&self, token: &str, event: &str, body: &str) -> u16 {
         let port = self.manager.hook_port();
@@ -1312,6 +1319,7 @@ async fn モデル切替の指示が渡り_押した手応えが返る() {
     a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
         .await;
 
+    a2s.wait_for_footer(&session).await;
     a2s.browser
         .set_model(session.card_id, protocol::ModelId::new("opus"))
         .await
@@ -1332,23 +1340,28 @@ async fn モデル切替の指示が渡り_押した手応えが返る() {
 }
 
 #[tokio::test]
-async fn エフォートの切替が_A2S_越しに渡り_端末へ_s_付きの1行が届く() {
-    // 切替の1行（`/effort <段階> s`）が線を越えて**そのセッションの端末へ**届くこと。
-    // 末尾の `s` が落ちると、利用者のグローバル既定（`settings.json`）が書き換わる
+async fn エフォートの切替が_A2S_越しに渡り_端末でスライダーを開く() {
+    // 切替の頼みが線を越えて**そのセッションの端末へ**届くこと。段階を引数に付けた形
+    // （`/effort xhigh`）は、利用者のグローバル既定（`settings.json`）を書き換える
     let a2s = A2s::start("set-effort").await;
     let (session, _transcript) = a2s.start_session();
     a2s.wait_for_listed("1枚出る", |listed| listed.len() == 1)
         .await;
 
+    a2s.wait_for_footer(&session).await;
     a2s.browser
         .set_effort(session.card_id, "xhigh".to_string())
         .await
         .expect("切替を指示できること");
 
     a2s.wait_until("端末へ1行が届く", || {
-        session.scrollback_text().contains("/effort xhigh s")
+        session.scrollback_text().contains("/effort")
     })
     .await;
+    assert!(
+        !session.scrollback_text().contains("/effort xhigh"),
+        "段階を引数に付けて送らないこと"
+    );
 
     session.kill();
 }
@@ -3270,6 +3283,12 @@ async fn セッションを1本起こす(a2s: &A2s) -> (protocol::ClaudeSessionI
         .expect("いま作ったカード")
         .card_id;
     session.kill();
+    a2s.wait_for_listed("終わったことも載る", |listed| {
+        listed.iter().any(|meta| {
+            meta.card_id == card_id && matches!(meta.status, protocol::SessionStatus::Ended { .. })
+        })
+    })
+    .await;
     (claude_session_id, card_id)
 }
 

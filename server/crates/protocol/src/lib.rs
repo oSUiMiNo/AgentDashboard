@@ -911,7 +911,7 @@ pub struct SessionMeta {
     /// 線に何も乗らない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_prompt: Option<PendingPrompt>,
-    /// **フックの確認でも rewind でもない、TUI の選択のダイアログ**が出ているときの画面の末尾
+    /// **フックの確認でも rewind でもない、TUI の選択のダイアログ**が出ているときのその画面
     /// （操作の強化 画面の中継）。
     ///
     /// 質問・権限確認・プラン承認はフックで答えられる（[`SessionMeta::pending_prompt`]）。
@@ -924,10 +924,10 @@ pub struct SessionMeta {
     pub screen_relay: Option<ScreenRelay>,
 }
 
-/// 画面の中継で運ぶ、TUI の画面の末尾（[`SessionMeta::screen_relay`]）。
+/// 画面の中継で運ぶ、TUI の選択のダイアログの画面（[`SessionMeta::screen_relay`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenRelay {
-    /// 画面の末尾（最大24行。各行の末尾の空白は削ってある）
+    /// ダイアログの範囲（最大60行。区切りの行が無い画面は末尾24行。各行の末尾の空白は削ってある）
     pub text: String,
     /// この画面が出ていると見なした時刻（他の `Timestamp` と同じミリ秒）
     pub requested_at: Timestamp,
@@ -936,6 +936,29 @@ pub struct ScreenRelay {
     /// いるのに押せるように見えていた間の、押したキーが次の画面（入力欄など）へ入るのを防ぐ
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fading: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub styled: Option<Vec<Vec<RelaySpan>>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelaySpan {
+    pub t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub b: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub d: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub i: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub u: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub v: bool,
 }
 
 /// rewind で選ぶ操作（TUI の選択肢の1つに当たる）。

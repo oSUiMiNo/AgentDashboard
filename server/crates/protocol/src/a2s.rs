@@ -1406,6 +1406,8 @@ mod tests {
                     text: "Trust this folder?".to_string(),
                     requested_at: 1_766_200_000_000,
                     fading: true,
+                    rev: None,
+                    styled: None,
                 }),
             },
             AgentMessage::ScreenRelay {

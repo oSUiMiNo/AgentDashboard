@@ -86,13 +86,17 @@ pub fn due(last_checked_at: Timestamp, now: Timestamp) -> bool {
 /// [`vt100::Screen::contents`] が返すのは可視画面だけなので、持たせても読めない。停滞した
 /// カードの数だけメモリを積むことになる。
 pub fn render(tail: &[u8], cols: u16, rows: u16) -> String {
+    render_parser(tail, cols, rows).screen().contents()
+}
+
+pub fn render_parser(tail: &[u8], cols: u16, rows: u16) -> vt100::Parser {
     // **0 を渡さない。** 桁行はブラウザが送ってきた値が `Session::resize` を通って
     // ここまで来るので、`0` が混ざりうる。vt100 の格子は行数から `scroll_bottom` を
     // 導くため、**見張りのタスクごと落ちる**おそれがある——落ちれば停滞の判定だけで
     // なく、全セッションのフッタ読みも止まる。妥当な値には何も影響しない。
     let mut parser = vt100::Parser::new(rows.max(1), cols.max(1), 0);
     parser.process(tail);
-    parser.screen().contents()
+    parser
 }
 
 /// 描画済みの画面のどこかに「走っている印」があるか（設計§3）。

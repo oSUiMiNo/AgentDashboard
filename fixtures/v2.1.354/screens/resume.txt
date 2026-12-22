@@ -1,0 +1,40 @@
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session (1 of 26)
+
+  ⌕ type to search
+    sample
+
+  ❯ READMEの直し
+    35 seconds ago · main · 92.8MB
+
+    テストの追加
+    1 minute ago · main · 14.5MB
+
+    画面の崩れの調査
+    2 days ago · main · 146.7MB
+
+    設定の見直し
+    1 week ago · main · 6MB
+
+    ログの整理
+    1 week ago · main · 1.3MB
+
+    版上げ
+    2 weeks ago · main · 3.8MB
+
+    依存の更新
+    2 weeks ago · main · 18.2MB
+
+    名前の変更
+    2 weeks ago · main · 47.2MB
+
+  ↓ 入力欄の直し
+    2 weeks ago · main · 17.7MB
+
+  space to preview · enter to resume · ctrl+a to show all projects · ctrl+b to only show current branch · ctrl+w to
+  show all worktrees · ctrl+r to rename · ctrl+e to archive · esc to close

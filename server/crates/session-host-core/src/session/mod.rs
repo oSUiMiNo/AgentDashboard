@@ -54,7 +54,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -231,6 +231,11 @@ const MODEL_STEP: Duration = Duration::from_millis(200);
 ///
 /// 会話が進んでいるときだけ出る。出ないほうが普通なので、短く切って先へ進む。
 const MODEL_CONFIRM_WAIT: Duration = Duration::from_secs(4);
+const MODEL_CONFIRM_MOVE_SETTLE: Duration = Duration::from_secs(1);
+const EFFORT_OPEN_WAIT: Duration = Duration::from_secs(4);
+const EFFORT_DRIVE_WAIT: Duration = Duration::from_secs(8);
+const EFFORT_STEP: Duration = Duration::from_millis(40);
+const EFFORT_KEY_REACTION: Duration = Duration::from_millis(1_500);
 
 /// 添付の印を確かめる刻み。
 ///
@@ -882,6 +887,18 @@ pub enum EffortSwitchError {
     /// このセッションで既に切替を送っている。**待たせずにその場で断る**
     #[error("このセッションはエフォートを切替中です。終わってからもう一度選んでください")]
     Busy,
+    #[error(
+        "エフォートの画面が開かなかったので、切り替えていません。Claude の作業が終わってから、もう一度選んでください"
+    )]
+    NotOpened,
+    #[error("いまのモデルでは「{level}」を選べません（選べるのは {offered}）")]
+    NotOffered { level: String, offered: String },
+    #[error(
+        "「このセッションの間だけ」替えるキーが画面に見当たらないので、切り替えていません（保存すると、これから起こす全部のセッションに効いてしまうため）"
+    )]
+    NoSessionOnly,
+    #[error("エフォートの画面が動かなかったので、切り替えていません。もう一度選んでください")]
+    NoResponse,
     #[error("端末へ書き込めませんでした: {0}")]
     Write(String),
 }
@@ -1334,10 +1351,14 @@ pub struct Session {
     /// ので、2本が重なると本文が2つ並んでから確定が2回走り、**1つのプロンプトとして
     /// 送信される**。重なる頼みはその場で断る（[`EffortSwitchError::Busy`]）。
     effort_switching: AtomicBool,
+    screen_drive: tokio::sync::Mutex<()>,
     rewinding: AtomicBool,
     sending: AtomicUsize,
     relay: relay::RelayCell,
     relay_sync: Mutex<()>,
+    relay_drive: relay::RelayDrive,
+    me: Weak<Session>,
+    events: Arc<dyn EventSink>,
 }
 
 struct SendInFlight<'a> {
@@ -1741,7 +1762,7 @@ impl Session {
         if let Some(problem) = model::target_problem(target) {
             return Err(ModelSwitchError::InvalidTarget(problem));
         }
-        if self.read_footer_mode().is_none() {
+        if self.read_footer_mode().is_none() || self.dialog_is_open() {
             return Err(ModelSwitchError::Unreadable);
         }
 
@@ -1758,7 +1779,7 @@ impl Session {
         // **書く直前に目印を打つ。** これより後に届いたものだけが「この切替への反応」で、
         // 前回の切替で出た確認ダイアログの残骸は目印より前に落ちる
         let mark = self.scrollback_mark();
-        self.send_instruction(&model::switch_command(target))
+        self.write_instruction_now(&model::switch_command(target), &[])
             .await
             .map_err(|err| ModelSwitchError::Write(format!("{err:#}")))?;
         self.store_model_requested(Some(target.clone()));
@@ -1778,7 +1799,15 @@ impl Session {
     /// `since` は [`Session::request_model`] が返した目印。確認画面を探す範囲を
     /// **送ったあとに届いたぶんへ限る**ために要る。
     pub async fn settle_model_switch(&self, since: u64) -> bool {
-        self.answer_switch_confirmation(since).await;
+        let answered = self.answer_switch_confirmation(since).await;
+        self.await_model_report(answered).await
+    }
+
+    async fn await_model_report(&self, answered: bool) -> bool {
+        if !answered {
+            self.store_model_requested(None);
+            return false;
+        }
 
         let deadline = tokio::time::Instant::now() + MODEL_SETTLE;
         while tokio::time::Instant::now() < deadline {
@@ -1879,67 +1908,6 @@ impl Session {
             .map(|_| RewindInFlight { session: self })
     }
 
-    pub fn sync_screen_relay(&self, now: Timestamp) -> Option<Option<protocol::ScreenRelay>> {
-        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
-        let (status, has_prompt) = {
-            let meta = self.meta.lock().expect("ロックが壊れていない");
-            (meta.status, meta.pending_prompt.is_some())
-        };
-        let allowed =
-            !has_prompt && !self.is_rewinding() && !matches!(status, SessionStatus::Ended { .. });
-        let observation = relay::Observation {
-            now,
-            mark: self.scrollback_mark(),
-            allowed,
-            working: status == SessionStatus::Working,
-        };
-        let verdict = self.relay.observe(&observation, || self.rendered_screen());
-        match verdict {
-            relay::Verdict::Unchanged => None,
-            relay::Verdict::Changed(relay) => {
-                self.meta.lock().expect("ロックが壊れていない").screen_relay = relay.clone();
-                Some(relay)
-            }
-        }
-    }
-
-    /// 中継の台から押されたキーを、押した中継がまだ出ていて、画面にそのダイアログが残って
-    /// いるときだけ端末へ送る。
-    ///
-    /// **台が見ていた中継（`requested_at`）が、いま配っている中継と同じで、消えかけでもない**
-    /// こと、**押す直前に読み直した画面がまだ選択のダイアログである**ことの両方を見る。
-    /// 中継の見張りと同じ鍵（`relay_sync`）を握ったまま確かめて送るので、確かめてから送るまでの
-    /// 間に配る中継が入れ替わらない。送らなかったときの理由は、押した画面へそのまま見せられる。
-    pub fn press_relay_key(&self, key: &str, requested_at: Timestamp) -> Result<(), String> {
-        let bytes = relay::relay_key_bytes(key)
-            .ok_or_else(|| format!("中継の台から押せないキーです（{key}）"))?;
-        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
-        let same = self
-            .relay
-            .published()
-            .is_some_and(|relay| relay.requested_at == requested_at && !relay.fading);
-        if !same || relay::relay_text(&self.rendered_screen()).is_none() {
-            tracing::info!(
-                card_id = %self.card_id,
-                key,
-                requested_at,
-                "中継のキーを送りませんでした（押した中継はもう出ていません）"
-            );
-            return Err(relay::RELAY_KEY_STALE.to_string());
-        }
-        self.write_input(bytes)
-            .map_err(|err| format!("端末へ書き込めませんでした: {err:#}"))
-    }
-
-    pub fn drop_screen_relay(&self) -> bool {
-        let _order = self.relay_sync.lock().expect("ロックが壊れていない");
-        let was_published = self.relay.clear();
-        if was_published {
-            self.meta.lock().expect("ロックが壊れていない").screen_relay = None;
-        }
-        was_published
-    }
-
     /// 会話が進んだ状態で出る「Switch model?」に答える（設計§11）。
     ///
     /// **画面を読んでから送る。** 既定のカーソルは「はい」の側にあるが、決め打ちで
@@ -1954,55 +1922,74 @@ impl Session {
     /// 履歴も汚れる）。目印より後だけを見れば、この経路が塞がる。
     ///
     /// 確認が出ないほうが普通なので、待たずに帰るのが既定の道筋。
-    async fn answer_switch_confirmation(&self, since: u64) {
+    async fn answer_switch_confirmation(&self, since: u64) -> bool {
         let deadline = tokio::time::Instant::now() + MODEL_CONFIRM_WAIT;
+        let mut unreadable = None;
+        let mut moved: Option<(usize, tokio::time::Instant)> = None;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(MODEL_STEP).await;
+            if self.meta().model_requested.is_none() {
+                return true;
+            }
 
-            let screen = self.scrollback_since(since, FOOTER_TAIL);
-            if !model::looks_like_confirmation(&screen) {
+            if !model::looks_like_confirmation(&self.scrollback_since(since, FOOTER_TAIL)) {
                 continue;
             }
-            match permission::accept_option_key(&screen) {
-                Some(key) => {
-                    tracing::info!(
-                        card_id = %self.card_id,
-                        "モデル切替の確認に答えます（選択肢 {key}）"
-                    );
-                    self.send_key(key.to_string().as_bytes(), "モデル切替の選択肢");
-                    tokio::time::sleep(INSTRUCTION_SETTLE).await;
-                    self.send_key(b"\r", "モデル切替の確定");
-                }
-                // 読めないなら何も送らない。利用者がターミナルビューから答えられる
-                None => tracing::warn!(
-                    card_id = %self.card_id,
-                    "モデル切替の確認が出ていますが、受け入れる選択肢を読み取れませんでした。\
-                    ターミナルビューから答えてください"
-                ),
+            let screen = self.rendered_screen();
+            let (key, what, from) =
+                match permission::next_confirm_step(&screen, &model::SWITCH_AFFIRMATIVE) {
+                    permission::ConfirmStep::Confirm { label } => {
+                        tracing::info!(
+                            card_id = %self.card_id,
+                            chosen = %label,
+                            "モデル切替の確認に答えます"
+                        );
+                        self.send_key(permission::KEY_ENTER, "モデル切替の確定");
+                        return true;
+                    }
+                    permission::ConfirmStep::MoveDown { selected } => (
+                        permission::KEY_DOWN,
+                        "モデル切替の確認のカーソルを下げる",
+                        selected,
+                    ),
+                    permission::ConfirmStep::MoveUp { selected } => (
+                        permission::KEY_UP,
+                        "モデル切替の確認のカーソルを上げる",
+                        selected,
+                    ),
+                    permission::ConfirmStep::Unreadable(reason) => {
+                        unreadable = Some((reason, screen));
+                        continue;
+                    }
+                };
+            unreadable = None;
+            let now = tokio::time::Instant::now();
+            if moved.is_some_and(|(before, at)| {
+                before == from && now.duration_since(at) < MODEL_CONFIRM_MOVE_SETTLE
+            }) {
+                continue;
             }
-            return;
+            self.send_key(key, what);
+            moved = Some((from, now));
         }
+        let Some((reason, screen)) = unreadable else {
+            return moved.is_none();
+        };
+        tracing::warn!(
+            card_id = %self.card_id,
+            reason,
+            screen = %screen_tail(&screen),
+            "モデル切替の確認が出ていますが、受け入れる選択肢を読み取れませんでした。画面の台か、ターミナルから答えてください"
+        );
+        false
     }
 
-    /// エフォートの切替を要求する。**`/effort <段階> s` を端末へ1行送るだけ**で、
-    /// 確定は待たない（確定値は `statusLine` が告げる。[`Session::store_effort`]）。
+    /// エフォートを切り替える。**`/effort` のスライダーを開き、1段ずつ動かして読み直し、
+    /// 「このセッションの間だけ」のキーで確定する**（[`effort`] の冒頭）。値の確定は
+    /// `statusLine` が告げる（[`Session::store_effort`]）。
     ///
-    /// # モデル切替と同じ前提を置く
-    ///
-    /// 送る前に値を確かめ（[`effort::level_problem`]。改行入りは**全体が1つのプロンプトに
-    /// なる**）、画面のフッタが読めるか確かめる（[`Session::request_model`] と同じ。メニューや
-    /// 確認が出ている状態で打つと、別の相手に吸われる）。応答中かどうかは見ない——モデル・権限
-    /// モードの切替が既にそうしていて、フッタは応答中も読める。
-    ///
-    /// # 末尾の `s` は設定ファイルを汚さないための印
-    ///
-    /// [`effort::switch_command`] が必ず付ける。付けないと `~/.claude/settings.json` へ
-    /// 保存される。**そのため、モデル切替の `lock_switch` のような保護は要らない。**
-    ///
-    /// # 重なる頼みは断る
-    ///
-    /// 本文と確定を別々に書く送り方（[`Session::send_instruction`]）なので、2本が重なると
-    /// 1つのプロンプトとして送信される。
+    /// 途中で読めなくなったら、開いた画面を Esc で閉じて断る。設定ファイルに保存される
+    /// キー（`enter to save`）は押さない。
     pub async fn request_effort(&self, level: &str) -> Result<(), EffortSwitchError> {
         if let Some(problem) = effort::level_problem(level) {
             return Err(EffortSwitchError::InvalidLevel(problem));
@@ -2010,12 +1997,85 @@ impl Session {
         let Some(_in_flight) = self.begin_effort_switch() else {
             return Err(EffortSwitchError::Busy);
         };
-        if self.read_footer_mode().is_none() {
+        let _screen = self.screen_drive.lock().await;
+        if self.read_footer_mode().is_none() || self.dialog_is_open() {
             return Err(EffortSwitchError::Unreadable);
         }
-        self.send_instruction(&effort::switch_command(level))
+        let _sending = self
+            .begin_send()
+            .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
+        let since = self.scrollback_mark();
+        self.write_instruction_now(effort::OPEN_COMMAND, &[])
             .await
-            .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))
+            .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
+        let result = self.drive_effort_slider(level, since).await;
+        if result.is_err() && effort::read_slider(&self.rendered_screen()).is_some() {
+            self.send_key(b"\x1b", "エフォートの画面を閉じる");
+        }
+        result
+    }
+
+    async fn drive_effort_slider(&self, level: &str, since: u64) -> Result<(), EffortSwitchError> {
+        let opened_by = tokio::time::Instant::now() + EFFORT_OPEN_WAIT;
+        let deadline = opened_by + EFFORT_DRIVE_WAIT;
+        let mut opened = false;
+        let mut committed = false;
+        let mut seen: Option<effort::Slider> = None;
+        let mut pressed: Option<(usize, tokio::time::Instant)> = None;
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(EFFORT_STEP).await;
+            let slider = (opened || self.scrollback_since(since, FOOTER_TAIL).contains('▲'))
+                .then(|| effort::read_slider(&self.rendered_screen()))
+                .flatten();
+            let Some(slider) = slider else {
+                if committed {
+                    return Ok(());
+                }
+                if !opened && tokio::time::Instant::now() >= opened_by {
+                    return Err(EffortSwitchError::NotOpened);
+                }
+                seen = None;
+                continue;
+            };
+            opened = true;
+            let steady = seen.as_ref() == Some(&slider);
+            seen = Some(slider.clone());
+            if !steady {
+                continue;
+            }
+            let Some(target) = slider.levels.iter().position(|one| *one == level) else {
+                return Err(EffortSwitchError::NotOffered {
+                    level: level.to_string(),
+                    offered: slider.levels.join("・"),
+                });
+            };
+            let waiting = pressed
+                .is_some_and(|(from, at)| from == slider.at && at.elapsed() < EFFORT_KEY_REACTION);
+            if waiting {
+                continue;
+            }
+            let (key, what): (&[u8], _) = match (target.cmp(&slider.at), slider.commit) {
+                (std::cmp::Ordering::Greater, _) => (b"\x1b[C", "エフォートを上げる"),
+                (std::cmp::Ordering::Less, _) => (b"\x1b[D", "エフォートを下げる"),
+                (std::cmp::Ordering::Equal, Some(effort::Commit::SessionKey)) => {
+                    committed = true;
+                    (b"s", "エフォートの確定（このセッションだけ）")
+                }
+                (std::cmp::Ordering::Equal, Some(effort::Commit::Enter)) => {
+                    committed = true;
+                    (b"\r", "エフォートの確定（このセッションだけ）")
+                }
+                (std::cmp::Ordering::Equal, None) => return Err(EffortSwitchError::NoSessionOnly),
+            };
+            self.send_key(key, what);
+            pressed = Some((slider.at, tokio::time::Instant::now()));
+        }
+        Err(EffortSwitchError::NoResponse)
+    }
+
+    fn dialog_is_open(&self) -> bool {
+        let meta = self.meta.lock().expect("ロックが壊れていない");
+        meta.screen_relay.is_some() || meta.pending_prompt.is_some()
     }
 
     fn begin_effort_switch(&self) -> Option<EffortInFlight<'_>> {
@@ -2206,6 +2266,10 @@ impl Session {
     /// 後ろへずれる**（設計§6 のロックはプロセスに1本しかない）。
     ///
     /// 返すガードを落とすと印も下りる。途中で早期 return しても取り残されない。
+    fn is_driving_screen(&self) -> bool {
+        self.model_switching.load(Ordering::SeqCst) || self.effort_switching.load(Ordering::SeqCst)
+    }
+
     fn begin_model_switch(&self) -> Option<SwitchInFlight<'_>> {
         self.model_switching
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -2317,6 +2381,23 @@ impl Session {
     /// 間に合わない。間に合わないまま確定すると、**パスの文字列だけが送られる**——
     /// 利用者から見て「送ったのに画像が届いていない」形になる。
     pub async fn send_instruction_with(
+        &self,
+        text: &str,
+        attachments: &[String],
+    ) -> anyhow::Result<()> {
+        self.write_instruction(text, attachments).await?;
+        if relay::opens_dialog(text) {
+            self.follow_after_command();
+        }
+        Ok(())
+    }
+
+    async fn write_instruction(&self, text: &str, attachments: &[String]) -> anyhow::Result<()> {
+        let _screen = self.screen_drive.lock().await;
+        self.write_instruction_now(text, attachments).await
+    }
+
+    async fn write_instruction_now(
         &self,
         text: &str,
         attachments: &[String],
@@ -4429,7 +4510,7 @@ impl SessionManager {
 
         let created_at = now_ms();
         let (output, _) = broadcast::channel(OUTPUT_QUEUE_FRAMES);
-        let session = Arc::new(Session {
+        let session = Arc::new_cyclic(|me| Session {
             card_id,
             attachment_mark_wait: Duration::from_millis(self.config.attachment_mark_wait_ms),
             meta: Mutex::new(SessionMeta {
@@ -4526,10 +4607,14 @@ impl SessionManager {
             model_alias: Mutex::new(initial_alias),
             model_switching: AtomicBool::new(false),
             effort_switching: AtomicBool::new(false),
+            screen_drive: tokio::sync::Mutex::new(()),
             rewinding: AtomicBool::new(false),
             sending: AtomicUsize::new(0),
             relay: relay::RelayCell::default(),
             relay_sync: Mutex::new(()),
+            relay_drive: relay::RelayDrive::default(),
+            me: me.clone(),
+            events: Arc::clone(&self.events),
             // 画面を作るかどうかは**報告先が決める**（設計§7-2・§22 読み替え2）
             screen: self.events.screens_enabled().then(|| {
                 screen::TermEmulator::new(
@@ -5673,28 +5758,13 @@ impl SessionManager {
             "確認が出ました（答えを待ちます）"
         );
         session.sync_prompt_meta(self.events.as_ref());
-        if session.drop_screen_relay() {
-            self.emit_screen_relay(session, None);
-        }
+        session.withdraw_screen_relay();
         Some(prompt::PromptWaiter::new(
             Arc::clone(self),
             Arc::clone(session),
             request_id,
             receiver,
         ))
-    }
-
-    fn emit_screen_relay(&self, session: &Session, relay: Option<protocol::ScreenRelay>) {
-        tracing::info!(
-            card_id = %session.card_id,
-            shown = relay.is_some(),
-            lines = relay.as_ref().map_or(0, |relay| relay.text.lines().count()),
-            "画面の中継が変わりました"
-        );
-        self.events.emit(ServerMessage::ScreenRelay {
-            card_id: session.card_id,
-            relay,
-        });
     }
 
     pub fn start_rewind(
@@ -6067,6 +6137,7 @@ impl SessionManager {
         let _guard = self.claude_settings.lock_switch().await;
 
         let resolved = self.aliases.resolve(target);
+        let screen = session.screen_drive.lock().await;
         let Some(mark) = session.request_model(target, resolved.as_ref()).await? else {
             // もう目的のモデルだった。送っていないのでグローバル既定も汚れていない
             return Ok(());
@@ -6076,7 +6147,9 @@ impl SessionManager {
         self.broadcast_session(session);
 
         // **回復は成否によらず必ず走らせる。** 送った時点でグローバル既定は汚れうる
-        session.settle_model_switch(mark).await;
+        let answered = session.answer_switch_confirmation(mark).await;
+        drop(screen);
+        session.await_model_report(answered).await;
         // 解決先は**ここで引き直す。** 確定の過程で [`Self::apply_model_report`] が
         // 別名の解決先を覚えている可能性があり、送る前の値より新しい
         let resolved = self.aliases.resolve(target);
@@ -6359,9 +6432,7 @@ impl SessionManager {
             if changed.any() {
                 self.publish(session, changed);
             }
-            if let Some(relay) = session.sync_screen_relay(now_ms()) {
-                self.emit_screen_relay(session, relay);
-            }
+            session.sync_and_emit_screen_relay(now_ms());
         }
         self.sweep_auto_sleep(&sessions);
     }

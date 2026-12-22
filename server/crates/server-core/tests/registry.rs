@@ -2349,6 +2349,8 @@ async fn 読み直しても自分が持つ接続の確認と中継は消えず�
             text: "Do you trust this folder?\n❯ 1. Yes".to_string(),
             requested_at: 5,
             fading: false,
+            rev: None,
+            styled: None,
         };
         registry
             .apply(

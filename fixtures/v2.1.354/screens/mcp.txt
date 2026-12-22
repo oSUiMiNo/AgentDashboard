@@ -1,0 +1,25 @@
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  MCP servers
+  13 servers
+
+    User MCPs (/home/user/.claude.json)
+    ✘ sample-diagram
+    ✔ sample-workspace       118 tools
+
+    claude.ai
+    ✔ claude.ai Sample Docs      9 tools
+
+    Agent MCPs
+
+    @sample-operator
+  ❯ ◯ sample-gui                  agent-only
+
+    @other-operator
+    ◯ other-mcp                agent-only
+
+    Plugin MCPs (/plugin to manage)
+    ⚠ plugin:sample-a:sample-a   needs sign-in
+    ✘ plugin:sample-b:sample-b
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
