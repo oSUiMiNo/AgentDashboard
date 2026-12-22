@@ -17,6 +17,8 @@ export const Popover = Primitive.Root
 /** 押すと開くところ。**中身は呼ぶ側が決める。** */
 export const PopoverTrigger = Primitive.Trigger
 
+export const PopoverAnchor = Primitive.Anchor
+
 /** 開いたときに出るところ。 */
 export function PopoverContent({
   className,

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { archiveAll, openDashboard, openSession, shotPath, spawnSession } from './helpers'
-import { 届くまで, 当たりの数, 探す語, 始める, 履歴を作る } from './history-sample'
+import { 届くまで, 当たりの数, 探す語, 始める, 履歴を作る, 変更したファイルの一覧を開く } from './history-sample'
 
 const 撮影先 = shotPath('history-view-shots')
 
@@ -145,6 +145,7 @@ test.describe('一覧と中身の動きとタッチ操作', () => {
         ['subagent', 'subagent-entry', 'subagent-content'],
         ['changed-files', 'changed-file-entry', 'changed-files-detail'],
       ]) {
+        if (kind === 'changed-files') await page.getByTestId('session-info').tap()
         await page.getByTestId(`${kind}-toggle`).tap()
         const picker = page.getByTestId(`${kind}-picker`)
         const item = picker.getByTestId(entry).first()
@@ -173,7 +174,7 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
   test('ファイルごとの回数・追加と削除の合計が出て、1つ選ぶと差分が時刻順に出る。失敗は含めない', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     const シート = page.getByTestId('changed-files-picker')
     await expect(シート.getByTestId('changed-file-entry')).toHaveCount(2, 届くまで)
     const 名前 = await シート.getByTestId('changed-file-name').allTextContents()
@@ -203,13 +204,13 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await expect(中身.getByTestId('viewer-position')).toHaveText('1 / 2')
     await page.keyboard.press('Escape')
     await expect(中身).toHaveCount(0)
-    await expect(page.getByTestId('changed-files-toggle')).toBeFocused()
+    await expect(page.getByTestId('session-info')).toBeFocused()
   })
 
   test('「履歴で見る」で、その変更の行へ跳ぶ。サブエージェントの中身とは同時に出さない', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     const 中身 = page.getByTestId('changed-files-viewer')
     await page.getByTestId('changed-files-picker').locator('[data-testid="changed-file-entry"][data-path$="/sub.ts"]').click()
     await 中身.getByTestId('file-change-show').click()
@@ -222,7 +223,7 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await page.getByTestId('subagent-entry').first().click()
     await expect(page.getByTestId('subagent-viewer')).toBeVisible()
     await expect(中身).toHaveCount(0)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     await page.getByTestId('changed-file-entry').first().click()
     await expect(中身).toBeVisible()
     await expect(page.getByTestId('subagent-viewer')).toHaveCount(0)
@@ -231,7 +232,7 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
   test('390px：一覧から中身へ、区画の幅いっぱいに開き、戻れる。横に溢れない', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     const 区画の幅 = (await page.getByTestId('transcript-tree').first().boundingBox())!.width
     const 一覧 = page.getByTestId('changed-files-picker')
     await expect(一覧.getByTestId('changed-file-entry').first()).toBeVisible(届くまで)
@@ -262,7 +263,7 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     const 区画 = page.getByTestId('session-view').first()
     await expect(区画).toBeVisible(届くまで)
     const 区画の幅 = (await 区画.getByTestId('transcript-tree').first().boundingBox())!.width
-    await 区画.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page, 区画)
     await expect(page.getByTestId('changed-file-entry')).toHaveCount(2, 届くまで)
     await 撮る(page, 'changed-files-pjt-side-by-side')
     await page.getByTestId('changed-file-entry').first().click()

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 
+import { ChangedFilesEntry } from '@/components/ChangedFilesSheet/ChangedFilesSheet'
 import { Button } from '@/components/ui/button'
 import { InfoGlyph } from '@/components/ui/glyphs'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -35,12 +36,17 @@ export function SessionInfo({
   cardId,
   usage,
   cost,
+  triggerRef,
+  onChangedFiles,
 }: {
   cardId: CardId
   usage: ContextUsage | null
   cost: SessionCost | null
+  triggerRef: RefObject<HTMLButtonElement | null>
+  onChangedFiles: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const 一覧へ渡した = useRef(false)
   const [圧縮, set圧縮] = useState<圧縮の数>({ state: 'loading' })
   const 窓 = useContextWindow(cardId, usage)
 
@@ -67,9 +73,10 @@ export function SessionInfo({
           type="button"
           variant="ghost"
           size="icon-sm"
+          ref={triggerRef}
           data-testid="session-info"
-          aria-label="このセッションの数字"
-          title="このセッションの数字"
+          aria-label="このセッションの情報"
+          title="このセッションの情報"
           className="ops-raised shrink-0"
         >
           <InfoGlyph />
@@ -79,6 +86,12 @@ export function SessionInfo({
         data-testid="session-info-card"
         align="center"
         className="w-max max-w-[min(22rem,90vw)] min-w-56 p-3"
+        onCloseAutoFocus={(event) => {
+          if (一覧へ渡した.current) {
+            一覧へ渡した.current = false
+            event.preventDefault()
+          }
+        }}
       >
         <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-5 gap-y-2.5 text-xs">
           <行 label="コンテキスト" testId="session-info-tokens">
@@ -148,6 +161,16 @@ export function SessionInfo({
             費用は Claude Code が手元で計算した概算です
           </p>
         )}
+        <div className="mt-3">
+          <ChangedFilesEntry
+            cardId={cardId}
+            onOpen={() => {
+              一覧へ渡した.current = true
+              setOpen(false)
+              onChangedFiles()
+            }}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   )

@@ -611,16 +611,19 @@ describe('SessionView の操作列は、区画の真上', () => {
     expect(並び?.contains(screen.getByTestId('memo-toggle'))).toBe(true)
   })
 
-  it('情報を見る3つの入口は2行目の「i」のすぐ右に、検索・変更したファイル・サブエージェントの順で並ぶ', () => {
+  it('情報を見る入口は2行目の「i」のすぐ右に、検索・サブエージェントの順で並び、変更したファイルは「i」の窓の中に居る', async () => {
     for (const compact of [false, true]) {
       show(meta({ agent_connected: true, claude_session_id: 'sess-1' }), compact)
-      const 入口 = ['history-search-toggle', 'changed-files-toggle', 'subagent-toggle']
+      const 入口 = ['history-search-toggle', 'subagent-toggle']
       for (const id of 入口) {
         expect(rowOf(id), `${id}（compact=${compact}）`).toBe('2')
       }
       const 群 = screen.getByTestId('history-search-toggle').parentElement!
       expect([...群.children].map((one) => one.getAttribute('data-testid'))).toEqual(入口)
       expect(screen.getByTestId('session-info').nextElementSibling).toBe(群)
+      expect(screen.queryByTestId('changed-files-toggle')).toBeNull()
+      await userEvent.click(screen.getByTestId('session-info'))
+      expect(screen.getByTestId('session-info-card')).toContainElement(screen.getByTestId('changed-files-toggle'))
       cleanup()
     }
   })
@@ -1052,13 +1055,52 @@ describe('一覧と中身の開け閉め（閲覧の作り直し §4.4）', { ti
     ])
   }
 
-  async function 中身を開く(kind: 'subagent' | 'changed-files') {
+  async function 一覧を開く(kind: 'subagent' | 'changed-files') {
+    if (kind === 'changed-files') {
+      await userEvent.click(screen.getByTestId('session-info'))
+    }
     await userEvent.click(screen.getByTestId(`${kind}-toggle`))
+  }
+
+  async function 中身を開く(kind: 'subagent' | 'changed-files') {
+    await 一覧を開く(kind)
     await userEvent.click((await screen.findAllByTestId(kind === 'subagent' ? 'subagent-entry' : 'changed-file-entry'))[0]!)
     return screen.findByTestId(`${kind}-viewer`)
   }
 
-  it.each(['subagent-toggle', 'changed-files-toggle', 'history-search-toggle'])(
+  it('「i」の窓の「変更したファイル」を押すと、窓が閉じて一覧が開き、閉じると「i」へ焦点が返る', async () => {
+    renderView()
+    act(() => 中身の材料())
+    await userEvent.click(screen.getByTestId('terminal-toggle'))
+    await userEvent.click(screen.getByTestId('session-info'))
+    expect(screen.getByTestId('changed-files-count')).toHaveTextContent('1 件')
+    await userEvent.click(screen.getByTestId('changed-files-toggle'))
+    expect(screen.getByTestId('session-view')).toHaveAttribute('data-view', 'transcript')
+    expect(screen.queryByTestId('session-info-card')).toBeNull()
+    expect(await screen.findByTestId('changed-files-picker')).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('changed-file-entry')))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('changed-files-picker')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('session-info')))
+    await 中身を開く('changed-files')
+    await userEvent.click(screen.getByTestId('changed-files-back'))
+    expect(document.activeElement).toBe(screen.getByTestId('session-info'))
+  })
+
+  it('変更したファイルの一覧を開いたまま「i」を押すと、一覧が閉じて窓が開いたままになる', async () => {
+    renderView()
+    act(() => 中身の材料())
+    await 一覧を開く('changed-files')
+    expect(screen.getByTestId('changed-files-picker')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('session-info'))
+    await waitFor(() => expect(screen.queryByTestId('changed-files-picker')).toBeNull())
+    expect(screen.getByTestId('session-info-card')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('changed-files-toggle'))
+    expect(screen.queryByTestId('session-info-card')).toBeNull()
+    expect(await screen.findByTestId('changed-files-picker')).toBeInTheDocument()
+  })
+
+  it.each(['subagent-toggle', 'history-search-toggle'])(
     'ターミナル表示で %s を押すと、構造化ビューへ切り替わってから開く',
     async (id) => {
       renderView()
@@ -1086,7 +1128,7 @@ describe('一覧と中身の開け閉め（閲覧の作り直し §4.4）', { ti
     renderView()
     act(() => 中身の材料())
     await userEvent.click(screen.getByTestId('subagent-toggle'))
-    await userEvent.click(screen.getByTestId('changed-files-toggle'))
+    await 一覧を開く('changed-files')
     expect(screen.queryByTestId('subagent-picker')).toBeNull()
     expect(screen.getByTestId('changed-files-picker')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')

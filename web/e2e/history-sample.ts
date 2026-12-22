@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { fireHook, openDashboard, openSession, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
 
 export const 届くまで = { timeout: 30_000 }
@@ -105,10 +105,15 @@ export async function 履歴を作る(page: Page) {
   await fireHook(page, 'SessionStart')
   await writeTranscript(page, 見本を作る())
   await showTranscript(page)
-  await expect(page.getByTestId('changed-files-toggle').first()).toBeVisible(届くまで)
+  await expect(page.getByTestId('session-info').first()).toBeVisible(届くまで)
   await expect(page.getByTestId('transcript-tree').first().getByText(`${探す語} がすべて見つかりました`)).toBeVisible(届くまで)
 }
 
+
+export async function 変更したファイルの一覧を開く(page: Page, 区画: Page | Locator = page) {
+  await 区画.getByTestId('session-info').click()
+  await page.getByTestId('session-info-card').getByTestId('changed-files-toggle').click()
+}
 
 export async function 始める(page: Page) {
   await openDashboard(page)

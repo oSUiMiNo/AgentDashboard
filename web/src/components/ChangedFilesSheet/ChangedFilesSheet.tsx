@@ -8,9 +8,9 @@
  * 1つ選ぶと、そのファイルへの変更を**時刻の古い順**に、履歴の差分と同じ部品（`DiffView`）で出す。
  */
 
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement, type RefObject } from 'react'
 import { Button } from '@/components/ui/button'
-import { ChangedFilesGlyph } from '@/components/ui/glyphs'
+import { ChangedFilesGlyph, ChevronGlyph } from '@/components/ui/glyphs'
 import { DiffView } from '@/components/TranscriptTree/DiffView'
 import { stepKey } from '@/components/Viewer/stepKey'
 import { ViewerFrame } from '@/components/Viewer/ViewerFrame'
@@ -145,6 +145,26 @@ function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls
   )
 }
 
+export function ChangedFilesEntry({ cardId, onOpen }: { cardId: CardId; onOpen: () => void }) {
+  const { files } = useChangedFiles(cardId)
+  return (
+    <button
+      type="button"
+      data-testid="changed-files-toggle"
+      aria-haspopup="dialog"
+      onClick={onOpen}
+      className="prompt-face flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs pointer-coarse:min-h-11"
+    >
+      <ChangedFilesGlyph className="size-4 shrink-0" />
+      <span className="font-medium">変更したファイル</span>
+      <span data-testid="changed-files-count" className="text-muted-foreground ml-auto tabular-nums">
+        {files.length} 件
+      </span>
+      <ChevronGlyph direction="right" className="text-muted-foreground size-3.5 shrink-0" />
+    </button>
+  )
+}
+
 export function ChangedFilesPicker({
   cardId,
   open,
@@ -152,6 +172,7 @@ export function ChangedFilesPicker({
   current,
   onPick,
   trigger,
+  anchor,
   quiet,
 }: {
   cardId: CardId
@@ -159,7 +180,8 @@ export function ChangedFilesPicker({
   onOpenChange: (open: boolean) => void
   current: string | null
   onPick: (path: string) => void
-  trigger: ReactElement
+  trigger?: ReactElement
+  anchor?: RefObject<HTMLElement | null>
   quiet?: string
 }) {
   return (
@@ -171,6 +193,7 @@ export function ChangedFilesPicker({
       current={current}
       onPick={onPick}
       trigger={trigger}
+      anchor={anchor}
       quiet={quiet}
     >
       {(controls) => <FileList cardId={cardId} controls={controls} />}

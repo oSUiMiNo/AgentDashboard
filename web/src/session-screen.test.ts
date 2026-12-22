@@ -271,7 +271,7 @@ describe('「履歴」の帯（§5-2）', () => {
 
   it('床の見出しは、画面の帯が引き受けている', () => {
     // §13.2 の Section Title（15〜18px / Semibold）。`text-[15px]`
-    const h2 = /data-testid="project-name"\s*\n\s*className="([^"]*)"/.exec(SESSION)
+    const h2 = /data-testid="project-name"\s*\n\s*data-edge-fade=""\s*\n\s*className="([^"]*)"/.exec(SESSION)
     expect(h2, 'project-name の見出しが見つからない').not.toBeNull()
     expect(h2![1]).toContain('text-[15px]')
     expect(h2![1]).toContain('font-semibold')
@@ -415,8 +415,8 @@ describe('操作列（§5-5）', () => {
     // **枠を外したので、盛り上がりは持たない**（2026-12-07 の要望62）。
     // `box-shadow:` の有無だけを見ると `none` でも通ってしまうので、名指しで見る
     expect(CONTROLS).toMatch(/\.ops-raised \{[\s\S]*?box-shadow: none;/)
-    // 拡大縮小・終了・**枝分かれ**（ブランチ設計§7-2）・**メモ**・**サブエージェント**・**検索**・**変更したファイル**の7つ。電源は別の器を持っている
-    expect(SESSION.match(/ops-raised/g) ?? []).toHaveLength(7)
+    // 拡大縮小・終了・**枝分かれ**（ブランチ設計§7-2）・**メモ**・**サブエージェント**・**検索**の6つ。電源は別の器を持っている
+    expect(SESSION.match(/ops-raised/g) ?? []).toHaveLength(6)
   })
 
   it('塗るのは電源の点灯だけ（4つとも同じ盛り上がりにしない）', () => {

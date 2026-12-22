@@ -8,7 +8,7 @@ import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTermina
 const 撮影先 = shotPath('ops-info-row')
 const 届くまで = { timeout: 30_000 }
 const 走っている数 = 12
-const 入口 = ['history-search-toggle', 'changed-files-toggle', 'subagent-toggle']
+const 入口 = ['session-info', 'history-search-toggle', 'subagent-toggle']
 
 test.afterEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -138,7 +138,7 @@ async function 撮る(page: Page, 区画: Locator, 名前: string) {
   await 区画.getByTestId('session-ops').screenshot({ path: join(撮影先, `${名前}.png`) })
 }
 
-test('情報を見る3つの入口は下の段に並び、走っている数が2桁でも欠けずに読める（単独・狭い画面・横並び）', async ({ page }) => {
+test('情報を見る入口は下の段に並び、走っている数が2桁でも欠けずに読める（単独・狭い画面・横並び）', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await 始める(page)
   const 区画 = page.getByTestId('session-view').first()

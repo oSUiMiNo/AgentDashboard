@@ -15,7 +15,7 @@ import {
   WORK_DIR,
   writeTranscript,
 } from './helpers'
-import { 届くまで, 始める, 探す語 } from './history-sample'
+import { 届くまで, 始める, 探す語, 変更したファイルの一覧を開く } from './history-sample'
 
 const PROJECT_DIR = path.join(WORK_DIR, 'adash-e2e-r2-view')
 const 候補の行 = '[data-testid="at-menu"] [role="option"]'
@@ -95,7 +95,7 @@ test.describe('中身の表示と入力欄', () => {
 
   test('390px：変更ファイルの中身の末尾は入力欄に隠れず、Tab で一周しても、隠れて押せるものが残らない', async ({ page }) => {
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     await page.getByTestId('changed-files-picker').locator('[data-testid="changed-file-entry"][data-path$="/a.ts"]').click()
     const 面 = page.getByTestId('changed-files-detail')
     await expect(面.getByTestId('file-change')).toHaveCount(2)
@@ -140,7 +140,7 @@ test.describe('中身の表示と入力欄', () => {
 
   test('390px：変更ファイルの中身を開いたまま虫めがねを押すと、中身が閉じて検索の枠が出て入力に入る', async ({ page }) => {
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     await page.getByTestId('changed-file-entry').first().click()
     await expect(page.getByTestId('changed-files-viewer')).toBeVisible()
     const toggle = page.getByTestId('history-search-toggle')
@@ -235,7 +235,7 @@ test.describe('動きを減らす設定', () => {
   test('アプリ側で動きを止めているとき、押している間も縮まない。止めていなければ縮む', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await 始める(page)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     const entry = page.getByTestId('changed-files-picker').getByTestId('changed-file-entry').first()
     await expect(entry).toBeVisible(届くまで)
     const pressedScale = async () => {
@@ -251,7 +251,7 @@ test.describe('動きを減らす設定', () => {
     await page.request.put('/api/settings', { data: { motion_quiet: 'still' } })
     await page.reload()
     await expect(page.getByTestId('session-view')).toHaveAttribute('data-quiet', 'still', 届くまで)
-    await page.getByTestId('changed-files-toggle').click()
+    await 変更したファイルの一覧を開く(page)
     await expect(entry).toBeVisible(届くまで)
     await expect.poll(pressedScale).toBe('none')
   })

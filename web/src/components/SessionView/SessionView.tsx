@@ -30,7 +30,6 @@ import { sessionTarget } from '@/lib/annotationTarget'
 import { Button } from '@/components/ui/button'
 import {
   BranchGlyph,
-  ChangedFilesGlyph,
   CloseGlyph,
   NoteGlyph,
   PencilGlyph,
@@ -181,7 +180,7 @@ export function SessionView({
   const 履歴の枠 = useRef<HTMLDivElement>(null)
   const 履歴の区画 = useRef<HTMLDivElement>(null)
   const 検索の入口 = useRef<HTMLButtonElement>(null)
-  const 変更ファイルの入口 = useRef<HTMLButtonElement>(null)
+  const 情報の入口 = useRef<HTMLButtonElement>(null)
   const 実行中のサブエージェント = useRunningSubagentCount(cardId)
   const サブエージェントの入口 = useRef<HTMLButtonElement>(null)
   const メモの入口 = useRef<HTMLButtonElement>(null)
@@ -353,28 +352,6 @@ export function SessionView({
       >
         <SearchGlyph className="size-3.5" />
       </Button>
-      <ChangedFilesPicker
-        cardId={session.card_id}
-        open={開いている一覧 === 'changed' && 履歴を見せている}
-        onOpenChange={(open) => 一覧を開け閉めする('changed', open)}
-        current={開いている変更ファイル}
-        onPick={変更ファイルを見る}
-        quiet={quiet === 'lively' ? undefined : quiet}
-        trigger={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            ref={変更ファイルの入口}
-            data-testid="changed-files-toggle"
-            title="このセッションで変えたファイル"
-            aria-label="このセッションで変えたファイル"
-            className="ops-raised shrink-0"
-          >
-            <ChangedFilesGlyph className="size-3.5" />
-          </Button>
-        }
-      />
       <SubagentPicker
         cardId={session.card_id}
         open={開いている一覧 === 'subagent' && 履歴を見せている}
@@ -957,6 +934,17 @@ export function SessionView({
               cardId={session.card_id}
               usage={isEnded(session.status) ? null : (session.context_usage ?? null)}
               cost={session.cost ?? null}
+              triggerRef={情報の入口}
+              onChangedFiles={() => 一覧を開け閉めする('changed', true)}
+            />
+            <ChangedFilesPicker
+              cardId={session.card_id}
+              open={開いている一覧 === 'changed' && 履歴を見せている}
+              onOpenChange={(open) => 一覧を開け閉めする('changed', open)}
+              current={開いている変更ファイル}
+              onPick={変更ファイルを見る}
+              quiet={quiet === 'lively' ? undefined : quiet}
+              anchor={情報の入口}
             />
             {!情報の群を別の行へ && 情報の群}
             {/* **更新間隔だけが残る。** ボタンは1行目の操作の群へ移った（設計§17-6） */}
@@ -1014,7 +1002,7 @@ export function SessionView({
                 quiet={quiet === 'lively' ? undefined : quiet}
                 onBack={() => {
                   set開いている変更ファイル(null)
-                  変更ファイルの入口.current?.focus()
+                  情報の入口.current?.focus()
                 }}
                 onShowInHistory={(nodeId) => {
                   if (!revealNode(session.card_id, nodeId)) {

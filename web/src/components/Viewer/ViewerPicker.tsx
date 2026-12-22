@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 const FILTER_OVER = 8
 const ITEM = '[data-pick-key]'
@@ -33,6 +33,7 @@ export function ViewerPicker({
   open,
   onOpenChange,
   trigger,
+  anchor,
   current,
   onPick,
   quiet,
@@ -42,7 +43,8 @@ export function ViewerPicker({
   title: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  trigger: ReactElement
+  trigger?: ReactElement
+  anchor?: RefObject<HTMLElement | null>
   current: string | null
   onPick: (key: string) => void
   quiet?: string
@@ -59,7 +61,8 @@ export function ViewerPicker({
   }
   return (
     <Popover open={open} onOpenChange={change}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      {trigger && <PopoverTrigger asChild>{trigger}</PopoverTrigger>}
+      {anchor && <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />}
       <PopoverContent
         data-testid={`${kind}-picker`}
         data-viewer-picker=""
@@ -80,6 +83,9 @@ export function ViewerPicker({
           if (picked.current) {
             picked.current = false
             event.preventDefault()
+          } else if (anchor) {
+            event.preventDefault()
+            anchor.current?.focus()
           }
         }}
         onEscapeKeyDown={(event) => {
