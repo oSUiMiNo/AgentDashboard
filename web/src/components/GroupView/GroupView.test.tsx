@@ -144,7 +144,7 @@ describe('PJT 専用画面', () => {
     // （2026-12-06 の要望51）。`absolute` だと取り合いの器の上端で切れ、
     // PJT 名の行の背面に背景が回らない
     expect(panel.className).toContain('md:fixed')
-    expect(panel.className).toContain('md:top-[27.5px]')
+    expect(panel.className).toContain('md:top-[calc(27.5px+var(--notice-h,0px))]')
     expect(panel.className).toContain('md:bottom-0')
     expect(panel.className).toContain('md:w-[var(--files-folder-w,20rem)]')
     // 狭い画面用の閉じる操作がある（参考の ✕ にあたるもの）

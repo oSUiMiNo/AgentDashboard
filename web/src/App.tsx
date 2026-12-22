@@ -14,7 +14,7 @@
  */
 
 import { MotionConfig } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BrowserRouter,
   Link,
@@ -364,46 +364,48 @@ function Shell() {
         )}
       </header>
 
-      {/*
-        構造化ビューだけが壊れている状態を、はっきり見せる（設計§11）。
-        「履歴が出ないのでツールごと使えない」と思わせないことが目的で、
-        ターミナルと指示送信が無傷であることを明記する
-      */}
-      {parserState === 'degraded' && (
-        <div
-          data-testid="parser-banner"
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
-        >
-          構造化ビューは縮退中です。ターミナルと指示送信はそのまま使えます。
-          {parserDetail && (
-            <span className="text-muted-foreground ml-2 text-xs">
-              {parserDetail}
-            </span>
-          )}
-        </div>
-      )}
+      <NoticeBands>
+        {/*
+          構造化ビューだけが壊れている状態を、はっきり見せる（設計§11）。
+          「履歴が出ないのでツールごと使えない」と思わせないことが目的で、
+          ターミナルと指示送信が無傷であることを明記する
+        */}
+        {parserState === 'degraded' && (
+          <div
+            data-testid="parser-banner"
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+          >
+            構造化ビューは縮退中です。ターミナルと指示送信はそのまま使えます。
+            {parserDetail && (
+              <span className="text-muted-foreground ml-2 text-xs">
+                {parserDetail}
+              </span>
+            )}
+          </div>
+        )}
 
-      {/*
-        サーバ同士の連絡が切れている状態を、はっきり見せる（セルフホスト化設計§12）。
-        このサーバの中で完結する更新は届き続けるので、症状は「一部だけ古い」という
-        分かりにくい形になる。何が止まっているかまで書かないと読み解けない
-      */}
-      {busState === 'degraded' && (
-        <div
-          data-testid="bus-banner"
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
-        >
-          サーバ同士の連絡が切れています。別のサーバに繋がっている PC
-          の更新だけが止まります。
-          {busDetail && (
-            <span className="text-muted-foreground ml-2 text-xs">
-              {busDetail}
-            </span>
-          )}
-        </div>
-      )}
+        {/*
+          サーバ同士の連絡が切れている状態を、はっきり見せる（セルフホスト化設計§12）。
+          このサーバの中で完結する更新は届き続けるので、症状は「一部だけ古い」という
+          分かりにくい形になる。何が止まっているかまで書かないと読み解けない
+        */}
+        {busState === 'degraded' && (
+          <div
+            data-testid="bus-banner"
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+          >
+            サーバ同士の連絡が切れています。別のサーバに繋がっている PC
+            の更新だけが止まります。
+            {busDetail && (
+              <span className="text-muted-foreground ml-2 text-xs">
+                {busDetail}
+              </span>
+            )}
+          </div>
+        )}
 
-      <ServerChangedBanner />
+        <ServerChangedBanner />
+      </NoticeBands>
 
       {/*
         最前面のトースト（トーストとベル設計§8-2）。**`Shell` の直下に置く**——
@@ -441,6 +443,32 @@ function Shell() {
       )}
 
     </main>
+  )
+}
+
+function NoticeBands({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const bands = ref.current
+    if (!bands) return
+    const root = document.documentElement
+    const write = () => {
+      const height = bands.offsetHeight
+      const gap = parseFloat(getComputedStyle(bands).rowGap) || 0
+      root.style.setProperty('--notice-h', height === 0 ? '0px' : `${height + gap}px`)
+    }
+    write()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(write)
+    observer?.observe(bands)
+    return () => {
+      observer?.disconnect()
+      root.style.removeProperty('--notice-h')
+    }
+  }, [])
+  return (
+    <div ref={ref} data-testid="notice-bands" className="flex flex-col gap-1 empty:hidden md:gap-2">
+      {children}
+    </div>
   )
 }
 
