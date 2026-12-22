@@ -11,6 +11,8 @@
 //! `/effort <段階>` は効くが `~/.claude/settings.json` に保存され、以後の全セッションの
 //! 既定を汚すので使わない。
 
+use std::cmp::Ordering;
+
 use protocol::EFFORT_LEVELS;
 
 pub const OPEN_COMMAND: &str = "/effort";
@@ -27,6 +29,29 @@ pub struct Slider {
     pub levels: Vec<&'static str>,
     pub at: usize,
     pub commit: Option<Commit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Right,
+    Left,
+    Commit(Commit),
+    Wait,
+    NoSessionOnly,
+    NotOffered,
+}
+
+pub fn next_step(slider: &Slider, level: &str) -> Step {
+    let Some(target) = slider.levels.iter().position(|one| *one == level) else {
+        return Step::NotOffered;
+    };
+    match (target.cmp(&slider.at), slider.commit) {
+        (Ordering::Greater, _) => Step::Right,
+        (Ordering::Less, _) => Step::Left,
+        (Ordering::Equal, None) => Step::NoSessionOnly,
+        (Ordering::Equal, Some(Commit::Enter)) if target + 1 != slider.levels.len() => Step::Wait,
+        (Ordering::Equal, Some(commit)) => Step::Commit(commit),
+    }
 }
 
 pub fn read_slider(screen: &str) -> Option<Slider> {
@@ -137,6 +162,35 @@ mod tests {
             保存だけ.commit, None,
             "★保存しか無い画面で確定してはいけない"
         );
+    }
+
+    #[test]
+    fn 最大でない段階では_enter_で決めない() {
+        let 読む = |桁, 案内| read_slider(&画面(桁, 案内)).expect("読める");
+        let (この会話, 最大の案内) = (
+            "s to use this session only · enter to save",
+            "enter to use this session only",
+        );
+        assert_eq!(next_step(&読む(10, この会話), "xhigh"), Step::Right);
+        assert_eq!(next_step(&読む(30, この会話), "low"), Step::Left);
+        assert_eq!(
+            next_step(&読む(20, この会話), "high"),
+            Step::Commit(Commit::SessionKey)
+        );
+        assert_eq!(
+            next_step(&読む(40, 最大の案内), "max"),
+            Step::Commit(Commit::Enter)
+        );
+        assert_eq!(
+            next_step(&読む(20, 最大の案内), "high"),
+            Step::Wait,
+            "★案内の行が描き替わる前に Enter を押すと、既定として保存される"
+        );
+        assert_eq!(
+            next_step(&読む(20, "enter to save"), "high"),
+            Step::NoSessionOnly
+        );
+        assert_eq!(next_step(&読む(20, この会話), "ultra"), Step::NotOffered);
     }
 
     #[test]

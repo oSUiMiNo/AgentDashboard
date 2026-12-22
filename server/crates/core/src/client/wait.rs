@@ -120,7 +120,7 @@ pub fn note_revive_answer_timeout(error: ClientError) -> ClientError {
 
 pub const MODEL_CAP: Duration = Duration::from_secs(60);
 pub const MODE_CAP: Duration = Duration::from_secs(60);
-/// エフォートの切替。`/effort` の画面を開いて動かすのに1秒ほど（上限12秒）。
+/// エフォートの切替。`/effort` の画面を開いて動かすのに1秒ほど（上限16秒）。
 /// あとの待ちは `statusLine` が次に確定値を告げるまで（既定3秒ごと）
 pub const EFFORT_CAP: Duration = Duration::from_secs(30);
 /// 確認への答え。答えを渡してから結果（`PromptResult`）が届くまでは1往復ぶん

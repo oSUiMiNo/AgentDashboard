@@ -83,6 +83,7 @@ while IFS= read -rsn1 -d '' ch; do
       case "$seq" in
         C) if ((at < 4)); then at=$((at + 1)); fi; note C; draw_slider ;;
         D) if ((at > 0)); then at=$((at - 1)); fi; note D; draw_slider ;;
+        Z) note Z ;;
       esac
       continue
     fi
@@ -761,15 +762,10 @@ async fn 保存するキーしか無いエフォートの画面では_確定せ�
     画面.フッタを出す().await;
     let err = 画面.session.request_effort("high").await.expect_err("断る");
     assert!(err.to_string().contains("このセッションの間だけ"), "{err}");
-    let 締切 = Instant::now() + Duration::from_secs(4);
-    while 画面.端末に届いたキー().last().map(String::as_str) != Some("esc") {
-        assert!(
-            Instant::now() < 締切,
-            "★画面が開いたまま残る: {:?}",
-            画面.端末に届いたキー()
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    assert!(
+        !画面.session.rendered_screen().contains("tab to toggle"),
+        "★断った時点で、画面がまだ開いている（待っていた指示がこの画面へ入る）"
+    );
     assert_eq!(画面.端末に届いたキー(), ["C", "esc"]);
 }
 
@@ -835,4 +831,71 @@ async fn 選択画面が開いている間は_モデルもエフォートも打�
         前,
         "★開いている選択画面へ打ち込んだ"
     );
+}
+
+#[tokio::test]
+async fn エフォートの画面を動かしている間に頼んだモードの切り替えは_その画面へ打ち込まない() {
+    let 画面 = 起こす("effort-mode").await;
+    画面.フッタを出す().await;
+    let (session, 替える側) = (Arc::clone(&画面.session), Arc::clone(&画面.session));
+    let 切替 = tokio::spawn(async move { session.request_effort("xhigh").await });
+    let 締切 = Instant::now() + Duration::from_secs(8);
+    while !画面.session.scrollback_text().contains("tab to toggle") {
+        assert!(Instant::now() < 締切, "画面が開かない");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let モード = tokio::spawn(async move {
+        替える側
+            .switch_permission_mode(&protocol::PermissionMode::new("plan"))
+            .await
+    });
+    切替.await.expect("終わる").expect("替わる");
+    assert_eq!(
+        画面.端末に届いたキー()[..3],
+        ["C", "C", "s:xhigh"],
+        "★モードのキーがエフォートの画面へ入った"
+    );
+    モード.abort();
+}
+
+#[tokio::test]
+async fn モデルの確かめが開いたまま残ったら_待っていた指示を打ち込まずに断る() {
+    let 画面 = 起こす("switch-left-open").await;
+    let 切替 = 画面.モデルを選ぶ("fable").await;
+    let 締切 = Instant::now() + Duration::from_secs(8);
+    while 画面.session.meta().model_requested.is_none() {
+        assert!(Instant::now() < 締切, "切替を送っていない");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let err = 画面
+        .session
+        .send_instruction("次の指示")
+        .await
+        .expect_err("★開いたままの確かめへ、指示を打ち込んだ");
+    assert!(err.to_string().contains("開いたまま"), "{err}");
+    切替.await.expect("終わる");
+    assert_eq!(画面.端末に届いたキー(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn 人があとから確かめに答えても_利用者の既定のモデルは元へ戻る() {
+    let 画面 = 起こす("switch-recover").await;
+    let 設定 = 画面.置き場.join("settings.json");
+    std::fs::write(&設定, "{\n  \"model\": \"opus\"\n}\n").expect("書ける");
+    画面.manager.claude_settings().refresh_default();
+    画面.モデルを選ぶ("fable").await.await.expect("終わる");
+    assert!(画面.session.meta().model_requested.is_none());
+    std::fs::write(&設定, "{\n  \"model\": \"fable\"\n}\n").expect("書ける");
+    画面
+        .session
+        .write_terminal_input(b"\r")
+        .expect("答えられる");
+    let 締切 = Instant::now() + Duration::from_secs(8);
+    while !std::fs::read_to_string(&設定)
+        .expect("読める")
+        .contains("opus")
+    {
+        assert!(Instant::now() < 締切, "★既定のモデルが fable のまま残った");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

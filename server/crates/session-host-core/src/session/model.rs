@@ -48,6 +48,15 @@ pub fn looks_like_confirmation(screen: &str) -> bool {
         .any(|marker| plain.contains(&squeeze(marker).to_lowercase()))
 }
 
+pub fn confirmation_is_open(screen: &str) -> bool {
+    let plain = squeeze(&strip_ansi(screen)).to_lowercase();
+    let last = SWITCH_CONFIRM_MARKERS
+        .iter()
+        .filter_map(|marker| plain.rfind(&squeeze(marker).to_lowercase()))
+        .max();
+    last.is_some_and(|at| plain[at..].contains("esctocancel"))
+}
+
 /// TUI へ送る1行を組み立てる。
 ///
 /// 送るのはこれだけ。実際の書き込みは [`super::Session::send_instruction`] が担う
@@ -389,6 +398,16 @@ mod tests {
         // 画面で見えている形のまま照合すると、単体テストは通るのに実物で一致しない
         assert!(looks_like_confirmation("Switchmodel?"));
         assert!(looks_like_confirmation("\u{1b}[32mSwitch\u{1b}[0m model?"));
+    }
+
+    #[test]
+    fn 確認画面が開いているかは_目印のあとに閉じ方の案内があるかで見る() {
+        let 開いている = "Switch model?\n ❯ 1. Yes\n enter to confirm · esc to cancel";
+        assert!(confirmation_is_open(開いている));
+        assert!(!confirmation_is_open(
+            "esc to cancel\n> Switch model? と聞かれた話\n⏵⏵ auto mode on"
+        ));
+        assert!(!confirmation_is_open(""));
     }
 
     #[test]

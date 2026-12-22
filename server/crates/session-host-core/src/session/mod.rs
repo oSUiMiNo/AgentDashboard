@@ -232,7 +232,11 @@ const MODEL_STEP: Duration = Duration::from_millis(200);
 /// 会話が進んでいるときだけ出る。出ないほうが普通なので、短く切って先へ進む。
 const MODEL_CONFIRM_WAIT: Duration = Duration::from_secs(4);
 const MODEL_CONFIRM_MOVE_SETTLE: Duration = Duration::from_secs(1);
-const EFFORT_OPEN_WAIT: Duration = Duration::from_secs(4);
+const EFFORT_OPEN_WAIT: Duration = Duration::from_secs(8);
+const EFFORT_CLOSE_WAIT: Duration = Duration::from_secs(4);
+const UNANSWERED_CONFIRM_WATCH: Duration = Duration::from_secs(30 * 60);
+const UNANSWERED_CONFIRM_STEP: Duration = Duration::from_millis(500);
+const UNANSWERED_CONFIRM_SETTLE: Duration = Duration::from_secs(2);
 const EFFORT_DRIVE_WAIT: Duration = Duration::from_secs(8);
 const EFFORT_STEP: Duration = Duration::from_millis(40);
 const EFFORT_KEY_REACTION: Duration = Duration::from_millis(1_500);
@@ -1698,6 +1702,7 @@ impl Session {
         &self,
         target: &PermissionMode,
     ) -> Result<PermissionMode, SwitchError> {
+        let _screen = self.screen_drive.lock().await;
         let start = self.read_footer_mode().ok_or(SwitchError::Unreadable)?;
         if &start == target {
             self.store_permission_mode(start.clone());
@@ -2009,10 +2014,24 @@ impl Session {
             .await
             .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
         let result = self.drive_effort_slider(level, since).await;
-        if result.is_err() && effort::read_slider(&self.rendered_screen()).is_some() {
-            self.send_key(b"\x1b", "エフォートの画面を閉じる");
+        if result.is_err() {
+            self.close_effort_slider().await;
         }
         result
+    }
+
+    async fn close_effort_slider(&self) {
+        let deadline = tokio::time::Instant::now() + EFFORT_CLOSE_WAIT;
+        let mut pressed: Option<tokio::time::Instant> = None;
+        while tokio::time::Instant::now() < deadline
+            && effort::read_slider(&self.rendered_screen()).is_some()
+        {
+            if pressed.is_none_or(|at| at.elapsed() >= EFFORT_KEY_REACTION) {
+                self.send_key(b"\x1b", "エフォートの画面を閉じる");
+                pressed = Some(tokio::time::Instant::now());
+            }
+            tokio::time::sleep(EFFORT_STEP).await;
+        }
     }
 
     async fn drive_effort_slider(&self, level: &str, since: u64) -> Result<(), EffortSwitchError> {
@@ -2022,6 +2041,7 @@ impl Session {
         let mut committed = false;
         let mut seen: Option<effort::Slider> = None;
         let mut pressed: Option<(usize, tokio::time::Instant)> = None;
+        let mut gone: Option<tokio::time::Instant> = None;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(EFFORT_STEP).await;
             let slider = (opened || self.scrollback_since(since, FOOTER_TAIL).contains('▲'))
@@ -2034,38 +2054,45 @@ impl Session {
                 if !opened && tokio::time::Instant::now() >= opened_by {
                     return Err(EffortSwitchError::NotOpened);
                 }
+                let since_gone = *gone.get_or_insert_with(tokio::time::Instant::now);
+                if opened && since_gone.elapsed() >= EFFORT_KEY_REACTION {
+                    return Err(EffortSwitchError::NoResponse);
+                }
                 seen = None;
                 continue;
             };
             opened = true;
+            gone = None;
             let steady = seen.as_ref() == Some(&slider);
             seen = Some(slider.clone());
             if !steady {
                 continue;
             }
-            let Some(target) = slider.levels.iter().position(|one| *one == level) else {
+            let step = effort::next_step(&slider, level);
+            if step == effort::Step::NotOffered {
                 return Err(EffortSwitchError::NotOffered {
                     level: level.to_string(),
                     offered: slider.levels.join("・"),
                 });
-            };
+            }
             let waiting = pressed
                 .is_some_and(|(from, at)| from == slider.at && at.elapsed() < EFFORT_KEY_REACTION);
             if waiting {
                 continue;
             }
-            let (key, what): (&[u8], _) = match (target.cmp(&slider.at), slider.commit) {
-                (std::cmp::Ordering::Greater, _) => (b"\x1b[C", "エフォートを上げる"),
-                (std::cmp::Ordering::Less, _) => (b"\x1b[D", "エフォートを下げる"),
-                (std::cmp::Ordering::Equal, Some(effort::Commit::SessionKey)) => {
+            let (key, what): (&[u8], _) = match step {
+                effort::Step::Right => (b"\x1b[C", "エフォートを上げる"),
+                effort::Step::Left => (b"\x1b[D", "エフォートを下げる"),
+                effort::Step::Commit(commit) => {
                     committed = true;
-                    (b"s", "エフォートの確定（このセッションだけ）")
+                    let key: &[u8] = match commit {
+                        effort::Commit::SessionKey => b"s",
+                        effort::Commit::Enter => b"\r",
+                    };
+                    (key, "エフォートの確定（このセッションだけ）")
                 }
-                (std::cmp::Ordering::Equal, Some(effort::Commit::Enter)) => {
-                    committed = true;
-                    (b"\r", "エフォートの確定（このセッションだけ）")
-                }
-                (std::cmp::Ordering::Equal, None) => return Err(EffortSwitchError::NoSessionOnly),
+                effort::Step::NoSessionOnly => return Err(EffortSwitchError::NoSessionOnly),
+                effort::Step::Wait | effort::Step::NotOffered => continue,
             };
             self.send_key(key, what);
             pressed = Some((slider.at, tokio::time::Instant::now()));
@@ -2393,8 +2420,22 @@ impl Session {
     }
 
     async fn write_instruction(&self, text: &str, attachments: &[String]) -> anyhow::Result<()> {
-        let _screen = self.screen_drive.lock().await;
+        let _screen = self.screen_after_drive().await?;
         self.write_instruction_now(text, attachments).await
+    }
+
+    async fn screen_after_drive(&self) -> anyhow::Result<tokio::sync::MutexGuard<'_, ()>> {
+        if let Ok(screen) = self.screen_drive.try_lock() {
+            return Ok(screen);
+        }
+        let screen = self.screen_drive.lock().await;
+        let left = self.rendered_screen();
+        if effort::read_slider(&left).is_some() || model::confirmation_is_open(&left) {
+            anyhow::bail!(
+                "切り替えの確かめの画面が開いたままなので、指示は送っていません。先に、その画面に答えてください"
+            );
+        }
+        Ok(screen)
     }
 
     async fn write_instruction_now(
@@ -2470,6 +2511,7 @@ impl Session {
     /// **確かめられないまま確定しない。** 確定だけが通ると、**本文の無い空の送信**に
     /// なって相手のターンを1つ消費する（`await_image_marks` が確定を送らないのと同じ筋）。
     pub async fn send_command_confirmed(&self, text: &str) -> anyhow::Result<()> {
+        let _screen = self.screen_after_drive().await?;
         let _sending = self.begin_send()?;
         let (body, submit) = input::encode_parts(text);
         // 探す相手は**送る文そのもの**。TUI は入力欄を描き直すので、書いた直後の
@@ -6138,6 +6180,9 @@ impl SessionManager {
 
         let resolved = self.aliases.resolve(target);
         let screen = session.screen_drive.lock().await;
+        let sending = session
+            .begin_send()
+            .map_err(|err| ModelSwitchError::Write(format!("{err:#}")))?;
         let Some(mark) = session.request_model(target, resolved.as_ref()).await? else {
             // もう目的のモデルだった。送っていないのでグローバル既定も汚れていない
             return Ok(());
@@ -6148,6 +6193,7 @@ impl SessionManager {
 
         // **回復は成否によらず必ず走らせる。** 送った時点でグローバル既定は汚れうる
         let answered = session.answer_switch_confirmation(mark).await;
+        drop(sending);
         drop(screen);
         session.await_model_report(answered).await;
         // 解決先は**ここで引き直す。** 確定の過程で [`Self::apply_model_report`] が
@@ -6155,9 +6201,34 @@ impl SessionManager {
         let resolved = self.aliases.resolve(target);
         let outcome = self.claude_settings.recover(target, resolved.as_ref());
         tracing::debug!(card_id = %session.card_id, "グローバル既定の回復: {outcome:?}");
+        if !answered {
+            self.recover_after_unanswered_confirmation(session, target);
+        }
 
         self.broadcast_session(session);
         Ok(())
+    }
+
+    fn recover_after_unanswered_confirmation(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        target: &ModelId,
+    ) {
+        let (manager, session, target) = (Arc::clone(self), Arc::clone(session), target.clone());
+        tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + UNANSWERED_CONFIRM_WATCH;
+            while tokio::time::Instant::now() < deadline
+                && !matches!(session.meta().status, SessionStatus::Ended { .. })
+                && model::confirmation_is_open(&session.rendered_screen())
+            {
+                tokio::time::sleep(UNANSWERED_CONFIRM_STEP).await;
+            }
+            tokio::time::sleep(UNANSWERED_CONFIRM_SETTLE).await;
+            let _guard = manager.claude_settings.lock_switch().await;
+            let resolved = manager.aliases.resolve(&target);
+            let outcome = manager.claude_settings.recover(&target, resolved.as_ref());
+            tracing::info!(card_id = %session.card_id, "人が答えた切り替えの確かめのあとの、グローバル既定の回復: {outcome:?}");
+        });
     }
 
     /// `statusLine` が知らせてきたコンテキスト使用率を取り込む（コンテキスト残量設計§1）。
