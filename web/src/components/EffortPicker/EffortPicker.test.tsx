@@ -6,6 +6,7 @@ import {
   applySessionSnapshot,
   clearSessions,
   patchSessionEffort,
+  setCardError,
 } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 
@@ -135,6 +136,24 @@ describe('EffortPicker', () => {
 
     await screen.findByText('high')
     expect(screen.getByTestId('effort-picker').dataset.requested).toBe('')
+  })
+
+  it('断りが届いたら、8秒を待たずに切替中をやめて今の値に戻る', async () => {
+    useWsStore.setState({ setEffort: vi.fn() })
+    applySessionSnapshot([meta({ effort: 'high' })])
+    setCardError(CARD, '前の断り', 'effort')
+    render(<EffortPicker cardId={CARD} />)
+    await 開く()
+    await userEvent.click(screen.getByRole('option', { name: /^max/ }))
+    expect(screen.getByTestId('effort-picker')).toBeDisabled()
+
+    act(() => setCardError(CARD, '別の断り', 'model'))
+    expect(screen.getByTestId('effort-picker')).toBeDisabled()
+
+    act(() => setCardError(CARD, 'エフォートの画面が開かなかった', 'effort'))
+    const picker = screen.getByTestId('effort-picker')
+    expect(picker).not.toBeDisabled()
+    expect(picker).toHaveTextContent('high')
   })
 
   it('約8秒待っても値が変わらなければ、切替中をやめて今の値に戻る', async () => {

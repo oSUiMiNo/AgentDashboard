@@ -3,8 +3,8 @@
  *
  * # 値の出どころと確定
  *
- * いまの段階は `statusLine` が告げる値（`SessionMeta.effort`）で、切替は `/effort <段階> s` を
- * 端末へ打つ（`s` はこのセッションの間だけ。設定ファイルを書き換えない）。**確定は
+ * いまの段階は `statusLine` が告げる値（`SessionMeta.effort`）で、切替はサーバが `/effort` の
+ * 画面を動かして行う（このセッションの間だけ。設定ファイルを書き換えない）。**確定は
  * `statusLine` の側が告げる**ので、選んだ直後は「切替中」の面で出して無効化し、新しい値が
  * 届いたら確定表示へ戻る。モデルが指定の段階に対応しないときは、使える最高段階へ落ちた値が
  * 告げられる（それも「届いた」として確定する）。
@@ -24,7 +24,7 @@ import {
   SelectTrigger,
 } from '@/components/ui/select'
 import { EFFORT_LEVELS, NEUTRAL_FACE, type CardId, type EffortLevel } from '@/lib/protocol'
-import { useSessionEffort } from '@/stores/sessions'
+import { useCardNotices, useSessionEffort } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 
 interface Props {
@@ -49,6 +49,7 @@ interface Pending {
   level: string
   /** 選んだ時点で出ていた値。**これと違う値が届いたら確定とみなす** */
   from: string | null
+  refusedBefore: number
 }
 
 export function EffortPicker({ cardId }: Props) {
@@ -58,12 +59,13 @@ export function EffortPicker({ cardId }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const current = effort ?? null
+  const refused = useCardNotices(cardId).findLast((notice) => notice.kind === 'effort')?.seq ?? 0
 
   useEffect(() => {
-    if (pending !== null && current !== pending.from) {
+    if (pending !== null && (current !== pending.from || refused !== pending.refusedBefore)) {
       setPending(null)
     }
-  }, [current, pending])
+  }, [current, pending, refused])
 
   useEffect(() => {
     if (pending === null) {
@@ -89,7 +91,7 @@ export function EffortPicker({ cardId }: Props) {
     <Select
       value={pending?.level ?? current ?? 言い当てられない}
       onValueChange={(next) => {
-        setPending({ level: next, from: current })
+        setPending({ level: next, from: current, refusedBefore: refused })
         setEffort(cardId, next)
       }}
       disabled={unavailable || switching}
