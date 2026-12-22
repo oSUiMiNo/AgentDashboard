@@ -25,6 +25,7 @@ import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
 import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
+import { readableNodes } from '@/lib/readableNodes'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
@@ -1239,7 +1240,8 @@ function schedule() {
 }
 
 /** サーバからの `transcript_append` を取り込む。 */
-export function appendNodes(cardId: CardId, nodes: TreeNode[], delivery?: Pick<Batch, 'source' | 'epoch'>) {
+export function appendNodes(cardId: CardId, received: TreeNode[], delivery?: Pick<Batch, 'source' | 'epoch'>) {
+  const nodes = readableNodes(received)
   if (!nodes.length) return
   const state = delivery ? cards.get(cardId) : stateOf(cardId)
   if (!state || (delivery && state.reveal.epoch !== delivery.epoch)) return
@@ -1705,7 +1707,7 @@ export function ownerCardOf(id: CardId): CardId {
   return rest.slice(0, rest.indexOf('|'))
 }
 
-export function mountSubagentView(cardId: CardId, nodeId: NodeId): () => void {
+export function mountSubagentView(cardId: CardId, nodeId: NodeId, prompt: string | null = null): () => void {
   const viewId = subagentViewId(cardId, nodeId)
   let known = new Map<NodeId, TreeNode>()
   let source: CardState | undefined
@@ -1726,6 +1728,9 @@ export function mountSubagentView(cardId: CardId, nodeId: NodeId): () => void {
         continue
       }
       known.set(id, item)
+      if (item.parent === nodeId && item.node.kind === 'user_message' && item.node.text.trim() === prompt) {
+        continue
+      }
       fresh.push(item.parent === nodeId ? { ...item, parent: null } : item)
     }
     if (fresh.length > 0) {

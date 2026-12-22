@@ -2,10 +2,10 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { archiveAll, openDashboard, openSession, spawnSession } from './helpers'
+import { archiveAll, openDashboard, openSession, shotPath, spawnSession } from './helpers'
 import { 届くまで, 当たりの数, 探す語, 始める, 履歴を作る } from './history-sample'
 
-const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/history-view-shots'
+const 撮影先 = shotPath('history-view-shots')
 
 test.afterEach(async ({ page }) => {
   await archiveAll(page)
@@ -125,10 +125,10 @@ test.describe('履歴の検索（設計§4-7）', () => {
   })
 })
 
-test.describe('シートの動きとタッチ操作', () => {
+test.describe('一覧と中身の動きとタッチ操作', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-  test('2つのシートで開く動き・詳細の動き・戻ると閉じるの大きさが揃う', async ({ page }) => {
+  test('2つの一覧で開く動き・中身の動き・見出しのボタンの大きさが揃う', async ({ page }) => {
     await 始める(page)
     const motion = (target: Locator) => target.evaluate((el) => {
       const style = getComputedStyle(el)
@@ -141,28 +141,25 @@ test.describe('シートの動きとタッチ操作', () => {
         ['subagent', 'subagent-entry', 'subagent-content'],
         ['changed-files', 'changed-file-entry', 'changed-files-detail'],
       ]) {
-        await page.getByTestId(`${kind}-toggle`).click()
-        const sheet = page.getByTestId(`${kind}-sheet`)
-        const close = sheet.getByTestId(`${kind}-close`)
-        await expect(close).toBeVisible()
-        expect.soft(await motion(sheet)).toEqual(still ? ['none', '0s'] : ['session-sheet-reveal', '0.2s'])
-        const item = sheet.getByTestId(entry).first()
+        await page.getByTestId(`${kind}-toggle`).tap()
+        const picker = page.getByTestId(`${kind}-picker`)
+        const item = picker.getByTestId(entry).first()
         await expect(item).toBeVisible(届くまで)
+        expect.soft(await motion(picker)).toEqual(still ? ['none', '0s'] : ['viewer-picker-reveal', '0.2s'])
         const row = (await item.boundingBox())!
         expect.soft(Math.min(row.width, row.height)).toBeGreaterThanOrEqual(44)
         await item.tap()
-        const back = sheet.getByTestId(`${kind}-back`)
+        const viewer = page.getByTestId(`${kind}-viewer`)
+        const back = viewer.getByTestId(`${kind}-back`)
         await expect(back).toBeVisible()
-        expect.soft(await motion(sheet.getByTestId(detail))).toEqual(still ? ['none', '0s'] : ['operation-advance', '0.16s'])
-        for (const control of [back, close]) {
+        expect.soft(await motion(viewer.getByTestId(detail))).toEqual(still ? ['none', '0s'] : ['operation-advance', '0.16s'])
+        for (const control of [back, viewer.getByTestId('viewer-prev'), viewer.getByTestId('viewer-next'), viewer.getByTestId('viewer-list')]) {
           const box = (await control.boundingBox())!
           expect.soft(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
           expect.soft(box.x + box.width).toBeLessThanOrEqual(390)
         }
         await back.tap()
-        await expect(sheet.getByTestId(entry).first()).toBeVisible()
-        await close.tap()
-        await expect(sheet).toHaveCount(0)
+        await expect(viewer).toHaveCount(0)
       }
     }
   })
@@ -173,7 +170,7 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    const シート = page.getByTestId('changed-files-sheet')
+    const シート = page.getByTestId('changed-files-picker')
     await expect(シート.getByTestId('changed-file-entry')).toHaveCount(2, 届くまで)
     const 名前 = await シート.getByTestId('changed-file-name').allTextContents()
     expect(名前.sort()).toEqual(['a.ts', 'sub.ts'])
@@ -185,55 +182,66 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await expect(シート.getByTestId('changed-files-failed')).toContainText('1 件')
     await 撮る(page, 'changed-files-list-1280')
 
+    const 履歴の幅 = (await page.getByTestId('transcript-tree').first().boundingBox())!.width
     await a.click()
-    const 変更 = シート.getByTestId('file-change')
+    const 中身 = page.getByTestId('changed-files-viewer')
+    const 変更 = 中身.getByTestId('file-change')
     await expect(変更).toHaveCount(2)
     await expect(変更.nth(0)).toContainText('let two = 2')
     await expect(変更.nth(1)).toContainText('let three = 3')
     await 撮る(page, 'changed-files-detail-1280')
 
+    await expect(page.getByTestId('changed-files-detail')).toBeFocused()
+    expect(Math.abs((await 中身.boundingBox())!.width - 履歴の幅)).toBeLessThanOrEqual(1)
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(中身.getByTestId('viewer-position')).toHaveText('2 / 2')
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect(中身.getByTestId('viewer-position')).toHaveText('1 / 2')
     await page.keyboard.press('Escape')
-    await expect(シート.getByTestId('changed-files-list')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(シート).toHaveCount(0)
+    await expect(中身).toHaveCount(0)
+    await expect(page.getByTestId('changed-files-toggle')).toBeFocused()
   })
 
-  test('「履歴で見る」で、その変更の行へ跳ぶ。サブエージェントのシートとは同時に開かない', async ({ page }) => {
+  test('「履歴で見る」で、その変更の行へ跳ぶ。サブエージェントの中身とは同時に出さない', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    const シート = page.getByTestId('changed-files-sheet')
-    await シート.locator('[data-testid="changed-file-entry"][data-path$="/sub.ts"]').click()
-    await シート.getByTestId('file-change-show').click()
+    const 中身 = page.getByTestId('changed-files-viewer')
+    await page.getByTestId('changed-files-picker').locator('[data-testid="changed-file-entry"][data-path$="/sub.ts"]').click()
+    await 中身.getByTestId('file-change-show').click()
+    await expect(中身).toHaveCount(0)
     const 木 = page.getByTestId('transcript-tree').first()
     await expect(木.getByText('sub.ts').first()).toBeVisible(届くまで)
     await 撮る(page, 'changed-files-show-in-history-1280')
 
     await page.getByTestId('subagent-toggle').click()
-    await expect(page.getByTestId('subagent-sheet')).toBeVisible()
-    await expect(page.getByTestId('changed-files-sheet')).toHaveCount(0)
+    await page.getByTestId('subagent-entry').first().click()
+    await expect(page.getByTestId('subagent-viewer')).toBeVisible()
+    await expect(中身).toHaveCount(0)
     await page.getByTestId('changed-files-toggle').click()
-    await expect(page.getByTestId('changed-files-sheet')).toBeVisible()
-    await expect(page.getByTestId('subagent-sheet')).toHaveCount(0)
+    await page.getByTestId('changed-file-entry').first().click()
+    await expect(中身).toBeVisible()
+    await expect(page.getByTestId('subagent-viewer')).toHaveCount(0)
   })
 
-  test('390px：画面いっぱいに開き、閉じられる。横に溢れない', async ({ page }) => {
+  test('390px：一覧から中身へ、区画の幅いっぱいに開き、戻れる。横に溢れない', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    const シート = page.getByTestId('changed-files-sheet')
-    await expect(シート.getByTestId('changed-file-entry').first()).toBeVisible(届くまで)
-    const 窓 = (await シート.boundingBox())!
-    const 親 = (await page.getByTestId('transcript-tree').first().boundingBox())!
-    expect(窓.width).toBeGreaterThanOrEqual(親.width - 2)
+    const 区画の幅 = (await page.getByTestId('transcript-tree').first().boundingBox())!.width
+    const 一覧 = page.getByTestId('changed-files-picker')
+    await expect(一覧.getByTestId('changed-file-entry').first()).toBeVisible(届くまで)
     await はみ出していない(page)
     await 撮る(page, 'changed-files-list-390')
-    await シート.getByTestId('changed-file-entry').first().click()
-    await expect(シート.getByTestId('file-change').first()).toBeVisible()
+    await 一覧.getByTestId('changed-file-entry').first().click()
+    const 中身 = page.getByTestId('changed-files-viewer')
+    await expect(中身.getByTestId('file-change').first()).toBeVisible()
+    expect(Math.abs((await 中身.boundingBox())!.width - 区画の幅)).toBeLessThanOrEqual(1)
     await はみ出していない(page)
-    await 撮る(page, 'changed-files-detail-390')
-    await シート.getByTestId('changed-files-close').click()
-    await expect(シート).toHaveCount(0)
+    await expect(page.getByTestId('toast')).toHaveCount(0, 届くまで)
+    await page.screenshot({ path: shotPath('viewer-redo/changed-files-viewer-390.png') })
+    await 中身.getByTestId('changed-files-back').click()
+    await expect(中身).toHaveCount(0)
   })
 
   test('PJT 専用画面の横並びでも、入口があり一覧が開く', async ({ page }) => {
@@ -249,8 +257,13 @@ test.describe('変更したファイルの一覧（設計§4-7）', () => {
     await page.goto(`/p/${encodeURIComponent(host ?? 'local')}/${encodeURIComponent(project ?? '')}`)
     const 区画 = page.getByTestId('session-view').first()
     await expect(区画).toBeVisible(届くまで)
+    const 区画の幅 = (await 区画.getByTestId('transcript-tree').first().boundingBox())!.width
     await 区画.getByTestId('changed-files-toggle').click()
-    await expect(区画.getByTestId('changed-file-entry')).toHaveCount(2, 届くまで)
+    await expect(page.getByTestId('changed-file-entry')).toHaveCount(2, 届くまで)
     await 撮る(page, 'changed-files-pjt-side-by-side')
+    await page.getByTestId('changed-file-entry').first().click()
+    const 中身 = 区画.getByTestId('changed-files-viewer')
+    await expect(中身.getByTestId('file-change').first()).toBeVisible()
+    expect(Math.abs((await 中身.boundingBox())!.width - 区画の幅)).toBeLessThanOrEqual(1)
   })
 })

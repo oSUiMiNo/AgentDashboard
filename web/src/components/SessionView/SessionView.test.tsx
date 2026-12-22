@@ -22,7 +22,7 @@ import {
   setCardError,
 } from '@/stores/sessions'
 import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
-import { clearAllTranscripts } from '@/stores/transcript'
+import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
@@ -1016,12 +1016,47 @@ describe('SessionView のターミナルのトグル', () => {
   })
 })
 
-describe('ターミナル表示のときの入口と、狭い区画のシート（レビュー対応 C5・C6）', () => {
+describe('一覧と中身の開け閉め（閲覧の作り直し §4.4）', { timeout: 20_000 }, () => {
   beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0))
     useSettingsStore.setState({ settings: settingsFixture(), loading: false })
     clearSessions()
+    clearAllTranscripts()
     applySessionSnapshot([meta()])
   })
+
+  function 中身の材料() {
+    appendNodes('11111111-2222-3333-4444-555555555555', [
+      {
+        id: 't1',
+        parent: null,
+        ts: 1_000,
+        branch: 0,
+        node: { kind: 'tool_call', name: 'Agent', input: { description: '調査' }, result: null, status: 'pending', subagent: null },
+      },
+      { id: 'agent:a1', parent: 't1', ts: 1_100, branch: 0, node: { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 } },
+      {
+        id: 'e1',
+        parent: null,
+        ts: 2_000,
+        branch: 0,
+        node: {
+          kind: 'tool_call',
+          name: 'Edit',
+          input: { file_path: '/w/a.ts' },
+          result: { filePath: '/w/a.ts', structuredPatch: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ['+a'] }] },
+          status: 'ok',
+          subagent: null,
+        },
+      },
+    ])
+  }
+
+  async function 中身を開く(kind: 'subagent' | 'changed-files') {
+    await userEvent.click(screen.getByTestId(`${kind}-toggle`))
+    await userEvent.click((await screen.findAllByTestId(kind === 'subagent' ? 'subagent-entry' : 'changed-file-entry'))[0]!)
+    return screen.findByTestId(`${kind}-viewer`)
+  }
 
   it.each(['subagent-toggle', 'changed-files-toggle', 'history-search-toggle'])(
     'ターミナル表示で %s を押すと、構造化ビューへ切り替わってから開く',
@@ -1035,7 +1070,7 @@ describe('ターミナル表示のときの入口と、狭い区画のシート�
     },
   )
 
-  it('シートを開いたままターミナルへ切り替えると、入口は閉じた状態に見え、押すと開き直る', async () => {
+  it('一覧を開いたままターミナルへ切り替えると、入口は閉じた状態に見え、押すと開き直る', async () => {
     renderView()
     await userEvent.click(screen.getByTestId('subagent-toggle'))
     expect(screen.getByTestId('subagent-toggle')).toHaveAttribute('aria-expanded', 'true')
@@ -1044,27 +1079,109 @@ describe('ターミナル表示のときの入口と、狭い区画のシート�
     await userEvent.click(screen.getByTestId('subagent-toggle'))
     expect(screen.getByTestId('session-view')).toHaveAttribute('data-view', 'transcript')
     expect(screen.getByTestId('subagent-toggle')).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByTestId('subagent-sheet')).toBeInTheDocument()
+    expect(screen.getByTestId('subagent-picker')).toBeInTheDocument()
   })
 
-  it('狭い区画でシートが覆っている間は、検索の枠を隠して検索語を覚え、背後を操作の対象から外す', async () => {
-    const real = HTMLElement.prototype.getBoundingClientRect
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains('@container')) {
-        return { width: 400, height: 600, top: 0, left: 0, right: 400, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }
-      }
-      return real.call(this)
-    })
+  it('一覧は同時に1つだけ開き、中身も同時に1つだけ出る', async () => {
     renderView()
+    act(() => 中身の材料())
+    await userEvent.click(screen.getByTestId('subagent-toggle'))
+    await userEvent.click(screen.getByTestId('changed-files-toggle'))
+    expect(screen.queryByTestId('subagent-picker')).toBeNull()
+    expect(screen.getByTestId('changed-files-picker')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await 中身を開く('subagent')
+    await 中身を開く('changed-files')
+    expect(screen.queryByTestId('subagent-viewer')).toBeNull()
+    await 中身を開く('subagent')
+    expect(screen.queryByTestId('changed-files-viewer')).toBeNull()
+  })
+
+  it('中身を開いている間は、検索の枠を隠して検索語を覚え、背後を操作の対象から外す。戻ると入口に焦点が返る', async () => {
+    renderView()
+    act(() => 中身の材料())
     await userEvent.click(screen.getByTestId('history-search-toggle'))
     await userEvent.type(screen.getByTestId('history-search-input'), 'abc')
-    await userEvent.click(screen.getByTestId('subagent-toggle'))
+    const 履歴 = screen.getByTestId('transcript-tree')
+    await 中身を開く('subagent')
     await waitFor(() => expect(screen.getByTestId('history-search')).toHaveAttribute('hidden'))
-    expect(screen.getByTestId('transcript-tree').closest('[inert]')).not.toBeNull()
-    await userEvent.click(screen.getByTestId('subagent-close'))
+    expect(履歴.closest('[inert]')).not.toBeNull()
+    expect(履歴).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('subagent-back'))
     await waitFor(() => expect(screen.getByTestId('history-search')).not.toHaveAttribute('hidden'))
     expect(screen.getByTestId('history-search-input')).toHaveValue('abc')
-    expect(screen.getByTestId('transcript-tree').closest('[inert]')).toBeNull()
+    expect(screen.getByTestId('transcript-tree')).toBe(履歴)
+    expect(履歴.closest('[inert]')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('subagent-toggle'))
+  })
+
+  it('中身を開いたまま虫めがねを押すと、中身が閉じて検索の枠が出る', async () => {
+    renderView()
+    act(() => 中身の材料())
+    await 中身を開く('changed-files')
+    await userEvent.click(screen.getByTestId('history-search-toggle'))
+    expect(screen.queryByTestId('changed-files-viewer')).toBeNull()
+    expect(screen.getByTestId('history-search-input')).toBeInTheDocument()
+  })
+
+  it('サブエージェントの中身を開いたまま虫めがねを押すと、中身の中を探す。親の検索語とは混ざらない', async () => {
+    renderView()
+    act(() => 中身の材料())
+    await userEvent.click(screen.getByTestId('history-search-toggle'))
+    await userEvent.type(screen.getByTestId('history-search-input'), '親の語')
+    await 中身を開く('subagent')
+    const 虫めがね = screen.getByTestId('history-search-toggle')
+    expect(虫めがね).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(虫めがね)
+    const 中身 = screen.getByTestId('subagent-content')
+    expect(虫めがね).toHaveAttribute('aria-expanded', 'true')
+    const 欄 = within(中身).getByTestId('history-search-input')
+    expect(欄).toHaveValue('')
+    await userEvent.type(欄, '子の語')
+    await userEvent.click(虫めがね)
+    expect(within(中身).queryByTestId('history-search')).toBeNull()
+    await userEvent.click(screen.getByTestId('subagent-back'))
+    expect(screen.getByTestId('history-search-input')).toHaveValue('親の語')
+  })
+
+  it('書く欄に焦点がある間も Alt+↑↓ で前後の1体へ移り、書きかけと焦点は動かない', async () => {
+    renderView()
+    act(() => {
+      中身の材料()
+      appendNodes('11111111-2222-3333-4444-555555555555', [
+        { id: 't2', parent: null, ts: 3_000, branch: 0, node: { kind: 'tool_call', name: 'Agent', input: { description: '二つ目' }, result: null, status: 'pending', subagent: null } },
+        { id: 'agent:a2', parent: 't2', ts: 3_100, branch: 0, node: { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 } },
+      ])
+    })
+    await 中身を開く('subagent')
+    const 欄 = screen.getByTestId('composer-input')
+    await userEvent.type(欄, '書きかけ')
+    expect(screen.getByTestId('viewer-position')).toHaveTextContent('1 / 2')
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+    await waitFor(() => expect(screen.getByTestId('viewer-position')).toHaveTextContent('2 / 2'))
+    expect(欄).toHaveValue('書きかけ')
+    expect(document.activeElement).toBe(欄)
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+    await waitFor(() => expect(screen.getByTestId('viewer-position')).toHaveTextContent('1 / 2'))
+    expect(document.activeElement).toBe(欄)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByTestId('subagent-viewer')).toBeInTheDocument()
+  })
+
+  it('入口のボタンに焦点がある間も Esc と Alt+↓ が効き、書く欄からは効かない', async () => {
+    renderView()
+    act(() => 中身の材料())
+    await 中身を開く('subagent')
+    screen.getByTestId('subagent-toggle').focus()
+    const 欄 = screen.getByTestId('session-view').querySelector('textarea')
+    if (欄) {
+      欄.focus()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.getByTestId('subagent-viewer')).toBeInTheDocument()
+      screen.getByTestId('subagent-toggle').focus()
+    }
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('subagent-viewer')).toBeNull())
   })
 })
 

@@ -90,17 +90,25 @@ async function 現在の当たりの位置(page: Page) {
   })
 }
 
-test.describe('シートと入力欄', () => {
+test.describe('中身の表示と入力欄', () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
-  test('390px：変更ファイルのシートは入力欄の上で止まり、Tab で一周しても、隠れて押せるものが残らない', async ({ page }) => {
+  test('390px：変更ファイルの中身の末尾は入力欄に隠れず、Tab で一周しても、隠れて押せるものが残らない', async ({ page }) => {
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    const sheet = page.getByTestId('changed-files-sheet')
-    await expect(sheet.getByTestId('changed-file-entry').first()).toBeVisible(届くまで)
-    const sheetBox = (await sheet.boundingBox())!
-    const composerBox = (await page.getByTestId('composer-input').boundingBox())!
-    expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(composerBox.y + 1)
+    await page.getByTestId('changed-files-picker').locator('[data-testid="changed-file-entry"][data-path$="/a.ts"]').click()
+    const 面 = page.getByTestId('changed-files-detail')
+    await expect(面.getByTestId('file-change')).toHaveCount(2)
+    await expect
+      .poll(async () => {
+        await 面.evaluate((el) => {
+          el.scrollTop = el.scrollHeight
+        })
+        const 末尾 = (await 面.getByTestId('file-change').last().boundingBox())!
+        const composerBox = (await page.getByTestId('composer-input').boundingBox())!
+        return 末尾.y + 末尾.height - composerBox.y
+      })
+      .toBeLessThanOrEqual(1)
 
     const covered: string[] = []
     for (let i = 0; i < 40; i += 1) {
@@ -130,13 +138,14 @@ test.describe('シートと入力欄', () => {
     expect(covered, '隠れているのに Tab で入れるもの').toEqual([])
   })
 
-  test('390px：変更ファイルのシートを開いたまま虫めがねを押すと、シートが閉じて検索の枠が出て入力に入る', async ({ page }) => {
+  test('390px：変更ファイルの中身を開いたまま虫めがねを押すと、中身が閉じて検索の枠が出て入力に入る', async ({ page }) => {
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    await expect(page.getByTestId('changed-files-sheet')).toBeVisible()
+    await page.getByTestId('changed-file-entry').first().click()
+    await expect(page.getByTestId('changed-files-viewer')).toBeVisible()
     const toggle = page.getByTestId('history-search-toggle')
     await toggle.click()
-    await expect(page.getByTestId('changed-files-sheet')).toHaveCount(0)
+    await expect(page.getByTestId('changed-files-viewer')).toHaveCount(0)
     await expect(page.getByTestId('history-search')).toBeVisible()
     await expect(page.getByTestId('history-search-input')).toBeFocused()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -227,12 +236,13 @@ test.describe('動きを減らす設定', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await 始める(page)
     await page.getByTestId('changed-files-toggle').click()
-    const entry = page.getByTestId('changed-files-sheet').getByTestId('changed-file-entry').first()
+    const entry = page.getByTestId('changed-files-picker').getByTestId('changed-file-entry').first()
     await expect(entry).toBeVisible(届くまで)
     const pressedScale = async () => {
       await entry.hover()
       await page.mouse.down()
       const value = await entry.evaluate((el) => getComputedStyle(el).scale)
+      await page.mouse.move(0, 0)
       await page.mouse.up()
       return value
     }

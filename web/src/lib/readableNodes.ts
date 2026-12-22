@@ -1,0 +1,55 @@
+import type { TreeNode } from '@/lib/protocol'
+
+export const REPORT_TOOL = 'SubagentHandback'
+
+const BACKSTAGE_RECORDS = new Set([
+  'api-request',
+  'api-request-blob',
+  'api-request-route',
+  'api-request-shape',
+  'atis-latch',
+  'session-owner',
+  'call-started',
+  'tools-used',
+  'data-flow-records',
+  'data-flow-incomplete',
+  'derived-from',
+  'cost-state',
+  'custom-title',
+  'agent-name',
+])
+
+function reportOf(item: TreeNode): string | null {
+  const node = item.node
+  if (node.kind !== 'tool_call' || node.name !== REPORT_TOOL || node.status === 'error') {
+    return null
+  }
+  const message = (node.input as { message?: unknown } | null)?.message
+  return typeof message === 'string' && message.trim() !== '' ? message : null
+}
+
+const SAYS_NOTHING = [
+  /^<system-reminder>\s*Your final report is delivered through SubagentHandback\b/u,
+  /^\s*<local-command-caveat>(?:(?!<\/local-command-caveat>)[\s\S])*<\/local-command-caveat>\s*$/u,
+]
+
+function saysNothing(item: TreeNode): boolean {
+  const node = item.node
+  return (
+    node.kind === 'user_message' &&
+    node.origin?.kind === 'injected' &&
+    SAYS_NOTHING.some((shape) => shape.test(node.text))
+  )
+}
+
+export function readableNodes(items: TreeNode[]): TreeNode[] {
+  const kept: TreeNode[] = []
+  for (const item of items) {
+    if ((item.node.kind === 'unknown' && BACKSTAGE_RECORDS.has(item.node.record_type)) || saysNothing(item)) {
+      continue
+    }
+    const report = reportOf(item)
+    kept.push(report === null ? item : { ...item, node: { kind: 'assistant_text', text: report } })
+  }
+  return kept
+}

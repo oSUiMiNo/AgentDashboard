@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
-import { deriveSubagents, elapsedMs, formatElapsedShort } from './subagents'
+import { deriveSubagents, elapsedMs, formatElapsedShort, orderSubagents } from './subagents'
 
 function item(id: string, parent: string | null, node: Node, ts: number): TreeNode {
   return { id: id as NodeId, parent: parent as NodeId | null, node, ts, branch: 0 }
@@ -147,9 +147,43 @@ describe('背景で起こしたサブエージェント（isAsync）の実行中
   })
 })
 
+describe('閲覧の一覧で使う欄と順', () => {
+  const agent = (id: string, parent: string, input: object, at: number, status: 'ok' | 'pending') => [
+    item(`t-${id}`, parent === '' ? null : parent, { kind: 'tool_call', name: 'Agent', input, result: null, status, subagent: null } as Node, at),
+    item(`agent:${id}`, `t-${id}`, { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 }, at + 1),
+  ]
+
+  it('起こした呼び出しの指示と、入れ子の親を持つ', () => {
+    const { nodes, children } = build([
+      ...agent('a', '', { description: '親', prompt: '  調べて  ' }, 100, 'pending'),
+      ...agent('b', 'agent:a', { description: '子' }, 200, 'pending'),
+    ])
+    const found = deriveSubagents(nodes, children)
+    expect(found.map((one) => [one.prompt, one.parentId])).toEqual([
+      ['調べて', null],
+      [null, 'agent:a'],
+    ])
+  })
+
+  it('実行中が先で、それぞれ新しい順', () => {
+    const { nodes, children } = build([
+      ...agent('古い完了', '', {}, 100, 'ok'),
+      ...agent('古い実行中', '', {}, 200, 'pending'),
+      ...agent('新しい完了', '', {}, 300, 'ok'),
+      ...agent('新しい実行中', '', {}, 400, 'pending'),
+    ])
+    expect(orderSubagents(deriveSubagents(nodes, children)).map((one) => one.id)).toEqual([
+      'agent:新しい実行中',
+      'agent:古い実行中',
+      'agent:新しい完了',
+      'agent:古い完了',
+    ])
+  })
+})
+
 describe('経過の表示', () => {
   it('実行中は今まで、終わったものは最後の動きまで', () => {
-    const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0 }
+    const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0, prompt: null, parentId: null }
     expect(elapsedMs({ ...base, running: true, outcome: 'running' }, 11_000)).toBe(10_000)
     expect(elapsedMs({ ...base, running: false, outcome: 'completed' }, 11_000)).toBe(5_000)
   })

@@ -13,6 +13,8 @@ export interface SubagentEntry {
   toolCount: number
   running: boolean
   outcome: SubagentOutcome
+  prompt: string | null
+  parentId: NodeId | null
 }
 
 type Nodes = ReadonlyMap<NodeId, TreeNode>
@@ -34,6 +36,35 @@ function nameOfLauncher(parent: TreeNode | undefined): string | null {
     if (typeof value === 'string' && value.trim() !== '') {
       return value.trim()
     }
+  }
+  return null
+}
+
+function promptOfLauncher(parent: TreeNode | undefined): string | null {
+  if (parent?.node.kind !== 'tool_call') {
+    return null
+  }
+  const input = parent.node.input
+  if (typeof input !== 'object' || input === null) {
+    return null
+  }
+  const value = (input as Record<string, unknown>).prompt
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+}
+
+function enclosingSubagent(nodes: Nodes, item: TreeNode): NodeId | null {
+  const seen = new Set<NodeId>()
+  let parent = item.parent
+  while (parent !== null && !seen.has(parent)) {
+    seen.add(parent)
+    const up = nodes.get(parent)
+    if (!up) {
+      return null
+    }
+    if (up.node.kind === 'subagent') {
+      return up.id
+    }
+    parent = up.parent
   }
   return null
 }
@@ -146,9 +177,15 @@ export function deriveSubagents(nodes: Nodes, children: Children): SubagentEntry
       toolCount,
       running,
       outcome: running ? 'running' : outcomeOf(parent, stop),
+      prompt: promptOfLauncher(parent),
+      parentId: enclosingSubagent(nodes, item),
     })
   }
   return entries.sort((a, b) => a.startedAt - b.startedAt)
+}
+
+export function orderSubagents(entries: readonly SubagentEntry[]): SubagentEntry[] {
+  return [...entries].sort((a, b) => Number(b.running) - Number(a.running) || b.startedAt - a.startedAt)
 }
 
 export function elapsedMs(entry: SubagentEntry, now: number): number {

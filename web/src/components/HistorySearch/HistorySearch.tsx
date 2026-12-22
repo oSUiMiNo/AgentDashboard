@@ -89,6 +89,7 @@ interface HiddenHit {
 interface Props {
   cardId: CardId
   wrapperRef: RefObject<HTMLDivElement | null>
+  areaRef?: RefObject<HTMLDivElement | null>
   enabled: boolean
   hidden?: boolean
   open: boolean
@@ -99,12 +100,12 @@ interface Props {
   onBarHeight?: (px: number) => void
 }
 
-export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, open, focusSignal, onOpen, onClose, onJump, onBarHeight }: Props) {
+export function HistorySearch({ cardId, wrapperRef, areaRef, enabled, hidden = false, open, focusSignal, onOpen, onClose, onJump, onBarHeight }: Props) {
   const latest = useRef({ enabled, onOpen })
   latest.current = { enabled, onOpen }
 
   useEffect(() => {
-    const wrapper = wrapperRef.current
+    const wrapper = (areaRef ?? wrapperRef).current
     if (!wrapper) {
       return
     }
@@ -157,7 +158,7 @@ export function HistorySearch({ cardId, wrapperRef, enabled, hidden = false, ope
       }
       document.removeEventListener('keydown', onKey, true)
     }
-  }, [wrapperRef])
+  }, [wrapperRef, areaRef])
 
   if (!open) {
     return null

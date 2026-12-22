@@ -23,7 +23,7 @@ import {
   resolveEndThreshold,
   settled,
 } from '@/lib/tailAnchor'
-import type { CardId } from '@/lib/protocol'
+import type { CardId, SessionStatus } from '@/lib/protocol'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
 import {
   isSubagentView,
@@ -91,6 +91,8 @@ export interface TranscriptJump {
 
 const JUMP_FRAME_LIMIT = 90
 
+const RUNNING: SessionStatus = { kind: 'working' }
+
 function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   for (const element of box.querySelectorAll<HTMLElement>('[data-row-id]')) {
     if (element.dataset.rowId === rowId) {
@@ -104,8 +106,10 @@ export function TranscriptTree({
   cardId,
   jump = null,
   topInset = 0,
+  running,
 }: {
   cardId: CardId
+  running?: boolean
   jump?: TranscriptJump | null
   topInset?: number
 }) {
@@ -113,7 +117,8 @@ export function TranscriptTree({
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
-  const sessionStatus = useSessionCard(ownerCardOf(cardId))?.status
+  const ownerStatus = useSessionCard(ownerCardOf(cardId))?.status
+  const sessionStatus = running === undefined ? ownerStatus : running ? RUNNING : undefined
   const working = showsWorking(sessionStatus) && rows.length > 0
   const footer = working ? WORKING_FOOTER_PX : 0
 
@@ -540,7 +545,11 @@ export function TranscriptTree({
         {rows.length === 0 ? (
           <div className="transcript-scaled">
             <p className="text-muted-foreground p-3 text-sm">
-              まだ履歴がありません。セッションが動き出すとここに表示されます。
+              {running === undefined
+                ? 'まだ履歴がありません。セッションが動き出すとここに表示されます。'
+                : running
+                  ? 'まだ記録がありません。動き出すと、ここに出ます。'
+                  : 'このサブエージェントの記録はありません。'}
             </p>
           </div>
         ) : (

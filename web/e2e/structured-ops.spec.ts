@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   archiveAll,
   dequeue,
@@ -12,6 +12,7 @@ import {
   keyPayload,
   openDashboard,
   openSession,
+  shotPath,
   showTerminal,
   showTranscript,
   spawnSession,
@@ -21,7 +22,8 @@ import {
 } from './helpers'
 
 const 届くまで = { timeout: 30_000 }
-const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/structured-ops-shots'
+const 撮影先 = shotPath('structured-ops-shots')
+const 閲覧の撮影先 = shotPath('viewer-redo')
 const ESC_HOLD_MS = 1500
 
 test.afterEach(async ({ page }) => {
@@ -29,13 +31,111 @@ test.afterEach(async ({ page }) => {
   await archiveAll(page)
 })
 
-async function 撮る(page: Page, name: string) {
-  mkdirSync(撮影先, { recursive: true })
-  await page.locator('.todo-panel, .subagent-sheet').evaluateAll(async (roots) => {
+async function 撮る(page: Page, name: string, 置き場 = 撮影先) {
+  mkdirSync(置き場, { recursive: true })
+  await page.locator('.todo-panel, .viewer, .viewer-picker').evaluateAll(async (roots) => {
     const animations = roots.flatMap((root) => root.getAnimations({ subtree: true }))
     await Promise.allSettled(animations.filter((a) => a.effect?.getTiming().iterations === 1).map((a) => a.finished))
   })
-  await page.screenshot({ path: join(撮影先, `${name}.png`) })
+  await page.screenshot({ path: join(置き場, `${name}.png`) })
+}
+
+const 閲覧を撮る = (page: Page, name: string) => 撮る(page, name, 閲覧の撮影先)
+
+async function 知らせが消える(page: Page) {
+  await expect(page.getByTestId('toast')).toHaveCount(0, 届くまで)
+}
+
+async function 横に溢れない(page: Page, target: Locator) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  expect(await target.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+}
+
+function 長い見本を作る(): string {
+  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-viewer-'))
+  const 見本 = join(置き場, 'session.jsonl')
+  const 子の置き場 = join(置き場, 'session', 'subagents')
+  mkdirSync(子の置き場, { recursive: true })
+  const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000dd', version: '2.1.220', userType: 'external', entrypoint: 'sdk-cli', cwd: '/work/sample', gitBranch: 'HEAD' }
+  let n = 0
+  const 列 = (extra: object) => {
+    const lines: object[] = []
+    let 前: string | null = null
+    return {
+      足す(type: 'user' | 'assistant', message: object, more: object = {}) {
+        n += 1
+        const uuid = `dddddddd-0000-4000-8000-${String(n).padStart(12, '0')}`
+        const timestamp = new Date(Date.UTC(2026, 11, 20, 1, 0, n)).toISOString()
+        lines.push({ type, uuid, parentUuid: 前, ...共通, timestamp, message, ...extra, ...more })
+        前 = uuid
+      },
+      書く(path: string) {
+        writeFileSync(path, lines.map((one) => JSON.stringify(one)).join('\n') + '\n')
+      },
+    }
+  }
+  const 親 = 列({ isSidechain: false })
+  const 返答 = (at: ReturnType<typeof 列>, 本文: string) => at.足す('assistant', { role: 'assistant', content: [{ type: 'text', text: 本文 }] })
+  親.足す('user', { role: 'user', content: '画面の作りを調べてください' }, { origin: { kind: 'human' } })
+  for (let i = 1; i <= 16; i += 1) {
+    親.足す('user', { role: 'user', content: `親の質問 ${i}` }, { origin: { kind: 'human' } })
+    返答(親, `親の返答 ${i}：調べた内容を順に書いていきます。\n\n2段落目の文です。`)
+  }
+
+  const 仕事 = [
+    { key: 'a1111111111111111', name: '設定画面の部品を洗い出す', done: true },
+    { key: 'b2222222222222222', name: '長い名前のサブエージェント：通知まわりの呼び出し元をすべて数えて、直す順番を決めるための一覧を作る', done: true },
+    { key: 'c3333333333333333', name: 'テストの抜けを探す', done: false },
+  ]
+  for (const [index, job] of 仕事.entries()) {
+    const id = `toolu_v${index}`
+    const prompt = `${job.name}。\n対象は web/src の下の全部です。\n見つけた物は、ファイルの道と行の番号を添えて報告してください。\n推測と確かめたことを分けて書いてください。\n最後に、残った疑問を箇条書きにしてください。`
+    親.足す('assistant', { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Agent', input: { description: job.name, prompt } }] })
+    if (job.done) {
+      親.足す(
+        'user',
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: '終わりました' }] }] },
+        { toolUseResult: { status: 'completed', prompt, agentId: job.key, agentType: 'general-purpose', content: [{ type: 'text', text: '終わりました' }] } },
+      )
+    }
+    const 子 = 列({ isSidechain: true, agentId: job.key })
+    子.足す('user', { role: 'user', content: prompt })
+    for (let step = 1; step <= 10; step += 1) {
+      返答(子, `${index + 1}体目の調べ ${step}：\`web/src/components/SessionView/SessionView.tsx\` を読みました。この区画は幅が変わると中身の並びが変わります。`)
+      const call = `toolu_s${index}_${step}`
+      子.足す('assistant', { role: 'assistant', content: [{ type: 'tool_use', id: call, name: 'Bash', input: { command: `rg session-view web/src | head -${step}`, description: '使っている所を探す' } }] })
+      子.足す(
+        'user',
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: call, content: 'web/src/index.css:12' }] },
+        { toolUseResult: { stdout: 'web/src/index.css:12', stderr: '' } },
+      )
+    }
+    const 報告 = Array.from({ length: 30 }, (_, at) => `報告の ${at + 1} 段落目です。呼び出している所と、直す順番の理由を書きます。`)
+    返答(子, [...報告, `${index + 1}体目のまとめ：ここが最後の行です。`].join('\n\n'))
+    子.書く(join(子の置き場, `agent-${job.key}.jsonl`))
+    writeFileSync(
+      join(子の置き場, `agent-${job.key}.meta.json`),
+      JSON.stringify({ agentType: 'general-purpose', description: job.name, toolUseId: id, spawnDepth: 1 }),
+    )
+  }
+  返答(親, '親の最後の返答です')
+  親.書く(見本)
+  return 見本
+}
+
+async function 長い履歴を作る(page: Page) {
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 長い見本を作る())
+  await showTranscript(page)
+  await expect(page.getByTestId('subagent-toggle').first()).toBeVisible(届くまで)
+  await expect(page.getByTestId('transcript-tree').first().getByText('親の最後の返答です')).toBeVisible(届くまで)
+  await 知らせが消える(page)
+}
+
+async function 開いた一覧から選ぶ(page: Page, at: Page | Locator, name: string) {
+  await at.getByTestId('subagent-toggle').click()
+  await page.getByTestId('subagent-picker').getByTestId('subagent-entry').filter({ hasText: name }).click()
 }
 
 async function startSession(page: Page) {
@@ -46,7 +146,7 @@ async function startSession(page: Page) {
   await showTranscript(page)
 }
 
-async function openFolds(page: Page) {
+async function openFolds(page: Page | Locator) {
   const closed = page.locator('[data-kind="fold"][data-expanded="false"] button')
   await expect(page.locator('[data-kind="fold"], [data-kind="activity"]').first()).toBeVisible(届くまで)
   for (let guard = 0; guard < 30; guard++) {
@@ -56,7 +156,7 @@ async function openFolds(page: Page) {
   throw new Error('畳みを開き切れなかった')
 }
 
-async function openActivities(page: Page) {
+async function openActivities(page: Page | Locator) {
   await openFolds(page)
   const collapsed = page.locator(
     '[data-testid="transcript-row"][data-kind="activity"][data-expanded="false"]',
@@ -254,68 +354,204 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
   })
 })
 
-test.describe('サブエージェントのシート（設計§4-2）', () => {
-  async function 履歴を作る(page: Page) {
+test.describe('サブエージェントの一覧と中身（閲覧の作り直し §4）', () => {
+  async function 履歴を作る(page: Page, fixture = 'v2.1.220/subagent/session.jsonl') {
     await showTerminal(page)
-    await writeTranscript(page, 'v2.1.220/subagent/session.jsonl')
+    await writeTranscript(page, fixture)
     await fireHook(page, 'SessionStart')
     await showTranscript(page)
     await expect(page.getByTestId('subagent-toggle')).toBeVisible(届くまで)
+    await 知らせが消える(page)
   }
 
   test('入口を押すと一覧が出て、1つ選ぶと中身が構造化ビューのまま出る。戻る・閉じるも効く', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 })
     await startSession(page)
     await 履歴を作る(page)
+    const 履歴 = page.getByTestId('transcript-tree').first()
+    const 区画の幅 = (await 履歴.boundingBox())!
 
     await page.getByTestId('subagent-toggle').click()
-    const sheet = page.getByTestId('subagent-sheet')
-    await expect(sheet).toBeVisible()
-    await expect(sheet.getByTestId('subagent-entry').first()).toBeVisible(届くまで)
-    await expect(sheet.getByTestId('subagent-kind').first()).not.toHaveText('')
-    await expect(sheet.getByTestId('subagent-elapsed').first()).toContainText('経過')
-    await expect(sheet.getByTestId('subagent-tools').first()).toContainText('ツール')
-    await expect(sheet.getByTestId('subagent-state').first()).toHaveText(/実行中|完了/)
-
-    const 親 = (await page.getByTestId('transcript-tree').first().boundingBox())!
-    const 窓 = (await sheet.boundingBox())!
-    expect(親.width, '親の履歴が潰れずに残る').toBeGreaterThan(300)
-    expect(窓.x, '隣に開く').toBeGreaterThanOrEqual(親.x + 親.width - 2)
+    const 一覧 = page.getByTestId('subagent-picker')
+    await expect(一覧.getByTestId('subagent-entry').first()).toBeVisible(届くまで)
+    await expect(一覧.getByTestId('subagent-kind').first()).not.toHaveText('')
+    await expect(一覧.getByTestId('subagent-elapsed').first()).toContainText('経過')
+    await expect(一覧.getByTestId('subagent-tools').first()).toContainText('ツール')
+    await expect(一覧.getByTestId('subagent-state').first()).toHaveText(/実行中|完了/)
+    await expect(履歴, '一覧は履歴を隠さない').toBeVisible()
+    expect((await 履歴.boundingBox())!.width, '一覧は履歴の幅を削らない').toBe(区画の幅.width)
     await expect(page.getByTestId('branch-overlay')).toHaveCount(0)
-    await 撮る(page, 'subagent-list-1400')
 
-    await sheet.getByTestId('subagent-entry').first().click()
-    const 中 = sheet.getByTestId('subagent-content')
+    await 一覧.getByTestId('subagent-entry').first().click()
+    await expect(一覧).toHaveCount(0)
+    const 中身 = page.getByTestId('subagent-viewer')
+    const 中 = 中身.getByTestId('subagent-content')
     await expect(中.getByTestId('transcript-row').first()).toBeVisible(届くまで)
     await expect(中).not.toContainText('起動時に渡された指示')
-    await 撮る(page, 'subagent-content-1400')
+    await expect(中身.getByTestId('subagent-prompt')).toContainText('渡した指示')
+    await expect(page.getByTestId('subagent-input-note')).toBeVisible()
+    const 中身の箱 = (await 中身.boundingBox())!
+    expect(Math.abs(中身の箱.width - 区画の幅.width)).toBeLessThanOrEqual(1)
+    expect(Math.abs(中身の箱.x - 区画の幅.x)).toBeLessThanOrEqual(1)
+    await 横に溢れない(page, 中身)
 
-    await sheet.getByTestId('subagent-back').click()
-    await expect(sheet.getByTestId('subagent-list')).toBeVisible()
+    await 中身.getByTestId('subagent-back').click()
+    await expect(中身).toHaveCount(0)
+    await expect(page.getByTestId('subagent-toggle')).toBeFocused()
+    await expect(履歴).toBeVisible()
 
-    await sheet.getByTestId('subagent-close').click()
-    await expect(sheet).toHaveCount(0)
-    await expect(page.getByTestId('transcript-tree').first()).toBeVisible()
-  })
-
-  test('Esc でも閉じる（選んでいる間は一覧へ戻り、一覧では閉じる）', async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 800 })
-    await startSession(page)
-    await 履歴を作る(page)
     await page.getByTestId('subagent-toggle').click()
-    const sheet = page.getByTestId('subagent-sheet')
-    await sheet.getByTestId('subagent-entry').first().click()
-    await expect(sheet.getByTestId('subagent-content')).toBeVisible()
+    await expect(一覧).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(sheet.getByTestId('subagent-list')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(sheet).toHaveCount(0)
+    await expect(一覧).toHaveCount(0)
+    await expect(page.getByTestId('subagent-toggle')).toBeFocused()
   })
 
-  test('親の履歴のサブエージェントの行にも「開く」があり、押すとその中身が開く', async ({ page }) => {
+  test('キーだけで、入口→一覧→選ぶ→次の1体→戻る。親の履歴は読んでいた位置のまま', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 })
     await startSession(page)
-    await 履歴を作る(page)
+    await 長い履歴を作る(page)
+    const 履歴 = page.getByTestId('transcript-tree').first()
+    await 履歴.hover()
+    await page.mouse.wheel(0, -500)
+    await page.waitForTimeout(800)
+    const 読んでいた位置 = await 履歴.evaluate((el) => el.scrollTop)
+    expect(読んでいた位置).toBeGreaterThan(100)
+    expect(await 履歴.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(200)
+
+    await page.getByTestId('subagent-toggle').focus()
+    await page.keyboard.press('Enter')
+    const 行 = page.getByTestId('subagent-picker').getByTestId('subagent-entry')
+    await expect(行).toHaveCount(3, 届くまで)
+    await expect(行.nth(0), '実行中が先').toBeFocused()
+    await expect(行.nth(0)).toContainText('テストの抜けを探す')
+    await expect(行.nth(1)).toContainText('長い名前')
+    await 閲覧を撮る(page, 'subagent-picker-1400')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await expect(行.nth(2)).toBeFocused()
+    await page.keyboard.press('Home')
+    await expect(行.nth(0)).toBeFocused()
+    await page.keyboard.press('End')
+    await expect(行.nth(2)).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('Enter')
+
+    const 見出し = page.getByTestId('viewer-head')
+    await expect(見出し).toContainText('長い名前')
+    await expect(page.getByTestId('viewer-position')).toHaveText('2 / 3')
+    const 面 = page.getByTestId('subagent-content').getByTestId('transcript-tree')
+    await expect(面).toBeFocused()
+    await expect(面.getByText('2体目のまとめ：ここが最後の行です。')).toBeInViewport(届くまで)
+    await 閲覧を撮る(page, 'subagent-viewer-1400')
+    await page.keyboard.press('Home')
+    await expect.poll(() => 面.evaluate((el) => el.scrollTop)).toBeLessThan(5)
+    await page.keyboard.press('PageDown')
+    await expect.poll(() => 面.evaluate((el) => el.scrollTop)).toBeGreaterThan(50)
+
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(page.getByTestId('viewer-position')).toHaveText('3 / 3')
+    await expect(見出し).toContainText('設定画面の部品を洗い出す')
+    await expect(面).toBeFocused()
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect(page.getByTestId('viewer-position')).toHaveText('2 / 3')
+
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('subagent-viewer')).toHaveCount(0)
+    await expect(page.getByTestId('subagent-toggle')).toBeFocused()
+    expect(await 履歴.evaluate((el) => el.scrollTop)).toBe(読んでいた位置)
+  })
+
+  test('渡した指示は3行で出て、押すと全部が出る。末尾は浮いた入力欄に隠れない', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 800 })
+    await startSession(page)
+    await 長い履歴を作る(page)
+    await 開いた一覧から選ぶ(page, page, '設定画面')
+    const 指示 = page.getByTestId('subagent-prompt')
+    const 開閉 = 指示.getByRole('button')
+    const 畳んだ高さ = (await 指示.boundingBox())!.height
+    await 開閉.click()
+    await expect(開閉).toHaveAttribute('aria-expanded', 'true')
+    expect((await 指示.boundingBox())!.height).toBeGreaterThan(畳んだ高さ + 20)
+    await 開閉.click()
+
+    const 末尾 = page.getByTestId('subagent-content').getByText('1体目のまとめ：ここが最後の行です。')
+    await expect(末尾).toBeInViewport(届くまで)
+    await expect
+      .poll(async () => {
+        const 行 = (await 末尾.boundingBox())!
+        const 注 = (await page.getByTestId('subagent-input-note').boundingBox())!
+        return 行.y + 行.height - 注.y
+      })
+      .toBeLessThanOrEqual(1)
+    await 閲覧を撮る(page, 'subagent-viewer-bottom-1400')
+  })
+
+  test('PJT 専用画面の横並びでも区画の幅いっぱいで、キーは隣の区画へ漏れない', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openDashboard(page)
+    for (let i = 0; i < 2; i += 1) {
+      const tile = await spawnSession(page)
+      await openSession(page, tile)
+      await 長い履歴を作る(page)
+      await page.goBack()
+    }
+    const group = page.getByTestId('project-group').first()
+    const project = await group.getAttribute('data-project')
+    const host = await group.getAttribute('data-host')
+    await page.goto(`/p/${encodeURIComponent(host ?? 'local')}/${encodeURIComponent(project ?? '')}`)
+    const 区画 = page.getByTestId('session-view')
+    await expect(区画).toHaveCount(2, 届くまで)
+    await 知らせが消える(page)
+    const 区画の幅 = (await 区画.nth(1).getByTestId('transcript-tree').boundingBox())!
+    for (let i = 0; i < 2; i += 1) {
+      await 開いた一覧から選ぶ(page, 区画.nth(i), 'テストの抜け')
+      await expect(区画.nth(i).getByTestId('subagent-content').getByTestId('transcript-row').first()).toBeVisible(届くまで)
+    }
+    const 左 = 区画.nth(0).getByTestId('subagent-viewer')
+    const 右 = 区画.nth(1).getByTestId('subagent-viewer')
+    expect(Math.abs((await 右.boundingBox())!.width - 区画の幅.width)).toBeLessThanOrEqual(1)
+    await 横に溢れない(page, 右)
+    await 閲覧を撮る(page, 'subagent-viewer-side-by-side')
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(右.getByTestId('viewer-position')).toHaveText('2 / 3')
+    await expect(左.getByTestId('viewer-position')).toHaveText('1 / 3')
+    await page.keyboard.press('Escape')
+    await expect(右).toHaveCount(0)
+    await expect(左).toBeVisible()
+  })
+
+  test('390px：一覧は画面に収まり、中身は区画の幅いっぱい。横に溢れない', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await startSession(page)
+    await 長い履歴を作る(page)
+    const 区画の幅 = (await page.getByTestId('transcript-tree').first().boundingBox())!
+    await page.getByTestId('subagent-toggle').click()
+    const 一覧 = page.getByTestId('subagent-picker')
+    await expect(一覧.getByTestId('subagent-entry')).toHaveCount(3, 届くまで)
+    const 窓 = (await 一覧.boundingBox())!
+    expect(窓.x).toBeGreaterThanOrEqual(0)
+    expect(窓.x + 窓.width).toBeLessThanOrEqual(390)
+    await 横に溢れない(page, 一覧)
+    await 閲覧を撮る(page, 'subagent-picker-390')
+    await 一覧.getByTestId('subagent-entry').filter({ hasText: '長い名前' }).click()
+    const 中身 = page.getByTestId('subagent-viewer')
+    await expect(中身.getByTestId('subagent-content').getByTestId('transcript-row').first()).toBeVisible(届くまで)
+    expect(Math.abs((await 中身.boundingBox())!.width - 区画の幅.width)).toBeLessThanOrEqual(1)
+    await 横に溢れない(page, 中身)
+    for (const id of ['subagent-back', 'viewer-prev', 'viewer-next', 'viewer-list']) {
+      const box = (await 中身.getByTestId(id).boundingBox())!
+      expect(box.x + box.width, id).toBeLessThanOrEqual(390)
+    }
+    await 閲覧を撮る(page, 'subagent-viewer-390')
+    await 中身.getByTestId('subagent-back').click()
+    await expect(中身).toHaveCount(0)
+  })
+
+  test('親の履歴のサブエージェントの行にも「開く」があり、入れ子の中まで開いて見られる', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 800 })
+    await startSession(page)
+    await 履歴を作る(page, 'v2.1.220/nested-subagent/session.jsonl')
     await openActivities(page)
     const agentRow = page
       .locator('[data-testid="transcript-row"][data-kind="tool_call"]')
@@ -326,30 +562,66 @@ test.describe('サブエージェントのシート（設計§4-2）', () => {
     await openFolds(page)
     await expect(page.getByTestId('subagent-open').first()).toBeVisible(届くまで)
     await page.getByTestId('subagent-open').first().click()
-    await expect(page.getByTestId('subagent-content')).toBeVisible()
-    await expect(
-      page.getByTestId('subagent-content').getByTestId('transcript-row').first(),
-    ).toBeVisible(届くまで)
+    const 中身 = page.getByTestId('subagent-viewer')
+    const 中 = 中身.getByTestId('subagent-content')
+    await expect(中.getByTestId('transcript-row').first()).toBeVisible(届くまで)
+    await expect(中身.getByTestId('viewer-head')).toContainText('別のサブエージェントを起動して')
+
+    await openActivities(中)
+    const 子の行 = 中.locator('[data-testid="transcript-row"][data-kind="tool_call"]').filter({ hasText: 'Agent' }).first()
+    await 子の行.getByRole('button').first().click()
+    await openFolds(中)
+    await 中.getByTestId('subagent-open').first().click()
+    await expect(中身.getByTestId('viewer-head')).toContainText('notes.md ファイルの内容を読んで報告')
+    await expect(中身.getByTestId('subagent-content').getByTestId('transcript-row').first()).toBeVisible(届くまで)
+    await expect(中身.getByTestId('subagent-back')).toHaveAccessibleName(/「.*別のサブエージェントを起動して.*」へ戻る/)
+    await 閲覧を撮る(page, 'subagent-viewer-nested-1400')
+    await 中身.getByTestId('subagent-back').click()
+    await expect(中身.getByTestId('viewer-head')).toContainText('別のサブエージェントを起動して')
+    await expect(中身.getByTestId('subagent-back')).toHaveAccessibleName('メインの会話へ戻る')
   })
 
-  test('390px：画面いっぱいに開き、閉じられる。横に溢れない', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
+  test('中身の中を Ctrl+F と虫めがねで探せる。Esc は1回目で検索を閉じ、2回目で戻る', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 800 })
     await startSession(page)
-    await 履歴を作る(page)
-    await page.getByTestId('subagent-toggle').click()
-    const sheet = page.getByTestId('subagent-sheet')
-    await expect(sheet.getByTestId('subagent-entry').first()).toBeVisible(届くまで)
-    const 窓 = (await sheet.boundingBox())!
-    const 親 = (await page.getByTestId('transcript-tree').first().boundingBox())!
-    expect(窓.width, '親の履歴と同じ幅で、覆いかぶさる').toBeGreaterThanOrEqual(親.width - 2)
-    expect(窓.x).toBeLessThanOrEqual(親.x + 2)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
-    await 撮る(page, 'subagent-list-390')
-    await sheet.getByTestId('subagent-entry').first().click()
-    await expect(sheet.getByTestId('subagent-content').getByTestId('transcript-row').first()).toBeVisible(届くまで)
-    await 撮る(page, 'subagent-content-390')
-    await sheet.getByTestId('subagent-close').click()
-    await expect(sheet).toHaveCount(0)
+    await 長い履歴を作る(page)
+    await 開いた一覧から選ぶ(page, page, '長い名前')
+    const 中身 = page.getByTestId('subagent-viewer')
+    const 面 = 中身.getByTestId('subagent-content').getByTestId('transcript-tree')
+    await expect(面).toBeFocused()
+    await page.keyboard.press('Control+f')
+    const 欄 = 中身.getByTestId('history-search-input')
+    await expect(欄).toBeFocused()
+    await 欄.fill('報告の 3 段落目')
+    await expect(中身.getByTestId('history-search-count')).toHaveText('1 / 1', 届くまで)
+    await expect(面.getByText('報告の 3 段落目です。')).toBeInViewport(届くまで)
+    const 検索の枠 = (await 中身.getByTestId('history-search').boundingBox())!
+    expect(検索の枠.y).toBeGreaterThanOrEqual((await 面.boundingBox())!.y - 1)
+    await 閲覧を撮る(page, 'subagent-search-1400')
+    await page.keyboard.press('Escape')
+    await expect(中身.getByTestId('history-search')).toHaveCount(0)
+    await expect(面).toBeFocused()
+
+    await page.getByTestId('history-search-toggle').click()
+    await expect(中身.getByTestId('history-search-input')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(中身.getByTestId('history-search')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(中身).toHaveCount(0)
+  })
+
+  test('書く欄に焦点がある間も Alt+↓ で次の1体へ移り、書きかけと焦点は動かない', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 800 })
+    await startSession(page)
+    await 長い履歴を作る(page)
+    await 開いた一覧から選ぶ(page, page, '長い名前')
+    await expect(page.getByTestId('viewer-position')).toHaveText('2 / 3')
+    const 欄 = page.getByTestId('composer-input')
+    await 欄.fill('書きかけ')
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(page.getByTestId('viewer-position')).toHaveText('3 / 3')
+    await expect(欄).toBeFocused()
+    await expect(欄).toHaveValue('書きかけ')
   })
 
   test('サブエージェントが無い会話でも入口は在り、無いと書く', async ({ page }) => {

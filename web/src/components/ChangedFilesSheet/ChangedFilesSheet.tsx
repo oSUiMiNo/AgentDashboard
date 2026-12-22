@@ -1,25 +1,28 @@
 /**
  * このセッションで変えたファイルの一覧と、ファイルごとの差分（操作の強化 設計§4-7。`/diff` 相当）。
  *
- * 画面の端から開くシートで、置き場所・開き方・閉じる手は `SubagentSheet`（設計§4-2）と同じ。
- * 2つは同じ場所を使うので同時には開かない（開くほうが、もう一方を閉じる。呼ぶ側 `SessionView` が持つ）。
+ * 一覧の面・中身の見出し・キーは `SubagentSheet` と同じ共通の部品（`components/Viewer`）を使う。
+ * 2つは同じ場所に出るので同時には開かない（呼ぶ側 `SessionView` が持つ）。
  *
  * 一覧は「このセッションが変えたファイル」を、**最後に変えた順（新しいものが上）**に並べる。
  * 1つ選ぶと、そのファイルへの変更を**時刻の古い順**に、履歴の差分と同じ部品（`DiffView`）で出す。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { Button } from '@/components/ui/button'
-import { ChevronGlyph, CloseGlyph } from '@/components/ui/glyphs'
+import { ChangedFilesGlyph } from '@/components/ui/glyphs'
 import { DiffView } from '@/components/TranscriptTree/DiffView'
+import { stepKey } from '@/components/Viewer/stepKey'
+import { ViewerFrame } from '@/components/Viewer/ViewerFrame'
+import { PickList, ViewerPicker, type PickControls, type PickItem } from '@/components/Viewer/ViewerPicker'
 import {
   deriveChangedFiles,
   splitPath,
   type ChangedFile,
+  type ChangedFiles,
   type FileChange,
 } from '@/lib/changedFiles'
 import type { CardId, NodeId } from '@/lib/protocol'
-import { SHEET_KEY_ATTR, useSheetListReturn } from '@/lib/sheetListReturn'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
 
@@ -47,46 +50,177 @@ function Delta({ added, removed }: { added: number; removed: number }) {
   )
 }
 
-function FileButton({ file, onPick }: { file: ChangedFile; onPick: () => void }) {
-  const { name, dir } = splitPath(file.path)
+function useChangedFiles(cardId: CardId): ChangedFiles {
+  const version = useNodesVersion(cardId)
+  return useMemo(() => deriveChangedFiles(getNodes(cardId)), [cardId, version])
+}
+
+function CountBadge({ count }: { count: number }) {
   return (
-    <button
-      type="button"
-      data-testid="changed-file-entry"
-      data-path={file.path}
-      {...{ [SHEET_KEY_ATTR]: file.path }}
-      title={file.path}
-      onClick={onPick}
-      className="prompt-face focus-visible:ring-ring flex w-full min-w-0 shrink-0 flex-col gap-1 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
+    <span
+      data-testid="changed-file-count"
+      className="bg-foreground/10 text-foreground inline-flex min-w-20 shrink-0 items-center justify-center rounded-full px-2 py-0.5 text-xs font-medium"
     >
-      <span className="flex min-w-0 items-center gap-2">
-        <span
-          data-testid="changed-file-count"
-          className="bg-foreground/10 text-foreground shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
-        >
-          {file.changes.length} 回
+      {count} 回
+    </span>
+  )
+}
+
+function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
+  const { dir } = splitPath(file.path)
+  const delta = (
+    <span data-testid="changed-file-delta" className="shrink-0">
+      <Delta added={file.added} removed={file.removed} />
+    </span>
+  )
+  return (
+    <>
+      {!spread && delta}
+      {dir !== '' && (
+        <span data-testid="changed-file-dir" className={`min-w-0 max-w-full truncate ${spread ? 'mr-auto' : ''}`}>
+          {dir}
         </span>
-        <span data-testid="changed-file-name" className="min-w-0 flex-1 truncate text-sm font-medium">
-          {name}
-        </span>
+      )}
+      <span data-testid="changed-file-last" className="shrink-0" title={formatDateTime(file.lastAt) ?? undefined}>
+        最後 {formatSentAt(file.lastAt) ?? '—'}
       </span>
-      <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-        {dir !== '' && (
-          <span data-testid="changed-file-dir" className="min-w-0 max-w-full truncate">
-            {dir}
+      {spread && delta}
+      {spread && file.subagentChanges > 0 && (
+        <span data-testid="changed-file-subagent" className="shrink-0">
+          サブエージェント {file.subagentChanges} 回
+        </span>
+      )}
+    </>
+  )
+}
+
+function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls }) {
+  const summary = useChangedFiles(cardId)
+  const items: PickItem[] = summary.files.map((file) => ({
+    key: file.path,
+    search: file.path,
+    testId: 'changed-file-entry',
+    attrs: { 'data-path': file.path },
+    title: file.path,
+    body: (
+      <>
+        <span className="flex w-full min-w-0 items-start gap-2">
+          <CountBadge count={file.changes.length} />
+          <span data-testid="changed-file-name" className="line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere">
+            {splitPath(file.path).name}
           </span>
-        )}
-        <span data-testid="changed-file-last" title={formatDateTime(file.lastAt) ?? undefined}>
-          最後 {formatSentAt(file.lastAt) ?? '—'}
         </span>
-        <span data-testid="changed-file-delta">
-          <Delta added={file.added} removed={file.removed} />
+        <span className="text-muted-foreground flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+          <Facts file={file} spread />
         </span>
-        {file.subagentChanges > 0 && (
-          <span data-testid="changed-file-subagent">サブエージェント {file.subagentChanges} 回</span>
-        )}
-      </span>
-    </button>
+      </>
+    ),
+  }))
+  return (
+    <PickList
+      testId="changed-files-list"
+      items={items}
+      controls={controls}
+      filterLabel="変更したファイルを道とファイル名で絞り込む"
+      empty={
+        <p data-testid="changed-files-empty" className="text-muted-foreground px-2 py-3 text-sm">
+          このセッションでは、まだファイルを変えていません
+        </p>
+      }
+      footer={
+        <>
+          {summary.failed > 0 && (
+            <p data-testid="changed-files-failed" className="text-muted-foreground px-2 text-xs">
+              失敗した編集 {summary.failed} 件は、含めていません
+            </p>
+          )}
+          {summary.pending > 0 && (
+            <p data-testid="changed-files-pending" className="text-muted-foreground px-2 text-xs">
+              実行中の編集 {summary.pending} 件は、終わると加わります
+            </p>
+          )}
+        </>
+      }
+    />
+  )
+}
+
+export function ChangedFilesPicker({
+  cardId,
+  open,
+  onOpenChange,
+  current,
+  onPick,
+  trigger,
+  quiet,
+}: {
+  cardId: CardId
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  current: string | null
+  onPick: (path: string) => void
+  trigger: ReactElement
+  quiet?: string
+}) {
+  return (
+    <ViewerPicker
+      kind="changed-files"
+      title="変更したファイル"
+      open={open}
+      onOpenChange={onOpenChange}
+      current={current}
+      onPick={onPick}
+      trigger={trigger}
+      quiet={quiet}
+    >
+      {(controls) => <FileList cardId={cardId} controls={controls} />}
+    </ViewerPicker>
+  )
+}
+
+function FileChanges({
+  file,
+  onShowInHistory,
+}: {
+  file: ChangedFile
+  onShowInHistory: (nodeId: NodeId) => boolean
+}) {
+  const [shown, setShown] = useState(FIRST_PAGE)
+  const [notFound, setNotFound] = useState(false)
+  return (
+    <div
+      data-testid="changed-files-detail"
+      data-viewer-surface=""
+      data-edge-fade-y=""
+      className="viewer-body viewer-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+    >
+      {notFound && (
+        <p
+          data-testid="changed-files-reveal-failed"
+          role="status"
+          className="bg-muted/30 text-muted-foreground shrink-0 rounded-lg px-3 py-2 text-xs"
+        >
+          この変更の行は、履歴で見つかりませんでした
+        </p>
+      )}
+      {file.changes.slice(0, shown).map((change) => (
+        <ChangeView
+          key={change.nodeId}
+          change={change}
+          onShowInHistory={(nodeId) => setNotFound(!onShowInHistory(nodeId))}
+        />
+      ))}
+      {file.changes.length > shown && (
+        <button
+          type="button"
+          data-testid="changed-files-more"
+          onClick={() => setShown((前) => 前 + FIRST_PAGE)}
+          className="bg-muted/30 hover:bg-muted/60 text-muted-foreground shrink-0 rounded-lg px-3 py-2 text-xs"
+        >
+          あと {file.changes.length - shown} 件の変更を見る
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -133,159 +267,96 @@ function ChangeView({
   )
 }
 
-export function ChangedFilesSheet({
+export function ChangedFilesViewer({
   cardId,
   selected,
   onSelect,
-  onClose,
+  onBack,
   onShowInHistory,
+  active,
+  quiet,
 }: {
   cardId: CardId
-  selected: string | null
-  onSelect: (path: string | null) => void
-  onClose: () => void
+  selected: string
+  onSelect: (path: string) => void
+  onBack: () => void
   onShowInHistory: (nodeId: NodeId) => boolean
+  active: boolean
+  quiet?: string
 }) {
-  const version = useNodesVersion(cardId)
-  const summary = useMemo(() => deriveChangedFiles(getNodes(cardId)), [cardId, version])
-  const rootRef = useRef<HTMLElement>(null)
-  const [shown, setShown] = useState(FIRST_PAGE)
-  const [notFound, setNotFound] = useState(false)
-  const current = selected === null ? undefined : summary.files.find((file) => file.path === selected)
-
-  const { listRef, remember } = useSheetListReturn(selected, rootRef)
-
-  useEffect(() => {
-    setShown(FIRST_PAGE)
-    setNotFound(false)
-  }, [selected])
-
-  const show = (nodeId: NodeId) => {
-    if (!onShowInHistory(nodeId)) {
-      setNotFound(true)
-      return
-    }
-    setNotFound(false)
-    if (rootRef.current && getComputedStyle(rootRef.current).position === 'absolute') {
-      onClose()
-    }
-  }
+  const { files } = useChangedFiles(cardId)
+  const index = files.findIndex((file) => file.path === selected)
+  const current = index < 0 ? undefined : files[index]
+  const [listOpen, setListOpen] = useState(false)
 
   return (
-    <aside
-      ref={rootRef}
-      tabIndex={-1}
-      data-testid="changed-files-sheet"
-      aria-label="変更したファイル"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.stopPropagation()
-          if (selected !== null) {
-            onSelect(null)
-            return
-          }
-          onClose()
+    <ViewerFrame
+      kind="changed-files"
+      label="変更したファイルの中身"
+      focusKey={selected}
+      active={active}
+      quiet={quiet}
+      index={index}
+      total={files.length}
+      unit="ファイル"
+      onStep={(delta) => {
+        const next = stepKey(files, index, delta)
+        if (next) {
+          onSelect(next.path)
         }
       }}
-      className="session-sheet bg-background absolute inset-x-0 top-0 bottom-[var(--dock-h,0px)] z-[3] flex min-h-0 min-w-0 flex-col gap-2 outline-none @2xl:static @2xl:z-auto @2xl:inset-auto @2xl:w-[min(28rem,45%)] @2xl:shrink-0"
-    >
-      <div className="session-sheet-heading bg-muted/30 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
-        {current && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid="changed-files-back"
-            aria-label="変更したファイルの一覧へ戻る"
-            title="一覧へ戻る"
-            onClick={() => onSelect(null)}
-            className="shrink-0"
-          >
-            <ChevronGlyph direction="left" className="size-3.5" />
-          </Button>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={current?.path}>
-          {current ? splitPath(current.path).name : '変更したファイル'}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid="changed-files-close"
-          aria-label="変更したファイルを閉じる"
-          title="閉じる"
-          onClick={onClose}
-          className="shrink-0"
-        >
-          <CloseGlyph className="size-3.5" />
-        </Button>
-      </div>
-      {current ? (
-        <div
-          data-testid="changed-files-detail"
-          className="session-sheet-detail flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto @2xl:pb-[var(--dock-h,0px)]"
-        >
-          {notFound && (
-            <p
-              data-testid="changed-files-reveal-failed"
-              role="status"
-              className="bg-muted/30 text-muted-foreground shrink-0 rounded-lg px-3 py-2 text-xs"
-            >
-              この変更の行は、履歴で見つかりませんでした
-            </p>
-          )}
-          {current.changes.slice(0, shown).map((change) => (
-            <ChangeView key={change.nodeId} change={change} onShowInHistory={show} />
-          ))}
-          {current.changes.length > shown && (
-            <button
+      onBack={onBack}
+      name={splitPath(selected).name}
+      nameTitle={selected}
+      meta={
+        current && (
+          <>
+            <CountBadge count={current.changes.length} />
+            <Facts file={current} />
+          </>
+        )
+      }
+      listButton={
+        <ChangedFilesPicker
+          cardId={cardId}
+          open={listOpen && active}
+          onOpenChange={setListOpen}
+          current={selected}
+          onPick={onSelect}
+          quiet={quiet}
+          trigger={
+            <Button
               type="button"
-              data-testid="changed-files-more"
-              onClick={() => setShown((前) => 前 + FIRST_PAGE)}
-              className="bg-muted/30 hover:bg-muted/60 text-muted-foreground shrink-0 rounded-lg px-3 py-2 text-xs"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="viewer-list"
+              aria-label="変更したファイルの一覧"
+              title="一覧を開く"
+              className="shrink-0"
             >
-              あと {current.changes.length - shown} 件の変更を見る
-            </button>
-          )}
-        </div>
-      ) : selected !== null ? (
+              <ChangedFilesGlyph className="size-3.5" />
+            </Button>
+          }
+        />
+      }
+    >
+      {current ? (
+        <FileChanges
+          key={current.path}
+          file={current}
+          onShowInHistory={(nodeId) => {
+            if (!onShowInHistory(nodeId)) {
+              return false
+            }
+            onBack()
+            return true
+          }}
+        />
+      ) : (
         <p data-testid="changed-files-gone" className="text-muted-foreground px-2 py-3 text-sm">
           このファイルへの変更は、履歴に見つかりません
         </p>
-      ) : (
-        <div
-          ref={listRef}
-          data-testid="changed-files-list"
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto @2xl:pb-[var(--dock-h,0px)]"
-        >
-          {summary.files.length === 0 ? (
-            <p data-testid="changed-files-empty" className="text-muted-foreground px-2 py-3 text-sm">
-              このセッションでは、まだファイルを変えていません
-            </p>
-          ) : (
-            summary.files.map((file) => (
-              <FileButton
-                key={file.path}
-                file={file}
-                onPick={() => {
-                  remember(file.path)
-                  onSelect(file.path)
-                }}
-              />
-            ))
-          )}
-          {summary.failed > 0 && (
-            <p data-testid="changed-files-failed" className="text-muted-foreground px-2 text-xs">
-              失敗した編集 {summary.failed} 件は、含めていません
-            </p>
-          )}
-          {summary.pending > 0 && (
-            <p data-testid="changed-files-pending" className="text-muted-foreground px-2 text-xs">
-              実行中の編集 {summary.pending} 件は、終わると加わります
-            </p>
-          )}
-        </div>
       )}
-    </aside>
+    </ViewerFrame>
   )
 }

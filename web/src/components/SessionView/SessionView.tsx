@@ -43,9 +43,9 @@ import { PowerButton } from '@/components/ui/power-button'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { InputDock } from '@/components/InputDock/InputDock'
 import { MemoPane } from '@/components/MemoPane/MemoPane'
-import { ChangedFilesSheet } from '@/components/ChangedFilesSheet/ChangedFilesSheet'
+import { ChangedFilesPicker, ChangedFilesViewer } from '@/components/ChangedFilesSheet/ChangedFilesSheet'
 import { HistorySearch } from '@/components/HistorySearch/HistorySearch'
-import { SubagentSheet } from '@/components/SubagentSheet/SubagentSheet'
+import { SubagentPicker, SubagentViewer } from '@/components/SubagentSheet/SubagentSheet'
 import { TodoPanel } from '@/components/TodoPanel/TodoPanel'
 import { EffortPicker } from '@/components/EffortPicker/EffortPicker'
 import { ModelPicker } from '@/components/ModelPicker/ModelPicker'
@@ -102,7 +102,6 @@ import { revealNode } from '@/stores/historyReveal'
 import { nextJumpNonce } from '@/lib/historySearch'
 import { useNarrowViewport } from '@/lib/pointer'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
-import { SHEET_BESIDE_MIN_PX, useContainerBelow } from '@/lib/containerNarrow'
 
 type View = 'transcript' | 'terminal'
 
@@ -167,11 +166,13 @@ export function SessionView({
   const [draft, setDraft] = useState<string | null>(null)
   /** メモの面を開いているか（メモ設計§6-5）。**両方の画面で同じように効く。** */
   const [メモを開いている, setメモを開いている] = useState(false)
-  const [サブエージェントを開いている, setサブエージェントを開いている] = useState(false)
+  const [開いている一覧, set開いている一覧] = useState<'subagent' | 'changed' | null>(null)
   const [開いているサブエージェント, set開いているサブエージェント] = useState<string | null>(null)
+  const [戻り先, set戻り先] = useState<string[]>([])
+  const [中身の検索を開いている, set中身の検索を開いている] = useState(false)
+  const [中身の検索の合図, set中身の検索の合図] = useState(0)
   const 狭い画面 = useNarrowViewport()
   const 情報の群を別の行へ = !compact && 狭い画面
-  const [変更ファイルを開いている, set変更ファイルを開いている] = useState(false)
   const [開いている変更ファイル, set開いている変更ファイル] = useState<string | null>(null)
   const [検索を開いている, set検索を開いている] = useState(false)
   const [検索の合図, set検索の合図] = useState(0)
@@ -179,7 +180,6 @@ export function SessionView({
   const [跳ぶ先, set跳ぶ先] = useState<TranscriptJump | null>(null)
   const 履歴の枠 = useRef<HTMLDivElement>(null)
   const 履歴の区画 = useRef<HTMLDivElement>(null)
-  const 区画が狭い = useContainerBelow(履歴の区画, SHEET_BESIDE_MIN_PX)
   const 検索の入口 = useRef<HTMLButtonElement>(null)
   const 変更ファイルの入口 = useRef<HTMLButtonElement>(null)
   const 実行中のサブエージェント = useRunningSubagentCount(cardId)
@@ -189,8 +189,35 @@ export function SessionView({
   // 横並びだけターミナルで始まる分け方をやめた）。ターミナルはスイッチ1つで見られる
   const [view, setView] = useState<View>('transcript')
   const 履歴を見せている = view === 'transcript'
-  const シートが覆っている =
-    履歴を見せている && 区画が狭い && (変更ファイルを開いている || サブエージェントを開いている)
+  const 中身を開いている = 開いているサブエージェント !== null || 開いている変更ファイル !== null
+  const 中身が覆っている = 履歴を見せている && 中身を開いている
+  const サブエージェントを選ぶ = (nodeId: string, 次の戻り先: string[] = []) => {
+    set中身の検索を開いている(false)
+    set戻り先(次の戻り先)
+    set開いているサブエージェント(nodeId)
+  }
+  const サブエージェントを見る = (nodeId: string) => {
+    set開いている一覧(null)
+    set開いている変更ファイル(null)
+    サブエージェントを選ぶ(nodeId)
+  }
+  const 中身の中を探している = 開いているサブエージェント !== null && 中身の検索を開いている && 履歴を見せている
+  const 中身の中を探す = () => {
+    setView('transcript')
+    set中身の検索を開いている(true)
+    set中身の検索の合図((前) => 前 + 1)
+  }
+  const 変更ファイルを見る = (path: string) => {
+    set開いている一覧(null)
+    set開いているサブエージェント(null)
+    set開いている変更ファイル(path)
+  }
+  const 一覧を開け閉めする = (kind: 'subagent' | 'changed', open: boolean) => {
+    set開いている一覧((now) => (open ? kind : now === kind ? null : now))
+    if (open) {
+      setView('transcript')
+    }
+  }
   // PJT 専用画面と**同じ部品・同じ経路**（設計§28）。開閉の記憶も共有する
   const [filesOpen, toggleFiles] = useFilesPanel()
   // ✕ の行き先（設計§7）。**履歴の件数では判定しない**——判断そのものは
@@ -247,18 +274,17 @@ export function SessionView({
       列.style.setProperty('--dock-h', '0px')
       return
     }
-    const 履歴 = () => 列.querySelector<HTMLElement>('[data-testid="transcript-tree"]')
+    const 履歴 = () => [...列.querySelectorAll<HTMLElement>('[data-testid="transcript-tree"]')]
     const 写す = () => {
-      const 面 = 履歴()
+      const 面たち = 履歴()
       /*
         **高さが変わる前に「末尾に居たか」を読む。** 入力欄が伸びた後も末尾に居たい
         利用者を、**伸びたぶん裏へ隠さない**（要件の「⚠ 最重要」）。上を読んでいる
         人（末尾から離れている人）は引き戻さない。
       */
-      const 末尾に居た =
-        面 !== null && 面.scrollTop + 面.clientHeight >= 面.scrollHeight - 80
+      const 末尾に居た面 = 面たち.filter((面) => 面.scrollTop + 面.clientHeight >= 面.scrollHeight - 80)
       列.style.setProperty('--dock-h', `${dock.offsetHeight}px`)
-      if (面 && 末尾に居た) 面.scrollTop = 面.scrollHeight
+      for (const 面 of 末尾に居た面) 面.scrollTop = 面.scrollHeight
     }
     写す()
     if (typeof ResizeObserver === 'undefined') return
@@ -304,18 +330,21 @@ export function SessionView({
         data-testid="history-search-toggle"
         title="履歴を探す（Ctrl+F）"
         aria-label="履歴を探す"
-        aria-expanded={検索を開いている && 履歴を見せている && !シートが覆っている}
+        aria-expanded={中身の中を探している || (検索を開いている && 履歴を見せている && !中身が覆っている)}
         onClick={() => {
-          if (検索を開いている && 履歴を見せている && !シートが覆っている) {
+          if (開いているサブエージェント !== null) {
+            if (中身の中を探している) {
+              set中身の検索を開いている(false)
+            } else {
+              中身の中を探す()
+            }
+            return
+          }
+          if (検索を開いている && 履歴を見せている && !中身が覆っている) {
             set検索を開いている(false)
             return
           }
-          if (シートが覆っている) {
-            set変更ファイルを開いている(false)
-            set開いている変更ファイル(null)
-            setサブエージェントを開いている(false)
-            set開いているサブエージェント(null)
-          }
+          set開いている変更ファイル(null)
           setView('transcript')
           set検索を開いている(true)
           set検索の合図((前) => 前 + 1)
@@ -324,58 +353,62 @@ export function SessionView({
       >
         <SearchGlyph className="size-3.5" />
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        ref={変更ファイルの入口}
-        data-testid="changed-files-toggle"
-        title="このセッションで変えたファイル"
-        aria-label="このセッションで変えたファイル"
-        aria-expanded={変更ファイルを開いている && 履歴を見せている}
-        onClick={() => {
-          set変更ファイルを開いている(!(変更ファイルを開いている && 履歴を見せている))
-          setView('transcript')
-          set開いている変更ファイル(null)
-          setサブエージェントを開いている(false)
-          set開いているサブエージェント(null)
-        }}
-        className="ops-raised shrink-0"
-      >
-        <ChangedFilesGlyph className="size-3.5" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        ref={サブエージェントの入口}
-        data-testid="subagent-toggle"
-        title="このセッションのサブエージェント"
-        aria-label={
-          実行中のサブエージェント > 0
-            ? `このセッションのサブエージェント（${実行中のサブエージェント}体が実行中）`
-            : 'このセッションのサブエージェント'
-        }
-        aria-expanded={サブエージェントを開いている && 履歴を見せている}
-        onClick={() => {
-          setサブエージェントを開いている(!(サブエージェントを開いている && 履歴を見せている))
-          setView('transcript')
-          set開いているサブエージェント(null)
-          set変更ファイルを開いている(false)
-          set開いている変更ファイル(null)
-        }}
-        className={`ops-raised shrink-0 ${実行中のサブエージェント > 0 ? 'w-auto min-w-7 gap-1 px-1.5' : ''}`}
-      >
-        <SubagentGlyph className="size-3.5" />
-        {実行中のサブエージェント > 0 && (
-          <span
-            data-testid="subagent-running-count"
-            className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
+      <ChangedFilesPicker
+        cardId={session.card_id}
+        open={開いている一覧 === 'changed' && 履歴を見せている}
+        onOpenChange={(open) => 一覧を開け閉めする('changed', open)}
+        current={開いている変更ファイル}
+        onPick={変更ファイルを見る}
+        quiet={quiet === 'lively' ? undefined : quiet}
+        trigger={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            ref={変更ファイルの入口}
+            data-testid="changed-files-toggle"
+            title="このセッションで変えたファイル"
+            aria-label="このセッションで変えたファイル"
+            className="ops-raised shrink-0"
           >
-            {実行中のサブエージェント}
-          </span>
-        )}
-      </Button>
+            <ChangedFilesGlyph className="size-3.5" />
+          </Button>
+        }
+      />
+      <SubagentPicker
+        cardId={session.card_id}
+        open={開いている一覧 === 'subagent' && 履歴を見せている}
+        onOpenChange={(open) => 一覧を開け閉めする('subagent', open)}
+        current={開いているサブエージェント}
+        onPick={サブエージェントを見る}
+        quiet={quiet === 'lively' ? undefined : quiet}
+        trigger={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            ref={サブエージェントの入口}
+            data-testid="subagent-toggle"
+            title="このセッションのサブエージェント"
+            aria-label={
+              実行中のサブエージェント > 0
+                ? `このセッションのサブエージェント（${実行中のサブエージェント}体が実行中）`
+                : 'このセッションのサブエージェント'
+            }
+            className={`ops-raised shrink-0 ${実行中のサブエージェント > 0 ? 'w-auto min-w-7 gap-1 px-1.5' : ''}`}
+          >
+            <SubagentGlyph className="size-3.5" />
+            {実行中のサブエージェント > 0 && (
+              <span
+                data-testid="subagent-running-count"
+                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
+              >
+                {実行中のサブエージェント}
+              </span>
+            )}
+          </Button>
+        }
+      />
     </div>
   )
 
@@ -622,7 +655,7 @@ export function SessionView({
             状態のラベルと最終活動は縮ませない——**いちばん読みたいものが「入力 待ち」と
             縦に割れる**壊れ方を、初期実装のフェーズ4で実測している
           */}
-          <div data-row="1" className="flex items-center gap-2">
+          <div data-row="1" className="ops-state-row flex items-center gap-2">
             {handle}
             <span
               aria-hidden
@@ -633,7 +666,7 @@ export function SessionView({
               `title` に回してある**——捨てたのではなく、置き場所を移しただけ
             */}
             <span
-              className="text-muted-foreground shrink-0"
+              className="text-muted-foreground min-w-0 truncate"
               title={statusDetail(session.status)}
             >
               {statusLabelOf(session)}
@@ -671,7 +704,7 @@ export function SessionView({
                 <span
                   data-testid="session-name"
                   data-nickname={セッション名.kind}
-                  className={`min-w-0 truncate text-xs ${セッション名.tone}`}
+                  className={`min-w-0 shrink-[1000000000] truncate text-xs ${セッション名.tone}`}
                   title={セッション名.text}
                 >
                   {セッション名.text}
@@ -719,13 +752,16 @@ export function SessionView({
               **この行で唯一、放っておくだけで文字数が変わる要素。** 1秒ごとに数え直すので、
               行の中で折り返す作りだと**画面を見ているだけで行数が入れ替わる**（設計§2）
             */}
-            <span
-              data-testid="elapsed"
-              className="text-muted-foreground shrink-0 text-xs"
-              // 語は説明にだけ残す（細かい修正 要件22）。カード側と同じ扱い
-              title={`最終活動 ${formatElapsed(now - session.last_activity_at)}`}
-            >
-              {formatElapsed(now - session.last_activity_at)}
+            <span className="ops-elapsed">
+              <span aria-hidden />
+              <span
+                data-testid="elapsed"
+                className="text-muted-foreground shrink-0 text-xs"
+                // 語は説明にだけ残す（細かい修正 要件22）。カード側と同じ扱い
+                title={`最終活動 ${formatElapsed(now - session.last_activity_at)}`}
+              >
+                {formatElapsed(now - session.last_activity_at)}
+              </span>
             </span>
             {isHookSilent(session) && (
               <span
@@ -745,7 +781,7 @@ export function SessionView({
               **状態の行に置いてある。** モデルとモードの行は 8rem が2つで既に埋まって
               おり、そこへ4つ足すと狭い画面で溢れる。**状態の文字は短い**ので、こちらが空く。
             */}
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ops-group ml-auto flex shrink-0 items-center gap-2">
               <TerminalToggle
                 on={view === 'terminal'}
                 onToggle={() =>
@@ -773,7 +809,7 @@ export function SessionView({
                 1つの群として挟む——枝を作るのはどちらでもなく「増やす」操作である
               */}
               {(session.claude_session_id !== null || compact) && (
-                <div className="ml-3 flex shrink-0 items-center gap-2">
+                <div className="ops-group ml-3 flex shrink-0 items-center gap-2">
                   {session.claude_session_id !== null && (
                     <Button
                       type="button"
@@ -801,7 +837,7 @@ export function SessionView({
                   )}
                 </div>
               )}
-              <div className="ml-3 flex shrink-0 items-center gap-2">
+              <div className="ops-group ml-3 flex shrink-0 items-center gap-2">
                 <PowerButton
                   on={revivable.kind === 'live'}
                   state={revivable.kind}
@@ -937,30 +973,23 @@ export function SessionView({
           )}
         </div>
         {/* 表示していない側もマウントしたまま隠す（作り直さないため） */}
-        <SubagentSheetContext.Provider
-          value={(nodeId) => {
-            set変更ファイルを開いている(false)
-            set開いている変更ファイル(null)
-            setサブエージェントを開いている(true)
-            set開いているサブエージェント(nodeId)
-          }}
-        >
+        <SubagentSheetContext.Provider value={サブエージェントを見る}>
           <div
             ref={履歴の区画}
             inert={幕}
-            className={`@container relative flex min-h-0 flex-1 gap-3 ${view === 'transcript' ? '' : 'hidden'}`}
+            className={`relative flex min-h-0 flex-1 flex-col ${view === 'transcript' ? '' : 'hidden'}`}
           >
             <div
               ref={履歴の枠}
-              inert={シートが覆っている}
-              className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+              inert={中身が覆っている}
+              className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${中身を開いている ? 'invisible' : ''}`}
             >
               <TranscriptTree key={session.card_id} cardId={session.card_id} jump={跳ぶ先} topInset={検索の枠の高さ} />
               <HistorySearch
                 cardId={session.card_id}
                 wrapperRef={履歴の枠}
-                enabled={view === 'transcript' && !シートが覆っている}
-                hidden={シートが覆っている}
+                enabled={view === 'transcript' && !中身を開いている}
+                hidden={中身を開いている}
                 open={検索を開いている}
                 focusSignal={検索の合図}
                 onOpen={() => {
@@ -975,13 +1004,14 @@ export function SessionView({
                 onBarHeight={set検索の枠の高さ}
               />
             </div>
-            {変更ファイルを開いている && (
-              <ChangedFilesSheet
+            {開いている変更ファイル !== null && (
+              <ChangedFilesViewer
                 cardId={session.card_id}
                 selected={開いている変更ファイル}
                 onSelect={set開いている変更ファイル}
-                onClose={() => {
-                  set変更ファイルを開いている(false)
+                active={履歴を見せている && !幕}
+                quiet={quiet === 'lively' ? undefined : quiet}
+                onBack={() => {
                   set開いている変更ファイル(null)
                   変更ファイルの入口.current?.focus()
                 }}
@@ -994,13 +1024,27 @@ export function SessionView({
                 }}
               />
             )}
-            {サブエージェントを開いている && (
-              <SubagentSheet
+            {開いているサブエージェント !== null && (
+              <SubagentViewer
                 cardId={session.card_id}
                 selected={開いているサブエージェント}
-                onSelect={set開いているサブエージェント}
-                onClose={() => {
-                  setサブエージェントを開いている(false)
+                onSelect={サブエージェントを選ぶ}
+                returnTo={戻り先.at(-1) ?? null}
+                onOpenChild={(nodeId) => サブエージェントを選ぶ(nodeId, [...戻り先, 開いているサブエージェント])}
+                search={{
+                  open: 中身の検索を開いている,
+                  focusSignal: 中身の検索の合図,
+                  onOpen: 中身の中を探す,
+                  onClose: () => set中身の検索を開いている(false),
+                }}
+                active={履歴を見せている && !幕}
+                quiet={quiet === 'lively' ? undefined : quiet}
+                onBack={() => {
+                  const 親 = 戻り先.at(-1)
+                  if (親 !== undefined) {
+                    サブエージェントを選ぶ(親, 戻り先.slice(0, -1))
+                    return
+                  }
                   set開いているサブエージェント(null)
                   サブエージェントの入口.current?.focus()
                 }}

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { archiveAll, fireHook, openDashboard, openSession, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
+import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
 
-const 撮影先 = '/home/osuim/.cache/AgentDashboard-work/ops-info-row'
+const 撮影先 = shotPath('ops-info-row')
 const 届くまで = { timeout: 30_000 }
 const 走っている数 = 12
 const 入口 = ['history-search-toggle', 'changed-files-toggle', 'subagent-toggle']
@@ -102,6 +102,36 @@ async function 確かめる(page: Page, 区画: Locator) {
   }
 }
 
+async function 一行目が欠けない(page: Page, 区画: Locator) {
+  const 右端 = await 区画.getByTestId('session-ops').evaluate((el) => el.getBoundingClientRect().right)
+  for (const 状態 of ['入力待ち', '質問待ち', '権限確認待ち']) {
+    for (const 経過 of ['8秒前', '59分前', '23時間前']) {
+      const 測った = await 区画.locator('[data-testid="session-ops"] [data-row="1"]').evaluate(
+        (列, [状態, 経過]) => {
+          const 印 = 列.querySelector('[data-testid="elapsed"]')!
+          const 言葉 = 列.querySelector<HTMLElement>('.rounded-full + span')!
+          言葉.textContent = 状態!
+          印.textContent = 経過!
+          const 器 = 印.parentElement!.getBoundingClientRect()
+          const r = 印.getBoundingClientRect()
+          return {
+            終了の右: 列.querySelector('[data-testid="close-card"]')!.getBoundingClientRect().right,
+            言葉が切れない: 言葉.scrollWidth <= 言葉.clientWidth,
+            経過は丸ごとか無しか: r.top >= 器.bottom || r.right <= 器.right + 1.5,
+            経過が出ている: r.top < 器.bottom,
+          }
+        },
+        [状態, 経過],
+      )
+      const 名 = `${page.viewportSize()!.width}px ${状態} ${経過}`
+      expect(測った.終了の右, `${名}：終了のボタンが列の中`).toBeLessThanOrEqual(右端 + 0.5)
+      expect(測った.言葉が切れない, `${名}：状態の言葉が切れない`).toBe(true)
+      expect(測った.経過は丸ごとか無しか, `${名}：経過が途中で切れない`).toBe(true)
+      if (page.viewportSize()!.width >= 390 && 状態 !== '権限確認待ち') expect(測った.経過が出ている, `${名}：経過が出る`).toBe(true)
+    }
+  }
+}
+
 async function 撮る(page: Page, 区画: Locator, 名前: string) {
   mkdirSync(撮影先, { recursive: true })
   await page.mouse.move(0, 0)
@@ -123,4 +153,24 @@ test('情報を見る3つの入口は下の段に並び、走っている数が2
   await expect(区画.getByTestId('subagent-running-count')).toHaveText(String(走っている数), 届くまで)
   await 確かめる(page, 区画)
   await 撮る(page, 区画, 'side-by-side')
+})
+
+test('状態の言葉と経過が長くても、終了のボタンまで画面の中に収まる（スマホの幅・横並び）', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  const 区画 = page.getByTestId('session-view').first()
+  await expect(区画.getByTestId('memo-toggle')).toBeVisible(届くまで)
+  for (const 幅 of [390, 375, 360]) {
+    await page.setViewportSize({ width: 幅, height: 800 })
+    await 一行目が欠けない(page, 区画)
+    await 撮る(page, 区画, `state-row-${幅}`)
+  }
+  await page.getByTestId('zoom-toggle').click()
+  await expect(page).toHaveURL(/\/p\//)
+  await expect(区画.getByTestId('branch-card')).toBeVisible(届くまで)
+  await 一行目が欠けない(page, 区画)
+  await 撮る(page, 区画, 'state-row-side-by-side')
 })
