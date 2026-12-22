@@ -198,7 +198,7 @@ describe("ファイルの見せ方", () => {
     );
     await screen.findByTestId("file-markdown");
 
-    expect(container.querySelectorAll("br")).toHaveLength(1);
+    await waitFor(() => expect(container.querySelectorAll("br")).toHaveLength(1));
   });
 
   it("`<br/>` も改行として出る（`skipHtml` があっても消えない）", async () => {
@@ -211,7 +211,7 @@ describe("ファイルの見せ方", () => {
     );
     await screen.findByTestId("file-markdown");
 
-    expect(container.querySelectorAll("br")).toHaveLength(2);
+    await waitFor(() => expect(container.querySelectorAll("br")).toHaveLength(2));
     // 字面としては出ない（`skipHtml` は効いたまま）
     expect(screen.getByTestId("file-markdown").textContent).not.toContain(
       "<br",

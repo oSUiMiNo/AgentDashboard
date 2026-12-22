@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { BODY_FOLD_GRACE_LINES } from '../src/lib/markdown'
 import {
   archiveAll,
@@ -471,45 +471,19 @@ test('フェードは行の高さを変えない', async ({ page }) => {
   expect(await 高さ()).toBe(敷いたまま)
 })
 
-test('Selected の印は、開いた行にだけ付く', async ({ page }) => {
-  // `DESIGN.md` §27.3。**「選ばれたもの」を示さなければ Selected ではない。**
-  //
-  // **`data-expanded` だけを見てはいけない**——あれは**開けない行でも `true`**
-  // になりうるので、単独で使うと**ほぼ全行に当たる**。実際にそうなっていて、
-  // 畳んだ行と開いた行で `box-shadow` の計算値が一致していた。
-  // **CSS が在ることは確かめていたが、効いているかを確かめていなかった。**
+test('開いた行でも、吹き出しの色は変わらず、左の縦線も出ない', async ({ page }) => {
   await loadFoldLines(page)
   await expect(page.locator('[data-testid="transcript-row"]').first()).toBeVisible(届くまで)
-  await page.getByTestId('body-toggle').first().click()
-
-  // **【2026-09-04】印は行ではなく中身の器に付く**（細かい修正 設計§5-3）。
-  // 行の左端に引いていた頃は、右寄せの吹き出しとの間に画面3割ぶんの空白ができ、
-  // **長い発言を開くと線だけが縦に伸びて何を指した線か読めなかった**。
-  // したがって**見る相手は器（`.row-shell`）**であって、行ではない。
-  const 印 = await page.evaluate(() => {
-    const 見る = (sel: string) => {
-      const 行 = document.querySelector(sel) as HTMLElement | null
-      const 器 = 行?.querySelector('.row-shell') as HTMLElement | null
-      if (!行 || !器) return null
-      const k = getComputedStyle(器)
-      return { 影: k.boxShadow, 地: k.backgroundImage, 行の影: getComputedStyle(行).boxShadow }
-    }
-    return {
-      開いた行: 見る('[data-testid="transcript-row"][data-body-open="true"]'),
-      畳んだ行: 見る('[data-testid="transcript-row"][data-body-open="false"]'),
-    }
-  })
-
-  expect(印.開いた行).not.toBeNull()
-  expect(印.畳んだ行).not.toBeNull()
-  // 開いた行の器には印が付く。**左辺の Accent と背景 Tint の2つ重ね**（§27.3）
-  expect(印.開いた行!.影).not.toBe('none')
-  expect(印.開いた行!.地).not.toBe('none')
-  // **畳んだ行には付かない。**ここが本体——付いていたら「選ばれたもの」を示していない
-  expect(印.畳んだ行!.影).toBe('none')
-  expect(印.開いた行!.影).not.toBe(印.畳んだ行!.影)
-  // **行そのものには引かない。**引くと、右寄せの吹き出しとの間に空白ができる
-  expect(印.開いた行!.行の影).toBe('none')
+  const 器の見た目 = (行: Locator) =>
+    行.locator('.row-shell').first().evaluate((el) => {
+      const 様 = getComputedStyle(el)
+      return { 影: 様.boxShadow, 重ねた地: 様.backgroundImage, 地: 様.backgroundColor }
+    })
+  const 行 = foldableRow(page)
+  const 開く前 = await 器の見た目(行)
+  await 行.getByTestId('body-toggle').click()
+  await expect(行).toHaveAttribute('data-body-open', 'true')
+  expect(await 器の見た目(行)).toEqual({ ...開く前, 影: 'none', 重ねた地: 'none' })
 })
 
 test('シンプルへ寄せた5件が、実物で成り立っている', async ({ page }) => {
@@ -786,6 +760,7 @@ test('吹き出しの中は、青基調で揃っている', async ({ page }) => 
   await showTranscript(page)
   const bubble = page.locator('[data-testid="user-bubble"]:not(.speech-bubble-machine)').first()
   await expect(bubble).toBeVisible(届くまで)
+  await openFolds(page)
 
   const 色 = await bubble.evaluate((el) => {
     const 画 = document.createElement('canvas')
@@ -1750,6 +1725,7 @@ test('人が打っていないものが、逆側の吹き出しで並ぶ', async
       { message: '履歴が届くこと', timeout: 30_000 },
     )
     .toBeGreaterThan(0)
+  await openFolds(page)
 
   // 人が3枚（素の指示・スラッシュコマンド・印が1つも無い `/clear`）、機械が2枚。
   // **`hasNot` は子孫を見る**ので、要素自身のクラスは `:not()` で選ぶ
@@ -2165,6 +2141,7 @@ test('1行の短い本文でも、コピーのボタンは行の高さを変え�
     })
     .toBeGreaterThan(0)
   await expect(page.locator('[data-testid="transcript-row"][data-kind="assistant_text"] [data-testid="copy-message"]').first()).toBeVisible(届くまで)
+  await openFolds(page)
   const 結果 = await page.evaluate(() =>
     [...document.querySelectorAll('[data-testid="transcript-row"]')].flatMap((row) => {
       const button = row.querySelector('[data-testid="copy-message"]') as HTMLElement | null
@@ -2349,6 +2326,7 @@ test('吹き出しとアシスタントの本文に送られた時刻が出て�
   const 人 = page.locator('[data-testid="user-bubble"]:not(.speech-bubble-machine)').first()
   const 機械 = page.locator('[data-testid="user-bubble"].speech-bubble-machine').first()
   await expect(人).toBeVisible(届くまで)
+  await openFolds(page)
   await expect(機械).toBeVisible(届くまで)
   for (const 吹き出し of [人, 機械]) {
     const 行 = 吹き出し.locator('xpath=..')
@@ -2445,6 +2423,7 @@ test('時刻とコピーは、右の吹き出しは左下・左の吹き出し�
 
   const 人の吹き出し = page.locator('[data-testid="user-bubble"]:not(.speech-bubble-machine)').first()
   await expect(人の吹き出し).toBeVisible(届くまで)
+  await openFolds(page)
   const 人 = await 吹き出しの位置('[data-testid="user-bubble"]:not(.speech-bubble-machine)')
   expect(人.左の空き, '右の吹き出しの左に置かれる').toBeGreaterThanOrEqual(-0.5)
   expect(人.高さ, '複数行の吹き出しで上下を確かめる').toBeGreaterThan(50)

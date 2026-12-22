@@ -7,6 +7,7 @@ import {
   openDashboard,
   openSession,
   spawnSession,
+  terminalText,
   typeLine,
 } from './helpers'
 
@@ -124,6 +125,23 @@ async function openTerminal(page: Page) {
   await openSession(page, tile)
   await typeLine(page, 'こんにちは')
   await expectTerminalToContain(page, '[fake-claude] received: こんにちは')
+  await 端末の行が落ち着くまで(page)
+}
+
+async function 端末の行が落ち着くまで(page: Page) {
+  let 前 = ''
+  let 同じ = 0
+  await expect
+    .poll(
+      async () => {
+        const 今 = await terminalText(page)
+        同じ = 今 === 前 ? 同じ + 1 : 0
+        前 = 今
+        return 同じ
+      },
+      { message: '端末の行が増え終わること', intervals: [150], timeout: 30_000 },
+    )
+    .toBeGreaterThanOrEqual(5)
 }
 
 test('ログのあたりをタップしても、キーボードは塞がれたまま', async ({ page }) => {

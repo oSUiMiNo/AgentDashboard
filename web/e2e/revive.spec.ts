@@ -265,6 +265,7 @@ test('小窓の復旧ボタンを押すと、そのカードが戻る', async ({
 
   const tile = tileOf(page, cardId)
   await expect(reviveButtonOf(page, cardId)).toBeEnabled({ timeout: 60_000 })
+  await tile.hover()
   await reviveButtonOf(page, cardId).click()
 
   // 戻ると `live` になるので、接続断のバッジは消え、**電源は点く**（消えない・要件11）

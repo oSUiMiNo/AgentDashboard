@@ -1051,10 +1051,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.to_string_lossy().into_owned();
         let (release, held) = std::sync::mpsc::channel();
+        let launcher = Arc::new(Hold {
+            release: Mutex::new(Some(held)),
+        });
+        let 起こし口 = Arc::clone(&launcher);
         let state = OpenApiState {
-            launcher: Arc::new(Hold {
-                release: Mutex::new(Some(held)),
-            }),
+            launcher,
             book: open_in::OpenedBook::new(open_in::OPENED_CAP),
             link: Arc::new(WslLinkCache::fixed(None)),
             own: Arc::new(OwnAddrCache::fixed(Vec::new())),
@@ -1075,12 +1077,16 @@ mod tests {
         );
         // 起こし口が止まっている間にハンドラの future を落とす（押してすぐタブを閉じたとき、
         // axum が切断でハンドラを落とすのと同じ形）
-        assert!(
-            tokio::time::timeout(Duration::from_millis(200), handler)
-                .await
-                .is_err(),
-            "起こし口が止まっている間は返らないこと"
-        );
+        let 入るまで = async {
+            while 起こし口.release.lock().unwrap().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        tokio::select! {
+            _ = handler => panic!("起こし口が止まっている間は返らないこと"),
+            _ = 入るまで => {}
+        }
         release.send(()).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(5);

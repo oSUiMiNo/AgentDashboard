@@ -50,6 +50,10 @@ test.describe('履歴の検索（設計§4-7）', () => {
 
     await 入力.fill(探す語)
     const 件数 = page.getByTestId('history-search-count')
+    await expect(件数).toHaveText(new RegExp(`/ ${当たりの数}$`), 届くまで)
+    await 入力.fill('')
+    await expect(件数).toHaveText('')
+    await 入力.fill(探す語)
     await expect(件数).toHaveText(`${当たりの数} / ${当たりの数}`, 届くまで)
 
     const 見えた語 = new Set<string>()

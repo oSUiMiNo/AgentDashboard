@@ -4,6 +4,7 @@ import {
   fireHook,
   openDashboard,
   openSession,
+  reply,
   showTerminal,
   showTranscript,
   spawnSession,
@@ -24,6 +25,7 @@ async function 会話を流す(page: Page) {
   await showTerminal(page)
   await fireHook(page, 'SessionStart')
   await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
+  for (let i = 1; i <= 14; i++) await reply(page, `${i}件目の報告です`)
   await showTranscript(page)
   const 箱 = page.getByTestId('transcript-tree')
   await expect
