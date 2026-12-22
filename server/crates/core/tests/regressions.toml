@@ -3034,6 +3034,39 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "1つの依頼の畳みを開いたとき、途中の報告はそのまま読め、その間の作業は小さい畳みに分かれ、全体が1枚の面で包まれて終わりのボタンで閉じられる。開いて読んでいる間に次の返事が届いても閉じず、検索からは小さい畳みの奥まで開ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "閉じていれば1つの畳みと最終回答だけ。開くと、途中の報告と、その間の小さい畳みが今までどおり並ぶ" },
+  { file = "web/src/stores/transcript.test.ts", name = "中の小さい畳みは1つだけ開き、外を閉じると中も閉じる" },
+  { file = "web/src/stores/transcript.test.ts", name = "読んでいる間に次の返事が届いても、開いていた中身は閉じない" },
+  { file = "web/src/stores/transcript.test.ts", name = "後ろの畳みを開いて読んでいる間に前の報告が途中に変わったら、外を開いた形にして中身を見せ続ける" },
+  { file = "web/src/stores/transcript.test.ts", name = "履歴の検索で、中の小さい畳みの奥の行まで開ける" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "開くと中が1枚の面で包まれ、終わりのボタンで畳みへ戻る" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "中の小さい畳みを開いても、面は外の畳み1枚のまま増えない" },
+]
+breaks_when = "transcript.ts で1つずつ当てた：開いた中を分けない（7件が赤）／外を閉じても中を残す（1件）／開いたときに中の1つ目を開いた印を付けない（1件）／中が開いていても外を開かない（1件）／面の範囲を記録しない（3件）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "1つの依頼の途中に、裏の作業の知らせ・サブエージェントの報告・圧縮の要約が届いたときも、最終回答より前の本文と作業を1つの畳みへ入れる。裏の作業が残っていないときに届いた他セッションの連絡・予約した合図・停止フックの差し戻しは新しい依頼とみなし、前の最終回答を外に残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "裏の作業が終わった後の連絡は、新しい依頼とみなす。途中経過の知らせでは終わったとみなさない" },
+  { file = "web/src/stores/transcript.test.ts", name = "止めた裏の作業は、残っていないものとして数える" },
+  { file = "web/src/stores/transcript.test.ts", name = "停止フックの差し戻しでは、裏の作業が残っていなければ、前の最終回答を隠さない" },
+  { file = "web/src/stores/transcript.test.ts", name = "やること一覧の道具が返す番号は、裏の作業に数えない" },
+  { file = "web/src/stores/transcript.test.ts", name = "作業の直後に返事をしなかった印だけで終わったら、その印を外に残して何も無い依頼にしない" },
+  { file = "web/src/stores/transcript.test.ts", name = "知らせが届いただけで返事がまだ無い間は、前の本文を外に残す" },
+  { file = "web/src/stores/transcript.test.ts", name = "返事をしなかった印だけの文では、前の最終回答を押し出さない" },
+  { file = "web/src/stores/transcript.test.ts", name = "知らせの後に作業が始まったら、前の本文も途中の発言として1つの畳みへ入る" },
+]
+breaks_when = "transcriptFold.ts で1つずつ当てた：吹き出しを区切りに戻す（16件が赤）／裏の作業の残りを見ない（5件）／連絡をいつも続きとみなす（7件）／status の無い途中経過で終わったとみなす（1件）／TaskStop を見ない（1件）／やること一覧の番号も裏の作業に数える（1件）／返事をしなかった時に前の最終回答を戻さない（3件）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "3区画が同時に動いているとき、または遅いフレームが続いたときは、新しく始める収納を 100ms の薄れへ落とす"
 gate        = "unit"
 tests       = [
@@ -3083,6 +3116,18 @@ tests       = [
   { file = "web/src/lib/highlight.test.ts", name = "離れた2つのかたまりは、互いの行を取り違えない" },
 ]
 breaks_when = "highlight.ts の tokenizeHunks を、行番号でなく詰めた順でトークンを置く形へ戻すと、highlight.test.ts の2本が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "「i」の窓を開いたとき、変更したファイルの入口がその中に居て、押すと窓が閉じて一覧が開き、一覧を閉じると「i」へ焦点が返る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionView/SessionView.test.tsx", name = "情報を見る入口は2行目の「i」のすぐ右に、検索・サブエージェントの順で並び、変更したファイルは「i」の窓の中に居る" },
+  { file = "web/src/components/SessionView/SessionView.test.tsx", name = "「i」の窓の「変更したファイル」を押すと、窓が閉じて一覧が開き、閉じると「i」へ焦点が返る" },
+  { file = "web/src/components/SessionView/SessionView.test.tsx", name = "変更したファイルの一覧を開いたまま「i」を押すと、一覧が閉じて窓が開いたままになる" },
+]
+breaks_when = "SessionInfo の窓から ChangedFilesEntry を外して操作の列へ戻す、または ChangedFilesPicker の anchor を外す（一覧の出る場所と、閉じた後の焦点の戻り先を失う）"
 verified    = true
 
 [[entry]]
@@ -3139,13 +3184,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "エフォートの画面を動かしている間は、その画面を台に出さず、送った指示は閉じたあとに届く"
+behavior    = "エフォートの画面を動かしている間は、その画面を台に出さず、送った指示もモードの切り替えも閉じたあとに届く"
 gate        = "unit"
 tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間は_その画面を台に出さない" },
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間に送った指示は_閉じてから届く" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間に頼んだモードの切り替えは_その画面へ打ち込まない" },
 ]
-breaks_when = "mod.rs の is_driving_screen から effort_switching を外すと「★動かしている画面が台に出た」で落ちる。write_instruction の screen_drive のロックを外すと、指示がスライダーへ入って切り替えが落ちる"
+breaks_when = "mod.rs の is_driving_screen から effort_switching を外すと「★動かしている画面が台に出た」で落ちる。write_instruction の screen_drive のロックを外すと、指示がスライダーへ入って切り替えが落ちる。switch_permission_mode のロックを外すと「★モードのキーがエフォートの画面へ入った」で落ちる"
 verified    = true
 
 [[entry]]
@@ -3199,6 +3245,17 @@ tests       = [
   { file = "web/src/lib/machineMessage.test.ts", name = "報告が別の行にあると断るだけの知らせは、終わったことと名前だけを出す" },
 ]
 breaks_when = "machineMessage.ts の formatTaskNotification で DELIVERED_ELSEWHERE を見ない形にすると、「expected '✓ 完了  「見出しを読む」\\n\\nThis agent's repor…'」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "スキルやコマンドの中身が3行以下のとき、畳まずにそのまま見せ、「続きを読む」を文字に重ねない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "打った形は、本文ではなく押せる部品として出る" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "コマンドの中身が3行を超えるときだけ、3行を見せて「続きを読む」を出す" },
+]
+breaks_when = "markdown.ts の foldDecisionOf が、中身の行数を見ずに必ず畳む形へ戻ると、「続きを読む」が出て落ちる（直す前の版の画面で実測）"
 verified    = true
 
 [[entry]]
@@ -3266,6 +3323,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "モデルの確かめを読めずに開いたまま止めたときは、待っていた指示を打ち込まずに断り、人があとから答えても利用者の既定のモデルを元へ戻す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "モデルの確かめが開いたまま残ったら_待っていた指示を打ち込まずに断る" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "人があとから確かめに答えても_利用者の既定のモデルは元へ戻る" },
+  { file = "server/crates/session-host-core/src/session/model.rs", name = "確認画面が開いているかは_目印のあとに閉じ方の案内があるかで見る" },
+]
+breaks_when = "mod.rs の screen_after_drive から confirmation_is_open を外すと「★開いたままの確かめへ、指示を打ち込んだ」で落ちる。switch_model の recover_after_unanswered_confirmation を呼ばないと「★既定のモデルが fable のまま残った」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "モデルを切り替えて確かめが出たときは、描き終わった画面から選択肢を読んで答え、読めなければ何も押さずに台へ渡す"
 gate        = "unit"
 tests       = [
@@ -3309,17 +3378,40 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "他セッション・完了通知・差し込み・圧縮の要約など人以外が入れた吹き出しは畳みへ入れ、人・スラッシュコマンド・中断・利用者が打ったコマンドの実行結果（/context の報告など）の場合は外に残して区切りにする。吹き出しは後ろの作業に数えない"
+behavior    = "他セッション・完了通知・差し込み・圧縮の要約など人以外が入れた吹き出しは畳みへ入れ、人・スラッシュコマンド・中断・利用者が打ったコマンドの実行結果（/context の報告など）の場合は外に残して区切りにする"
 gate        = "unit"
 tests       = [
   { file = "web/src/stores/transcript.test.ts", name = "スラッシュコマンドは、名乗りが機械でも外に残る" },
   { file = "web/src/stores/transcript.test.ts", name = "本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる" },
   { file = "web/src/stores/transcript.test.ts", name = "吹き出しの子のツールも同じ畳みに入り、開くと吹き出しは開閉の無い行で二重に出ない" },
-  { file = "web/src/stores/transcript.test.ts", name = "吹き出しは後ろの作業に数えず、区切りのままなので、前の本文は最終回答として残る" },
   { file = "web/src/lib/transcriptFold.test.ts", name = "スラッシュコマンドと、利用者の発言以外は入れない" },
   { file = "web/src/lib/transcriptFold.test.ts", name = "利用者が打ったコマンドの実行結果（/context の報告・コマンドの標準出力）は、差し込みでも外に残る" },
 ]
-breaks_when = "transcriptFold.ts の isFoldedBubble で、名乗りを読む `const kind = originOf(node).kind` を常に human にすると、transcript.test.ts の「名乗りが peer の吹き出しは畳みに入る」（5つの名乗りぶん）・「本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる」・「吹き出しの子のツールも同じ畳みに入り…」などと、transcriptFold.test.ts の「名乗り … は畳みへ入る」が落ちる（vitest で数十件が赤。機械の吹き出しが外に残って畳みが割れる）"
+breaks_when = "transcriptFold.ts の isFoldedBubble で、名乗りを読む `const kind = originOf(node).kind` を常に human にすると、transcript.test.ts の「名乗りが task_notification の吹き出しは続きとみなし…」・「本文・畳み・圧縮の要約・作業は、1つの畳みにまとまる」・「吹き出しの子のツールも同じ畳みに入り…」などと、transcriptFold.test.ts の「名乗り … は畳みへ入る」が落ちる（vitest で数十件が赤。機械の吹き出しが外に残って畳みが割れる）。2026-12-19 の版は人以外の吹き出しも最終回答の区切りに数えていたが、2026-12-22 に利用者の指摘で覆した（「1つの依頼の途中に…」の行）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "作業の途中に読まれた追加の指示は、灰色の行から青い吹き出しに変わり、読み込み直しても残る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/structured-ops.spec.ts", name = "作業の途中に読まれたら、灰色の行が青い吹き出しに変わって残る" },
+]
+breaks_when = "thread.rs の Kind::Transparent で absorbed_prompt を見ずに捨てると、user_message の行が0件のまま待ちの行だけが消えて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "作業の途中に読まれた追加の指示は、灰色の行が消えたあとも、本人の発言として履歴に残る。画像も一緒に出る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "作業の途中に読まれた待ちは_消えずに本人の発言として残る" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "作業の途中に読まれた画像つきの指示は_文と画像の置き場所を持つ" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "作業の途中に届いた連絡と報告は_機械の名乗りを持つ" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "同じ文を2つ待たせて1つだけ途中で読まれても_残りは待ちのまま" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "同じ親から続けて読まれた指示を_巻き戻しと数えない" },
+]
+breaks_when = "thread.rs の Kind::Transparent で absorbed_prompt を見ずに捨てると「★読まれた追加の指示が履歴から消えた」で落ちる（Claude Code は途中に読まれた指示を user でなく attachment の queued_command として書く）"
 verified    = true
 
 [[entry]]
@@ -3415,6 +3507,17 @@ tests       = [
   { file = "web/src/stores/rewind.test.ts", name = "コードだけを戻したときは、会話が残るので外さない" },
 ]
 breaks_when = "stores/rewind.ts で会話を戻せた結果を受けたときの markRewoundPending の呼び出しを外すと、名指しの1本目が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "履歴のいちばん下で畳みを開いたとき、履歴が画面に収まっている場合でも、押した見出しは同じ場所に残り、末尾へ飛ばない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "履歴が画面に収まっているときに畳みを開いても、押した見出しは同じ場所に残る" },
+  { file = "web/e2e/transcript.spec.ts", name = "履歴が画面より長いときに、いちばん下で畳みを開いても、押した見出しは同じ場所に残る" },
+]
+breaks_when = "TranscriptTree.tsx の onToggle から 位置をそろえる の呼び出しを外すと、高さ 720px の回で見出しが 142px 上へ動いて落ちる（直す前の版で実測）"
 verified    = true
 
 [[entry]]
@@ -3530,10 +3633,11 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの最大は_画面の案内どおり_enter_で確定する" },
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "保存するキーしか無いエフォートの画面では_確定せずに閉じて断る" },
   { file = "server/crates/session-host-core/src/session/effort.rs", name = "本物のスライダーから_段階と印の位置と確定のキーを読む" },
+  { file = "server/crates/session-host-core/src/session/effort.rs", name = "最大でない段階では_enter_で決めない" },
   { file = "server/crates/session-host-core/src/session/effort.rs", name = "採った実物の画面を読める" },
   { file = "server/crates/core/tests/a2s.rs", name = "エフォートの切替が_A2S_越しに渡り_端末でスライダーを開く" },
 ]
-breaks_when = "mod.rs の request_effort が送る文を「/effort <段階> s」へ戻すと、画面が開かず落ちる。段階を確かめずに確定すると「[\"s:medium\"]」で落ちる。最大でも s を押す形、保存のキーで確定する形、断るときに Esc を送らない形も、それぞれ名指しの試験が落ちる"
+breaks_when = "mod.rs の request_effort が送る文を「/effort <段階> s」へ戻すと、画面が開かず落ちる。段階を確かめずに確定すると「[\"s:medium\"]」で落ちる。最大でも s を押す形、保存のキーで確定する形、断るときに Esc を送らない形、閉じるのを待たずに断る形（「★断った時点で、画面がまだ開いている」）、最大でない段階で Enter を押す形（「★案内の行が描き替わる前に Enter を押すと、既定として保存される」）も、それぞれ名指しの試験が落ちる"
 verified    = true
 
 [[entry]]
@@ -3544,6 +3648,19 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "操作の列からモデルを切り替えている間は_確かめの画面を台に出さない" },
 ]
 breaks_when = "relay.rs の sync_screen_relay の allowed から is_driving_screen を外すと、「★自動で答えている最中の画面が、台に出た」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "文を貼り付けて送ったときも、Claude Code が前後に付ける目印の行（pasted_content）はどの吹き出しにも出ず、その発言へ巻き戻せる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/pasteMarks.test.ts", name = "貼り付けの前後に付く目印の行だけを落とし、文と空行は残す" },
+  { file = "web/src/lib/pasteMarks.test.ts", name = "人が文の中で目印の名前を引用しただけなら触らない" },
+  { file = "web/src/lib/readableNodes.test.ts", name = "人・待ち・他のセッションの発言から貼り付けの目印の行を落とし、答えの文は触らない" },
+  { file = "web/src/lib/rewind.test.ts", name = "貼り付けた発言は、目印を除いた文を手掛かりにする（一覧には目印なしで載る）" },
+]
+breaks_when = "readableNodes.ts で withoutMarks を外すと、吹き出しに目印の行が出て落ち、巻き戻しの手掛かりも目印で始まって一覧の文と合わなくなる"
 verified    = true
 
 [[entry]]
@@ -3571,7 +3688,29 @@ tests       = [
   { file = "web/src/lib/transcriptFold.test.ts", name = "最終回答の前の発言だけが途中になる" },
   { file = "web/src/lib/foldReveal.test.ts", name = "直接の子のツールが結果待ちの間だけ、その親の発言も保護される" },
 ]
-breaks_when = "transcriptFold.ts の midTalkIds で、途中の発言を数える `if (kind === 'assistant_text' && (own || later))` に `&& false` を足して途中の発言が1つも見つからない形にすると、transcript.test.ts の「自分の子にツールがある発言は…」「利用者 → 思考 → A（ツール）→ …」「結果待ちのツールを持つ発言は…」と transcriptFold.test.ts の「最終回答の前の発言だけが途中になる」などが落ちる（vitest で transcript.test.ts 17件・transcriptFold.test.ts 5件が赤。途中の発言が畳みへ入らず外に出る）。foldReveal.ts の held で、発言の分岐の `held(tree, child)` を `false && held(tree, child)` にすると、「結果待ちのツールを持つ発言は…」が「expected [ 'u1', 'fold', '#activity:t2' ] to deeply equal [ 'u1', 'fold', 'a2', '#activity:t2' ]」で、foldReveal.test.ts の「直接の子のツールが結果待ちの間だけ…」が「expected false to be true」で落ちる"
+breaks_when = "（2026-12-22 に判定の関数は talkPlaces へ替わった。以下は前の形で当てた記録）transcriptFold.ts の midTalkIds で、途中の発言を数える `if (kind === 'assistant_text' && (own || later))` に `&& false` を足して途中の発言が1つも見つからない形にすると、transcript.test.ts の「自分の子にツールがある発言は…」「利用者 → 思考 → A（ツール）→ …」「結果待ちのツールを持つ発言は…」と transcriptFold.test.ts の「最終回答の前の発言だけが途中になる」などが落ちる（vitest で transcript.test.ts 17件・transcriptFold.test.ts 5件が赤。途中の発言が畳みへ入らず外に出る）。foldReveal.ts の held で、発言の分岐の `held(tree, child)` を `false && held(tree, child)` にすると、「結果待ちのツールを持つ発言は…」が「expected [ 'u1', 'fold', '#activity:t2' ] to deeply equal [ 'u1', 'fold', 'a2', '#activity:t2' ]」で、foldReveal.test.ts の「直接の子のツールが結果待ちの間だけ…」が「expected false to be true」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "構造化ビューを開いたとき、いちばん下まで着く（1行ぶんほど残らない）"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "作業が始まったとき、末尾に居れば走る人まで見せ、上を読んでいれば動かさない" },
+]
+breaks_when = "TranscriptTree.tsx の keepAtEnd の呼び出しを外すと、16行の会話を開いたときに末尾まで 64px 残り、「末尾までの距離」の待ちが時間切れで落ちる（毎回ではない。直す前は5回中3回）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "構造化ビューを開いた直後に行の高さが実測されて背が伸びたときも、伸びたぶんを送り、上へ送られたら引き戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/keepAtEnd.test.ts", name = "着いたあとに行の高さが実測されて背が伸びたら、伸びたぶんも送る" },
+  { file = "web/src/lib/keepAtEnd.test.ts", name = "着いたとみなした時点で少し残っていても、いちばん下まで送る" },
+  { file = "web/src/lib/keepAtEnd.test.ts", name = "その間に上へ送られたら、引き戻さない" },
+]
+breaks_when = "keepAtEnd.ts の toEnd の呼び出しを外すと「64px 残ったままにしない」で落ち、上へ送られたかの判定を外すと3つ目が落ちる"
 verified    = true
 
 [[entry]]
@@ -3583,6 +3722,16 @@ tests       = [
 ]
 breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変えると、名指しの「横に隠れた区画では…」が「expect(target.locator(thinking)).toHaveCount(4)」で落ちる（Expected: 4・Received: 6）"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "注意の帯（パーサの縮退・版の切り替えなど）が出たとき、サイドバーは帯の高さだけ下がり、画面の名前と一覧が重ならない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/notice-bands.spec.ts", name = "注意の帯が出ても、画面の名前とサイドバーの一覧が重ならず、消えると元の位置へ戻る" },
+]
+breaks_when = "（未検証）Sidebar.tsx の上端から --notice-h を外すと、名指しの試験が落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3640,7 +3789,7 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "ストリームで届いた途中の発言は、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る" },
   { file = "web/e2e/transcript-fold.spec.ts", name = "他セッションからの吹き出しは、見せた後に畳みへしまわれ、開くと外にいたときと同じ見た目で出る" },
 ]
-breaks_when = "transcriptFold.ts の midTalkIds の途中判定に `&& false` を足し、isFoldedBubble の名乗りを常に human にして画面を組み直すと、名指しの3本が落ちる（「途中の発言は思考・コマンドと一緒に…」は「expect(page.locator(fold)).toHaveCount(1)」で Expected: 1・Received: 3、「ストリームで届いた途中の発言は…」は「expect(mid).toHaveCount(0)」で Expected: 0・Received: 1、「他セッションからの吹き出しは…」は「expect(peer).toHaveCount(0)」で Expected: 0・Received: 1。途中の発言も吹き出しも畳みへしまわれず外に残る）"
+breaks_when = "（2026-12-22 に判定の関数は talkPlaces へ替わった。以下は前の形で当てた記録）transcriptFold.ts の midTalkIds の途中判定に `&& false` を足し、isFoldedBubble の名乗りを常に human にして画面を組み直すと、名指しの3本が落ちる（「途中の発言は思考・コマンドと一緒に…」は「expect(page.locator(fold)).toHaveCount(1)」で Expected: 1・Received: 3、「ストリームで届いた途中の発言は…」は「expect(mid).toHaveCount(0)」で Expected: 0・Received: 1、「他セッションからの吹き出しは…」は「expect(peer).toHaveCount(0)」で Expected: 0・Received: 1。途中の発言も吹き出しも畳みへしまわれず外に残る）"
 verified    = true
 
 [[entry]]
@@ -3720,6 +3869,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "裏の作業を待つ報告がいくつもある依頼のときも、パソコンの幅とスマホの幅で、画面に残るのは畳み1つと最終回答だけになる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "パソコンの幅で、裏の作業を待つ間の報告も1つの畳みに入り、開くと中が今までどおりの並びになる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "スマホの幅で、裏の作業を待つ間の報告も1つの畳みに入り、開くと中が今までどおりの並びになる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "作業が続いている間も、前の待ちの報告は次の作業が始まるとしまわれ、外には最新の1つだけが残る" },
+]
+breaks_when = "画面を 0.1.202 の畳みの作り（90a4eefc の web）へ差し替えて組み直すと、名指しの3本が落ちる（幅の2本は並びが「user_message・fold・assistant_text・fold・assistant_text…」と交互になり、3本目は「試験の終わりを待っています。」が Expected: 0・Received: 1 で外に残る）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "複数の質問に答えるときは、全部の質問に答えがそろい、単一選択は1つだけで重複が無いときだけ受け付ける"
 gate        = "unit"
 tests       = [
@@ -3758,6 +3919,17 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "同じ見出しに実行中の作業が残るときも、最初のコマから札を出す" },
 ]
 breaks_when = "foldMotion.ts の playGather で、札の縮みの長さを `whole.length ? motion.appear : motion.gather` から常に `motion.appear` にすると、名指しの「同じ見出しに実行中の作業が残るときも…」が「expect(alpha[i]).toBeGreaterThan(alpha[i - 1])」で落ちる（Expected: > 0・Received: 0。最初のコマから薄れが進まない）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "記録への書き込みが遅れているときも、選択画面が閉じた知らせは待たずに届き、遅れて追いついた報告で台が出し直されない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "閉じた画面の中継の知らせは_前の報告の書き込みを待たずに届き_遅れた報告で戻らない" },
+  { file = "server/crates/core/tests/offsets.rs", name = "カードが記録に入る前に出た画面の中継も_入った時の姿に乗る" },
+]
+breaks_when = "local.rs の emit で ScreenRelay を報告の列へ積むと「★書き込みを待っている間、閉じた台が画面に残る」で落ちる（本物では、ディスクが混んでいる時に 2.9 秒残った）。registry.rs の upsert で控えの中継へ差し替えないと「★遅れて追いついた報告が、閉じた台を出し直した」で落ちる"
 verified    = true
 
 [[entry]]
