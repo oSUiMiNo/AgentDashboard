@@ -30,8 +30,7 @@ import { assertNever } from './never'
 /**
  * 包みの型（レポート§2）。
  *
- * `plain` には**整形しないと決めたもの**も入る——`<system-reminder>` は中身が
- * 1種類しか無く短いので、手を入れる価値が薄い（レポート§5-5）。
+ * `plain` には `<system-reminder>` も入る。包みの行だけを落とし、中身は残す。
  */
 export type MachineShape =
   | 'history'
@@ -239,9 +238,7 @@ export function formatMachineBody(text: string): string {
       // そのものである（例：`Login successful`）。剥がすのは包みだけ
       return formatLocalCommandStdout(text)
     case 'plain':
-      // **整形しないと決めたもの**（レポート§5-5）。`<system-reminder>` は中身が
-      // 1種類しか無く短いので、手を入れる価値が薄い
-      return text
+      return keepOriginalIfEmpty(text, withoutReminderTags(text))
     default:
       // **型を足したら、ここで `tsc` が落ちる。** 落ちたら「剥がし方が要るか」を
       // 決めて腕を足すこと——**「その他」で流さず、上に1行足して意思表示する**。
@@ -249,6 +246,15 @@ export function formatMachineBody(text: string): string {
       assertNever(shape)
       return text
   }
+}
+
+const REMINDER_LINE = /^[ \t]*<\/?system-reminder>[ \t]*(?:\n|$)/gmu
+
+function withoutReminderTags(text: string): string {
+  if (!text.includes('system-reminder>') && !text.includes('<tools-used-before-summary>')) {
+    return text
+  }
+  return tidy(dropTag(text, 'tools-used-before-summary').replace(REMINDER_LINE, ''))
 }
 
 /** 剥がしすぎて何も残らなかったら、元の字を返す（倒れ方）。 */

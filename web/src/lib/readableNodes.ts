@@ -1,3 +1,4 @@
+import { withoutPasteMarks } from '@/lib/pasteMarks'
 import type { TreeNode } from '@/lib/protocol'
 
 export const REPORT_TOOL = 'SubagentHandback'
@@ -30,6 +31,7 @@ function reportOf(item: TreeNode): string | null {
 
 const SAYS_NOTHING = [
   /^<system-reminder>\s*Your final report is delivered through SubagentHandback\b/u,
+  /^\s*\[Image: original \d+x\d+, displayed at [^\]\n]*\]\s*$/u,
   /^\s*<local-command-caveat>(?:(?!<\/local-command-caveat>)[\s\S])*<\/local-command-caveat>\s*$/u,
 ]
 
@@ -42,6 +44,15 @@ function saysNothing(item: TreeNode): boolean {
   )
 }
 
+function withoutMarks(item: TreeNode): TreeNode {
+  const node = item.node
+  if (node.kind !== 'user_message' && node.kind !== 'queued_message') {
+    return item
+  }
+  const text = withoutPasteMarks(node.text)
+  return text === node.text ? item : { ...item, node: { ...node, text } }
+}
+
 export function readableNodes(items: TreeNode[]): TreeNode[] {
   const kept: TreeNode[] = []
   for (const item of items) {
@@ -49,7 +60,7 @@ export function readableNodes(items: TreeNode[]): TreeNode[] {
       continue
     }
     const report = reportOf(item)
-    kept.push(report === null ? item : { ...item, node: { kind: 'assistant_text', text: report } })
+    kept.push(report === null ? withoutMarks(item) : { ...item, node: { kind: 'assistant_text', text: report } })
   }
   return kept
 }

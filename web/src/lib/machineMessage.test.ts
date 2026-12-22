@@ -58,6 +58,17 @@ describe('包みの型を見分ける', () => {
     expect(machineShapeOf('<system-reminder>Other agents active…</system-reminder>')).toBe('plain')
   })
 
+  it('<system-reminder> の包みの行と、使った道具の控えは出さず、中身は残す', () => {
+    const 要約 = '<system-reminder>\n<tools-used-before-summary>Read, Write</tools-used-before-summary>\n</system-reminder>\n会話の要約です'
+    expect(formatMachineBody(要約)).toBe('会話の要約です')
+    expect(formatMachineBody('<system-reminder>\n別の作業が動いています\n</system-reminder>')).toBe('別の作業が動いています')
+  })
+
+  it('文の途中に書かれた <system-reminder> には触らない', () => {
+    const 文 = '`<system-reminder>` という行の話'
+    expect(formatMachineBody(文)).toBe(文)
+  })
+
   // レポート§4-1。実測636件がこの形
   it('タグが先頭に無くても見分けられる', () => {
     expect(machineShapeOf(`[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n${報告}`)).toBe(

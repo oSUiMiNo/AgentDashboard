@@ -13,6 +13,25 @@ const 報告 = (input: unknown, status: 'ok' | 'pending' | 'error' = 'ok'): Node
 })
 
 describe('readableNodes', () => {
+  it('人・待ち・他のセッションの発言から貼り付けの目印の行を落とし、答えの文は触らない', () => {
+    const 貼った = '<pasted_content id="e5e9">\n中身\n</pasted_content id="e5e9">'
+    const 出る字 = (node: Node) => {
+      const shown = readableNodes([at(node)])[0]?.node
+      return shown && 'text' in shown ? shown.text : null
+    }
+    expect(出る字({ kind: 'user_message', text: 貼った, origin: { kind: 'human' } })).toBe('中身')
+    expect(出る字({ kind: 'user_message', text: 貼った, origin: { kind: 'subagent_prompt' } })).toBe('中身')
+    expect(出る字({ kind: 'user_message', text: 貼った, origin: { kind: 'peer', name: '別' } })).toBe('中身')
+    expect(出る字({ kind: 'queued_message', text: 貼った, taken: false })).toBe('中身')
+    expect(出る字({ kind: 'assistant_text', text: 貼った })).toBe(貼った)
+  })
+
+  it('画像を縮めたことを伝える機械の行は出さない', () => {
+    const 控え = '[Image: original 3840x2160, displayed at 2000x1125. Multiply coordinates by 1.92 to map to original image.]'
+    expect(readableNodes([at({ kind: 'user_message', text: 控え, origin: { kind: 'injected' } })])).toEqual([])
+    expect(readableNodes([at({ kind: 'user_message', text: 控え, origin: { kind: 'human' } })])).toHaveLength(1)
+  })
+
   it('通信の控えなどの裏方の記録は捨て、知らない種別は残す', () => {
     const 控え = at({ kind: 'unknown', record_type: 'api-request-blob', raw: {} })
     const 新種 = at({ kind: 'unknown', record_type: '新しい種別', raw: {} })

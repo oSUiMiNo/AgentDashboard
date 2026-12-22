@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readableNodes } from './readableNodes'
 import type { MessageOrigin, Node, NodeId, SessionStatus, TreeNode } from './protocol'
 import {
   REWIND_OPTIONS,
@@ -57,6 +58,13 @@ function sourceOf(nodes: TreeNode[]): RewindSource {
 }
 
 describe('巻き戻す先の数え方', () => {
+  it('貼り付けた発言は、目印を除いた文を手掛かりにする（一覧には目印なしで載る）', () => {
+    const 貼った = '\n\n<pasted_content id="2036">\n貼った文の1行目です\n2行目\n</pasted_content id="2036">\n'
+    const info = computeRewindTargets(sourceOf(readableNodes([human('p', null, 貼った)]))).get('p')
+    expect(info?.target.text_head).toBe('貼った文の1行目です\n2行目')
+    expect(headsMatch('貼った文の1行目です…', info!.target.text_head)).toBe(true)
+  })
+
   it('人の発言を最新から数え、最新が 0 になる', () => {
     tick = 0
     const targets = computeRewindTargets(

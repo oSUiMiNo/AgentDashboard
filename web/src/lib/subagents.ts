@@ -1,4 +1,5 @@
 import { taskNotificationOutcome, type TaskOutcome } from '@/lib/machineMessage'
+import { withoutPasteMarks } from '@/lib/pasteMarks'
 import type { NodeId, TreeNode } from '@/lib/protocol'
 
 export type SubagentOutcome = 'running' | TaskOutcome
@@ -49,7 +50,7 @@ function promptOfLauncher(parent: TreeNode | undefined): string | null {
     return null
   }
   const value = (input as Record<string, unknown>).prompt
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+  return typeof value === 'string' && value.trim() !== '' ? withoutPasteMarks(value).trim() : null
 }
 
 function enclosingSubagent(nodes: Nodes, item: TreeNode): NodeId | null {
