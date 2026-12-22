@@ -858,7 +858,15 @@ enum Report {
 impl EventSink for ReportingSink {
     fn emit(&self, event: ServerMessage) {
         // 記録層が落ちている（受け口が閉じた）場合でも、手元の購読者へは配り続ける
-        let _ = self.reports.send(Report::Volatile(event.clone()));
+        if let ServerMessage::ScreenRelay { card_id, relay } = &event {
+            self.registry.relay_ahead(
+                &server_core::registry::ReportOrigin::local(),
+                *card_id,
+                relay.clone(),
+            );
+        } else {
+            let _ = self.reports.send(Report::Volatile(event.clone()));
+        }
         self.bus.emit(event);
     }
 

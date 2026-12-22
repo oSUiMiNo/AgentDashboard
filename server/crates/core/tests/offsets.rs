@@ -14,7 +14,7 @@ use protocol::{
     CardId, Node, NodeId, ProjectId, SessionMeta, SessionStatus, TreeNode, ws::ServerMessage,
 };
 use sea_orm::DatabaseConnection;
-use server_core::registry::{NoticeLimits, SessionRegistry};
+use server_core::registry::{NoticeLimits, SessionRegistry, 更新の止め所};
 use session_host_core::{
     events::{EventSink, TranscriptReport},
     offsets::OffsetStore,
@@ -221,4 +221,103 @@ async fn 巻き戻したら位置を忘れる() {
     }
 
     let _ = std::fs::remove_dir_all(harness.dir);
+}
+
+fn 中継() -> protocol::ScreenRelay {
+    protocol::ScreenRelay {
+        text: "Select model".to_string(),
+        requested_at: 1,
+        fading: false,
+        rev: Some(1),
+        styled: None,
+    }
+}
+
+async fn 届くまで<T>(
+    events: &mut tokio::sync::broadcast::Receiver<server_core::registry::AccountEvent>,
+    見分ける: impl Fn(&ServerMessage) -> Option<T>,
+) -> Option<T> {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let event = events.recv().await.expect("配る口が開いている");
+            if let Some(found) = 見分ける(&event.message) {
+                return found;
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
+#[tokio::test]
+async fn 閉じた画面の中継の知らせは_前の報告の書き込みを待たずに届き_遅れた報告で戻らない() {
+    let h = harness("relay-ahead").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    let 報告 = |relay: Option<protocol::ScreenRelay>| {
+        let mut meta = meta(card_id);
+        meta.screen_relay = relay;
+        ServerMessage::SessionUpsert {
+            session: Box::new(meta),
+        }
+    };
+    let 更新の台 = |message: &ServerMessage| match message {
+        ServerMessage::SessionUpsert { session } => Some(session.screen_relay.is_some()),
+        _ => None,
+    };
+    h.sink.emit(報告(None));
+    届くまで(&mut events, 更新の台).await.expect("記録に入る");
+
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(ServerMessage::ScreenRelay {
+        card_id,
+        relay: Some(中継()),
+    });
+    h.sink.emit(報告(Some(中継())));
+    止めた.止まるまで待つ().await;
+    h.sink.emit(ServerMessage::ScreenRelay {
+        card_id,
+        relay: None,
+    });
+    let 閉じた = 届くまで(&mut events, |message| match message {
+        ServerMessage::ScreenRelay { relay: None, .. } => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(
+        閉じた.is_some(),
+        "★書き込みを待っている間、閉じた台が画面に残る"
+    );
+
+    止めた.進める();
+    assert_eq!(
+        届くまで(&mut events, 更新の台).await,
+        Some(false),
+        "★遅れて追いついた報告が、閉じた台を出し直した"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn カードが記録に入る前に出た画面の中継も_入った時の姿に乗る() {
+    let h = harness("relay-before-card").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(ServerMessage::ScreenRelay {
+        card_id,
+        relay: Some(中継()),
+    });
+    h.sink.emit(ServerMessage::SessionUpsert {
+        session: Box::new(meta(card_id)),
+    });
+    assert_eq!(
+        届くまで(&mut events, |message| match message {
+            ServerMessage::SessionUpsert { session } => Some(session.screen_relay.is_some()),
+            _ => None,
+        })
+        .await,
+        Some(true),
+        "★先に出た台が落ちた"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
 }

@@ -451,6 +451,7 @@ pub struct SessionRegistry {
     removal_retry_kick: watch::Sender<u64>,
     /// 更新（[`Self::upsert`]）を決めた所で1回止める口（**テスト用**）
     update_pause: Mutex<Option<UpdatePause>>,
+    relays: Mutex<HashMap<CardId, Option<protocol::ScreenRelay>>>,
 }
 
 /// 一覧から外したカードの印（実装レビュー第5回 Astra 1）。
@@ -847,6 +848,7 @@ impl SessionRegistry {
             removal_retry_first: Mutex::new(REMOVAL_RETRY_FIRST),
             removal_retry_kick: watch::channel(0).0,
             update_pause: Mutex::new(None),
+            relays: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -1170,6 +1172,7 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in 対象 {
+            let _order = self.relays.lock().expect("ロックが壊れていない");
             let mut meta = record.meta();
             meta.branched_from = Some(branched_from);
             record.store_meta(meta);
@@ -1716,6 +1719,7 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in affected {
+            let _order = self.relays.lock().expect("ロックが壊れていない");
             let mut meta = record.meta();
             meta.nickname = nickname.clone();
             record.store_meta(meta);
@@ -3013,7 +3017,13 @@ impl SessionRegistry {
             );
             return Ok(());
         };
-        record.store_meta(meta);
+        {
+            let relays = self.relays.lock().expect("ロックが壊れていない");
+            if let Some(relay) = relays.get(&meta.card_id) {
+                meta.screen_relay = relay.clone();
+            }
+            record.store_meta(meta);
+        }
         self.止め口(更新の止め所::配る前).await;
         self.publish_record(&record, Reach::AllInstances);
         Ok(())
@@ -3031,9 +3041,12 @@ impl SessionRegistry {
             Reach::AllInstances => self.publish(record.account_id, message),
             Reach::ThisInstance => self.publish_local(record.account_id, message),
         };
-        send(ServerMessage::SessionUpsert {
-            session: Box::new(record.meta()),
-        });
+        {
+            let _order = self.relays.lock().expect("ロックが壊れていない");
+            send(ServerMessage::SessionUpsert {
+                session: Box::new(record.meta()),
+            });
+        }
         let removed = self
             .removed
             .lock()
@@ -3052,6 +3065,10 @@ impl SessionRegistry {
     /// **そのカードが `account_id` のものだと確かめてから呼ぶ**（実装レビュー第9回 Astra 1）。
     /// 印はそのアカウントにだけ立つ。
     fn drop_record(&self, account_id: Uuid, card_id: CardId) {
+        self.relays
+            .lock()
+            .expect("ロックが壊れていない")
+            .remove(&card_id);
         let mut records = self.records.lock().expect("ロックが壊れていない");
         records.remove(&card_id);
         self.removed
@@ -3423,6 +3440,25 @@ impl SessionRegistry {
             record.account_id,
             ServerMessage::ScreenRelay { card_id, relay },
         );
+    }
+
+    pub fn relay_ahead(
+        &self,
+        origin: &ReportOrigin,
+        card_id: CardId,
+        relay: Option<protocol::ScreenRelay>,
+    ) {
+        let mut relays = self.relays.lock().expect("ロックが壊れていない");
+        let removed = self
+            .removed
+            .lock()
+            .expect("ロックが壊れていない")
+            .contains(origin.account_id, card_id);
+        if removed {
+            return;
+        }
+        relays.insert(card_id, relay.clone());
+        self.screen_relay(origin, card_id, relay);
     }
 
     /// 使用上限の軽い便。**記録（DB）を触らない**（status設計「保管」）。
