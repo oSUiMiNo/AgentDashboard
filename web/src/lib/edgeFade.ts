@@ -113,6 +113,10 @@ export function installEdgeFades(root: HTMLElement): () => void {
     const element = event.target
     if (element instanceof HTMLElement && 見ている.has(element)) 頼む(element)
   }
+  const 動き終えた = (event: Event) => {
+    const 箱 = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(全部) : null
+    if (箱 && 見ている.has(箱)) 頼む(箱)
+  }
   const 付ける = (element: HTMLElement) => {
     if (見ている.has(element)) return
     見ている.add(element)
@@ -144,10 +148,14 @@ export function installEdgeFades(root: HTMLElement): () => void {
   })
   変化.observe(root, { childList: true, subtree: true, characterData: true })
   root.addEventListener('scroll', 送った, true)
+  root.addEventListener('animationend', 動き終えた)
+  root.addEventListener('transitionend', 動き終えた)
   return () => {
     変化.disconnect()
     大きさ?.disconnect()
     root.removeEventListener('scroll', 送った, true)
+    root.removeEventListener('animationend', 動き終えた)
+    root.removeEventListener('transitionend', 動き終えた)
     if (予約 !== 0) cancelAnimationFrame(予約)
     見ている.clear()
   }

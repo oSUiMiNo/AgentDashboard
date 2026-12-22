@@ -257,10 +257,34 @@ export type RelayKeyName =
   | '7'
   | '8'
   | '9'
+  | 'space'
+  | 'backspace'
+  | 'delete'
+  | 'shift+tab'
+  | 'home'
+  | 'end'
+  | 'pageup'
+  | 'pagedown'
+  | `ctrl+${string}`
+  | `text:${string}`
+  | `pick@${number}:${string}`
+
+export interface RelaySpan {
+  t: string
+  fg?: string
+  bg?: string
+  b?: boolean
+  d?: boolean
+  i?: boolean
+  u?: boolean
+  v?: boolean
+}
 
 export interface ScreenRelay {
-  /** 画面の末尾（最大24行）。折り返しはサーバが済ませた形のまま等幅で出す */
+  /** ダイアログの範囲（古いセッションホストは画面の末尾24行）。折り返しはサーバが済ませた形のまま */
   text: string
+  rev?: number | null
+  styled?: RelaySpan[][] | null
   /** ミリ秒（他の時刻欄と同じ単位） */
   requested_at: number
   /**

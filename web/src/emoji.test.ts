@@ -50,11 +50,13 @@ function 素(text: string): string {
  * | 種類 | どれ |
  * |---|---|
  * | **状態と向きの記号**（意図して出している） | `▶` `☕` `◀`——`README.md` の状態の表と、十字ボタンの向き |
+ * | **端末の画面を読むための記号**（画面には出さない） | `▶` `✔` `⚠`——`lib/relayScreen.ts` が、claude が端末へ描くカーソル・「いまの値」・注意書きの印を見分ける |
  */
 const 台帳: Readonly<Record<string, string>> = {
   'components/Dpad/Dpad.tsx': '▶◀',
   'lib/keys.ts': '▶',
   'lib/protocol.ts': '▶☕',
+  'lib/relayScreen.ts': '▶⚠✔',
 }
 
 describe('絵文字は増やさない（DESIGN.md §35.1）', () => {

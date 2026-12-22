@@ -1,0 +1,431 @@
+.relay-dock {
+  --relay-ansi-0: #7c7c86;
+  --relay-ansi-1: var(--destructive);
+  --relay-ansi-2: #8fd14f;
+  --relay-ansi-3: #f5a623;
+  --relay-ansi-4: #79b8ff;
+  --relay-ansi-5: #d2a8ff;
+  --relay-ansi-6: var(--accent-solid);
+  --relay-ansi-7: #d0d0d6;
+  --relay-ansi-8: #9a9aa4;
+  --relay-ansi-9: #ffa198;
+  --relay-ansi-10: #a8e879;
+  --relay-ansi-11: #ffc861;
+  --relay-ansi-12: #a5d0ff;
+  --relay-ansi-13: #e2c5ff;
+  --relay-ansi-14: #7ee9f0;
+  --relay-ansi-15: var(--foreground);
+  container-type: inline-size;
+}
+
+.relay-dock[data-keys='true'] {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: -2px;
+}
+
+.relay-body {
+  --edge-y: 1.25rem;
+  display: flex;
+  min-width: 0;
+  min-height: min(4rem, 12dvh);
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+}
+
+.relay-mono {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--background) 70%, var(--popover));
+  padding: 0.5rem 0.75rem;
+  font: 0.75rem/1.45 var(--font-mono);
+  white-space: pre;
+}
+
+.relay-cursor-line {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in srgb, var(--accent-solid) 20%, transparent);
+}
+
+.relay-row {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.625rem;
+  border-radius: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  text-align: left;
+}
+
+.relay-row:disabled {
+  cursor: default;
+  color: var(--muted-foreground);
+}
+
+.prompt-face.relay-row[data-pending='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 10%, var(--popover));
+}
+
+.relay-row[data-pending='true'] .relay-mark[data-shape='round'] {
+  background: color-mix(in srgb, var(--accent-solid) 45%, var(--popover));
+}
+
+.relay-number {
+  width: 1.25rem;
+  flex: none;
+  color: var(--muted-foreground);
+  font: 600 0.75rem var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.relay-row-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  column-gap: 0.75rem;
+}
+
+.relay-name {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.relay-detail {
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.relay-current {
+  color: var(--color-emerald-400);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.relay-current::before {
+  content: '✓ ';
+}
+
+.relay-confirm {
+  flex: none;
+  min-width: 8.5rem;
+  border-radius: 0.3125rem;
+  background: color-mix(in srgb, var(--accent-solid) 22%, var(--popover));
+  padding: 0.125rem 0.5rem;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+@container (min-width: 36rem) {
+  .relay-row-text {
+    grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr);
+    align-items: baseline;
+  }
+
+  .relay-name:only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.relay-more {
+  align-self: flex-start;
+  min-height: 1.75rem;
+  cursor: pointer;
+  border-radius: 0.375rem;
+  padding: 0.125rem 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.relay-more:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, var(--popover));
+  color: var(--foreground);
+}
+
+.relay-more:disabled {
+  cursor: default;
+}
+
+.relay-tab {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  padding: 0.125rem 0.625rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+button.relay-tab {
+  cursor: pointer;
+}
+
+button.relay-tab:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, var(--popover));
+  color: var(--foreground);
+}
+
+[aria-current='page'] > .relay-tab,
+[aria-current='page'] > button.relay-tab:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-solid) 20%, var(--popover));
+  color: var(--foreground);
+}
+
+.relay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.relay-actions [data-key='esc'] {
+  margin-inline-start: auto;
+}
+
+.relay-action,
+.relay-step,
+.relay-pad-key {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  background: var(--secondary);
+  padding: 0.25rem 0.625rem;
+  color: var(--secondary-foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.relay-action:hover:not(:disabled),
+.relay-step:hover:not(:disabled),
+.relay-pad-key:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--secondary), var(--foreground) 8%);
+}
+
+.relay-action[data-key='enter'] {
+  background: var(--accent-solid);
+  color: var(--color-neutral-900);
+}
+
+.relay-action[data-key='enter']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-solid) 85%, white);
+}
+
+.relay-action:disabled,
+.relay-step:disabled,
+.relay-pad-key:disabled {
+  cursor: default;
+  background: color-mix(in srgb, var(--foreground) 5%, var(--popover));
+  color: var(--muted-foreground);
+}
+
+.relay-kbd {
+  border-radius: 0.3125rem;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  padding-inline: 0.375rem;
+  font: 600 0.75rem/1.25rem var(--font-mono);
+}
+
+@media (pointer: coarse) {
+  .relay-kbd {
+    display: none;
+  }
+}
+
+.relay-adjust {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.relay-adjust-label {
+  min-width: 0;
+  flex: 1;
+  max-width: 18rem;
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.relay-step {
+  min-width: 2.75rem;
+}
+
+.relay-pad {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.relay-pad-key {
+  min-height: 2.75rem;
+  padding-inline: 0.25rem;
+}
+
+.relay-action.relay-minor {
+  gap: 0.25rem;
+  background: transparent;
+  padding-inline: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.relay-action.relay-minor:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, var(--popover));
+  color: var(--foreground);
+}
+
+.relay-levels {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 0.25rem;
+}
+
+.relay-level {
+  display: flex;
+  min-width: 0;
+  min-height: 3.25rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  padding: 0.375rem 0.125rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.prompt-face.relay-level[data-pending='true'],
+.relay-line[data-pending='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 10%, var(--popover));
+}
+
+.relay-line {
+  display: inline-block;
+  min-width: 100%;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+}
+
+.relay-line-hint {
+  position: sticky;
+  right: 0.25rem;
+  display: inline-block;
+  margin-left: 0.75rem;
+  padding-block: 0;
+  font-family: var(--font-sans, inherit);
+  line-height: 1.25;
+}
+
+.relay-line:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.relay-line:disabled {
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .relay-line {
+    line-height: 2.75rem;
+  }
+}
+
+@container (max-width: 28rem) {
+  .relay-row {
+    display: grid;
+    grid-template-areas:
+      'mark number name hint'
+      'mark number detail detail';
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
+    padding-inline: 0.625rem;
+  }
+
+  .relay-row-text {
+    display: contents;
+  }
+
+  .relay-mark {
+    grid-area: mark;
+  }
+
+  .relay-number {
+    grid-area: number;
+    width: auto;
+    min-width: 0.875rem;
+  }
+
+  .relay-name {
+    grid-area: name;
+  }
+
+  .relay-confirm {
+    grid-area: hint;
+  }
+
+  .relay-detail {
+    grid-area: detail;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .relay-row[data-on='true'] .relay-detail {
+    white-space: normal;
+  }
+
+  .relay-actions {
+    gap: 0.25rem;
+  }
+
+  .relay-action {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding-inline: 0.5rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  .relay-toggle {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .relay-actions [data-key='esc'] {
+    flex: none;
+  }
+
+  .relay-action .relay-kbd {
+    display: none;
+  }
+
+  .relay-step {
+    min-height: 2rem;
+  }
+}

@@ -44,6 +44,7 @@ import { targetKey } from '@/lib/annotationTarget'
 import { assertNever } from '@/lib/never'
 import { KIND_PTY_INPUT, decodeFrame, encodeFrame } from '@/lib/frame'
 import { isEnded } from '@/lib/protocol'
+import { noteCommand } from '@/lib/relayAsk'
 import type {
   AnnotationTarget,
   CardId,
@@ -781,8 +782,11 @@ export const useWsStore = create<WsState>((set) => ({
   },
 
   setFlow: (cardId, state) => send({ t: 'pty_flow', card_id: cardId, state }),
-  sendInput: (cardId, text, attachments) =>
-    send({ t: 'send_input', card_id: cardId, text, attachments }),
+  sendInput: (cardId, text, attachments) => {
+    const sent = send({ t: 'send_input', card_id: cardId, text, attachments })
+    if (sent) noteCommand(cardId, text)
+    return sent
+  },
 
   sendPtyInput: (cardId, data) => {
     if (socket?.readyState !== WebSocket.OPEN) {

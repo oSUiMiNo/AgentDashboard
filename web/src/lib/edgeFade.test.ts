@@ -112,4 +112,22 @@ describe('上下の端のぼかし', () => {
     expect(box).toHaveAttribute('data-edge-y', 'end')
     止める()
   })
+
+  it('中の行が滑り込む間だけ溢れた箱は、動きが終わったら印を外す', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const 止める = installEdgeFades(root)
+    root.innerHTML = '<div data-edge-fade-y><p>行</p></div>'
+    const box = root.querySelector<HTMLElement>('[data-edge-fade-y]')!
+    const 次の描画 = () => new Promise((done) => requestAnimationFrame(() => done(null)))
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 74 })
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 79 })
+    await 次の描画()
+    expect(box).toHaveAttribute('data-edge-y', 'end')
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 74 })
+    box.querySelector('p')!.dispatchEvent(new Event('animationend', { bubbles: true }))
+    await 次の描画()
+    expect(box).not.toHaveAttribute('data-edge-y')
+    止める()
+  })
 })

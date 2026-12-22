@@ -1,0 +1,629 @@
+import type { RelayKeyName, RelaySpan } from '@/lib/protocol'
+
+export interface RelayOption {
+  name: string
+  detail: string
+  number: number | null
+  current: boolean
+  checked: boolean | null
+  pick: string
+  line: number
+}
+
+export type RelayBlock = { kind: 'prose'; text: string } | { kind: 'mono'; start: number; end: number }
+
+export interface RelayAction {
+  key: RelayKeyName
+  keyLabel: string
+  label: string
+}
+
+export interface RelaySlider {
+  levels: string[]
+  current: number
+  ends: [string, string] | null
+}
+
+export interface ParsedRelay {
+  lines: string[]
+  offset: number
+  history: { start: number; end: number } | null
+  title: string | null
+  titleLine: number | null
+  tabs: string[] | null
+  before: RelayBlock[]
+  options: RelayOption[]
+  cursor: number
+  cursorLine: number
+  checkbox: boolean
+  search: boolean
+  slider: RelaySlider | null
+  pressable: number[]
+  scrolls: boolean
+  above: number
+  below: number
+  moreAbove: boolean
+  moreBelow: boolean
+  after: RelayBlock[]
+  adjust: { label: string } | null
+  actions: RelayAction[]
+  movement: string[]
+}
+
+const BOUNDARY = /^\s*▔{10,}/u
+const DIALOG_RULE = /^\s*─{40,}\s*$/u
+const SEPARATOR = /^\s*[─╌▔━]{10,}\s*$/u
+const MORE = /^\s*([↑↓])\s+(\d+)\s+more\s*$/u
+const NUMBERED = /^(\s*)(?:([❯›▶>*│↓↑])\s*)?((?:\d{1,2}[.)．）、:]|\[\d{1,2}\])\s+)(\S.*)$/u
+const CURSOR = /^\s*[❯›▶]\s+\S/u
+const TEXT_START = /^\s*(?:[❯›▶↓↑]\s+)?(?:✔\s+|\[[ ✔x×]\]\s+)?/u
+const ADJUST = /^\s*(.*\S)\s+←\/→\s+to\s+adjust\s*$/u
+const FOOTER_PART =
+  /^(↑\/↓|←\/→|[↑↓←→]|esc|enter|space|tab\/arrow keys|shift\+tab|tab|backspace|delete|ctrl\+[a-z]|[a-z/?])\s+to(\s|$)/iu
+const TAB_STRIP = /^←.*→$/u
+const BOXED = /[│┃┌└├╭╰⌕▲▔█▌]/u
+const TITLE_LIMIT = 70
+const TRACK = /[─▲]{5,}/u
+const SWITCH = /^(\S(?:.*?\S)?)\s{2,}(\S+)$/u
+const COLUMNS = /\S {2,}\S/u
+const CURSOR_PREFIX = /^\s*(?:[❯›▶]\s+)?/u
+const INDENTED_CURSOR = /^\s+❯/u
+const STATUS_MARK = /^\p{S}\s/u
+
+const ACTION_LABELS: Record<string, string> = {
+  navigate: '移動',
+  adjust: '調整',
+  switch: '切り替え',
+  'switch tabs': 'タブを切り替え',
+  save: '既定として保存',
+  'use this session only': 'この会話だけで使う',
+  cancel: 'やめる',
+  close: '閉じる',
+  select: '決める',
+  confirm: '決める',
+  continue: '進む',
+  view: '開く',
+  resume: '再開する',
+  preview: '中身を見る',
+  'go back': '戻る',
+  search: '探す',
+  'reject all': 'すべて断る',
+  amend: '書き足す',
+  'show all projects': '全部の案件を出す',
+  'only show current branch': '今のブランチだけ',
+  'show all worktrees': '全部の作業ツリー',
+  rename: '名前を変える',
+  archive: 'しまう',
+  clear: '消す',
+  toggle: '切り替える',
+  'switch tab': 'タブを切り替え',
+  exit: '終わる',
+  back: '戻る',
+  change: '変える',
+  open: '開く',
+  expand: '開く',
+  collapse: '畳む',
+  edit: '直す',
+  delete: '消す',
+  submit: '送る',
+  apply: '反映する',
+  filter: '絞り込む',
+  scroll: 'スクロール',
+}
+
+const KEY_LABELS: Record<string, string> = {
+  esc: 'Esc',
+  enter: 'Enter',
+  space: 'Space',
+  tab: 'Tab',
+  'shift+tab': 'Shift+Tab',
+  backspace: 'Backspace',
+  delete: 'Delete',
+}
+
+export function pickOf(line: string): string {
+  return line.trim().replace(/^[❯›▶↓↑>]\s*/u, '')
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length
+}
+
+function textColumn(line: string): number {
+  return TEXT_START.exec(line)![0].length
+}
+
+interface Numbered {
+  column: number
+  cursor: boolean
+  number: number
+  rest: string
+}
+
+function numberedRow(line: string): Numbered | null {
+  const match = NUMBERED.exec(line)
+  if (!match) return null
+  const [whole, indent, mark = '', head, rest] = match
+  const strong = mark !== '' && '❯›▶'.includes(mark)
+  const weak = mark !== '' && '>*│'.includes(mark) && indent !== ''
+  if (mark !== '' && '>*│'.includes(mark) && indent === '') return null
+  return {
+    column: whole.length - head.length - rest.length,
+    cursor: strong || weak,
+    number: Number(head.replace(/\D/g, '')),
+    rest,
+  }
+}
+
+interface Range {
+  lines: string[]
+  end: number
+  skip: ReadonlySet<number>
+}
+
+function isGap(range: Range, at: number): boolean {
+  const line = range.lines[at]
+  return line.trim() === '' || SEPARATOR.test(line) || range.skip.has(at)
+}
+
+function numberedMembers(range: Range, anchor: number, column: number): number[] {
+  const sibling = (at: number) => {
+    const row = numberedRow(range.lines[at])
+    return row !== null && Math.abs(row.column - column) <= 1
+  }
+  const continuation = (at: number) => indentOf(range.lines[at]) > column && numberedRow(range.lines[at]) === null
+  const members = [anchor]
+  let held: number[] = []
+  for (let at = anchor - 1; at >= 0; at -= 1) {
+    if (isGap(range, at)) continue
+    if (sibling(at)) {
+      members.push(at, ...held)
+      held = []
+    } else if (continuation(at)) {
+      held.push(at)
+    } else {
+      break
+    }
+  }
+  let broken = false
+  for (let at = anchor + 1; at < range.end; at += 1) {
+    if (isGap(range, at)) {
+      broken = true
+    } else if (sibling(at)) {
+      members.push(at)
+      broken = false
+    } else if (!broken && continuation(at)) {
+      members.push(at)
+    } else {
+      break
+    }
+  }
+  return members.sort((a, b) => a - b)
+}
+
+function nameAndFlags(raw: string) {
+  let name = raw
+  const box = /^\[([ ✔x×])\]\s*/u.exec(name)
+  if (box) name = name.slice(box[0].length)
+  const current = name.includes('✔')
+  name = name.replace(/\s*✔\s*/gu, ' ').trim()
+  return { name, current, checked: box ? box[1] !== ' ' : null }
+}
+
+function numberedOptions(range: Range, members: number[]): RelayOption[] {
+  const options: RelayOption[] = []
+  for (const at of members) {
+    const row = numberedRow(range.lines[at])
+    if (row) {
+      const [head, ...tail] = row.rest.split(/\s{2,}/u)
+      options.push({ ...nameAndFlags(head), detail: tail.join(' '), number: row.number, pick: pickOf(range.lines[at]), line: at })
+    } else if (options.length > 0) {
+      const last = options[options.length - 1]
+      last.detail = joinText(last.detail, range.lines[at].trim().replace(/\s{2,}/gu, ' '))
+    }
+  }
+  return options
+}
+
+function joinText(left: string, right: string): string {
+  if (left === '') return right
+  return /[\u2e80-\u{10ffff}]$/u.test(left) ? `${left}${right}` : `${left} ${right}`
+}
+
+function plainOptions(range: Range, anchor: number): RelayOption[] {
+  const column = textColumn(range.lines[anchor])
+  const fits = (at: number) => textColumn(range.lines[at]) >= column
+  const blocks: number[][] = []
+  let block: number[] = []
+  for (let at = 0; at <= range.end; at += 1) {
+    if (at === range.end || isGap(range, at)) {
+      if (block.length > 0) blocks.push(block)
+      block = []
+    } else {
+      block.push(at)
+    }
+  }
+  const home = blocks.findIndex((lines) => lines.includes(anchor))
+  if (home < 0) return []
+  const own = blocks[home]
+  let top = own.indexOf(anchor)
+  let bottom = top
+  while (top > 0 && fits(own[top - 1])) top -= 1
+  while (bottom + 1 < own.length && fits(own[bottom + 1])) bottom += 1
+  const chosen = [own.slice(top, bottom + 1)]
+  const whole = (lines: number[]) => lines.every(fits) && textColumn(range.lines[lines[0]]) === column
+  if (top === 0) {
+    for (let at = home - 1; at >= 0 && whole(blocks[at]); at -= 1) chosen.unshift(blocks[at])
+  }
+  if (bottom === own.length - 1) {
+    for (let at = home + 1; at < blocks.length && whole(blocks[at]); at += 1) chosen.push(blocks[at])
+  }
+  const table = chosen.flat().some((at) => /\S\s{2,}\S/u.test(range.lines[at].slice(textColumn(range.lines[at]))))
+  if (table) return []
+
+  const grouped = chosen.length > 1 && chosen.every((lines) => lines.length > 1)
+  const options: RelayOption[] = []
+  const start = (at: number) => {
+    const line = range.lines[at]
+    const raw = pickOf(line)
+    options.push({ ...nameAndFlags(raw), detail: '', number: null, pick: raw, line: at })
+  }
+  for (const lines of chosen) {
+    lines.forEach((at, index) => {
+      const first = grouped ? index === 0 : textColumn(range.lines[at]) === column
+      if (first) {
+        start(at)
+      } else if (options.length > 0) {
+        const last = options[options.length - 1]
+        last.detail = joinText(last.detail, range.lines[at].trim())
+      }
+    })
+  }
+  return options.length < 2 ? [] : options
+}
+
+function findOptions(range: Range): { options: RelayOption[]; cursorLine: number } {
+  let cursorLine = -1
+  let lastNumbered = -1
+  for (let at = 0; at < range.end; at += 1) {
+    if (range.skip.has(at)) continue
+    const row = numberedRow(range.lines[at])
+    if (row) lastNumbered = at
+    if (row?.cursor || (!row && CURSOR.test(range.lines[at]))) cursorLine = at
+  }
+  const anchor = cursorLine >= 0 ? cursorLine : lastNumbered
+  if (anchor < 0) return { options: [], cursorLine }
+  const row = numberedRow(range.lines[anchor])
+  if (!row) return { options: plainOptions(range, anchor), cursorLine }
+  const options = numberedOptions(range, numberedMembers(range, anchor, row.column))
+  return { options: cursorLine < 0 && options.length < 2 ? [] : options, cursorLine }
+}
+
+interface SliderRead {
+  slider: RelaySlider
+  from: number
+  to: number
+  toggle: RelayAction | null
+}
+
+function readSlider(lines: string[], end: number): SliderRead | null {
+  for (let at = 0; at < end; at += 1) {
+    const track = TRACK.exec(lines[at])
+    if (!track || !track[0].includes('▲')) continue
+    let below = at + 1
+    while (below < end && lines[below].trim() === '') below += 1
+    if (below >= end) return null
+    const left = track.index
+    const right = left + track[0].length
+    const words = [...lines[below].matchAll(/\S+/gu)].filter((word) => word.index >= left - 1 && word.index < right)
+    if (words.length < 2 || lines[below].slice(0, left).trim() !== '' || lines[at].slice(0, left).trim() !== '') {
+      return null
+    }
+    const state = lines[at].slice(right).trim()
+    const press = lines[below].slice(right).trim()
+    const switched = SWITCH.exec(state)
+    let toggle: RelayAction | null = null
+    if (switched && press.toLowerCase() === 'tab to toggle') {
+      toggle = { key: 'tab', keyLabel: 'Tab', label: `${switched[1]} を切り替える（いま ${switched[2]}）` }
+    } else if (state !== '' || press !== '') {
+      return null
+    }
+    const marker = left + track[0].indexOf('▲')
+    const distance = (word: RegExpExecArray) => Math.abs(word.index + (word[0].length - 1) / 2 - marker)
+    const current = words.reduce((best, word, index) => (distance(word) < distance(words[best]) ? index : best), 0)
+    let above = at - 1
+    while (above >= 0 && lines[above].trim() === '') above -= 1
+    const ends = above >= 0 ? lines[above].trim().split(/\s{2,}/u) : []
+    return {
+      slider: {
+        levels: words.map((word) => word[0]),
+        current,
+        ends: ends.length === 2 ? [ends[0], ends[1]] : null,
+      },
+      from: ends.length === 2 ? above : at,
+      to: below + 1,
+      toggle,
+    }
+  }
+  return null
+}
+
+function pressableLines(range: Range, cursorLine: number): number[] {
+  const { lines, end } = range
+  const bare = (line: string) => CURSOR_PREFIX.exec(line)![0].length
+  const start = bare(lines[cursorLine])
+  if (STATUS_MARK.test(lines[cursorLine].slice(start))) {
+    return lines.flatMap((line, at) =>
+      at < end && !range.skip.has(at) && bare(line) === start && STATUS_MARK.test(line.slice(start)) ? [at] : [],
+    )
+  }
+  const column = textColumn(lines[cursorLine])
+  let top = cursorLine
+  let bottom = cursorLine
+  while (top > 0 && !isGap(range, top - 1)) top -= 1
+  while (bottom + 1 < end && !isGap(range, bottom + 1)) bottom += 1
+  const rows = new Set<number>()
+  let warned = false
+  for (let at = top; at <= bottom; at += 1) {
+    if (textColumn(lines[at]) !== column || lines[at].includes('⌕')) continue
+    const table = COLUMNS.test(lines[at].slice(column))
+    if (lines[at].trimStart().startsWith('⚠')) {
+      warned = true
+      continue
+    }
+    if (warned && !table) continue
+    warned = false
+    rows.add(at)
+  }
+  for (let at = 0; at < end; at += 1) {
+    if (!range.skip.has(at) && CURSOR.test(lines[at]) && !lines[at].includes('⌕')) rows.add(at)
+  }
+  return [...rows].sort((a, b) => a - b)
+}
+
+function footerStart(lines: string[]): number {
+  const footerLine = (line: string) => line.trim().split(/\s+·\s+/u).some((part) => FOOTER_PART.test(part))
+  let start = lines.length
+  while (start > 0 && lines[start - 1].trim() !== '' && footerLine(lines[start - 1])) start -= 1
+  return start
+}
+
+function readFooter(footer: string, structured: boolean, checkbox: boolean, adjustRow: boolean) {
+  const actions: RelayAction[] = []
+  const movement: string[] = []
+  let adjust: { label: string } | null = null
+  for (const part of footer.split(/\s+·\s+/u)) {
+    const match = /^(.+?)\s+to\s+(.+)$/iu.exec(part.trim())
+    if (!match) {
+      if (part.trim() !== '') movement.push(part.trim())
+      continue
+    }
+    const [, keys, does] = match
+    const lower = keys.toLowerCase()
+    if (lower === 'type') {
+      movement.push('文字を打つと探せる')
+      continue
+    }
+    const label = ACTION_LABELS[does.toLowerCase()] ?? does
+    if (/^[↑↓←→/]+$/u.test(keys) || lower === 'tab/arrow keys') {
+      if (keys === '←/→' && (does === 'adjust' || does.startsWith('switch')) && !adjustRow) {
+        adjust = { label: does === 'adjust' ? '左右で調整' : 'タブを切り替え' }
+        continue
+      }
+      if (keys === '/') {
+        actions.push({ key: 'text:/', keyLabel: '/', label })
+        continue
+      }
+      if (structured || (keys === '←/→' && adjustRow)) continue
+      const shown = lower === 'tab/arrow keys' ? 'Tab・矢印' : keys.replace('/', '')
+      movement.push(`${shown} で${label}`)
+      continue
+    }
+    const control = /^ctrl\+([a-z])$/u.exec(lower)
+    if (control) {
+      if (!'cdz'.includes(control[1])) {
+        actions.push({ key: `ctrl+${control[1]}`, keyLabel: `Ctrl+${control[1].toUpperCase()}`, label })
+      }
+      continue
+    }
+    if (Object.hasOwn(KEY_LABELS, lower)) {
+      const shown = lower === 'space' && checkbox ? '選ぶ・外す' : label
+      actions.push({ key: lower as RelayKeyName, keyLabel: KEY_LABELS[lower], label: shown })
+      continue
+    }
+    if ([...keys].length === 1) {
+      actions.push({ key: `text:${keys}`, keyLabel: keys, label })
+      continue
+    }
+    movement.push(part.trim())
+  }
+  const rank = (key: RelayKeyName) => (key === 'enter' ? 0 : key === 'esc' ? 2 : 1)
+  actions.sort((a, b) => rank(a.key) - rank(b.key))
+  return { actions, movement, adjust }
+}
+
+function trimRange(lines: string[], start: number, end: number): [number, number] | null {
+  let from = start
+  let to = end
+  while (from < to && (lines[from].trim() === '' || SEPARATOR.test(lines[from]))) from += 1
+  while (to > from && (lines[to - 1].trim() === '' || SEPARATOR.test(lines[to - 1]))) to -= 1
+  return from < to ? [from, to] : null
+}
+
+function blocksOf(range: Range, start: number, end: number, structured: boolean): RelayBlock[] {
+  const blocks: RelayBlock[] = []
+  const push = (from: number, to: number) => {
+    const trimmed = trimRange(range.lines, from, to)
+    if (!trimmed) return
+    const rows = range.lines.slice(...trimmed)
+    const code =
+      !structured ||
+      rows.some((row) => /\S {2,}\S/u.test(row.trim()) || /^\d+\s/u.test(row.trim()) || BOXED.test(row))
+    blocks.push(
+      code
+        ? { kind: 'mono', start: trimmed[0], end: trimmed[1] }
+        : { kind: 'prose', text: rows.reduce((text, row) => joinText(text, row.trim()), '') },
+    )
+  }
+  let from = start
+  for (let at = start; at < end; at += 1) {
+    const cut = SEPARATOR.test(range.lines[at]) || range.skip.has(at) || (structured && range.lines[at].trim() === '')
+    if (cut) {
+      push(from, at)
+      from = at + 1
+    }
+  }
+  push(from, end)
+  return blocks
+}
+
+function isGrey(color: string | null | undefined): boolean {
+  const index = Number(color ?? NaN)
+  return index === 8 || (index >= 232 && index <= 255)
+}
+
+function idleCursors(lines: string[], styled: RelaySpan[][] | null | undefined, offset: number): number[] {
+  const rows = lines.flatMap((line, at) => (INDENTED_CURSOR.test(line) ? [at] : []))
+  if (rows.length < 2) return []
+  const idle = rows.filter((at) => {
+    const mark = styled?.[offset + at]?.find((span) => span.t.includes('❯'))
+    return mark !== undefined && (mark.d === true || isGrey(mark.fg))
+  })
+  return idle.length === rows.length - 1 ? idle : []
+}
+
+export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): ParsedRelay {
+  const all = text.replace(/\r/g, '').split('\n')
+  const offset = all.findLastIndex((line) => BOUNDARY.test(line)) + 1
+  const shown = all.slice(offset)
+  while (shown.length > 0 && shown[shown.length - 1].trim() === '') shown.pop()
+  const idle = idleCursors(shown, styled, offset)
+  const lines = shown.map((line, at) => (idle.includes(at) ? line.replace('❯', ' ') : line))
+
+  const end = footerStart(lines)
+  const skip = new Set<number>()
+  let above = 0
+  let below = 0
+  let adjustLabel: string | null = null
+  for (let at = 0; at < end; at += 1) {
+    const more = MORE.exec(lines[at])
+    if (more) {
+      skip.add(at)
+      if (more[1] === '↑') above = Number(more[2])
+      else below = Number(more[2])
+      continue
+    }
+    const adjust = ADJUST.exec(lines[at])
+    if (adjust) {
+      skip.add(at)
+      adjustLabel = adjust[1]
+    }
+  }
+
+  const range: Range = { lines, end, skip }
+  const found = readSlider(lines, end)
+  const { options, cursorLine } = found ? { options: [], cursorLine: -1 } : findOptions(range)
+  const listStart = found ? found.from : options.length > 0 ? options[0].line : end
+  let listEnd = found ? found.to : listStart
+  if (options.length > 0) {
+    const last = options[options.length - 1].line
+    const column = indentOf(lines[last])
+    listEnd = last + 1
+    while (listEnd < end && !isGap(range, listEnd) && indentOf(lines[listEnd]) > column) listEnd += 1
+  }
+
+  const rule = offset > 0 || options.length === 0 || found
+    ? -1
+    : lines.slice(0, listStart).findLastIndex((line) => DIALOG_RULE.test(line))
+  const top = rule + 1
+  const history = rule > 0 && trimRange(lines, 0, rule) ? { start: 0, end: rule } : null
+
+  let titleLine: number | null = null
+  let title: string | null = null
+  let tabs: string[] | null = null
+  for (let at = top; at < listStart; at += 1) {
+    const line = lines[at].trim()
+    if (isGap(range, at) || TAB_STRIP.test(line)) continue
+    const parts = line.split(/\s{2,}/u)
+    if (CURSOR.test(lines[at]) || numberedRow(lines[at]) || (parts.length < 3 && line.length > TITLE_LIMIT)) break
+    titleLine = at
+    if (parts.length >= 3) {
+      title = parts[0]
+      tabs = parts.slice(1)
+    } else {
+      title = line.replace(/[:：]$/u, '')
+    }
+    break
+  }
+
+  const structured = options.length > 0 || found !== null
+  let before: RelayBlock[]
+  if (titleLine === null) {
+    before = blocksOf(range, top, listStart, structured)
+  } else {
+    before = [...blocksOf(range, top, titleLine, structured), ...blocksOf(range, titleLine + 1, listStart, structured)]
+  }
+  const after = blocksOf(range, listEnd, end, structured)
+
+  const checkbox = options.length > 0 && options.every((option) => option.checked !== null)
+  const footer = readFooter(lines.slice(end).map((line) => line.trim()).join(' '), structured, checkbox, adjustLabel !== null)
+  if (found) {
+    footer.adjust = null
+    if (found.toggle) {
+      const escape = footer.actions.findIndex((action) => action.key === 'esc')
+      footer.actions.splice(escape < 0 ? footer.actions.length : escape, 0, found.toggle)
+    }
+  }
+  const twoCursors = lines.filter((line) => INDENTED_CURSOR.test(line)).length > 1
+  const pressable =
+    structured || cursorLine < 0 || twoCursors
+      ? []
+      : [...new Set([...pressableLines(range, cursorLine), ...idle])]
+          .filter((at) => at !== titleLine)
+          .sort((a, b) => a - b)
+  const cursor = options.findIndex((option) => option.line === cursorLine)
+
+  return {
+    lines: shown,
+    offset,
+    history,
+    title,
+    titleLine,
+    tabs,
+    before,
+    options,
+    cursor,
+    cursorLine,
+    checkbox,
+    search: lines.slice(0, listStart).some((line) => line.includes('⌕')),
+    slider: found?.slider ?? null,
+    pressable,
+    scrolls:
+      options.length === 0 &&
+      found === null &&
+      cursorLine < 0 &&
+      !/[↑↓]|arrow keys/iu.test(lines.slice(end).join(' ')),
+    above,
+    below,
+    moreAbove: above > 0 || options.some((option) => /^\s*↑/u.test(lines[option.line])),
+    moreBelow: below > 0 || options.some((option) => /^\s*↓/u.test(lines[option.line])),
+    after,
+    adjust: adjustLabel !== null ? { label: adjustLabel } : footer.adjust,
+    actions: footer.actions,
+    movement: footer.movement,
+  }
+}
+
+export function hasNumberedOptions(text: string): boolean {
+  return parseRelayScreen(text).options.some((option) => option.number !== null)
+}
+
+export function spansOfLine(
+  screen: ParsedRelay,
+  styled: RelaySpan[][] | null | undefined,
+  at: number,
+): RelaySpan[] | null {
+  const spans = styled?.[screen.offset + at]
+  if (!spans) return null
+  return spans.map((span) => span.t).join('').trimEnd() === screen.lines[at].trimEnd() ? spans : null
+}
