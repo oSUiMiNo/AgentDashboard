@@ -3023,6 +3023,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "/effort などのコマンドを取り消したとき、履歴に中身の無い吹き出しを出さず、結果の行は「コマンドの結果」と名乗る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "コマンドの前に入る決まり文句だけの行は捨て、文が続く行・コマンドの結果・人が貼った同じ文は残す" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.contextUsage.test.tsx", name = "対象は `## Context Usage` の1種だけ——他の機械メッセージには出ない" },
+]
+breaks_when = "readableNodes.ts の SAYS_NOTHING から決まり文句の形を外すと「expected [ …(4) ] to deeply equal [ …(3) ]」、TranscriptRow.tsx の answered を見ない形にすると toHaveTextContent で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "3区画が同時に動いているとき、または遅いフレームが続いたときは、新しく始める収納を 100ms の薄れへ落とす"
 gate        = "unit"
 tests       = [
@@ -3076,6 +3087,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "いまの行の印（❯）が2つある画面（/memory）を開いたとき、灰色でない方をいまの行と読み、どの行も押して動かせる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/relay.rs", name = "いまの行の印が2つあっても色で見分けられれば灰色でない方から動かす" },
+  { file = "web/src/lib/relayScreen.test.ts", name = "いまの行の印が2つある画面は、灰色でない方をいまの行と読み、両方の群の行を押せる" },
+]
+breaks_when = "relay.rs の cursor_lines で灰色の印を消さない形にすると「left: Ambiguous / right: Down」、relayScreen.ts の idleCursors をいつも空にすると「expected 5 to be 2」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "しまうとき、札は要約の増える種類の件数へ着地し、要約が長くて件数が横に遠い場合でも退避せずに届き、既存の語は跳ばずに横へ滑る"
 gate        = "e2e"
 tests       = [
@@ -3083,6 +3105,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "横に遠い編集の数へ着地し、その他のツールと開閉記号は飛ばずに場所を空ける" },
 ]
 breaks_when = "foldMotion.ts の playReceipt で、既存の語を横へ滑らせる slides の組み立て（positions.size ? [...slots(target)].flatMap(...) : []）を、中の flatMap が必ず空を返す形にすると、名指しの「横に遠い編集の数へ着地し…」が「expect(Math.abs(from[i] - start[i])).toBeLessThan(1)」で落ちる（Expected: < 1・Received: 50。語が滑らず、収納の瞬間に新しい位置へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "まだ何も書いていないサブエージェントを開いたとき、動いている間と終わった後で別の文を出し、「セッションが動き出すと」とは書かない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "まだ何も書いていない相手は、動いている間と終わった後で別の言葉を出し、セッションの話をしない" },
+]
+breaks_when = "TranscriptTree.tsx の空の時の文で running を見ない形にすると、toHaveTextContent('まだ記録がありません。…') で落ちる"
 verified    = true
 
 [[entry]]
@@ -3097,6 +3129,38 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "エフォートの切り替えが断られたとき、欄は8秒を待たずに今の値へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/EffortPicker/EffortPicker.test.tsx", name = "断りが届いたら、8秒を待たずに切替中をやめて今の値に戻る" },
+]
+breaks_when = "EffortPicker.tsx の pending を消す条件から断りの番号の比べを外すと、欄が無効のまま残って落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "エフォートの画面を動かしている間は、その画面を台に出さず、送った指示は閉じたあとに届く"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間は_その画面を台に出さない" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間に送った指示は_閉じてから届く" },
+]
+breaks_when = "mod.rs の is_driving_screen から effort_switching を外すと「★動かしている画面が台に出た」で落ちる。write_instruction の screen_drive のロックを外すと、指示がスライダーへ入って切り替えが落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントが報告を道具（SubagentHandback）で渡して終わったときでも、報告を本文として読める"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "報告を渡す道具（SubagentHandback）で終わっても、報告が本文として見える" },
+  { file = "web/src/lib/readableNodes.test.ts", name = "サブエージェントの報告は、ふつうの返答として読ませる" },
+]
+breaks_when = "transcript.ts の appendNodes で `readableNodes(received)` を `received` に戻すと、「報告を渡す道具…」が「Unable to find an element with the text: 見つけた物は3件です」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントの一覧から1つ選んだとき、その中身を構造化ビューのまま読める"
 gate        = "e2e"
 tests       = [
@@ -3104,6 +3168,38 @@ tests       = [
 ]
 breaks_when = "（未検証）SubagentSheet の選択から中身の描画への経路を外すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの中身を見ているとき、「作業中」の印は親ではなく見ている1体が走っている間だけ出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "「作業中」の印は、親ではなく見ているサブエージェントが走っている間だけ出る" },
+]
+breaks_when = "TranscriptTree.tsx の sessionStatus を、いつも持ち主のカードの状態にすると、名指しの試験が「Unable to find an element by: [data-testid=\"transcript-working\"]」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの報告が届いたとき、「他セッションから」ではなく「サブエージェントの報告」と作業の名前で名乗り、英語の前置きを出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/messageOrigin.test.ts", name = "サブエージェントの報告は、他セッションからの連絡ではなく報告と名乗る（待ちの行でも同じ）" },
+  { file = "web/src/lib/machineMessage.test.ts", name = "サブエージェントの報告は、英語の前置きと行頭の字下げを落として本文だけにする" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "サブエージェントの報告は、どの作業の報告かを名札に出す" },
+]
+breaks_when = "messageOrigin.ts の originOf で handbackAgentOf を見ない形にすると「expected { kind: 'peer', … } to deeply equal { kind: 'task_notification' }」で、machineMessage.ts の withoutPreamble が前置きを残すと「expected '[Subagent hand-back] The text below i…'」で、TranscriptRow.tsx から ReporterName を外すと「expected 'サブエージェントの報告' to be 'サブエージェントの報告「見出しを読む」'」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの完了の知らせが「報告は別の行にある」と断るだけのとき、その英語の文は出さず、終わったことと名前だけを出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/machineMessage.test.ts", name = "報告が別の行にあると断るだけの知らせは、終わったことと名前だけを出す" },
+]
+breaks_when = "machineMessage.ts の formatTaskNotification で DELIVERED_ELSEWHERE を見ない形にすると、「expected '✓ 完了  「見出しを読む」\\n\\nThis agent's repor…'」で落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3160,6 +3256,27 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "モデルが替わったあとは待たずに切り替えを終え、続けて別のモデルを選んでも断らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "確かめが出ずにモデルが替わったら_すぐ終わり_続けて別のモデルを選べる" },
+]
+breaks_when = "mod.rs の answer_switch_confirmation から model_requested が消えたら抜ける行を外すと「★替わったのに、次の切り替えを断り続ける」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "モデルを切り替えて確かめが出たときは、描き終わった画面から選択肢を読んで答え、読めなければ何も押さずに台へ渡す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "本物と同じくカーソル移動で描かれた確かめにも_描き終わってから答えてモデルを切り替える" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "確かめの選択肢を読めないときは_何も押さずに切替をやめて台へ渡す" },
+]
+breaks_when = "mod.rs の answer_switch_confirmation が渡す言葉（model::SWITCH_AFFIRMATIVE）を画面に無い物へ変えると「★確かめに答えていない」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "上端の長い差分をしまったあとでも、次の回答の位置が跳ばず、末尾で読んでいるときも走る人が入力欄に潜らない"
 gate        = "e2e"
 tests       = [
@@ -3167,6 +3284,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "末尾で読んでいるとき、後着の長い差分とその収納で走る人が入力欄に潜らない" },
 ]
 breaks_when = "useFoldReveal.ts の restore で、位置を合わせる基準の行を `visible.find(id => …)` から `visible.find(() => false)` にすると、名指しの「上端の長い差分をしまっても…」が「expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)」で落ちる（Expected: <= 2・Received: 313。差分が縮んだ分だけ次の回答が上へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "中の行が滑り込む動きを終えたとき、続きの無い箱の端のぼかしは消え、最後の行が薄く切れて見えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/edgeFade.test.ts", name = "中の行が滑り込む間だけ溢れた箱は、動きが終わったら印を外す" },
+]
+breaks_when = "edgeFade.ts で animationend を聞かない形にすると、名指しの試験が「not.toHaveAttribute(data-edge-y)」で落ちる"
 verified    = true
 
 [[entry]]
@@ -3217,6 +3344,27 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "作業中の行が上に残っているときに開いた選択画面（作業の途中の /model）も、台に出す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "作業中の行が上に残る画面で開いた選択画面も配る" },
+  { file = "server/crates/session-host-core/src/session/relay.rs", name = "作業中の行が上に残っていても区切りの行で範囲が決まる選択画面は配る" },
+]
+breaks_when = "relay.rs の relay_content で、区切りの行より上も含めて作業中かを見る形にすると、「作業中の行が上に残る画面で…」が中継を待ち切れずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "入れ子のサブエージェントを親の中身から開いたとき、戻る先は親になり、一覧から開いたときはメインの会話になる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "親の中身から開いた入れ子は、戻る先が親になる。一覧から開いた時はメインの会話へ" },
+]
+breaks_when = "SubagentSheet.tsx の backName をいつも undefined にすると、名指しの試験がボタンの名前の違いで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "再接続のあとや枝分かれの後の再読でも、過去の作業は最初から畳んだ形で出し、動かさない"
 gate        = "e2e"
 tests       = [
@@ -3235,6 +3383,27 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "動きの抑制 still は時計だけ残して移動と縮小を省く" },
 ]
 breaks_when = "foldMotion.ts の playGather で、静けさの長さを `quiet === 'still' ? 80 : 100` から `quiet === 'calm' ? 80 : 100` に取り違えると、名指しの「動きの抑制 reduce は時計だけ残して…」が「expect(await page.evaluate(() => window.foldAnimations)).toEqual([...])」で落ちる（Expected duration: 80・Received: 100。OS の「動きを減らす」が calm と同じ長さで動く）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "同じファイルを続けて編集・読み取りしたとき、要約の行は回数ではなくファイルの数で数える"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/markdown.test.ts", name = "1つなら名前、複数なら件数" },
+]
+breaks_when = "markdown.ts の activitySummary で edited の重なりを除かない形にすると、「編集済み a.rs, …」の確かめで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "同じ文の行が2つある画面で行を押したとき、押した行の順番で相手を決める"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "pickは同じ行が2つあるとき押した行の順番で相手を決める" },
+  { file = "server/crates/session-host-core/src/session/relay.rs", name = "同じ名前の行が2つあるときは同じ文の中の何番目かで相手を決める" },
+]
+breaks_when = "relay.rs の PickTarget::new で nth をいつも無しにすると、「pickは同じ行が2つあるとき…」が断られて落ちる"
 verified    = true
 
 [[entry]]
@@ -3354,6 +3523,31 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "操作の列からエフォートを選んだときは、スライダーを開いて1段ずつ動かし、「このセッションの間だけ」のキーで確定する。そのキーが無い画面では確定せずに閉じる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートは_スライダーを1段ずつ動かし_このセッションだけのキーで確定する" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの最大は_画面の案内どおり_enter_で確定する" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "保存するキーしか無いエフォートの画面では_確定せずに閉じて断る" },
+  { file = "server/crates/session-host-core/src/session/effort.rs", name = "本物のスライダーから_段階と印の位置と確定のキーを読む" },
+  { file = "server/crates/session-host-core/src/session/effort.rs", name = "採った実物の画面を読める" },
+  { file = "server/crates/core/tests/a2s.rs", name = "エフォートの切替が_A2S_越しに渡り_端末でスライダーを開く" },
+]
+breaks_when = "mod.rs の request_effort が送る文を「/effort <段階> s」へ戻すと、画面が開かず落ちる。段階を確かめずに確定すると「[\"s:medium\"]」で落ちる。最大でも s を押す形、保存のキーで確定する形、断るときに Esc を送らない形も、それぞれ名指しの試験が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "操作の列からモデルを切り替えているときは、自動で答えている確かめの画面を台に出さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "操作の列からモデルを切り替えている間は_確かめの画面を台に出さない" },
+]
+breaks_when = "relay.rs の sync_screen_relay の allowed から is_driving_screen を外すと、「★自動で答えている最中の画面が、台に出た」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "文字を選んでいる最中・焦点がある間・触れている間・ターミナルへ切り替えている間は、読んでいた行をしまわない"
 gate        = "e2e"
 tests       = [
@@ -3388,6 +3582,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "横に隠れた区画では新着を受け取り続け、戻ると最新4件だけを見せる" },
 ]
 breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変えると、名指しの「横に隠れた区画では…」が「expect(target.locator(thinking)).toHaveCount(4)」で落ちる（Expected: 4・Received: 6）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "状態の言葉と経過が長いときでも、狭い画面と横並びで、操作列の1行目が終了のボタンまで画面の中に収まる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/ops-info-row.spec.ts", name = "状態の言葉と経過が長くても、終了のボタンまで画面の中に収まる（スマホの幅・横並び）" },
+]
+breaks_when = "controls.css の ops-state の詰める決まりを外すと、390px で終了のボタンが 26px はみ出して落ちる（直す前の版で実測）"
 verified    = true
 
 [[entry]]
@@ -3491,6 +3695,17 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "長い差分は16行で切り、「続きを読む」で全文になる" },
 ]
 breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、TranscriptTree.fold.test.tsx の「長い差分は16行で切り…」が「expect(preview.querySelectorAll('[data-line-kind]')).toHaveLength(16)」で落ちる（expected length 16, got 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "自分で開いたのではない選択画面（権限の確認など）が出たとき、打とうとしていた入力欄から焦点を奪わない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "自分で開いたのではない選択画面は、空の入力欄からも焦点を奪わず、押せば選べると案内する" },
+  { file = "web/src/lib/relayAsk.test.ts", name = "/ で始まる指示を送ったカードだけを、しばらくの間、自分で開いたと見る" },
+]
+breaks_when = "useRelayKeyboard.ts の canTakeFocus で、入力欄に居るときも必ず奪う形にすると「expected <textarea …(8)></textarea> to be <textarea …(1)></textarea>」で落ちる"
 verified    = true
 
 [[entry]]
@@ -3608,6 +3823,108 @@ tests       = [
 ]
 breaks_when = "（未検証）queueActions の送るキーの順序を入れ替えると、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面が勝手に出たとき・別の画面へ替わったときは、直後の 0.4 秒だけ、Enter・数字などの決めるキーを端末へ送らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "自分で開いたのではない選択画面が出た直後は、決めるキーを送らずに理由を出す。矢印は通し、間を空ければ決まる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "開いたまま別の画面へ替わった直後も、決めるキーを送らない。自分のキーで替わった時は送る" },
+]
+breaks_when = "RelayPanel.tsx の strike で FRESH_MS を見ない形にする、または替わったときに fresh を更新しない形にすると、「expected [ 'enter' ] to deeply equal []」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面が開いているときは、モデルもエフォートも打ち込まずに断る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "選択画面が開いている間は_モデルもエフォートも打ち込まずに断る" },
+]
+breaks_when = "mod.rs の dialog_is_open が screen_relay を見ない形にすると、断らずに通って落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面の台が出たとき、入力欄が空で同じ区画の中に居れば台へ焦点が移って押したキーがそのまま届き、書きかけがあれば奪わない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "入力欄が空で、焦点が入力欄にあれば台へ移し、消えたら入力欄へ返す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "焦点が本文か body にあるときも移す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "書きかけがあれば奪わない" },
+]
+breaks_when = "useRelayKeyboard.ts で canTakeFocus を見て焦点を移す行を効かなくすると、「台への焦点」の組が3本落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面の台で矢印を押しっぱなしにしたときは、前のキーの結果が届くまで次を送らず、離した後に行き過ぎない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "矢印の押しっぱなしは、配り直しが来るか 200ms 過ぎるまで次を送らない。押し直しは全部送る" },
+]
+breaks_when = "useRelayKeyboard.ts で `event.repeat` の間引きを効かなくすると、「expected [ 'down', 'down', 'down' ] to have a length of 1 but got 3」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面の台で行を押したときはカーソルが動くだけで、同じ行をもう一度押したときに初めて決まる。はじめから選ばれている行も同じ"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "行を押すと pick を送って印を先に移し、届いたら確かな印になる。選ばれた行をもう一度押すと決定" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "二度押しの2回目は決定にしない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "はじめから選ばれている行も、1回押しただけでは決まらない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "指の端末でも、はじめから選ばれている行は、1回押しただけでは決まらない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "カーソルの印が無い番号の画面でも、1回押しただけでは決まらない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "文字の画面でも、カーソルの行は1回押しただけでは決まらず、もう一度押すよう行の右に出す" },
+]
+breaks_when = "RelayPanel.tsx の pick で、選ばれている行かを見ずに決定を送る形にすると、「expected [ 'enter' ] to deeply equal [ Array(1) ]」で落ちる。arm がいつも真を返す形にすると、4本が「expected [ 'enter' ] to deeply equal []」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面を Enter・Esc で閉じたとき、二度押しの2回目は端末へ入れず、断りの文も出さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "閉じるキーの後はすぐ下りて_二度押しは黙って捨てる" },
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "閉じる前に一度描き直す画面でも_二度押しは端末へ入らない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Enter の二度押しは1回だけ送る（次に出た確かめの窓まで決めてしまわない）。間を空ければ送る" },
+]
+breaks_when = "relay.rs の closed_by_key をいつも偽にすると「閉じるキーの後は…」が、RelayPanel.tsx の press で DOUBLE_ENTER_MS を見ない形にすると「expected [ 'enter', 'enter' ] to deeply equal [ 'enter' ]」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面を Enter・Esc で閉じた直後に打った字は、1つも捨てずに入力欄へ残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "消えかけになった瞬間に、焦点を入力欄へ返す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "台が続いていたら、貯めた字を端末へ送る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "何も届かなければ、少し待って端末へ送る" },
+]
+breaks_when = "RelayPanel.tsx の press で hold.start() を呼ばない形にすると、「閉じる操作の前後で打った字を落とさない」の組が5本落ちる（expected [ 'enter', 'text:n', … ] to have a length of 1 but got 10）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面を PC で開いたときは、画面のキーのボタン（矢印など）を出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "PC では方向キーのボタンを出さない" },
+]
+breaks_when = "RelayControls.tsx の padded を、触る端末かを見ない形にすると、「expected <div data-testid=\"relay-pad\" …> to be null」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "選択画面を閉じたとき、画面が立てた「権限確認待ち」の表示も、次の見回りを待たずに台と一緒に下りる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "選択画面を閉じたら_画面が立てた権限確認待ちも次の見回りを待たずに下りる" },
+]
+breaks_when = "relay.rs の sync_and_emit_screen_relay で release_asking_with_relay を呼ばない形にすると、「★待ちの表示が、台が消えた後まで残る」で落ちる"
+verified    = true
 
 [[entry]]
 issue       = "止まっていて入力待ちのはずのセッションがが停滞ステータスになっている"
