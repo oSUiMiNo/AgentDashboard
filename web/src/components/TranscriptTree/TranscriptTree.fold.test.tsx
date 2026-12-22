@@ -228,3 +228,64 @@ describe('開かずに見せる差分', () => {
     expect(expanded.querySelectorAll('[data-line-kind]')).toHaveLength(0)
   })
 })
+
+describe('途中の報告を含む畳みを開いたとき', () => {
+  const 知らせ = (id: string, task: string): TreeNode =>
+    node(id, null, {
+      kind: 'user_message',
+      text: `<task-notification><task-id>${task}</task-id><status>completed</status></task-notification>`,
+      origin: { kind: 'task_notification' },
+    })
+  const 依頼 = (): TreeNode[] => [
+    node('u1', null, { kind: 'user_message', text: 'お願い' }),
+    readNode('r1', null),
+    said('m1'),
+    知らせ('n1', 'w1'),
+    readNode('r2', null),
+    answered(),
+  ]
+  const 面 = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-inside-fold]')].map((element) => element.dataset.insideFold)
+
+  it('開くと中が1枚の面で包まれ、終わりのボタンで畳みへ戻る', async () => {
+    appendNodes(CARD, 依頼())
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(3)
+    expect(面()).toEqual([])
+    expect(screen.queryByRole('button', { name: '途中の作業を畳む' })).toBeNull()
+
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    expect(rowsOf('fold')).toHaveLength(3)
+    expect(rowsOf('assistant_text')).toHaveLength(2)
+    expect(面()).toEqual(['start', 'middle', 'middle', 'middle', 'end'])
+    expect(document.querySelectorAll('[data-fold-plane]')).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: '途中の作業を畳む' }))
+    expect(rowsOf('fold')).toHaveLength(1)
+    expect(rowsOf('fold')[0]!.dataset.expanded).toBe('false')
+    expect(rowsOf('assistant_text')).toHaveLength(1)
+    expect(面()).toEqual([])
+    expect(document.querySelectorAll('[data-fold-plane]')).toHaveLength(0)
+  })
+
+  it('報告の無い畳みでは、最後の行も中の行として字下げの印を持つ', async () => {
+    appendNodes(CARD, [...依頼().slice(0, 2), answered()])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(3)
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    expect(面()).toEqual(['start', 'last'])
+    expect(screen.queryByRole('button', { name: '途中の作業を畳む' })).toBeNull()
+  })
+
+  it('中の小さい畳みを開いても、面は外の畳み1枚のまま増えない', async () => {
+    appendNodes(CARD, 依頼())
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(3)
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    await userEvent.click(within(rowsOf('fold')[1]!).getByRole('button'))
+    const marks = 面()
+    expect(marks.filter((mark) => mark === 'start')).toHaveLength(1)
+    expect(marks.filter((mark) => mark === 'end')).toHaveLength(1)
+    expect(marks.length).toBeGreaterThan(5)
+  })
+})

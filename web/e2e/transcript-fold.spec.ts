@@ -668,6 +668,76 @@ test('ストリームで届いた途中の発言は、読める間だけ外に�
   await shot(page, '07-ストリーム-しまった後')
 })
 
+const 完了 = (task: string) => `<task-notification>\n<task-id>${task}</task-id>\n<status>completed</status>\n<summary>裏の作業 ${task} が終わりました</summary>\n</task-notification>`
+
+const 道具 = use
+
+function 待ちながらの依頼(input: ReturnType<typeof records>, past: number) {
+  for (const [n, 待ち] of [[1, 'サーバ側の試験の終わりを待っています。'], [2, '画面の試験の終わりを待っています。'], [3, '本物での通しの終わりを待っています。']] as const) {
+    input.push([thought(`段取り ${n} を考えます。`)], undefined, past)
+    input.push([道具(`run-${n}`, 'Bash')], undefined, past)
+    input.push([result(`run-${n}`)], { stdout: '', backgroundTaskId: `w${n}` }, past)
+    input.push([answer(待ち)], undefined, past)
+    input.push([answer(完了(`w${n}`))], undefined, past, true, { origin: { kind: 'task-notification' }, isMeta: true })
+  }
+  input.push([道具('last', 'Bash')], undefined, past)
+  input.push([result('last')], {}, past)
+}
+
+async function 待つ間の報告も1つの畳みに入る(page: Page, info: TestInfo, 幅: number, 高さ: number) {
+  await page.setViewportSize({ width: 幅, height: 高さ })
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  待ちながらの依頼(input, past)
+  input.push([answer('全部通りました。これが最終回答です。')], undefined, past)
+  await input.send()
+  const 並び = () => page.locator(record).evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.kind))
+  await expect.poll(並び, arrived).toEqual(['user_message', 'fold', 'assistant_text'])
+  await expect(page.locator(spoken)).toContainText('これが最終回答です')
+  await shot(page, `09-1つの畳み-閉じた-${幅}`)
+  await page.locator(fold).getByRole('button').click()
+  await expect.poll(並び).toEqual([
+    'user_message', 'fold', 'fold', 'assistant_text', 'fold', 'assistant_text', 'fold', 'assistant_text', 'fold', 'fold-end', 'assistant_text',
+  ])
+  await expect(page.getByText('画面の試験の終わりを待っています。')).toBeVisible()
+  expect(await colorOf(page, '画面の試験の終わりを待っています。')).toBe(await colorOf(page, '全部通りました。これが最終回答です。'))
+  await shot(page, `09-1つの畳み-開いた-${幅}`)
+  await page.locator(fold).nth(2).getByRole('button').click()
+  await expect(page.locator(bubble).filter({ hasText: '裏の作業 w1 が終わりました' })).toBeVisible()
+  await shot(page, `09-1つの畳み-中も開いた-${幅}`)
+  await page.locator('[data-kind="fold-end"]').getByRole('button').click()
+  await expect.poll(並び).toEqual(['user_message', 'fold', 'assistant_text'])
+  await expect(page.locator(fold)).toBeVisible()
+}
+
+test('パソコンの幅で、裏の作業を待つ間の報告も1つの畳みに入り、開くと中が今までどおりの並びになる', async ({ page }, info) => {
+  await 待つ間の報告も1つの畳みに入る(page, info, 990, 750)
+})
+
+test('スマホの幅で、裏の作業を待つ間の報告も1つの畳みに入り、開くと中が今までどおりの並びになる', async ({ page }, info) => {
+  await 待つ間の報告も1つの畳みに入る(page, info, 390, 844)
+})
+
+test('作業が続いている間も、前の待ちの報告は次の作業が始まるとしまわれ、外には最新の1つだけが残る', async ({ page }, info) => {
+  const input = await live(page, info)
+  input.push([use('run', 'Bash')])
+  input.push([result('run')], { stdout: '', backgroundTaskId: 'w1' })
+  input.push([answer('試験の終わりを待っています。')])
+  await input.send()
+  const 待ち = page.locator(spoken).filter({ hasText: '試験の終わりを待っています。' })
+  await expect(待ち).toBeVisible(arrived)
+  await page.waitForTimeout(6000)
+  await expect(待ち, '次の作業が始まるまでは外に残る').toBeVisible()
+  input.push([answer(完了('w1'))], undefined, Date.now(), true, { origin: { kind: 'task-notification' }, isMeta: true })
+  input.push([answer('終わりました。最終回答です。')])
+  await input.send()
+  await expect(page.locator(spoken).filter({ hasText: '最終回答です' })).toBeVisible(arrived)
+  await expect(待ち).toHaveCount(0, { timeout: 15000 })
+  await expect(page.locator(fold)).toHaveCount(1, { timeout: 15000 })
+  await expect(page.locator(fold)).toContainText('発言 1')
+  await expect(page.locator(fold)).toContainText('吹き出し 1')
+})
+
 test('他セッションからの吹き出しは、見せた後に畳みへしまわれ、開くと外にいたときと同じ見た目で出る', async ({ page }, info) => {
   const input = await live(page, info)
   const note = '別のセッションからの連絡です。ビルドが終わりました。'

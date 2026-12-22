@@ -2096,6 +2096,25 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 .fold-header {
   container-type: inline-size;
 }
+[data-fold-plane] {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-radius: 0.625rem;
+  background: color-mix(in oklab, var(--card) 70%, var(--background));
+  pointer-events: none;
+}
+[data-inside-fold='start'] {
+  padding-top: 0.125rem;
+}
+[data-inside-fold='middle'],
+[data-inside-fold='last'] {
+  padding-left: 0.625rem;
+}
+[data-inside-fold='last'],
+[data-inside-fold='end'] {
+  padding-bottom: 0.25rem;
+}
 .fold-summary-compact {
   display: none;
 }

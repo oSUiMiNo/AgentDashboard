@@ -78,6 +78,7 @@ import { QueuedActions } from './QueuedActions'
 import { useOpenSubagent } from '@/lib/subagentSheetContext'
 import { DiffPreview } from './DiffPreview'
 import { DiffView } from './DiffView'
+import { FoldEnd } from './FoldEnd'
 import { FoldHeader } from './FoldHeader'
 import { SlashCommandLine } from './SlashCommandLine'
 import { formatDateTime, formatSentAt } from '@/lib/time'
@@ -285,6 +286,9 @@ export const TranscriptRow = memo(function TranscriptRow({
   }
   if (row.kind === 'fold') {
     return <FoldHeader row={row as FoldRow} onToggle={() => onToggle(row)} />
+  }
+  if (row.kind === 'fold-end') {
+    return <FoldEnd row={row} onToggle={() => onToggle(row)} />
   }
   if (row.kind === 'activity') {
     return <ActivityHeader row={row} onToggle={() => onToggle(row)} />

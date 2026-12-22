@@ -9,7 +9,7 @@ import {
   foldSummaryParts,
   isFoldHeld,
   isFoldedBubble,
-  midTalkIds,
+  talkPlaces,
   projectFoldRun,
   toolKindOf,
 } from './transcriptFold'
@@ -262,7 +262,7 @@ describe('ツールの分類', () => {
   })
 })
 
-describe('途中の発言の判定（midTalkIds）', () => {
+describe('途中の発言の判定（talkPlaces）', () => {
   const said = (id: string) => node(id, null, { kind: 'assistant_text', text: id })
   const think = (id: string) => node(id, null, { kind: 'thinking', text: id })
   const user = (id: string) => node(id, null, { kind: 'user_message', text: id })
@@ -281,7 +281,7 @@ describe('途中の発言の判定（midTalkIds）', () => {
         children.set(item.parent, [...(children.get(item.parent) ?? []), item.id])
       }
     }
-    return [...midTalkIds(order, byId, children)].sort()
+    return [...talkPlaces(order, byId, children).mid].sort()
   }
 
   it('自分の直接の子にツールがある発言は途中の発言', () => {

@@ -37,7 +37,9 @@ import type {
   ChangeCount,
   DiffPreviewRow,
   FoldBinding,
+  FoldEndRow,
   FoldPhase,
+  FoldProjection,
   FoldRow,
   FoldScope,
   FoldUnit,
@@ -45,7 +47,8 @@ import type {
 import {
   foldIdOf,
   isFoldedBubble,
-  midTalkIds,
+  firstInsideIdOf,
+  talkPlaces,
   projectFoldRun,
   toolKindOf,
 } from '@/lib/transcriptFold'
@@ -183,6 +186,11 @@ export interface ImagesRow {
 }
 
 /** ツリーを平らに並べた1行分。仮想化はこの配列に対して行う。 */
+export interface FoldSpan {
+  from: number
+  to: number
+}
+
 export type FlatRow =
   | NodeRow
   | RewoundRow
@@ -190,6 +198,7 @@ export type FlatRow =
   | QueuedMoreRow
   | ImagesRow
   | FoldRow
+  | FoldEndRow
   | DiffPreviewRow
 
 /**
@@ -291,6 +300,8 @@ interface CardState {
    * しまった中身のIDも引ける必要がある。`flat` を作り直すたびに一緒に作り直す。
    */
   foldOwners: Map<string, NodeId[]>
+  foldInsides: Map<string, string[]>
+  foldSpans: FoldSpan[]
   immutableRows: WeakMap<TreeNode, NodeRow>
   singleFolds: WeakMap<TreeNode, FoldRow>
   subagents: SubagentEntry[] | null
@@ -333,6 +344,8 @@ function stateOf(cardId: CardId): CardState {
       immutableRows: new WeakMap(),
       singleFolds: new WeakMap(),
       foldOwners: new Map(),
+      foldInsides: new Map(),
+      foldSpans: [],
       subagents: null,
       todos: null,
       rewindTargets: null,
@@ -660,6 +673,8 @@ function unitIdOf(kind: 'thinking' | 'remark' | 'bubble' | 'subagent', id: strin
 function flatten(state: CardState, cardId: CardId): FlatRow[] {
   const rows: FlatRow[] = []
   state.foldOwners.clear()
+  state.foldInsides.clear()
+  state.foldSpans = []
   state.rewound = rewoundIdsOf(state.byId)
 
   const phaseOf = (id: NodeId): FoldPhase => {
@@ -684,6 +699,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   let runLeft: string | null = null
   /** 直近に並べた行のID（畳みの行も含む）。 */
   let leftBoundary: string | null = null
+  let openFoldDepth = 0
 
   function remember(row: FlatRow): void {
     leftBoundary = row.id
@@ -702,6 +718,12 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const id = foldIdOf(branch, scope, left)
     const members = units.length === 1 ? [...units[0].members] : units.flatMap(unit => unit.members)
     state.foldOwners.set(id, members)
+    const reports = units.filter((unit) => unit.report).map((unit) => unit.members[0]!)
+    const insides = [firstInsideIdOf(id), ...reports.map((report) => foldIdOf(branch, scope, report))]
+    state.foldInsides.set(id, insides)
+    if (reports.length > 0 && insides.some((inside) => state.expandedFolds.has(inside))) {
+      state.expandedFolds.add(id)
+    }
     const expanded = state.expandedFolds.has(id)
     const single = !expanded && members.length === 1 && units[0].kind === 'thinking' && phaseOf(members[0]) === 'filed'
       ? state.byId.get(members[0]) : undefined
@@ -723,13 +745,70 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       rows.push(projection.header)
       remember(projection.header)
     }
+    const from = rows.length - 1
+    const opened = expanded && projection.header !== null
+    if (opened) {
+      openFoldDepth += 1
+    }
+    if (opened && reports.length > 0) {
+      emitInside(units, id, branch, depth, scope)
+      const end: FoldEndRow = { kind: 'fold-end', id: `#fold-end:${id}`, foldId: id, depth }
+      rows.push(end)
+      remember(end)
+    } else {
+      emitVisible(projection, id, scope)
+    }
+    if (opened) {
+      openFoldDepth -= 1
+      if (openFoldDepth === 0) {
+        state.foldSpans.push({ from, to: rows.length - 1 })
+      }
+    }
+  }
+
+  function emitVisible(projection: FoldProjection, foldId: string, scope: FoldScope): void {
     for (const entry of projection.visible) {
       // 直前に出した単位の子として溜まった内側の区間を、先に片付ける
       flushRun()
-      emitUnit(entry.unit, id, entry.members, scope)
+      emitUnit(entry.unit, foldId, entry.members, scope)
     }
     // 最後の単位の子として溜まった分
     flushRun()
+  }
+
+  function emitInside(units: readonly FoldUnit[], foldId: string, branch: number, depth: number, scope: FoldScope): void {
+    let group: FoldUnit[] = []
+    let id = firstInsideIdOf(foldId)
+    const close = (): void => {
+      if (group.length === 0) {
+        return
+      }
+      const projection = projectFoldRun(
+        { id, branch, depth, units: group },
+        state.expandedFolds.has(id),
+        phaseOf,
+        (nodeId) => state.byId.get(nodeId),
+        changesOf,
+      )
+      state.foldOwners.set(id, group.flatMap((unit) => unit.members))
+      group = []
+      if (projection.header) {
+        rows.push(projection.header)
+        remember(projection.header)
+      }
+      emitVisible(projection, id, scope)
+    }
+    for (const unit of units) {
+      if (!unit.report) {
+        group.push(unit)
+        continue
+      }
+      close()
+      emitUnit(unit, foldId, unit.members, scope)
+      flushRun()
+      id = foldIdOf(branch, scope, unit.members[0]!)
+    }
+    close()
   }
 
   function pushUnit(unit: FoldUnit, scope: FoldScope, anchor: number): void {
@@ -909,7 +988,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const ids = alive.filter((id) => !isQueued(id))
     const queued = alive.filter((id) => isQueued(id))
     const imageAt = (i: number): boolean => state.byId.get(ids[i])?.node.kind === 'image'
-    const midTalk = midTalkIds(ids, state.byId, state.children)
+    const talk = talkPlaces(ids, state.byId, state.children)
     /** 子を持つか。**束ねると子の行が行き場を失う**ので、束ねる側が見る */
     const 子がある = (id: string): boolean => (state.children.get(id) ?? []).length > 0
     const activityAt = (i: number): boolean => {
@@ -982,7 +1061,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         continue
       }
       const folded =
-        node.node.kind === 'assistant_text' && midTalk.has(id)
+        node.node.kind === 'assistant_text' && talk.mid.has(id)
           ? 'remark'
           : isFoldedBubble(node.node)
             ? 'bubble'
@@ -996,6 +1075,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
             branch: branchOf(state, id),
             depth,
             members: [id],
+            ...(talk.reports.has(id) ? { report: true } : {}),
           },
           scope,
           anchor,
@@ -1167,7 +1247,7 @@ function promoteRemarks(state: CardState) {
     const ids = (state.children.get(parent) ?? []).filter(
       (id) => !droppable(state, id) && state.byId.get(id)?.node.kind !== 'queued_message',
     )
-    const mid = midTalkIds(ids, state.byId, state.children)
+    const { mid } = talkPlaces(ids, state.byId, state.children)
     for (const id of ids) {
       const shown = r.texts.get(id)
       if (shown === undefined || !mid.has(id)) continue
@@ -1417,10 +1497,13 @@ export function toggleRewound(cardId: CardId) {
 export function toggleFold(cardId: CardId, foldId: string) {
   const state = stateOf(cardId)
   commitFoldBatch(cardId, state.reveal.epoch, state.foldOwners.get(foldId) ?? [], 'manual', false)
+  const insides = state.foldInsides.get(foldId)
   if (state.expandedFolds.has(foldId)) {
     state.expandedFolds.delete(foldId)
+    for (const inside of insides ?? []) state.expandedFolds.delete(inside)
   } else {
     state.expandedFolds.add(foldId)
+    if (insides?.length === 1) state.expandedFolds.add(insides[0]!)
   }
   state.flat = null
   notify(cardId)
@@ -1480,6 +1563,13 @@ export function buildFoldRuns(cardId: CardId): Map<string, NodeId[]> {
   snapshot(cardId)
   const state = cards.get(cardId)
   return new Map(state ? state.foldOwners : [])
+}
+
+const NO_SPANS: readonly FoldSpan[] = []
+
+export function foldSpansOf(cardId: CardId): readonly FoldSpan[] {
+  snapshot(cardId)
+  return cards.get(cardId)?.foldSpans ?? NO_SPANS
 }
 
 function subscribe(cardId: CardId, listener: () => void): () => void {

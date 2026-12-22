@@ -14,7 +14,7 @@
  * 引き戻すと「読んでいる途中で勝手に飛ぶ」という、いちばん困る挙動になる。
  */
 
-import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
 import {
@@ -25,8 +25,9 @@ import {
 } from '@/lib/tailAnchor'
 import { keepAtEnd } from '@/lib/keepAtEnd'
 import type { CardId, SessionStatus } from '@/lib/protocol'
-import type { FlatRow, NodeRow } from '@/stores/transcript'
+import type { FlatRow, FoldSpan, NodeRow } from '@/stores/transcript'
 import {
+  foldSpansOf,
   isSubagentView,
   ownerCardOf,
   toggleActivity,
@@ -103,6 +104,21 @@ function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   return null
 }
 
+function insideFoldOf(
+  spans: readonly FoldSpan[],
+  index: number,
+  row: FlatRow,
+): 'start' | 'middle' | 'last' | 'end' | undefined {
+  const span = spans.find(({ from, to }) => from <= index && index <= to && from < to)
+  if (span === undefined) {
+    return undefined
+  }
+  if (index === span.from) {
+    return 'start'
+  }
+  return index < span.to ? 'middle' : row.kind === 'fold-end' ? 'end' : 'last'
+}
+
 export function TranscriptTree({
   cardId,
   jump = null,
@@ -115,6 +131,10 @@ export function TranscriptTree({
   topInset?: number
 }) {
   const rows = useTranscript(cardId)
+  const spans = foldSpansOf(cardId)
+  const 最新の行 = useRef(rows)
+  最新の行.current = rows
+  const 仮想化 = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
@@ -164,6 +184,14 @@ export function TranscriptTree({
           戻す先.current = 手.戻す
           setAnchorSuppressed(true)
           return target.kind === 'fold' ? toggleFold(cardId, target.id) : toggleDiff(cardId, target.ownerId)
+        }
+        case 'fold-end': {
+          const header = 最新の行.current.findIndex((row) => row.id === target.foldId)
+          const offset = header < 0 ? undefined : 仮想化.current?.getOffsetForIndex(header, 'center')?.[0]
+          戻す先.current = 控え.current.get(target.foldId) ?? offset ?? null
+          控え.current.delete(target.foldId)
+          setAnchorSuppressed(true)
+          return toggleFold(cardId, target.foldId)
         }
         // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
 
@@ -244,6 +272,7 @@ export function TranscriptTree({
     paddingEnd: footer,
     scrollPaddingEnd: footer,
   })
+  仮想化.current = virtualizer
 
   /*
     **上を読んでいる間だけ「最新へ」を浮かせる**（2026-12-13・利用者の指定）。
@@ -268,8 +297,6 @@ export function TranscriptTree({
     cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
     resetManual,
   })
-  const 最新の行 = useRef(rows)
-  最新の行.current = rows
   const 跳び終えた依頼 = useRef(0)
   useEffect(() => {
     if (jump === null || 跳び終えた依頼.current === jump.nonce) {
@@ -560,6 +587,21 @@ export function TranscriptTree({
           </div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+            {spans.map(({ from, to }) => {
+              const first = virtualizer.measurementsCache[from]
+              const last = virtualizer.measurementsCache[to]
+              return (
+                first &&
+                last && (
+                  <div
+                    key={first.key}
+                    aria-hidden
+                    data-fold-plane=""
+                    style={{ top: first.start, height: last.end - first.start }}
+                  />
+                )
+              )
+            })}
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]
               if (!row) {
@@ -572,6 +614,7 @@ export function TranscriptTree({
                   /* **動かす相手と測る相手を分ける**（設計§6・§10）。外側は仮想化専用、
                      その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
                   data-row-id={row.id}
+                  data-inside-fold={insideFoldOf(spans, item.index, row)}
                   ref={virtualizer.measureElement}
                   style={{
                     position: 'absolute',

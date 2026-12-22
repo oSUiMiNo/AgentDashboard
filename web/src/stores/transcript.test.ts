@@ -1,4 +1,5 @@
 import type { Node, TreeNode } from '@/lib/protocol'
+import { revealNode } from './historyReveal'
 import {
   BODY_FOLD_GRACE_LINES,
   BODY_FOLD_LINES,
@@ -7,6 +8,7 @@ import {
 } from '@/lib/markdown'
 import type { ActivityRow } from './transcript'
 import {
+  foldSpansOf,
   ACTIVITY_ROW_PREFIX,
   appendNodes,
   beginTranscriptEpoch,
@@ -1361,16 +1363,166 @@ describe('作業の記録の畳み', () => {
       rowsOf(CARD).map((row) => (row.kind === 'node' ? row.id : row.kind === 'activity' ? row.id : row.kind))
 
     it.each([
-      ['peer', { kind: 'peer', name: 'other' }],
       ['task_notification', { kind: 'task_notification' }],
-      ['injected', { kind: 'injected' }],
       ['compact_summary', { kind: 'compact_summary' }],
+    ] as const)('名乗りが %s の吹き出しは続きとみなし、前の本文も一緒に1つの畳みへ入れる', (_name, origin) => {
+      appendNodes(CARD, [user('u1'), said('f1', '待っています'), bubble('b1', origin), said('g1', '本文G')])
+      expect(shape()).toEqual(['u1', 'fold', 'g1'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, remark: 1 })
+      expect(foldOf().filedCount).toBe(2)
+    })
+
+    it.each([
+      ['peer', { kind: 'peer', name: 'other' }],
       ['other', { kind: 'other', name: 'unknown-origin' }],
-    ] as const)('名乗りが %s の吹き出しは畳みに入る', (_name, origin) => {
+      ['injected', { kind: 'injected' }],
+    ] as const)('名乗りが %s の吹き出しは、裏の作業が残っていなければ新しい依頼とみなし、前の最終回答を外に残す', (_name, origin) => {
       appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), bubble('b1', origin), said('g1', '本文G')])
       expect(shape()).toEqual(['u1', 'f1', 'fold', 'g1'])
       expect(foldOf().counts).toMatchObject({ bubble: 1, remark: 0 })
-      expect(foldOf().filedCount).toBe(1)
+    })
+
+    const 裏 = (id: string, result: unknown, name = 'Bash'): TreeNode => {
+      const base = tool('ok')
+      return node(id, null, base.kind === 'tool_call' ? { ...base, name, result } : base)
+    }
+    const 知らせ = (id: string, task: string, status = '<status>completed</status>') =>
+      node(id, null, {
+        kind: 'user_message',
+        text: `<task-notification><task-id>${task}</task-id>${status}</task-notification>`,
+        origin: { kind: 'task_notification' },
+      })
+
+    it.each([
+      ['Bash', { backgroundTaskId: 'w1' }],
+      ['Monitor', { taskId: 'w1' }],
+      ['Agent', { status: 'async_launched', agentId: 'w1' }],
+      ['SendMessage', { resumedAgentId: 'w1' }],
+    ])('裏の作業（%s）を待つ間に届いた他のセッションの連絡は、続きとみなす', (name, result) => {
+      appendNodes(CARD, [
+        user('u1'), 裏('t1', result, name), said('f1', '待っています'),
+        bubble('b1', { kind: 'peer', name: 'other' }), said('g1', '了解'),
+      ])
+      expect(shape().filter((id) => id !== `${ACTIVITY_ROW_PREFIX}t1`)).toEqual(['u1', 'fold', 'g1'])
+    })
+
+    it('裏の作業が終わった後の連絡は、新しい依頼とみなす。途中経過の知らせでは終わったとみなさない', () => {
+      const 前 = [user('u1'), 裏('t1', { backgroundTaskId: 'w1' }), said('a1', '待っています')]
+      const 後 = [said('f1', '最終回答F'), bubble('b1', { kind: 'peer', name: 'other' }), said('g1', '了解')]
+      appendNodes(CARD, [...前, 知らせ('n1', 'w1'), ...後])
+      expect(shape()).toEqual(['u1', 'fold', 'f1', 'fold', 'g1'])
+      resetTranscript(CARD)
+      appendNodes(CARD, [...前, 知らせ('n1', 'w1', ''), ...後])
+      expect(shape()).toEqual(['u1', 'fold', 'g1'])
+    })
+
+    it('止めた裏の作業は、残っていないものとして数える', () => {
+      const 止める = node('s1', null, { kind: 'tool_call', name: 'TaskStop', input: { task_id: 'w1' }, result: null, status: 'ok', subagent: null })
+      appendNodes(CARD, [
+        user('u1'), 裏('t1', { backgroundTaskId: 'w1' }), 止める, said('f1', '最終回答F'),
+        bubble('b1', { kind: 'peer', name: 'other' }), said('g1', '了解'),
+      ])
+      expect(shape()).toEqual(['u1', 'fold', 'f1', 'fold', 'g1'])
+    })
+
+    it('停止フックの差し戻しでは、裏の作業が残っていなければ、前の最終回答を隠さない', () => {
+      const 差し戻し = node('b1', null, { kind: 'user_message', text: 'Stop hook feedback:\n後処理を行ってください', origin: { kind: 'injected' } })
+      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), 差し戻し, said('g1', '後処理は要りません')])
+      expect(shape()).toEqual(['u1', 'f1', 'fold', 'g1'])
+    })
+
+    it('やること一覧の道具が返す番号は、裏の作業に数えない', () => {
+      appendNodes(CARD, [
+        user('u1'), 裏('t1', { success: true, taskId: '1' }, 'TaskUpdate'), said('f1', '最終回答F'),
+        bubble('b1', { kind: 'peer', name: 'other' }), said('g1', '了解'),
+      ])
+      expect(shape()).toEqual(['u1', 'fold', 'f1', 'fold', 'g1'])
+    })
+
+    it('知らせが届いただけで返事がまだ無い間は、前の本文を外に残す', () => {
+      appendNodes(CARD, [user('u1'), said('f1', '待っています'), 知らせ('n1', 'w1')])
+      expect(shape()).toEqual(['u1', 'f1', 'fold'])
+      appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '考え' })])
+      expect(shape()).toEqual(['u1', 'fold'])
+    })
+
+    it('返事をしなかった印だけの文では、前の最終回答を押し出さない', () => {
+      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), 知らせ('n1', 'w1'), said('g1', 'No response requested.')])
+      expect(shape()).toEqual(['u1', 'f1', 'fold'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, remark: 1 })
+    })
+
+    it.each([
+      ['考えた', () => [node('k1', null, { kind: 'thinking', text: '返事は要らない' })]],
+      ['作業をした', () => [裏('t1', null)]],
+    ])('返事をせずに%sだけのときも、前の最終回答が外に残る', (_name, 間) => {
+      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), 知らせ('n1', 'w1'), ...間(), said('g1', 'No response requested.')])
+      expect(shape()).toEqual(['u1', 'f1', 'fold'])
+    })
+
+    it('作業の直後に返事をしなかった印だけで終わったら、その印を外に残して何も無い依頼にしない', () => {
+      appendNodes(CARD, [user('u1'), said('a1', '調べます'), 裏('t1', null), said('g1', 'No response requested.')])
+      expect(shape()).toEqual(['u1', 'fold', 'g1'])
+    })
+
+    describe('開いたときの2段', () => {
+      const 長い依頼 = () => [
+        user('u1'), node('k1', null, { kind: 'thinking', text: '考え1' }), 裏('t1', { backgroundTaskId: 'w1' }), said('r1', '1つ目を待っています'),
+        知らせ('n1', 'w1'), 裏('t2', { backgroundTaskId: 'w2' }), said('r2', '2つ目を待っています'),
+        知らせ('n2', 'w2'), 裏('t3', null), said('g1', '終わりました'),
+      ]
+      const folds = () => rowsOf(CARD).filter((row) => row.kind === 'fold')
+
+      it('閉じていれば1つの畳みと最終回答だけ。開くと、途中の報告と、その間の小さい畳みが今までどおり並ぶ', () => {
+        appendNodes(CARD, 長い依頼())
+        expect(shape()).toEqual(['u1', 'fold', 'g1'])
+        expect(foldOf().counts).toMatchObject({ thinking: 1, remark: 2, bubble: 2, ran: 3 })
+        toggleFold(CARD, foldOf().id)
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'r2', 'fold', 'fold-end', 'g1'])
+        expect(folds().map((row) => row.kind === 'fold' && row.expanded)).toEqual([true, false, false, false])
+        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 7 }])
+      })
+
+      it('中の小さい畳みは1つだけ開き、外を閉じると中も閉じる', () => {
+        appendNodes(CARD, 長い依頼())
+        const outer = foldOf().id
+        toggleFold(CARD, outer)
+        toggleFold(CARD, folds()[2]!.id)
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'n1', `${ACTIVITY_ROW_PREFIX}t2`, 'r2', 'fold', 'fold-end', 'g1'])
+        toggleFold(CARD, folds()[2]!.id)
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'r2', 'fold', 'fold-end', 'g1'])
+        toggleFold(CARD, folds()[2]!.id)
+        toggleFold(CARD, outer)
+        expect(shape()).toEqual(['u1', 'fold', 'g1'])
+        toggleFold(CARD, outer)
+        expect(folds().map((row) => row.kind === 'fold' && row.expanded)).toEqual([true, false, false, false])
+      })
+
+      it('読んでいる間に次の返事が届いても、開いていた中身は閉じない', () => {
+        appendNodes(CARD, 長い依頼().slice(0, 4))
+        toggleFold(CARD, foldOf().id)
+        expect(shape()).toEqual(['u1', 'fold', 'k1', `${ACTIVITY_ROW_PREFIX}t1`, 'r1'])
+        appendNodes(CARD, 長い依頼().slice(4, 7))
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'k1', `${ACTIVITY_ROW_PREFIX}t1`, 'r1', 'fold', 'fold-end', 'r2'])
+      })
+
+      it('後ろの畳みを開いて読んでいる間に前の報告が途中に変わったら、外を開いた形にして中身を見せ続ける', () => {
+        appendNodes(CARD, 長い依頼().slice(0, 5))
+        expect(shape()).toEqual(['u1', 'fold', 'r1', 'fold'])
+        toggleFold(CARD, folds()[1]!.id)
+        expect(shape()).toEqual(['u1', 'fold', 'r1', 'fold', 'n1'])
+        appendNodes(CARD, 長い依頼().slice(5))
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'n1', `${ACTIVITY_ROW_PREFIX}t2`, 'r2', 'fold', 'fold-end', 'g1'])
+        toggleFold(CARD, folds()[2]!.id)
+        expect(folds()[0]).toMatchObject({ expanded: true })
+      })
+
+      it('履歴の検索で、中の小さい畳みの奥の行まで開ける', () => {
+        appendNodes(CARD, 長い依頼())
+        expect(revealNode(CARD, 't2')).toBe(true)
+        expect(rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 't2')).toBe(true)
+        expect(folds().map((row) => row.kind === 'fold' && row.expanded)).toEqual([true, false, true, false])
+      })
     })
 
     it.each([
@@ -1427,10 +1579,10 @@ describe('作業の記録の畳み', () => {
       expect(row?.kind === 'node' && row.expandable).toBe(false)
     })
 
-    it('吹き出しは後ろの作業に数えず、区切りのままなので、前の本文は最終回答として残る', () => {
-      appendNodes(CARD, [user('u1'), said('f1', '最終回答F'), bubble('b1', { kind: 'task_notification' }), node('t1', null, tool('ok'))])
-      expect(shape()).toEqual(['u1', 'f1', 'fold'])
-      expect(foldOf().counts).toMatchObject({ bubble: 1, ran: 1, remark: 0 })
+    it('知らせの後に作業が始まったら、前の本文も途中の発言として1つの畳みへ入る', () => {
+      appendNodes(CARD, [user('u1'), said('f1', '待っています'), bubble('b1', { kind: 'task_notification' }), node('t1', null, tool('ok'))])
+      expect(shape()).toEqual(['u1', 'fold'])
+      expect(foldOf().counts).toMatchObject({ bubble: 1, ran: 1, remark: 1 })
     })
   })
 

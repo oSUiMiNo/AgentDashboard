@@ -55,6 +55,7 @@ export interface FoldUnit {
   branch: number
   depth: number
   members: readonly NodeId[]
+  report?: boolean
 }
 
 /** 畳まない行に挟まれた、連続した作業単位の並び。 */
@@ -84,6 +85,13 @@ export interface FoldRow {
   diff: ChangeCount | null
   /** 要約に入った件数（元ノード数）。 */
   filedCount: number
+}
+
+export interface FoldEndRow {
+  kind: 'fold-end'
+  id: string
+  foldId: string
+  depth: number
 }
 
 /** 編集の結果を、ツールを開かずに見せる行（設計§7）。 */
@@ -123,6 +131,10 @@ export interface FoldProjection {
  */
 export function foldIdOf(branch: number, scope: FoldScope, leftBoundary: string | null): string {
   return `#fold:${JSON.stringify([branch, scope, leftBoundary])}`
+}
+
+export function firstInsideIdOf(foldId: string): string {
+  return `${foldId}/first`
 }
 
 export const FOLD_ROW_PREFIX = '#fold:'
@@ -321,34 +333,149 @@ export function isFoldedBubble(node: Node): boolean {
   return kind === 'peer' || kind === 'task_notification' || kind === 'injected' || kind === 'compact_summary' || kind === 'other'
 }
 
-export function midTalkIds(
+export interface TalkPlaces {
+  mid: ReadonlySet<string>
+  reports: ReadonlySet<string>
+}
+
+const NO_REPLY = 'No response requested.'
+
+interface BackgroundMarks {
+  started: readonly string[]
+  ended: readonly string[]
+}
+
+const NO_MARKS: BackgroundMarks = { started: [], ended: [] }
+const marksCache = new WeakMap<TreeNode, BackgroundMarks>()
+const LAUNCH_KEYS = ['backgroundTaskId', 'resumedAgentId', 'revivedAgentId'] as const
+
+function backgroundMarks(item: TreeNode): BackgroundMarks {
+  const known = marksCache.get(item)
+  if (known) {
+    return known
+  }
+  const { node } = item
+  let marks = NO_MARKS
+  if (node.kind === 'tool_call') {
+    const result = node.result !== null && typeof node.result === 'object' ? (node.result as Record<string, unknown>) : null
+    if (node.name === 'TaskStop') {
+      const input = node.input as { task_id?: unknown; shell_id?: unknown } | null
+      const id = input?.task_id ?? input?.shell_id
+      marks = typeof id === 'string' ? { started: [], ended: [id] } : NO_MARKS
+    } else if (result) {
+      const keys = node.name === 'Monitor' ? [...LAUNCH_KEYS, 'taskId'] : LAUNCH_KEYS
+      const started = keys.map((key) => result[key]).filter((id) => typeof id === 'string')
+      if (typeof result.agentId === 'string' && (result.status === 'async_launched' || result.status === 'forked')) {
+        started.push(result.agentId)
+      }
+      marks = started.length > 0 ? { started, ended: [] } : NO_MARKS
+    }
+  } else if (node.kind === 'user_message' && node.origin?.kind === 'task_notification' && node.text.includes('<status>')) {
+    const ended = [...node.text.matchAll(/<task-id>\s*([\w.-]+)\s*<\/task-id>/gu)].map((hit) => hit[1]!)
+    marks = { started: [], ended }
+  }
+  marksCache.set(item, marks)
+  return marks
+}
+
+function isAgentWork(node: Node | undefined): boolean {
+  return node?.kind === 'tool_call' || node?.kind === 'subagent'
+}
+
+function speaks(node: Node | undefined): boolean {
+  return isAgentWork(node) || node?.kind === 'thinking' || (node?.kind === 'assistant_text' && node.text.trim() !== NO_REPLY)
+}
+
+function mayStartRequest(node: Node | undefined): boolean {
+  if (node?.kind !== 'user_message') {
+    return false
+  }
+  const kind = node.origin?.kind
+  return kind === 'peer' || kind === 'other' || kind === 'injected'
+}
+
+function newRequestIds(
   ids: readonly string[],
   byId: ReadonlyMap<string, TreeNode>,
   children: ReadonlyMap<string, readonly string[]>,
 ): Set<string> {
   const found = new Set<string>()
-  const isWork = (id: string): boolean => {
-    const kind = byId.get(id)?.node.kind
-    return kind === 'tool_call' || kind === 'subagent'
+  if (!ids.some((id) => mayStartRequest(byId.get(id)?.node))) {
+    return found
   }
-  const hasWorkChild = (id: string): boolean => (children.get(id) ?? []).some(isWork)
-  let later = false
-  for (let index = ids.length - 1; index >= 0; index -= 1) {
-    const id = ids[index]!
-    const kind = byId.get(id)?.node.kind
-    if (kind === 'user_message' || kind === 'image') {
-      later = false
-      continue
+  const running = new Set<string>()
+  const settle = (id: string): void => {
+    const item = byId.get(id)
+    if (!item) {
+      return
     }
-    const own = hasWorkChild(id)
-    if (kind === 'assistant_text' && (own || later)) {
+    const { started, ended } = backgroundMarks(item)
+    for (const one of started) running.add(one)
+    for (const one of ended) running.delete(one)
+  }
+  for (const id of ids) {
+    if (running.size === 0 && mayStartRequest(byId.get(id)?.node)) {
       found.add(id)
     }
-    if (own || kind === 'tool_call' || kind === 'subagent') {
-      later = true
-    }
+    settle(id)
+    for (const child of children.get(id) ?? []) settle(child)
   }
   return found
+}
+
+export function talkPlaces(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, TreeNode>,
+  children: ReadonlyMap<string, readonly string[]>,
+): TalkPlaces {
+  const mid = new Set<string>()
+  const reports = new Set<string>()
+  const newRequests = newRequestIds(ids, byId, children)
+  const childNodes = (id: string) => (children.get(id) ?? []).map((child) => byId.get(child)?.node)
+  let work = false
+  let spoke = false
+  let replied = false
+  let silent: string[] = []
+  for (let index = ids.length - 1; index >= 0; index -= 1) {
+    const id = ids[index]!
+    const node = byId.get(id)?.node
+    if (!node) {
+      continue
+    }
+    const bubble = isFoldedBubble(node)
+    if (node.kind === 'image' || newRequests.has(id) || (node.kind === 'user_message' && !bubble)) {
+      work = spoke = replied = false
+      silent = []
+      continue
+    }
+    if (bubble) {
+      replied ||= spoke || childNodes(id).some(speaks)
+      work = false
+      continue
+    }
+    const own = childNodes(id).some(isAgentWork)
+    if (node.kind === 'assistant_text') {
+      const empty = node.text.trim() === NO_REPLY
+      const answered = !empty && silent.length > 0 && !own && !work
+      if (!answered && (own || work || replied)) {
+        mid.add(id)
+        if (!own && !work && !empty) reports.add(id)
+      } else if (empty) {
+        silent.push(id)
+      }
+      if (!empty) {
+        for (const one of answered ? silent : silent.slice(1)) mid.add(one)
+        silent = []
+      }
+    }
+    if (own || isAgentWork(node)) {
+      work = true
+    }
+    if (own || speaks(node)) {
+      spoke = true
+    }
+  }
+  return { mid, reports }
 }
 
 /** まだ終わっていない物を外に残すための材料（設計§5・§10）。 */
