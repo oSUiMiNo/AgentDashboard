@@ -1,8 +1,8 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { archiveAll, openDashboard, openSession, shotPath, spawnSession } from './helpers'
+import { archiveAll, openDashboard, openSession, shotPath, spawnSession, 一時の置き場 } from './helpers'
 
 const 撮影先 = shotPath('notice-bands')
 const 届くまで = { timeout: 30_000 }
@@ -32,8 +32,10 @@ test('注意の帯が出ても、画面の名前とサイドバーの一覧が�
       }
     }
   })
+  const 作業場所 = 一時の置き場('agentdashboard-notice-')
+  for (const 名 of ['計画.md', '設計.md']) writeFileSync(join(作業場所, 名), '# 見本\n')
   await openDashboard(page)
-  await openSession(page, await spawnSession(page))
+  await openSession(page, await spawnSession(page, 作業場所))
   const 面 = page.getByTestId('project-files-panel')
   if ((await 面.count()) === 0) await page.getByTestId('project-files-toggle').click()
   const 最初の行 = 面.getByTestId('folder-entry').first()

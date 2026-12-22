@@ -17,6 +17,17 @@ import type { Terminal } from '@xterm/xterm'
 /** 擬似 claude は作業ディレクトリの中身を見ないので、一時ディレクトリで足りる。 */
 export const WORK_DIR = os.tmpdir()
 
+const 片付ける置き場: string[] = []
+process.once('exit', () => {
+  for (const one of 片付ける置き場) fs.rmSync(one, { recursive: true, force: true })
+})
+
+export function 一時の置き場(前置き: string): string {
+  const 置き場 = fs.mkdtempSync(path.join(WORK_DIR, 前置き))
+  片付ける置き場.push(置き場)
+  return 置き場
+}
+
 export const shotPath = (name: string) => path.join(os.homedir(), '.cache/AgentDashboard-work', name)
 
 /** ゴールデンフィクスチャの置き場所（リポジトリ直下の `fixtures/`）。 */

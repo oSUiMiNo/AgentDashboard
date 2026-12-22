@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
@@ -14,6 +13,7 @@ import {
   spawnSession,
   watchSentFrames,
   writeTranscript,
+  一時の置き場,
 } from './helpers'
 
 const 届くまで = { timeout: 30_000 }
@@ -22,7 +22,7 @@ const 見本の先頭 = '直してほしいファイルがあります'
 const 二つ目 = 'ふたつ目の質問です'
 
 function 見本を書く(編集の数 = 1): string {
-  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-rewind-'))
+  const 置き場 = 一時の置き場('agentdashboard-rewind-')
   const 見本 = join(置き場, 'session.jsonl')
   const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000cc', version: '2.1.220' }
   let n = 0

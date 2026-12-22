@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { BODY_FOLD_GRACE_LINES } from '../src/lib/markdown'
 import {
   archiveAll,
@@ -1213,24 +1213,30 @@ test('行のどこを押しても開く（記号だけが押せるのではな�
   await expect(まとめ行).toHaveAttribute('data-expanded', 'true')
 })
 
-for (const 高さ of [720, 420]) {
-  test(`履歴のいちばん下で畳みを開いても、押した見出しは同じ場所に残る（画面の高さ ${高さ}px）`, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 高さ })
-    await startSession(page)
-    await showTerminal(page)
-    await fireHook(page, 'SessionStart')
-    await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
-    await showTranscript(page)
-    const 畳み = page.locator('[data-kind="fold"]').first()
-    await expect(畳み).toBeVisible(届くまで)
-    const 上端 = () => 畳み.evaluate((el) => el.getBoundingClientRect().top)
-    const 前 = await 上端()
-    await 畳み.locator('button').first().click()
-    await expect(畳み).toHaveAttribute('data-expanded', 'true')
-    await page.waitForTimeout(600)
-    expect(Math.abs((await 上端()) - 前)).toBeLessThanOrEqual(4)
-  })
+async function 畳みを開いて見出しの動きを測る(page: Page, 高さ: number) {
+  await page.setViewportSize({ width: 1280, height: 高さ })
+  await startSession(page)
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 'v2.1.220/basic-tools/session.jsonl')
+  await showTranscript(page)
+  const 畳み = page.locator('[data-kind="fold"]').first()
+  await expect(畳み).toBeVisible(届くまで)
+  const 上端 = () => 畳み.evaluate((el) => el.getBoundingClientRect().top)
+  const 前 = await 上端()
+  await 畳み.locator('button').first().click()
+  await expect(畳み).toHaveAttribute('data-expanded', 'true')
+  await page.waitForTimeout(600)
+  return Math.abs((await 上端()) - 前)
 }
+
+test('履歴が画面に収まっているときに畳みを開いても、押した見出しは同じ場所に残る', async ({ page }) => {
+  expect(await 畳みを開いて見出しの動きを測る(page, 720)).toBeLessThanOrEqual(4)
+})
+
+test('履歴が画面より長いときに、いちばん下で畳みを開いても、押した見出しは同じ場所に残る', async ({ page }) => {
+  expect(await 畳みを開いて見出しの動きを測る(page, 420)).toBeLessThanOrEqual(4)
+})
 
 test('本文を選んでも、行が開いてしまわない', async ({ page }) => {
   // **押して開く**と**選んでコピーする**は両立しないといけない。本文をドラッグした

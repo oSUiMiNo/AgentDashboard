@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
@@ -14,6 +13,7 @@ import {
   spawnSession,
   WORK_DIR,
   writeTranscript,
+  一時の置き場,
 } from './helpers'
 import { 届くまで, 始める, 探す語, 変更したファイルの一覧を開く } from './history-sample'
 
@@ -46,7 +46,7 @@ async function 小さな履歴で始める(page: Page, lines: object[]) {
   await openDashboard(page)
   const tile = await spawnSession(page)
   await openSession(page, tile)
-  const dir = mkdtempSync(path.join(tmpdir(), 'agentdashboard-r2-'))
+  const dir = 一時の置き場('agentdashboard-r2-')
   const file = path.join(dir, 'session.jsonl')
   const common = {
     sessionId: '00000000-0000-4000-8000-0000000000dd',

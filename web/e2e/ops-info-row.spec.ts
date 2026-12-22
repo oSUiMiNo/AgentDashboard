@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
+import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript, 一時の置き場 } from './helpers'
 
 const 撮影先 = shotPath('ops-info-row')
 const 届くまで = { timeout: 30_000 }
@@ -16,7 +15,7 @@ test.afterEach(async ({ page }) => {
 })
 
 function 走っている見本(): string {
-  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-ops-info-'))
+  const 置き場 = 一時の置き場('agentdashboard-ops-info-')
   const 子の置き場 = join(置き場, 'session', 'subagents')
   mkdirSync(子の置き場, { recursive: true })
   const 共通 = {

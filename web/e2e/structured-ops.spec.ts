@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
@@ -20,6 +19,7 @@ import {
   takeSentFrames,
   watchSentFrames,
   writeTranscript,
+  一時の置き場,
 } from './helpers'
 
 const 届くまで = { timeout: 30_000 }
@@ -53,7 +53,7 @@ async function 横に溢れない(page: Page, target: Locator) {
 }
 
 function 長い見本を作る(): string {
-  const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-viewer-'))
+  const 置き場 = 一時の置き場('agentdashboard-viewer-')
   const 見本 = join(置き場, 'session.jsonl')
   const 子の置き場 = join(置き場, 'session', 'subagents')
   mkdirSync(子の置き場, { recursive: true })
@@ -669,7 +669,7 @@ test.describe('サブエージェントの一覧と中身（閲覧の作り直�
 
 test.describe('固定の「やること」（設計§4-3）', () => {
   function 見本を書く(): string {
-    const 置き場 = mkdtempSync(join(tmpdir(), 'agentdashboard-todo-'))
+    const 置き場 = 一時の置き場('agentdashboard-todo-')
     const 見本 = join(置き場, 'session.jsonl')
     const 共通 = { sessionId: '00000000-0000-4000-8000-0000000000bb', version: '2.1.220' }
     let n = 0
