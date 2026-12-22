@@ -23,6 +23,7 @@ import {
   resolveEndThreshold,
   settled,
 } from '@/lib/tailAnchor'
+import { keepAtEnd } from '@/lib/keepAtEnd'
 import type { CardId, SessionStatus } from '@/lib/protocol'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
 import {
@@ -193,6 +194,8 @@ export function TranscriptTree({
   const 控え = useRef(new Map<string, number>())
   /** 落ち着くまでのあいだ、毎フレーム書き戻す先。`null` なら動かさない */
   const 戻す先 = useRef<number | null>(null)
+  const 末尾を見届ける = useRef<(() => void) | null>(null)
+  useEffect(() => () => 末尾を見届ける.current?.(), [])
   const onToggleBody = useCallback(
     (target: NodeRow) => {
       // `target` は押す**前**の姿。`bodyOpen` は切り替わる前の値である
@@ -350,6 +353,7 @@ export function TranscriptTree({
     if (!anchorSuppressed) {
       return
     }
+    末尾を見届ける.current?.()
     let frame = 0
     let 前の高さ = -1
     let id = 0
@@ -445,6 +449,8 @@ export function TranscriptTree({
     const atEnd = container.scrollTop + container.clientHeight >= height - END_THRESHOLD
     if (height === lastHeight.current && atEnd) {
       alignedToEnd.current = true
+      末尾を見届ける.current?.()
+      末尾を見届ける.current = keepAtEnd(container, () => virtualizer.scrollToEnd({ behavior: 'auto' }))
       return
     }
     lastHeight.current = height
