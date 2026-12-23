@@ -67,6 +67,16 @@ describe('待ちの行の操作', () => {
     expect(fill).toHaveBeenCalledWith(CARD, ['一つ目', '二つ目'])
   })
 
+  it('取り消し：サブエージェントの完了の知らせも待っているときは、人の指示だけを入力欄へ渡し、知らせが読まれるのを待たない', async () => {
+    const 知らせ =
+      '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "調べる" completed</summary>\n</task-notification>'
+    appendNodes(CARD, [待ち('一つ目', 0), 待ち(知らせ, 1)])
+    await vi.waitFor(() => expect(queuedItems(CARD).map((item) => item.text)).toEqual(['一つ目']))
+    cancelQueuedToComposer(CARD)
+    appendNodes(CARD, [待ち('一つ目', 0, true)])
+    await vi.waitFor(() => expect(fill).toHaveBeenCalledWith(CARD, ['一つ目']))
+  })
+
   it('取り消し：続けて押しても、↑ は1回・入力欄への受け渡しも1回', async () => {
     await 待ちを入れる('一つ目')
     cancelQueuedToComposer(CARD)

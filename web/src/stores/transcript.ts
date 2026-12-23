@@ -1965,7 +1965,7 @@ export function queuedItems(cardId: CardId): { id: string; text: string }[] {
   }
   const items: { id: string; text: string }[] = []
   for (const [id, item] of state.byId) {
-    if (item.node.kind === 'queued_message' && !item.node.taken) {
+    if (item.node.kind === 'queued_message' && !item.node.taken && !isMachine(item.node)) {
       items.push({ id, text: item.node.text })
     }
   }
@@ -2004,7 +2004,10 @@ export function queuedTailIdOf(rows: readonly FlatRow[]): string | null {
 export function useQueuedTail(cardId: CardId): string | null {
   return useSyncExternalStore(
     (listener) => subscribe(cardId, listener),
-    () => queuedTailIdOf(foldViewport(cardId)?.deferredRows?.() ?? snapshot(cardId)),
+    () => {
+      const tail = queuedTailIdOf(foldViewport(cardId)?.deferredRows?.() ?? snapshot(cardId))
+      return tail !== null && queuedItems(cardId).length > 0 ? tail : null
+    },
     () => null,
   )
 }

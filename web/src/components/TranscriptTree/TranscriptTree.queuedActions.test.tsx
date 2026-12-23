@@ -21,6 +21,9 @@ function 待ち(text: string, index: number, taken = false): TreeNode {
   }
 }
 
+const 完了の知らせ =
+  '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "調べる" completed</summary>\n</task-notification>'
+
 const 発言: TreeNode = {
   id: 'u1',
   parent: null,
@@ -67,6 +70,13 @@ describe('待ちの行の操作（構造化ビュー強化 設計§4-1）', () =
     expect(within(操作).getByTestId('queued-cancel')).toHaveTextContent('取り消して入力欄へ戻す')
     expect(within(操作).getByTestId('queued-send-now')).toHaveTextContent('今すぐ送る')
     expect(screen.getByTestId('queued-send-now-warning')).toHaveTextContent('途中で打ち切られます')
+  })
+
+  it('待っているのがサブエージェントの完了の知らせだけなら、操作は出ない。人の指示が混ざれば出る', async () => {
+    await 描く([発言, 待ち(完了の知らせ, 0)], 2)
+    expect(screen.queryByTestId('queued-actions')).toBeNull()
+    appendNodes(CARD, [待ち('あとで頼む', 1), 待ち(完了の知らせ, 2)])
+    await waitFor(() => expect(screen.getAllByTestId('queued-actions')).toHaveLength(1))
   })
 
   it('待ちが複数でも、操作は1か所だけ（いちばん下の待ちの行）', async () => {
