@@ -10,6 +10,7 @@ import {
   openSession,
   scrollTerminalToBottom,
   setTerminalView,
+  showTerminal,
   spawnSession,
   swipeTerminal,
   takePrevented,
@@ -1196,4 +1197,44 @@ test('claude が流したコピーの合図（OSC 52）で、ブラウザのク�
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 })
     .toBe('端末で選んだ文字')
+})
+
+test('同じセッションを開いた別のタブには、コピーの知らせを出さない。触ったタブで写せなかったときだけ、押して写すボタンが出て、放っておけば消える', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  const 別のタブ = await context.newPage()
+  await 別のタブ.goto(page.url())
+  await showTerminal(別のタブ)
+  await expectTerminalToContain(別のタブ, '[fake-claude] ready')
+  await 別のタブ.evaluate(() => {
+    document.hasFocus = () => false
+  })
+  await page.bringToFront()
+  await page.evaluate(() => {
+    const 本物 = navigator.clipboard.writeText.bind(navigator.clipboard)
+    let 断る = 2
+    navigator.clipboard.writeText = (text) => (断る-- > 0 ? Promise.reject(new Error('拒否')) : 本物(text))
+  })
+  const 知らせ = page.getByTestId('terminal-copy-fallback')
+
+  await typeLine(page, 'copy 一度目の字')
+  await expect(知らせ).toContainText('一度目の字')
+  if (process.env.FOLD_SHOTS) {
+    await page.screenshot({ path: `${process.env.FOLD_SHOTS}/20-コピーの知らせ.png` })
+  }
+  await expect(知らせ).toHaveCount(0, { timeout: 12_000 })
+
+  await typeLine(page, 'copy 二度目の字')
+  await expect(知らせ).toContainText('二度目の字')
+  await page.getByTestId('terminal-copy-fallback-copy').click()
+  await expect(知らせ).toContainText('コピーしました')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('二度目の字')
+  await expect(知らせ).toHaveCount(0)
+
+  await expectTerminalToContain(別のタブ, '二度目の字')
+  await expect(別のタブ.getByTestId('terminal-copy-fallback')).toHaveCount(0)
 })

@@ -1843,7 +1843,11 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     return writeText
   }
 
+  beforeEach(() => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  })
   afterEach(() => {
+    vi.mocked(document.hasFocus).mockRestore()
     vi.unstubAllGlobals()
   })
 
@@ -1852,10 +1856,14 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     expect(writeText).toHaveBeenCalledWith('選んだ文字')
   })
 
-  it('利用者が触っていないときの合図では写さない（裏で流れた出力がクリップボードを書き換えない）。黙って捨てず、字を出す', async () => {
-    const writeText = await 合図を流す(false, `\x1b]52;c;${b64('勝手に')}\x07`)
+  it('ブラウザの操作の合図が切れた後に届いた合図では、勝手に写さず、押して写すボタンを出す', async () => {
+    const writeText = await 合図を流す(false, `\x1b]52;c;${b64('遅れて届いた字')}\x07`)
     expect(writeText).not.toHaveBeenCalled()
-    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('勝手に')
+    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('遅れて届いた字')
+
+    await userEvent.click(screen.getByTestId('terminal-copy-fallback-copy'))
+    expect(writeText).toHaveBeenCalledWith('遅れて届いた字')
+    expect(await screen.findByText('コピーしました')).toBeInTheDocument()
   })
 
   it('読み出しの問い合わせには答えない', async () => {
@@ -1864,25 +1872,46 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
   })
 
-  it('ほかのセッションを触った直後に届いた合図では写さない（並んだ別のセッションの出力がクリップボードを書き換えない）', async () => {
+  it('この端末で字を選んでいないときに届いた合図では、写さず、知らせも出さない（並んだ別のセッションや、別のタブで選んだ字）', async () => {
     const writeText = await 合図を流す(true, `\x1b]52;c;${b64('隣の字')}\x07`, {
       触ったカード: 'ほかのカード',
     })
     expect(writeText).not.toHaveBeenCalled()
-    expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('隣の字')
+    expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
+    expect(getCardNotices(CARD)).toEqual([])
   })
 
-  it('写せなかったら、写したかった字を端末の上に出して選べるようにし、セッションの断りにも出す', async () => {
+  it('写せなかったら、押して写すボタンを端末の上に出す。端末が見えているときは、セッションの断りには出さない', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('拒否'))
     await 合図を流す(true, `\x1b]52;c;${b64('写したかった字')}\x07`, { writeText })
 
     expect(await screen.findByTestId('terminal-copy-fallback')).toHaveTextContent('写したかった字')
-    expect(getCardNotices(CARD).map((notice) => notice.message)).toContainEqual(
-      expect.stringContaining('コピーできませんでした'),
-    )
+    expect(getCardNotices(CARD)).toEqual([])
     await userEvent.click(screen.getByTestId('terminal-copy-fallback-close'))
     expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
   })
+
+  it('端末が隠れているときに写せなかったら、後で端末を開いたときに古い知らせを見せず、セッションの断りにだけ出す', async () => {
+    const 元 = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility')
+    Object.defineProperty(Element.prototype, 'checkVisibility', { configurable: true, value: () => false })
+    try {
+      const writeText = vi.fn().mockRejectedValue(new Error('拒否'))
+      await 合図を流す(true, `\x1b]52;c;${b64('隠れている間の字')}\x07`, { writeText })
+      await waitFor(() =>
+        expect(getCardNotices(CARD).map((notice) => notice.message)).toContainEqual(
+          expect.stringContaining('コピーできませんでした'),
+        ),
+      )
+      expect(screen.queryByTestId('terminal-copy-fallback')).toBeNull()
+    } finally {
+      if (元) {
+        Object.defineProperty(Element.prototype, 'checkVisibility', 元)
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'checkVisibility')
+      }
+    }
+  })
+
   async function 届け口つきで描く() {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', {

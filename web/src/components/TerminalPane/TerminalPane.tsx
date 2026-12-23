@@ -37,8 +37,9 @@ import {
 } from '@/lib/keys'
 import { isCoarsePointer } from '@/lib/pointer'
 import { copyToClipboard } from '@/lib/clipboard'
-import { osc52Text, このカードを触った直後, 触った所を見張る } from '@/lib/osc52'
+import { osc52Text, コピーの合図の扱い, 触った所を見張る } from '@/lib/osc52'
 import { setCardError } from '@/stores/sessions'
+import { CopyAsk } from './CopyAsk'
 import { visibleLines, visibleRows, visibleScreen } from '@/lib/screen'
 import {
   hasWatcher,
@@ -572,20 +573,24 @@ export function TerminalPane({ cardId }: Props) {
     const osc52 = term.parser.registerOscHandler(52, (data) => {
       const 写す文字 = osc52Text(data)
       if (写す文字 !== null && !写し直しの最中) {
-        const 写せなかった = () => {
-          set写せなかった字(写す文字)
-          setCardError(cardId, 'コピーできませんでした。ターミナルの画面に、写したかった字を出しています')
+        const 扱い = コピーの合図の扱い(cardId)
+        const 押して写してもらう = () => {
+          if (container.checkVisibility?.() === false) {
+            setCardError(cardId, 'コピーできませんでした。ターミナルに切り替えて、もう一度コピーしてください')
+          } else {
+            set写せなかった字(写す文字)
+          }
         }
-        if (このカードを触った直後(cardId)) {
+        if (扱い === 'write') {
           void copyToClipboard(写す文字).then((写せた) => {
             if (写せた) {
               set写せなかった字(null)
             } else {
-              写せなかった()
+              押して写してもらう()
             }
           })
-        } else {
-          写せなかった()
+        } else if (扱い === 'ask') {
+          押して写してもらう()
         }
       }
       return true
@@ -1211,27 +1216,7 @@ export function TerminalPane({ cardId }: Props) {
         条件付きで描くと React の再描画が要り、1本指の経路に手数が乗るため。
       */}
       {写せなかった字 !== null && (
-        <div
-          data-testid="terminal-copy-fallback"
-          role="status"
-          className="bg-popover text-popover-foreground absolute inset-x-2 bottom-2 z-10 flex items-start gap-2 rounded-md px-3 py-2 text-xs shadow-lg"
-        >
-          <div className="min-w-0 flex-1">
-            <p>コピーできませんでした。下の字を選んで取ってください：</p>
-            <pre className="bg-muted/60 mt-1 max-h-32 overflow-auto rounded px-1.5 py-1 font-mono break-all whitespace-pre-wrap select-all">
-              {写せなかった字}
-            </pre>
-          </div>
-          <button
-            type="button"
-            aria-label="閉じる"
-            data-testid="terminal-copy-fallback-close"
-            onClick={() => set写せなかった字(null)}
-            className="text-muted-foreground hover:text-foreground shrink-0"
-          >
-            ✕
-          </button>
-        </div>
+        <CopyAsk key={写せなかった字} text={写せなかった字} onClose={() => set写せなかった字(null)} />
       )}
       <div
         ref={debugRef}

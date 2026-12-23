@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { osc52Text, このカードを触った直後, 触った所を見張る, 利用者が触った直後 } from './osc52'
+import { osc52Text, コピーの合図の扱い, 触った所を見張る, 利用者が触った直後 } from './osc52'
 
 function b64(text: string): string {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
@@ -41,35 +41,63 @@ describe('利用者が触った直後か', () => {
   })
 })
 
-describe('このカードを触った直後か', () => {
+describe('コピーの合図の扱い', () => {
+  let いま = 0
+
+  function 並べる(isActive: boolean, 前に出ている = true) {
+    いま = 1_000_000
+    vi.spyOn(document, 'hasFocus').mockReturnValue(前に出ている)
+    vi.spyOn(performance, 'now').mockImplementation(() => いま)
+    vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive } })
+    触った所を見張る()
+    document.body.innerHTML =
+      '<section data-card-id="a"><button id="a"></button></section><section data-card-id="b"><button id="b"></button></section><button id="外"></button>'
+  }
+  const 触る = (id: string, event: Event) => document.getElementById(id)?.dispatchEvent(event)
+  const 押す = () => new PointerEvent('pointerdown', { bubbles: true })
+  const 離す = () => new PointerEvent('pointerup', { bubbles: true })
+  const 打つ = () => new KeyboardEvent('keydown', { bubbles: true })
+
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     document.body.replaceChildren()
   })
 
-  it('いちばん最後にキーかポインタで触った区画のカードだけを、触った直後と見る', () => {
-    vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive: true } })
-    触った所を見張る()
-    document.body.innerHTML =
-      '<section data-card-id="a"><button id="a"></button></section><section data-card-id="b"><button id="b"></button></section><button id="外"></button>'
+  it('いちばん最後にキーかポインタで触った区画のカードだけを写し、ほかのカードの合図には何もしない', () => {
+    並べる(true)
+    触る('a', 打つ())
+    expect(コピーの合図の扱い('a')).toBe('write')
+    expect(コピーの合図の扱い('b')).toBe('ignore')
 
-    document.getElementById('a')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
-    expect(このカードを触った直後('a')).toBe(true)
-    expect(このカードを触った直後('b')).toBe(false)
+    触る('b', 押す())
+    expect(コピーの合図の扱い('a')).toBe('ignore')
+    expect(コピーの合図の扱い('b')).toBe('write')
 
-    document.getElementById('b')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    expect(このカードを触った直後('a')).toBe(false)
-    expect(このカードを触った直後('b')).toBe(true)
-
-    document.getElementById('外')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
-    expect(このカードを触った直後('b')).toBe(false)
+    触る('外', 打つ())
+    expect(コピーの合図の扱い('b')).toBe('ignore')
   })
 
-  it('ブラウザの操作の合図が切れていれば、同じカードでも写さない', () => {
-    vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive: false } })
-    触った所を見張る()
-    document.body.innerHTML = '<section data-card-id="a"><button id="a"></button></section>'
-    document.getElementById('a')?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }))
-    expect(このカードを触った直後('a')).toBe(false)
+  it('同じカードを開いた別のタブへ移ったときは、少し前に触っていても、後ろのタブでは何もしない', () => {
+    並べる(true, false)
+    触る('a', 打つ())
+    expect(コピーの合図の扱い('a')).toBe('ignore')
+  })
+
+  it('長くなぞって選んだとき、押した瞬間から時間が経っていても、離した直後なら写す', () => {
+    並べる(false)
+    触る('a', 押す())
+    いま += 12_000
+    触る('外', 離す())
+    expect(コピーの合図の扱い('a')).toBe('write')
+  })
+
+  it('触ってから少し遅れて届いた合図は勝手に写さず、押して写すかを聞く。もっと後なら何もしない', () => {
+    並べる(false)
+    触る('a', 打つ())
+    いま += 14_000
+    expect(コピーの合図の扱い('a')).toBe('ask')
+    いま += 2_000
+    expect(コピーの合図の扱い('a')).toBe('ignore')
   })
 })
