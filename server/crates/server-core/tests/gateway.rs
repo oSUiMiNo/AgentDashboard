@@ -88,7 +88,17 @@ impl TestGateway {
                     .expect("ヘッダに載る値であること"),
             );
         }
-        let (socket, _) = tokio_tungstenite::connect_async(request).await?;
+        // **受ける側の置き場を小さく固定する。** 任せると、機械によっては 32MB まで広がり、
+        // 「読まない相手を詰まらせる」ための大きな指示が全部飲み込まれて、詰まらなくなる
+        let line = tokio::net::TcpSocket::new_v4().expect("ソケットを作れること");
+        line.set_recv_buffer_size(64 * 1024)
+            .expect("受ける側の置き場を決められること");
+        let line = line.connect(self.addr).await?;
+        let (socket, _) = tokio_tungstenite::client_async(
+            request,
+            tokio_tungstenite::MaybeTlsStream::Plain(line),
+        )
+        .await?;
         Ok(SessionHostSocket { socket })
     }
 
@@ -1016,7 +1026,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
         server_core::session_host::SessionHost::send_input(
             &browser,
             card_id,
-            "x".repeat(4 * 1024 * 1024),
+            "x".repeat(8 * 1024 * 1024),
             Vec::new(),
             false,
         )
@@ -1061,7 +1071,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
         );
 
         // --- 2. 詰まっている最中に履歴を送る --------------------------------
-        for n in 1..=3u64 {
+        for n in 1..=4u64 {
             socket
                 .send(&AgentMessage::TranscriptBatch {
                     batch_id: BatchId(n),
@@ -1086,13 +1096,19 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
         // 積まれている——これが「約束は捨てられない」の実体で、直す前はここで
         // 捨てられていた。**確かめずに読み始めると、載る前に書き手が動き出して
         // 並びが競う**（実際に競って、順序の判定が実行のたびに変わった）。
+        //
+        // **見るのは3件だが、4件目が載るまで待つ。** `queued_promise` は席の数で、席を
+        // 取ってから中身が置かれるまでに隙がある。混んだ機械では、3件目の席だけが見えて
+        // 中身がまだ無いまま読み始め、3件目が指示の後ろへ回った（2026-12-17 と 12-23 の
+        // 版上げで1回ずつ）。受け手は1通ずつ処理するので、4件目の席があれば3件目は置かれている。
         let acked = tokio::time::Instant::now() + TIMEOUT;
-        while conn.queued_promise() < 3 {
+        while conn.queued_promise() < 4 {
             assert!(
                 tokio::time::Instant::now() < acked,
-                "[{}] ack が約束のレーンへ載りません（載っているのは {} 件）。捨てられている",
+                "[{}] ack が約束のレーンへ載りません（約束 {} 件・指示 {} 件）。約束だけ少なければ捨てられている。両方0なら書き手が止まっていない",
                 backend.name,
-                conn.queued_promise()
+                conn.queued_promise(),
+                conn.queued_command()
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1107,12 +1123,9 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
         // **3件揃ったところで読むのをやめない。** 追い越しの証拠は「ack の**後ろ**に
         // 詰まっていた指示が残っていること」なので、そこまで読まないと並びが見えない
         let 残りか = |message: &ServerToAgent| matches!(message, ServerToAgent::SendInput { text, .. } if text == NOKORI);
+        let 見る約束か = |message: &ServerToAgent| matches!(message, ServerToAgent::BatchAck { batch_id } if batch_id.0 <= 3);
         let received = collect_in_order(&mut socket, TIMEOUT, |so_far| {
-            let all_acked = so_far
-                .iter()
-                .filter(|message| matches!(message, ServerToAgent::BatchAck { .. }))
-                .count()
-                == 3;
+            let all_acked = so_far.iter().filter(|message| 見る約束か(message)).count() == 3;
             all_acked && so_far.iter().any(残りか)
         })
         .await;
@@ -1120,7 +1133,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
         let acks: Vec<usize> = received
             .iter()
             .enumerate()
-            .filter(|(_, message)| matches!(message, ServerToAgent::BatchAck { .. }))
+            .filter(|(_, message)| 見る約束か(message))
             .map(|(at, _)| at)
             .collect();
         let inputs: Vec<usize> = received
@@ -1235,7 +1248,7 @@ async fn 照合のときだけ約束の列が満杯でも外したカードの�
         server_core::session_host::SessionHost::send_input(
             &browser,
             外す,
-            "x".repeat(4 * 1024 * 1024),
+            "x".repeat(8 * 1024 * 1024),
             Vec::new(),
             false,
         )
