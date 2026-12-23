@@ -576,7 +576,7 @@ test('スクロール外と裏にいた時間は消費せず、回収中に触�
 test('再接続でも枝分かれ後の再読でも動かさず、その後の新着は見せる', async ({ page }, info) => {
   await instrument(page)
   const input = await live(page, info)
-  input.push([thought('過去の作業'), answer('ここまでを引き継ぎます。')], undefined, Date.now() - 5000)
+  input.push([thought('過去の作業'), answer('ここまでを引き継ぎます。')], undefined, Date.now() - 60000)
   await input.send()
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1', arrived)
   await page.locator(fold).getByRole('button').click()
