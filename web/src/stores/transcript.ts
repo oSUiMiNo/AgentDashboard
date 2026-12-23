@@ -24,8 +24,9 @@ import type { CardId, Node, NodeId, SessionStatus, TreeNode } from '@/lib/protoc
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
-import { deriveSubagents, descendantIds, type SubagentEntry } from '@/lib/subagents'
-import { readableNodes } from '@/lib/readableNodes'
+import { deriveSubagents, type SubagentEntry } from '@/lib/subagents'
+import { isReportRow, readableNodes } from '@/lib/readableNodes'
+import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
@@ -305,6 +306,9 @@ interface CardState {
   immutableRows: WeakMap<TreeNode, NodeRow>
   singleFolds: WeakMap<TreeNode, FoldRow>
   subagents: SubagentEntry[] | null
+  born: number
+  roster: ReadonlyMap<NodeId, TreeNode> | null
+  ended: boolean
   todos: TodoSummary | null
   rewindTargets: Map<NodeId, RewindTargetInfo> | null
   rewound: ReadonlySet<NodeId>
@@ -347,6 +351,9 @@ function stateOf(cardId: CardId): CardState {
       foldInsides: new Map(),
       foldSpans: [],
       subagents: null,
+      born: ++epoch,
+      roster: null,
+      ended: false,
       todos: null,
       rewindTargets: null,
       rewound: new Set(),
@@ -1385,6 +1392,12 @@ export function beginTranscriptEpoch(cardId: CardId, watermark?: number, switchi
 export function updateFoldStatus(cardId: CardId, status: SessionStatus, active: number) {
   const state = cards.get(cardId)
   if (!state) return
+  const ended = status.kind === 'ended'
+  if (state.ended !== ended) {
+    state.ended = ended
+    state.subagents = null
+    notify(cardId)
+  }
   const r = state.reveal
   if (r.status?.kind === status.kind && r.active === active) return
   if (r.status?.kind === 'waiting_input' && status.kind === 'working') r.uncertain = false
@@ -1600,7 +1613,7 @@ function subagentsOf(cardId: CardId): SubagentEntry[] {
     return NO_SUBAGENTS
   }
   if (state.subagents === null) {
-    const next = deriveSubagents(state.byId, state.children)
+    const next = deriveSubagents(state.byId, state.children, { roster: state.roster, ended: state.ended })
     state.subagents = next.length === 0 ? NO_SUBAGENTS : next
   }
   return state.subagents
@@ -1615,6 +1628,69 @@ export function useSubagents(cardId: CardId): SubagentEntry[] {
     (listener) => subscribe(cardId, listener),
     () => subagentsOf(cardId),
     () => NO_SUBAGENTS,
+  )
+}
+
+export async function loadSubagentRoster(cardId: CardId): Promise<void> {
+  const state = cards.get(cardId)
+  if (!state) {
+    return
+  }
+  const generation = state.reveal.epoch
+  const rows = await fetchSubagentRoster(cardId)
+  if (!rows || cards.get(cardId) !== state || state.reveal.epoch !== generation) {
+    return
+  }
+  state.roster = new Map(rows.map((row) => [row.id, row]))
+  state.subagents = null
+  notify(cardId)
+}
+
+export function useTranscriptBirth(cardId: CardId): number {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => cards.get(cardId)?.born ?? 0,
+    () => 0,
+  )
+}
+
+function ownToolCount(state: CardState, rootId: NodeId): number {
+  let count = 0
+  const stack = [...(state.children.get(rootId) ?? [])]
+  while (stack.length > 0) {
+    const id = stack.pop() as NodeId
+    const item = state.byId.get(id)
+    if (item?.node.kind === 'subagent') {
+      continue
+    }
+    if (item && (item.node.kind === 'tool_call' || isReportRow(item))) {
+      count += 1
+    }
+    for (const kid of state.children.get(id) ?? []) {
+      stack.push(kid)
+    }
+  }
+  return count
+}
+
+export function subagentNeedsDetail(cardId: CardId, nodeId: NodeId): boolean {
+  const state = cards.get(cardId)
+  if (!state) {
+    return false
+  }
+  const row = state.byId.get(nodeId)
+  if (!row || (row.parent !== null && !state.byId.has(row.parent))) {
+    return true
+  }
+  const progress = row.node.kind === 'subagent' ? row.node.progress : null
+  return !!progress && ownToolCount(state, nodeId) < progress.tool_count
+}
+
+export function useSubagentNeedsDetail(cardId: CardId, nodeId: NodeId | null): boolean {
+  return useSyncExternalStore(
+    (listener) => subscribe(cardId, listener),
+    () => nodeId !== null && subagentNeedsDetail(cardId, nodeId),
+    () => false,
   )
 }
 
@@ -1797,23 +1873,56 @@ export function ownerCardOf(id: CardId): CardId {
   return rest.slice(0, rest.indexOf('|'))
 }
 
-export function mountSubagentView(cardId: CardId, nodeId: NodeId, prompt: string | null = null): () => void {
+const NO_ROWS: readonly TreeNode[] = []
+
+export function mountSubagentView(
+  cardId: CardId,
+  nodeId: NodeId,
+  prompt: string | null = null,
+  fetched: readonly TreeNode[] = NO_ROWS,
+): () => void {
   const viewId = subagentViewId(cardId, nodeId)
+  const older = new Map<NodeId, TreeNode>()
+  const olderChildren = new Map<NodeId, NodeId[]>()
+  for (const item of readableNodes([...fetched])) {
+    older.set(item.id, item)
+    if (item.parent !== null) {
+      const siblings = olderChildren.get(item.parent)
+      if (siblings) {
+        siblings.push(item.id)
+      } else {
+        olderChildren.set(item.parent, [item.id])
+      }
+    }
+  }
   let known = new Map<NodeId, TreeNode>()
   let source: CardState | undefined
+  let started = false
+  const childrenOf = (now: CardState | undefined, id: NodeId): NodeId[] => {
+    const before = olderChildren.get(id)
+    const live = now?.children.get(id)
+    if (!before) {
+      return live ?? []
+    }
+    return live ? [...new Set([...before, ...live])] : before
+  }
   const sync = () => {
     const now = cards.get(cardId)
-    if (now !== source) {
+    if (!started || now !== source) {
       known = new Map()
       source = now
+      started = true
       resetTranscript(viewId)
     }
-    if (!now) {
-      return
-    }
     const fresh: TreeNode[] = []
-    for (const id of descendantIds(now.children, nodeId)) {
-      const item = now.byId.get(id)
+    const stack = [...childrenOf(now, nodeId)].reverse()
+    while (stack.length > 0) {
+      const id = stack.pop() as NodeId
+      const kids = childrenOf(now, id)
+      for (let i = kids.length - 1; i >= 0; i -= 1) {
+        stack.push(kids[i])
+      }
+      const item = now?.byId.get(id) ?? older.get(id)
       if (!item || known.get(id) === item) {
         continue
       }

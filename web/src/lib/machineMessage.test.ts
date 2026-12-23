@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { HISTORY_FOLD_LINES, formatMachineBody, handbackAgentOf, machineShapeOf, wholeMachineShapeOf } from './machineMessage'
+import { HISTORY_FOLD_LINES, formatMachineBody, handbackAgentOf, machineShapeOf, wholeMachineShapeOf, taskNotices } from './machineMessage'
 import { foldDecision, foldKindOf, foldLinesFor } from './markdown'
 import { bodyTextOf } from './messageOrigin'
 import type { Node } from './protocol'
@@ -399,5 +399,40 @@ describe('/context の報告', () => {
     const 決定 = foldDecision(bodyTextOf(機械(使い具合)), foldKindOf(機械(使い具合)))
     expect(決定.fold).toBe(true)
     expect(決定.lines).toBe(3)
+  })
+})
+
+describe('終わりの知らせの番号と結果（taskNotices）', () => {
+  const wrap = (body: string) => `<task-notification>\n${body}\n</task-notification>`
+
+  it('1通に入っている番号を全部返す', () => {
+    expect(taskNotices(wrap('<task-id>a</task-id>\n<task-id>b</task-id>\n<status>stopped</status>'))).toEqual([
+      { id: 'a', outcome: 'stopped' },
+      { id: 'b', outcome: 'stopped' },
+    ])
+  })
+
+  it('知らせが続けて入っていれば、それぞれの結果を返す', () => {
+    const text = `[SYSTEM NOTIFICATION]\n${wrap('<task-id>a</task-id><status>completed</status>')}\n${wrap('<task-id>b</task-id><status>killed</status>')}`
+    expect(taskNotices(text)).toEqual([
+      { id: 'a', outcome: 'completed' },
+      { id: 'b', outcome: 'stopped' },
+    ])
+  })
+
+  it.each(['summary', 'result', 'event', 'usage'])('<%s> より後ろに書かれた番号は読まない', (tag) => {
+    const quoted = wrap('<task-id>z</task-id><status>failed</status>')
+    const text = wrap(`<task-id>a</task-id><status>completed</status><${tag}>${quoted}<task-id>y</task-id></${tag}>`)
+    expect(taskNotices(text)).toEqual([{ id: 'a', outcome: 'completed' }])
+  })
+
+  it('状態の無い知らせは返さない', () => {
+    expect(taskNotices(wrap('<task-id>a</task-id><event>動いた</event>'))).toEqual([])
+    expect(taskNotices('ただの文')).toEqual([])
+  })
+
+  it.each(['killed', 'stopped'])('見出しは %s を「停止」と読ませる', (status) => {
+    const text = wrap(`<task-id>a</task-id><status>${status}</status><summary>Agent "調べる" was stopped</summary>`)
+    expect(formatMachineBody(text)).toContain('✕ 停止')
   })
 })

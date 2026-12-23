@@ -1,5 +1,6 @@
 import type { NodeId, SessionStatus, TreeNode } from './protocol'
 import { diffForTool } from './diff'
+import { taskNotices } from './machineMessage'
 import { isFoldHeld, isFoldedBubble, toolKindOf } from './transcriptFold'
 
 export const REVEAL_DEFAULTS = { normalMs: 4000, diffMs: 6000, maxReady: 4 }
@@ -91,14 +92,10 @@ export interface FoldTree {
   reveal: FoldEpoch
 }
 
-function finishedAgent({ node }: TreeNode) {
-  if (node.kind !== 'user_message' || node.origin?.kind !== 'task_notification') return
-  const wrapper = /^\s*<task-notification>([\s\S]*?)<\/task-notification>\s*$/.exec(node.text)
-  if (!wrapper) return
-  const head = wrapper[1].split(/<(?:summary|result|usage)>/, 1)[0]
-  if (!/<status>\s*(completed|failed|cancelled)\s*<\/status>/.test(head)) return
-  const id = /<task-id>\s*([\w.-]+)\s*<\/task-id>/.exec(head)?.[1]
-  return id ? `agent:${id}` : undefined
+function finishedAgents({ id, node }: TreeNode): NodeId[] {
+  if (node.kind === 'subagent') return node.progress && node.progress.outcome !== 'running' ? [id] : []
+  if (node.kind !== 'user_message' || node.origin?.kind !== 'task_notification') return []
+  return taskNotices(node.text).map((notice) => `agent:${notice.id}` as NodeId)
 }
 
 export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | undefined, source: Source) {
@@ -118,8 +115,7 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
     for (const key of r.texts.keys()) if ((tree.byId.get(key)?.branch ?? 0) < branch) r.texts.delete(key)
   }
   if (branch < r.branch) return
-  const done = finishedAgent(item)
-  if (done) r.finished.add(done)
+  for (const done of finishedAgents(item)) r.finished.add(done)
   const fresh = !old && source === 'stream' && valid && ts > r.watermark && !r.previousIds?.has(id)
   if (r.uncertain && fresh && node.kind === 'user_message' &&
     (node.origin?.kind === 'human' || node.origin?.kind === 'unmarked' || !node.origin)) r.uncertain = false

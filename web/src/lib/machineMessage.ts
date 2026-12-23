@@ -297,12 +297,14 @@ function statusLabel(status: string): string {
       return '✕ 失敗'
     case 'cancelled':
       return '✕ 取り消し'
+    case 'stopped':
+      return '✕ 停止'
     case 'unknown':
       return status.trim()
   }
 }
 
-export type TaskOutcome = 'completed' | 'failed' | 'cancelled' | 'unknown'
+export type TaskOutcome = 'completed' | 'failed' | 'cancelled' | 'stopped' | 'unknown'
 
 export function outcomeOfStatus(status: string): TaskOutcome {
   switch (status.trim()) {
@@ -312,14 +314,53 @@ export function outcomeOfStatus(status: string): TaskOutcome {
       return 'failed'
     case 'cancelled':
       return 'cancelled'
+    case 'killed':
+    case 'stopped':
+      return 'stopped'
     default:
       return 'unknown'
   }
 }
 
-export function taskNotificationOutcome(text: string): TaskOutcome | null {
-  const status = inner(text, 'status') ?? inner(text, 'event')
-  return status === null ? null : outcomeOfStatus(status)
+export interface TaskNotice {
+  id: string
+  outcome: TaskOutcome
+}
+
+const NOTICE_OPEN = '<task-notification>'
+const NOTICE_CLOSE = '</task-notification>'
+const NOTICE_BODY = /<(?:summary|result|event|usage)>/
+
+function noticeEnd(text: string, from: number, close: number): number {
+  const result = text.indexOf('<result>', from)
+  if (result < 0 || result > close) {
+    return close
+  }
+  const resultEnd = text.indexOf('</result>', result)
+  const after = resultEnd < 0 ? -1 : text.indexOf(NOTICE_CLOSE, resultEnd)
+  return after < 0 ? close : after
+}
+
+export function taskNotices(text: string): TaskNotice[] {
+  const found: TaskNotice[] = []
+  let from = text.indexOf(NOTICE_OPEN)
+  while (from >= 0) {
+    const start = from + NOTICE_OPEN.length
+    const close = text.indexOf(NOTICE_CLOSE, start)
+    if (close < 0) {
+      break
+    }
+    const head = text.slice(start, close).split(NOTICE_BODY, 1)[0]!
+    const status = inner(head, 'status')
+    if (status !== null) {
+      const outcome = outcomeOfStatus(status)
+      for (const hit of head.matchAll(/<task-id>\s*([\w.-]+)\s*<\/task-id>/gu)) {
+        found.push({ id: hit[1]!, outcome })
+      }
+    }
+    from = text.indexOf(NOTICE_OPEN, noticeEnd(text, start, close) + NOTICE_CLOSE.length)
+  }
+  return found
 }
 
 /**

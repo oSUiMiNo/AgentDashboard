@@ -99,6 +99,38 @@ it('非同期の子2人のうち機械の終了通知と一致した子と親だ
   expect(r.entries.get('y')?.phase).toBe('showing')
 })
 
+it('1通で複数の番号を止める知らせは、全部の子を解く', () => {
+  const { tree, put, r } = example()
+  r.status = { kind: 'waiting_subagents' }
+  r.active = 2
+  for (const id of ['x', 'y']) {
+    put(id, { ...pending, name: 'Agent', status: 'ok', result: { status: 'async_launched', agentId: id } })
+    put(`agent:${id}`, { kind: 'subagent', agent_type: 'test', spawn_depth: 1 }, 'stream', id)
+  }
+  r.active = 0
+  resolveHeld(tree)
+  const text = '<task-notification><task-id>x</task-id><task-id>y</task-id><status>stopped</status></task-notification>'
+  put('event', { kind: 'user_message', origin: { kind: 'task_notification' }, text })
+  for (const id of ['x', 'y', 'agent:x', 'agent:y']) expect(r.entries.get(id)?.phase).toBe('showing')
+})
+
+it('知らせの行が無くても、パーサが終わったと決めた子は解き、実行中の子は解かない', () => {
+  const { tree, put, r } = example()
+  r.status = { kind: 'waiting_subagents' }
+  r.active = 2
+  const child = (id: string, outcome: 'running' | 'stopped') =>
+    put(`agent:${id}`, { kind: 'subagent', agent_type: 'test', spawn_depth: 1, progress: { outcome, started_at: 1, last_at: 2, tool_count: 0 } }, 'stream', id)
+  for (const id of ['x', 'y']) {
+    put(id, { ...pending, name: 'Agent', status: 'ok', result: { status: 'async_launched', agentId: id } })
+    child(id, 'running')
+  }
+  resolveHeld(tree)
+  child('x', 'stopped')
+  resolveHeld(tree)
+  for (const id of ['x', 'agent:x']) expect(r.entries.get(id)?.phase).toBe('showing')
+  for (const id of ['y', 'agent:y']) expect(r.entries.get(id)?.phase).toBe('held')
+})
+
 it('2区画の期限は1本、同時満期をまとめて進め、破棄してタイマーが残らない', () => {
   vi.useFakeTimers()
   const remove: (() => void)[] = []

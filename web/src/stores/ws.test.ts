@@ -1833,3 +1833,17 @@ describe('構造化ビューで履歴と新着を混ぜない', () => {
     expect(getNode(CARD, 'ghost')).toBeUndefined()
   })
 })
+
+describe('サブエージェントの一覧の材料を取る', () => {
+  it('履歴を作り直すたびに、そのカードの口から取る', async () => {
+    await useWsStore.getState().connect()
+    latest().accept()
+    useWsStore.getState().subscribeTranscript(CARD)
+    const 回数 = () => fetched.filter((url) => url === `/api/sessions/${CARD}/subagents`).length
+    expect(回数()).toBe(0)
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 0 })
+    expect(回数()).toBe(1)
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 0 })
+    expect(回数()).toBe(2)
+  })
+})

@@ -17,7 +17,7 @@
  */
 
 import type { Node, NodeId, SessionStatus, TreeNode } from '@/lib/protocol'
-import { machineShapeOf } from './machineMessage'
+import { machineShapeOf, taskNotices } from './machineMessage'
 import { originOf } from './messageOrigin'
 
 /** 行の段階（設計§2）。土台は `held` と `filed` だけを使う。 */
@@ -370,9 +370,8 @@ function backgroundMarks(item: TreeNode): BackgroundMarks {
       }
       marks = started.length > 0 ? { started, ended: [] } : NO_MARKS
     }
-  } else if (node.kind === 'user_message' && node.origin?.kind === 'task_notification' && node.text.includes('<status>')) {
-    const ended = [...node.text.matchAll(/<task-id>\s*([\w.-]+)\s*<\/task-id>/gu)].map((hit) => hit[1]!)
-    marks = { started: [], ended }
+  } else if (node.kind === 'user_message' && node.origin?.kind === 'task_notification') {
+    marks = { started: [], ended: taskNotices(node.text).map((notice) => notice.id) }
   }
   marksCache.set(item, marks)
   return marks

@@ -562,6 +562,13 @@ export type ErrorKind =
 /** ツールコールの完了状態。 */
 export type ToolStatus = 'pending' | 'ok' | 'error'
 
+export interface SubagentProgress {
+  outcome: 'running' | 'completed' | 'failed' | 'cancelled' | 'stopped' | 'unknown'
+  started_at: number
+  last_at: number
+  tool_count: number
+}
+
 /** 親のツールコールにぶら下がるサブエージェントの参照情報。 */
 export interface SubagentRef {
   agent_type: string
@@ -650,7 +657,7 @@ export type Node =
       status: ToolStatus
       subagent: SubagentRef | null
     }
-  | { kind: 'subagent'; agent_type: string; spawn_depth: number }
+  | { kind: 'subagent'; agent_type: string; spawn_depth: number; progress?: SubagentProgress | null }
   /**
    * 送った画像（画像添付 設計§10-1）。
    *

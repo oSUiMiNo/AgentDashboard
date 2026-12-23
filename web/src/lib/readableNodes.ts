@@ -3,6 +3,12 @@ import type { TreeNode } from '@/lib/protocol'
 
 export const REPORT_TOOL = 'SubagentHandback'
 
+const reportRows = new WeakSet<TreeNode>()
+
+export function isReportRow(item: TreeNode): boolean {
+  return reportRows.has(item)
+}
+
 const BACKSTAGE_RECORDS = new Set([
   'api-request',
   'api-request-blob',
@@ -60,7 +66,13 @@ export function readableNodes(items: TreeNode[]): TreeNode[] {
       continue
     }
     const report = reportOf(item)
-    kept.push(report === null ? withoutMarks(item) : { ...item, node: { kind: 'assistant_text', text: report } })
+    if (report === null) {
+      kept.push(withoutMarks(item))
+      continue
+    }
+    const said: TreeNode = { ...item, node: { kind: 'assistant_text', text: report } }
+    reportRows.add(said)
+    kept.push(said)
   }
   return kept
 }

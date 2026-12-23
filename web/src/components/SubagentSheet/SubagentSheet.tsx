@@ -6,17 +6,34 @@ import { TranscriptTree, type TranscriptJump } from '@/components/TranscriptTree
 import { stepKey } from '@/components/Viewer/stepKey'
 import { ViewerFrame } from '@/components/Viewer/ViewerFrame'
 import { PickList, ViewerPicker, type PickControls, type PickItem } from '@/components/Viewer/ViewerPicker'
-import type { CardId, NodeId } from '@/lib/protocol'
+import type { CardId, NodeId, TreeNode } from '@/lib/protocol'
+import { fetchSubagentDetail, type SubagentDetail } from '@/lib/subagentApi'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
 import { useNow } from '@/lib/sessions'
-import { elapsedMs, formatElapsedShort, orderSubagents, type SubagentEntry, type SubagentOutcome } from '@/lib/subagents'
-import { mountSubagentView, subagentViewId, useSubagents } from '@/stores/transcript'
+import {
+  elapsedMs,
+  formatElapsedShort,
+  orderSubagents,
+  promptOfSubagent,
+  type SubagentEntry,
+  type SubagentOutcome,
+} from '@/lib/subagents'
+import {
+  mountSubagentView,
+  subagentViewId,
+  useSubagentNeedsDetail,
+  useSubagents,
+  useTranscriptBirth,
+} from '@/stores/transcript'
+
+const NO_ROWS: readonly TreeNode[] = []
 
 const OUTCOME_FACE: Record<SubagentOutcome, { word: string; tone: string }> = {
   running: { word: '実行中', tone: 'bg-amber-300/20 text-amber-200' },
   completed: { word: '完了', tone: 'bg-foreground/10 text-foreground' },
   failed: { word: '失敗', tone: 'bg-red-400/20 text-red-300' },
   cancelled: { word: '取り消し', tone: 'bg-foreground/10 text-muted-foreground' },
+  stopped: { word: '停止', tone: 'bg-foreground/10 text-muted-foreground' },
   unknown: { word: '結果不明', tone: 'bg-foreground/10 text-muted-foreground' },
 }
 
@@ -159,10 +176,50 @@ export interface SubagentSearch {
   onClose: () => void
 }
 
+function useSubagentDetail(cardId: CardId, nodeId: NodeId | null) {
+  const birth = useTranscriptBirth(cardId)
+  const needed = useSubagentNeedsDetail(cardId, nodeId)
+  const scope = `${birth}:${nodeId}`
+  const [decided, setDecided] = useState<{ scope: string; fetch: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [answered, setAnswered] = useState<{ key: string; answer: SubagentDetail } | null>(null)
+  if (nodeId !== null && decided?.scope !== scope) {
+    setDecided({ scope, fetch: needed })
+  }
+  const wanted = nodeId !== null && (decided?.scope === scope ? decided.fetch : needed)
+  const key = wanted ? `${scope}:${attempt}` : null
+
+  useEffect(() => {
+    if (key === null || nodeId === null) {
+      return
+    }
+    let here = true
+    void fetchSubagentDetail(cardId, nodeId).then((answer) => {
+      if (here) {
+        setAnswered({ key, answer })
+      }
+    })
+    return () => {
+      here = false
+    }
+  }, [cardId, nodeId, key])
+
+  const answer = key !== null && answered?.key === key ? answered.answer : null
+  return {
+    loading: wanted && answer === null,
+    failure: answer?.ok === false ? answer.reason : null,
+    rows: answer?.ok ? answer.nodes : NO_ROWS,
+    truncated: answer?.ok === true && answer.truncated,
+    retry: () => setAttempt((was) => was + 1),
+  }
+}
+
 function SubagentContent({
   cardId,
   nodeId,
   prompt,
+  fetched,
+  truncated,
   running,
   active,
   search,
@@ -172,18 +229,36 @@ function SubagentContent({
   cardId: CardId
   nodeId: NodeId
   prompt: string | null
+  fetched: readonly TreeNode[]
+  truncated: boolean
   running: boolean
   active: boolean
   search: SubagentSearch
   areaRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
 }) {
-  useEffect(() => mountSubagentView(cardId, nodeId, prompt), [cardId, nodeId, prompt])
+  useEffect(() => mountSubagentView(cardId, nodeId, prompt, fetched), [cardId, nodeId, prompt, fetched])
   const viewId = subagentViewId(cardId, nodeId)
   const [jump, setJump] = useState<TranscriptJump | null>(null)
   const [barHeight, setBarHeight] = useState(0)
+
+  useEffect(() => {
+    const content = contentRef.current
+    const tree = content?.querySelector<HTMLElement>('[data-testid="transcript-tree"]')
+    const held = document.activeElement
+    if (tree && (held === document.body || held === content?.closest('[data-testid="subagent-viewer"]'))) {
+      tree.tabIndex = -1
+      tree.focus({ preventScroll: true })
+    }
+  }, [contentRef])
+
   return (
     <div ref={contentRef} data-testid="subagent-content" className="viewer-body relative flex min-h-0 flex-1 flex-col">
+      {truncated && (
+        <p data-testid="subagent-truncated" className="text-muted-foreground shrink-0 px-2 py-0.5 text-xs">
+          一部の記録は省いています
+        </p>
+      )}
       <TranscriptTree key={nodeId} cardId={viewId} running={running} jump={jump} topInset={barHeight} />
       <HistorySearch
         cardId={viewId}
@@ -275,6 +350,8 @@ export function SubagentViewer({
   const ordered = useMemo(() => orderSubagents(entries), [entries])
   const index = ordered.findIndex((entry) => entry.id === selected)
   const current = index < 0 ? undefined : ordered[index]
+  const detail = useSubagentDetail(cardId, current?.id ?? null)
+  const prompt = current ? (current.prompt ?? promptOfSubagent(detail.rows, current.id)) : null
   const [listOpen, setListOpen] = useState(false)
   const areaRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -348,20 +425,35 @@ export function SubagentViewer({
     >
       {current ? (
         <>
-          {current.prompt !== null && <GivenPrompt key={current.id} text={current.prompt} />}
-          <SubagentSheetContext.Provider value={onOpenChild}>
-            <SubagentContent
-              key={current.id}
-              cardId={cardId}
-              nodeId={current.id}
-              prompt={current.prompt}
-              running={current.running}
-              active={active}
-              search={{ ...search, onClose: closeSearch }}
-              areaRef={areaRef}
-              contentRef={contentRef}
-            />
-          </SubagentSheetContext.Provider>
+          {prompt !== null && <GivenPrompt key={current.id} text={prompt} />}
+          {detail.loading ? (
+            <p data-testid="subagent-loading" role="status" className="text-muted-foreground flex-1 px-2 py-3 text-sm">
+              読み込み中
+            </p>
+          ) : detail.failure !== null ? (
+            <div data-testid="subagent-load-failed" className="flex flex-1 flex-col items-start gap-2 px-2 py-3 text-sm">
+              <p className="text-muted-foreground wrap-anywhere">{detail.failure}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={detail.retry} className="pointer-coarse:min-h-11">
+                もう一度読み込む
+              </Button>
+            </div>
+          ) : (
+            <SubagentSheetContext.Provider value={onOpenChild}>
+              <SubagentContent
+                key={current.id}
+                cardId={cardId}
+                nodeId={current.id}
+                prompt={prompt}
+                fetched={detail.rows}
+                truncated={detail.truncated}
+                running={current.running}
+                active={active}
+                search={{ ...search, onClose: closeSearch }}
+                areaRef={areaRef}
+                contentRef={contentRef}
+              />
+            </SubagentSheetContext.Provider>
+          )}
           <p
             data-testid="subagent-input-note"
             className="viewer-note bg-background text-muted-foreground pointer-events-none absolute inset-x-0 z-[3] truncate px-2 py-0.5 text-xs"

@@ -90,7 +90,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
-import { appendNodes, beginTranscriptEpoch, foldEpoch, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
+import { appendNodes, beginTranscriptEpoch, foldEpoch, loadSubagentRoster, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
@@ -926,6 +926,7 @@ function handleJson(raw: string, set: SetState) {
       feed.switching = false
       feed.legacy = message.history_through_ms === undefined
       if (feed.status) updateFoldStatus(message.card_id, feed.status, feed.active)
+      void loadSubagentRoster(message.card_id)
       break
     }
     case 'parser_status':

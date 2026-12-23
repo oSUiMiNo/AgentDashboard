@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Node, NodeId, TreeNode } from '@/lib/protocol'
+import type { Node, NodeId, SubagentProgress, TreeNode } from '@/lib/protocol'
 import { deriveSubagents, elapsedMs, formatElapsedShort, orderSubagents } from './subagents'
 
 function item(id: string, parent: string | null, node: Node, ts: number): TreeNode {
@@ -224,7 +224,8 @@ describe('終わり方（レビュー対応 C3）', () => {
     ['completed', 'completed'],
     ['failed', 'failed'],
     ['cancelled', 'cancelled'],
-    ['killed', 'unknown'],
+    ['killed', 'stopped'],
+    ['stopped', 'stopped'],
   ])('背景の知らせの status=%s は %s', (status, outcome) => {
     expect(background(status).outcome).toBe(outcome)
     expect(background(status).running).toBe(false)
@@ -256,5 +257,166 @@ describe('終わり方（レビュー対応 C3）', () => {
       item('agent:a1', null, { kind: 'subagent', agent_type: 'Plan', spawn_depth: 1 }, 1_100),
     ])
     expect(deriveSubagents(nodes, children)[0].outcome).toBe('unknown')
+  })
+})
+
+describe('状態はパーサが決めた物を正とする（progress）', () => {
+  const sub = (progress?: SubagentProgress, depth = 1): Node => ({
+    kind: 'subagent',
+    agent_type: 'general-purpose',
+    spawn_depth: depth,
+    ...(progress ? { progress } : {}),
+  })
+  const progress = (outcome: SubagentProgress['outcome'], tool_count = 0, started_at = 1_100, last_at = 2_000): SubagentProgress => ({
+    outcome,
+    tool_count,
+    started_at,
+    last_at,
+  })
+
+  it('呼び出しが保留中でも、progress が終わりなら終わり。時刻とツールの数も progress の値', () => {
+    const { nodes, children } = build([
+      item('t1', null, launcher('pending', '調べ物'), 1_000),
+      item('agent:a1', 't1', sub(progress('completed', 30, 500, 9_000)), 1_000),
+      item('a1-x', 'agent:a1', tool('Read'), 20_000),
+    ])
+    expect(deriveSubagents(nodes, children)[0]).toMatchObject({
+      running: false,
+      outcome: 'completed',
+      startedAt: 500,
+      lastAt: 9_000,
+      toolCount: 30,
+    })
+  })
+
+  it('知らせより progress を正とする', () => {
+    const { nodes, children } = build([
+      item('t1', null, launcher('ok', '調べ物'), 1_000),
+      item('agent:a1', 't1', sub(progress('running')), 1_000),
+      item(
+        'n1',
+        null,
+        {
+          kind: 'user_message',
+          text: '<task-notification><task-id>a1</task-id><status>completed</status></task-notification>',
+          origin: { kind: 'task_notification' },
+        },
+        9_000,
+      ),
+    ])
+    expect(deriveSubagents(nodes, children)[0]).toMatchObject({ running: true, outcome: 'running' })
+  })
+
+  it('ツールの数は、自分の分と入れ子の分の合計', () => {
+    const { nodes, children } = build([
+      item('t1', null, launcher('pending', '親'), 1_000),
+      item('agent:a1', 't1', sub(progress('running', 10)), 1_000),
+      item('a1-say', 'agent:a1', { kind: 'assistant_text', text: '起こす' }, 1_500),
+      item('t2', 'a1-say', launcher('pending', '子'), 1_600),
+      item('agent:a2', 't2', sub(progress('running', 5), 2), 1_600),
+      item('t3', 'agent:a2', launcher('pending', '孫'), 1_700),
+      item('agent:a3', 't3', sub(undefined, 3), 1_700),
+      item('a3-x', 'agent:a3', tool('Read'), 1_800),
+    ])
+    const found = new Map(deriveSubagents(nodes, children).map((one) => [one.id, one]))
+    expect(found.get('agent:a3')?.toolCount).toBe(1)
+    expect(found.get('agent:a2')).toMatchObject({ toolCount: 6, parentId: 'agent:a1' })
+    expect(found.get('agent:a1')?.toolCount).toBe(16)
+  })
+
+  it('知らない結果の言葉は「結果不明」', () => {
+    const { nodes, children } = build([item('agent:a1', null, sub(progress('paused' as never)), 1_000)])
+    expect(deriveSubagents(nodes, children)[0]).toMatchObject({ running: false, outcome: 'unknown' })
+  })
+
+  it('セッションが終わっていれば、実行中は「停止」になる（progress が無い相手は終わり方が分からないので「結果不明」）', () => {
+    const { nodes, children } = build([
+      item('t1', null, launcher('pending', '新'), 1_000),
+      item('agent:a1', 't1', sub(progress('running')), 1_000),
+      item('t2', null, launcher('pending', '旧'), 2_000),
+      item('agent:a2', 't2', sub(), 2_000),
+      item('t3', null, launcher('ok', '済'), 3_000),
+      item('agent:a3', 't3', sub(progress('completed')), 3_000),
+    ])
+    const found = deriveSubagents(nodes, children, { ended: true })
+    expect(found.map((one) => [one.id, one.running, one.outcome]).sort()).toEqual([
+      ['agent:a1', false, 'stopped'],
+      ['agent:a2', false, 'unknown'],
+      ['agent:a3', false, 'completed'],
+    ])
+  })
+
+  it('手元に無い古い相手は一覧の材料（roster）から出し、両方に有る相手は手元を使う', () => {
+    const { nodes, children } = build([
+      item('t2', null, launcher('pending', '手元の呼び出し'), 5_000),
+      item('agent:new', 't2', sub(progress('completed', 3, 5_000)), 5_000),
+      item('agent:live', 't-old-2', sub(progress('completed', 8, 600)), 600),
+    ])
+    const roster = new Map(
+      [
+        item('t-old', null, launcher('ok', '古い相手'), 100),
+        item('agent:old', 't-old', sub(progress('running', 40, 100)), 100),
+        item('agent:new', 't2', sub(progress('running', 1, 5_000)), 5_000),
+        item('t-old-2', null, launcher('ok', '後から届いた相手'), 600),
+        item('agent:live', 't-old-2', sub(progress('running', 2, 600)), 600),
+      ].map((one) => [one.id, one]),
+    )
+    const found = deriveSubagents(nodes, children, { roster })
+    expect(found.map((one) => [one.id, one.name, one.outcome, one.toolCount])).toEqual([
+      ['agent:old', '古い相手', 'running', 40],
+      ['agent:live', '後から届いた相手', 'completed', 8],
+      ['agent:new', '手元の呼び出し', 'completed', 3],
+    ])
+  })
+})
+
+describe('progress が無い古い記録の推測', () => {
+  const notice = (body: string): Node => ({
+    kind: 'user_message',
+    text: `<task-notification>\n${body}\n</task-notification>`,
+    origin: { kind: 'task_notification' },
+  })
+  const agent = (id: string, result: unknown, status: 'ok' | 'pending', at: number) => [
+    item(`t-${id}`, null, { kind: 'tool_call', name: 'Agent', input: {}, result, status, subagent: null } as Node, at),
+    item(`agent:${id}`, `t-${id}`, { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 }, at + 1),
+  ]
+  const running = (items: TreeNode[]) => {
+    const { nodes, children } = build(items)
+    return deriveSubagents(nodes, children).map((one) => one.running)
+  }
+
+  it('1通に番号が複数入る知らせは、全部の相手を終わりにする', () => {
+    const { nodes, children } = build([
+      ...agent('a', { agentId: 'a', isAsync: true }, 'ok', 100),
+      ...agent('b', { agentId: 'b', isAsync: true }, 'ok', 200),
+      item('n1', null, notice('<task-id>a</task-id>\n<task-id>b</task-id>\n<status>stopped</status>'), 900),
+    ])
+    expect(deriveSubagents(nodes, children).map((one) => one.outcome)).toEqual(['stopped', 'stopped'])
+  })
+
+  it('知らせが来ていれば、呼び出しの結果が無くても終わり', () => {
+    expect(
+      running([...agent('a', null, 'pending', 100), item('n1', null, notice('<task-id>a</task-id><status>completed</status>'), 900)]),
+    ).toEqual([false])
+  })
+
+  it('状態の無い知らせ（途中の知らせ）では終わりにしない', () => {
+    expect(
+      running([
+        ...agent('a', { agentId: 'a', isAsync: true }, 'ok', 100),
+        item('n1', null, notice('<task-id>a</task-id><summary>Monitor event</summary><event>動いた</event>'), 900),
+      ]),
+    ).toEqual([true])
+  })
+
+  it.each([
+    ['文字列', 'Async agent launched successfully.\nagentId: a'],
+    ['文の塊の並び', [{ type: 'text', text: 'Async agent launched successfully.\nagentId: a' }]],
+  ])('背景で起こした印が文だけ（%s）でも、実行中', (_name, result) => {
+    expect(running(agent('a', result, 'ok', 100))).toEqual([true])
+  })
+
+  it('文が別のことを言っている結果は、背景の印にしない', () => {
+    expect(running(agent('a', '調べた。Async agent launched という文があった', 'ok', 100))).toEqual([false])
   })
 })

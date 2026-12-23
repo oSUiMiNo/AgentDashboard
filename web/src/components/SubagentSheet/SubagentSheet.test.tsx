@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
 import * as clock from '@/lib/sessions'
 import { revealNode } from '@/stores/historyReveal'
-import { appendNodes, clearAllTranscripts, getNode, subagentViewId } from '@/stores/transcript'
+import { appendNodes, clearAllTranscripts, getNode, getRows, loadSubagentRoster, subagentViewId } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { SubagentPicker, SubagentViewer } from './SubagentSheet'
 
@@ -340,7 +340,7 @@ describe('サブエージェントの一覧（閲覧の作り直し §4.1）', (
     appendNodes(CARD, [...背景('f', 'failed', 100), ...背景('c', 'cancelled', 200), ...背景('x', 'killed', 300), ...背景('d', 'completed', 400)])
     await 一覧を開く(u)
     const words = screen.getAllByTestId('subagent-state').map((one) => one.textContent)
-    expect(words).toEqual(['完了', '?結果不明', '✕取り消し', '✕失敗'])
+    expect(words).toEqual(['完了', '✕停止', '✕取り消し', '✕失敗'])
   })
 })
 
@@ -608,5 +608,157 @@ describe('サブエージェントの中身（閲覧の作り直し §4.2・§4.
     expect(screen.getByTestId('subagent-gone')).toBeInTheDocument()
     await u.click(screen.getByTestId('viewer-next'))
     expect(screen.getByTestId('viewer-head')).toHaveTextContent('調査')
+  })
+})
+
+describe('手元に行が足りない相手の中身は、サーバから取る', () => {
+  const 指示 = '古い相手への指示'
+  const sub = (tool_count: number, outcome: 'running' | 'completed' = 'completed'): Node => ({
+    kind: 'subagent',
+    agent_type: 'Explore',
+    spawn_depth: 1,
+    progress: { outcome, tool_count, started_at: 100, last_at: 900 },
+  })
+  const launcher = (input: object): Node => ({ ...(tool('Agent', input) as object) }) as Node
+  const roster = [
+    node('t-old', null, launcher({ description: '古い調査' }), 100),
+    node('agent:old', 't-old', sub(1), 100),
+  ]
+  const detail = [
+    node('t-old', null, launcher({ description: '古い調査', prompt: 指示 }), 100),
+    node('agent:old', 't-old', sub(1), 100),
+    node('o-p', 'agent:old', { kind: 'user_message', text: 指示 }, 110),
+    node('o-a', 'agent:old', { kind: 'assistant_text', text: '古い返答' }, 200),
+  ]
+
+  let requests: string[] = []
+  let detailReply: () => Promise<Response>
+  const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+  beforeEach(() => {
+    requests = []
+    detailReply = async () => ok({ nodes: detail, truncated: false })
+    vi.stubGlobal('fetch', (url: string) => {
+      requests.push(String(url))
+      return String(url).endsWith('/subagents') ? Promise.resolve(ok({ nodes: roster })) : detailReply()
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const detailRequests = () => requests.filter((url) => !url.endsWith('/subagents'))
+
+  async function 古い相手を開く(u: ReturnType<typeof userEvent.setup>) {
+    appendNodes(CARD, [node('u1', null, { kind: 'user_message', text: '親の発言' })])
+    await act(async () => {
+      await loadSubagentRoster(CARD)
+    })
+    await 中身を開く(u, '古い調査')
+  }
+
+  it('取る間は「読み込み中」、取れたら中身と渡した指示が出る。取りに行くのは1回', async () => {
+    let release: (value: Response) => void = () => {}
+    detailReply = () => new Promise((resolve) => (release = resolve))
+    const u = user()
+    render(<Harness />)
+    await 古い相手を開く(u)
+    expect(screen.getByTestId('subagent-loading')).toHaveTextContent('読み込み中')
+    expect(screen.queryByTestId('subagent-content')).toBeNull()
+    act(() => release(ok({ nodes: detail, truncated: false })))
+    const 中 = await screen.findByTestId('subagent-content')
+    await waitFor(() => expect(within(中).getByText('古い返答')).toBeInTheDocument())
+    expect(screen.getByTestId('subagent-prompt')).toHaveTextContent(指示)
+    expect(within(中).queryByText(指示)).toBeNull()
+    expect(screen.queryByTestId('subagent-loading')).toBeNull()
+    expect(screen.queryByTestId('subagent-truncated')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(within(中).getByTestId('transcript-tree')))
+    expect(detailRequests()).toEqual([`/api/sessions/${CARD}/subagents/agent%3Aold`])
+  })
+
+  it('取った後に届いた行は、続きに出る', async () => {
+    const u = user()
+    render(<Harness />)
+    await 古い相手を開く(u)
+    const 中 = await screen.findByTestId('subagent-content')
+    await waitFor(() => expect(within(中).getByText('古い返答')).toBeInTheDocument())
+    appendNodes(CARD, [node('o-b', 'agent:old', { kind: 'assistant_text', text: '新しい返答' }, 950)])
+    await waitFor(() => expect(within(中).getByText('新しい返答')).toBeInTheDocument())
+    expect(within(中).getByText('古い返答')).toBeInTheDocument()
+    expect(detailRequests()).toHaveLength(1)
+  })
+
+  it('省かれているときは、1行で言う', async () => {
+    detailReply = async () => ok({ nodes: detail, truncated: true })
+    const u = user()
+    render(<Harness />)
+    await 古い相手を開く(u)
+    expect(await screen.findByTestId('subagent-truncated')).toHaveTextContent('一部の記録は省いています')
+  })
+
+  it('取れなければ理由を出し、「もう一度読み込む」で取り直せる', async () => {
+    detailReply = async () => ok({}, 500)
+    const u = user()
+    render(<Harness />)
+    await 古い相手を開く(u)
+    const 失敗 = await screen.findByTestId('subagent-load-failed')
+    expect(失敗).toHaveTextContent('500')
+    detailReply = async () => ok({ nodes: detail, truncated: false })
+    await u.click(within(失敗).getByRole('button', { name: 'もう一度読み込む' }))
+    const 中 = await screen.findByTestId('subagent-content')
+    await waitFor(() => expect(within(中).getByText('古い返答')).toBeInTheDocument())
+    expect(detailRequests()).toHaveLength(2)
+  })
+
+  it('画面を離れた後に届いた答えは捨てる', async () => {
+    let release: (value: Response) => void = () => {}
+    detailReply = () => new Promise((resolve) => (release = resolve))
+    const u = user()
+    render(<Harness />)
+    await 古い相手を開く(u)
+    await u.click(screen.getByTestId('subagent-back'))
+    await act(async () => release(ok({ nodes: detail, truncated: false })))
+    expect(screen.queryByTestId('subagent-viewer')).toBeNull()
+    expect(getRows(subagentViewId(CARD, 'agent:old'))).toEqual([])
+  })
+
+  it('手元で足りる相手は、取りに行かない', async () => {
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, 会話())
+    await 中身を開く(u, '調査')
+    expect(screen.getByTestId('subagent-content')).toBeInTheDocument()
+    expect(requests).toEqual([])
+  })
+})
+
+describe('開いたときに手元で足りていた中身', () => {
+  it('見ている途中で数が合わなくなっても、読み込み中へ差し替えない', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch', (url: string) => {
+      requests.push(String(url))
+      return new Promise<Response>(() => {})
+    })
+    const sub = (tool_count: number): Node => ({
+      kind: 'subagent',
+      agent_type: 'Explore',
+      spawn_depth: 1,
+      progress: { outcome: 'running', tool_count, started_at: 100, last_at: 900 },
+    })
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, [
+      node('t1', null, tool('Agent', { description: '調査' }), 100),
+      node('agent:a1', 't1', sub(1), 100),
+      node('a1-x', 'agent:a1', tool('Read'), 200),
+    ])
+    await 中身を開く(u, '調査')
+    appendNodes(CARD, [node('agent:a1', 't1', sub(2), 100)])
+    await waitFor(() => expect(screen.getByTestId('viewer-head')).toHaveTextContent('ツール 2 回'))
+    expect(screen.getByTestId('subagent-content')).toBeInTheDocument()
+    expect(screen.queryByTestId('subagent-loading')).toBeNull()
+    expect(requests).toEqual([])
+    vi.unstubAllGlobals()
   })
 })
