@@ -3196,6 +3196,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "コマンドの許可を求められたとき、台はコマンドと説明を1つの文につなげず、画面の行のまま出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/relayScreen.test.ts", name = "コマンドの許可：字下げしたコマンドと説明は、つなげずに画面の行のまま出す" },
+]
+breaks_when = "relayScreen.ts の blocksOf で題より深い字下げを見ない形にすると、文の一覧に「rm -rf … Remove the old build folder」が混ざって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントが報告を道具（SubagentHandback）で渡して終わったときでも、報告を本文として読める"
 gate        = "unit"
 tests       = [
@@ -3517,6 +3527,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "作業中で入力欄が見えているときは、下の案内に esc や enter の字があっても選択待ちにせず、画面の中継の台を出さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/asking.rs", name = "入力欄が見えている画面は下の案内に_esc_や_enter_があっても選択待ちにしない" },
+  { file = "server/crates/session-host-core/src/session/asking.rs", name = "枠線の間に番号の選択肢が並ぶ画面は入力欄と取り違えない" },
+]
+breaks_when = "asking.rs の is_asking で入力欄を見ない形にすると1つ目が、rewind.rs の input_box_is_live で番号つきの選択肢を区別しない形にすると2つ目が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "作業中に新着が届いたとき、思考は4秒・編集の差分は6秒見せてから畳みへ一度だけしまい、終わっていない物は残す"
 gate        = "e2e"
 tests       = [
@@ -3795,6 +3816,21 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "ポインタが行内の別の要素へ移っても、離すまで回収せず、離したら残りだけ進む" },
 ]
 breaks_when = "foldReveal.ts の setBlocker で、塞ぐ物が外れたときに時計を再開する行（`if (!entry.blockers.size && entry.phase === 'showing') entry.runningSince = now`）を `&& false` で効かなくすると、名指しの「ポインタが行内の別の要素へ移っても…」が「expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1')」で落ちる（Expected: \"1\"・Received: \"0\"・Timeout: 2300ms。離しても残りの時間が進まない）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "昔に書かれたきりの字が、控えた端末の出力の上限から押し出されたときも、画面を欠けなく組み直す。開き直したターミナルにも、停滞したカードの見分けにも、その画面を使う"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/mod.rs", name = "古い出力を捨てた後でも書き直されていない字が抜けない" },
+  { file = "server/crates/session-host-core/src/session/mod.rs", name = "どこで捨てても全部を描いた画面と同じになる" },
+  { file = "server/crates/session-host-core/src/session/mod.rs", name = "捨てた後に大きさが変わっても控えた画面が付いてくる" },
+  { file = "server/crates/session-host-core/src/session/mod.rs", name = "別画面に切り替えた後で古い出力を捨てても別画面のまま組み直す" },
+  { file = "server/crates/session-host-core/tests/session_stream.rs", name = "開き直した端末には昔に描かれたきりの行も出る" },
+  { file = "server/crates/core/tests/hooks_state.rs", name = "走っている印が古い出力へ押し出されていても停滞のまま戻らない" },
+]
+breaks_when = "RingBuffer で1つずつ当てた：捨てた分の画面を控えない（4件が赤）／控えた画面の大きさを追わない（1件）／切る所を選ばずバイトの途中で切る（1件）／別画面だったことを忘れる（1件）。terminal_shows_activity が残りのバイトだけを見る形に戻すと、停滞の1件が落ちる"
 verified    = true
 
 [[entry]]
