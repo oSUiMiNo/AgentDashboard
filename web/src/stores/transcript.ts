@@ -190,6 +190,7 @@ export interface ImagesRow {
 export interface FoldSpan {
   from: number
   to: number
+  level: number
 }
 
 export type FlatRow =
@@ -752,25 +753,31 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       rows.push(projection.header)
       remember(projection.header)
     }
-    const from = rows.length - 1
     const opened = expanded && projection.header !== null
-    if (opened) {
-      openFoldDepth += 1
-    }
-    if (opened && reports.length > 0) {
-      emitInside(units, id, branch, depth, scope)
-      const end: FoldEndRow = { kind: 'fold-end', id: `#fold-end:${id}`, foldId: id, depth }
-      rows.push(end)
-      remember(end)
-    } else {
-      emitVisible(projection, id, scope)
-    }
-    if (opened) {
-      openFoldDepth -= 1
-      if (openFoldDepth === 0) {
-        state.foldSpans.push({ from, to: rows.length - 1 })
+    const emit = (): void => {
+      if (opened && reports.length > 0) {
+        emitInside(units, id, branch, depth, scope)
+        const end: FoldEndRow = { kind: 'fold-end', id: `#fold-end:${id}`, foldId: id, depth }
+        rows.push(end)
+        remember(end)
+      } else {
+        emitVisible(projection, id, scope)
       }
     }
+    if (opened) {
+      withPlane(rows.length - 1, emit)
+    } else {
+      emit()
+    }
+  }
+
+  function withPlane(from: number, emit: () => void): void {
+    const span: FoldSpan = { from, to: from, level: openFoldDepth }
+    state.foldSpans.push(span)
+    openFoldDepth += 1
+    emit()
+    openFoldDepth -= 1
+    span.to = rows.length - 1
   }
 
   function emitVisible(projection: FoldProjection, foldId: string, scope: FoldScope): void {
@@ -803,7 +810,11 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         rows.push(projection.header)
         remember(projection.header)
       }
-      emitVisible(projection, id, scope)
+      if (projection.header && state.expandedFolds.has(id)) {
+        withPlane(rows.length - 1, () => emitVisible(projection, id, scope))
+      } else {
+        emitVisible(projection, id, scope)
+      }
     }
     for (const unit of units) {
       if (!unit.report) {
@@ -883,6 +894,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         fold: { foldId, ownerIds: [...members] },
       }
       rows.push(row)
+      const from = rows.length - 1
       remember(row)
       // **変更のあったツールごとに、開かずに見せる差分を直下へ**（設計§7）。
       // 個別のツール詳細を開いている間は、そちらが差分を出すので外す。
@@ -907,12 +919,14 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         remember(preview)
       }
       if (expanded) {
-        for (const memberId of members) {
-          // 直前に出した子の下で溜まった区間を、次の行より先に片付ける
+        withPlane(from, () => {
+          for (const memberId of members) {
+            // 直前に出した子の下で溜まった区間を、次の行より先に片付ける
+            flushRun()
+            emitNode(memberId, unit.depth, scope, { foldId, ownerIds: [memberId] })
+          }
           flushRun()
-          emitNode(memberId, unit.depth, scope, { foldId, ownerIds: [memberId] })
-        }
-        flushRun()
+        })
       }
       return
     }
@@ -1154,7 +1168,10 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     rows.push(header)
     remember(header)
     if (state.showRewound) {
-      walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope, 0)
+      withPlane(rows.length - 1, () => {
+        walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope, 0)
+        flushRun()
+      })
     }
   }
   walkSiblings(

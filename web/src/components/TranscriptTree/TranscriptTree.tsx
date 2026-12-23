@@ -104,12 +104,18 @@ function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   return null
 }
 
+const PLANE_STEP_REM = 0.25
+
+function planesEndingAt(spans: readonly FoldSpan[], index: number): FoldSpan[] {
+  return spans.filter(({ from, to }) => to === index && from < to)
+}
+
 function insideFoldOf(
   spans: readonly FoldSpan[],
   index: number,
   row: FlatRow,
 ): 'start' | 'middle' | 'last' | 'end' | undefined {
-  const span = spans.find(({ from, to }) => from <= index && index <= to && from < to)
+  const span = spans.find(({ from, to, level }) => level === 0 && from <= index && index <= to && from < to)
   if (span === undefined) {
     return undefined
   }
@@ -595,17 +601,25 @@ export function TranscriptTree({
           </div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
-            {spans.map(({ from, to }) => {
+            {spans.map(({ from, to, level }) => {
               const first = virtualizer.measurementsCache[from]
               const last = virtualizer.measurementsCache[to]
+              const under = planesEndingAt(spans, to).filter((span) => span.level < level).length
               return (
+                from < to &&
                 first &&
                 last && (
                   <div
                     key={first.key}
                     aria-hidden
-                    data-fold-plane=""
-                    style={{ top: first.start, height: last.end - first.start }}
+                    data-fold-plane={level % 2 === 0 ? 'outer' : 'inner'}
+                    style={
+                      {
+                        top: first.start,
+                        height: `calc(${last.end - first.start}px - ${under * PLANE_STEP_REM}rem)`,
+                        '--plane-level': Math.min(level, 2),
+                      } as CSSProperties
+                    }
                   />
                 )
               )
@@ -615,6 +629,7 @@ export function TranscriptTree({
               if (!row) {
                 return null
               }
+              const ends = planesEndingAt(spans, item.index).length
               return (
                 <div
                   key={item.key}
@@ -630,6 +645,7 @@ export function TranscriptTree({
                     left: 0,
                     width: '100%',
                     transform: `translateY(${item.start}px)`,
+                    paddingBottom: ends > 0 ? `${ends * PLANE_STEP_REM}rem` : undefined,
                   }}
                 >
                   <div data-fold-motion="">

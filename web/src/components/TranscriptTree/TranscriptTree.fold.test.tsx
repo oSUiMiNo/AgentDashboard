@@ -277,7 +277,7 @@ describe('途中の報告を含む畳みを開いたとき', () => {
     expect(screen.queryByRole('button', { name: '途中の作業を畳む' })).toBeNull()
   })
 
-  it('中の小さい畳みを開いても、面は外の畳み1枚のまま増えない', async () => {
+  it('中の小さい畳みを開いたとき、その範囲に1段違う面が1枚重なり、外の面と字下げは変わらない', async () => {
     appendNodes(CARD, 依頼())
     render(<TranscriptTree cardId={CARD} />)
     await waitForRows(3)
@@ -287,5 +287,10 @@ describe('途中の報告を含む畳みを開いたとき', () => {
     expect(marks.filter((mark) => mark === 'start')).toHaveLength(1)
     expect(marks.filter((mark) => mark === 'end')).toHaveLength(1)
     expect(marks.length).toBeGreaterThan(5)
+    const planes = [...document.querySelectorAll<HTMLElement>('[data-fold-plane]')]
+    expect(planes.map((plane) => plane.dataset.foldPlane)).toEqual(['outer', 'inner'])
+
+    await userEvent.click(within(rowsOf('fold')[1]!).getByRole('button'))
+    expect(document.querySelectorAll('[data-fold-plane]')).toHaveLength(1)
   })
 })

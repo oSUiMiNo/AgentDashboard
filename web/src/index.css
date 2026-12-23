@@ -214,6 +214,8 @@
       動いたときに一発で割る。
     */
     --fold-muted: oklch(0.68 0.010 286);
+    --fold-plane: oklch(0.262 0.009 286);
+    --fold-plane-inner: oklch(0.300 0.010 286);
     --accent: oklch(0.295 0.008 286);
     --accent-foreground: oklch(0.955 0.004 286);
     --destructive: oklch(0.704 0.191 22.216);
@@ -2097,12 +2099,20 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   container-type: inline-size;
 }
 [data-fold-plane] {
+  --plane-inset: calc(var(--plane-level, 0) * 0.25rem);
   position: absolute;
-  left: 0;
-  width: 100%;
+  left: var(--plane-inset);
+  width: calc(100% - var(--plane-inset) * 2);
   border-radius: 0.625rem;
-  background: color-mix(in oklab, var(--card) 70%, var(--background));
+  background: var(--fold-plane);
   pointer-events: none;
+}
+[data-fold-plane='inner'] {
+  background: var(--fold-plane-inner);
+}
+[data-inside-fold] {
+  --muted: oklch(0.37 0.012 286);
+  --code-ground: oklch(0.325 0.011 286);
 }
 [data-inside-fold='start'] {
   padding-top: 0.125rem;
@@ -2110,10 +2120,6 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 [data-inside-fold='middle'],
 [data-inside-fold='last'] {
   padding-left: 0.625rem;
-}
-[data-inside-fold='last'],
-[data-inside-fold='end'] {
-  padding-bottom: 0.25rem;
 }
 .fold-summary-compact {
   display: none;

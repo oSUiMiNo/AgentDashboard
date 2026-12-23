@@ -718,6 +718,71 @@ test('スマホの幅で、裏の作業を待つ間の報告も1つの畳みに�
   await 待つ間の報告も1つの畳みに入る(page, info, 390, 844)
 })
 
+async function 面の並び(page: Page) {
+  return page.locator('[data-fold-plane]').evaluateAll(planes => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+    const 明るさ = (color: string) => {
+      canvas.fillStyle = color
+      canvas.fillRect(0, 0, 1, 1)
+      const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3)
+        .map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const 地 = 明るさ(getComputedStyle(document.body).backgroundColor)
+    return planes.map(plane => {
+      const { left, right, top, bottom } = plane.getBoundingClientRect()
+      return { left, right, top, bottom, 地との比: (明るさ(getComputedStyle(plane).backgroundColor) + 0.05) / (地 + 0.05) }
+    })
+  })
+}
+
+async function 開いた範囲が面で包まれる(page: Page, info: TestInfo, 幅: number, 高さ: number) {
+  await page.setViewportSize({ width: 幅, height: 高さ })
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  待ちながらの依頼(input, past)
+  input.push([answer('全部通りました。これが最終回答です。')], undefined, past)
+  await input.send()
+  await expect(page.locator(spoken)).toContainText('これが最終回答です', arrived)
+  expect(await 面の並び(page)).toEqual([])
+
+  await page.locator(fold).getByRole('button').click()
+  await expect(page.locator(fold)).toHaveCount(5)
+  const [外だけ, ...ほか] = await 面の並び(page)
+  expect(ほか).toEqual([])
+  expect(外だけ!.地との比, '地と見分けられる濃さ').toBeGreaterThan(1.15)
+  const 見出し = (await page.locator(fold).first().boundingBox())!
+  const 終わり = (await page.locator('[data-kind="fold-end"]').boundingBox())!
+  const 最終回答 = (await page.locator(spoken).last().boundingBox())!
+  expect(外だけ!.top).toBeLessThanOrEqual(見出し.y)
+  expect(外だけ!.bottom).toBeGreaterThanOrEqual(終わり.y + 終わり.height)
+  expect(外だけ!.bottom).toBeLessThanOrEqual(最終回答.y + 1)
+
+  await page.locator(fold).nth(2).getByRole('button').click()
+  await page.locator(activity).first().getByRole('button').first().click()
+  await expect(page.locator('[data-fold-plane]')).toHaveCount(3)
+  await shot(page, `10-開いた範囲の面-${幅}`)
+  const 面 = await 面の並び(page)
+  for (const [n, 内] of 面.slice(1).entries()) {
+    const 外 = 面[n]!
+    expect(内.left).toBeGreaterThan(外.left)
+    expect(内.right).toBeLessThan(外.right)
+    expect(内.top).toBeGreaterThan(外.top)
+    expect(内.bottom, `${n + 2}段目の面の下の端が、外の面の内側にある`).toBeLessThan(外.bottom - 2)
+    expect(Math.max(内.地との比, 外.地との比) / Math.min(内.地との比, 外.地との比), `${n + 2}段目が外の面と見分けられる`).toBeGreaterThan(1.1)
+  }
+  await page.locator('[data-kind="fold-end"]').getByRole('button').click()
+  await expect(page.locator('[data-fold-plane]')).toHaveCount(0)
+}
+
+test('パソコンの幅で、畳みを開いたとき、開いた範囲が地と見分けられる濃さの面で包まれ、中の畳みとまとめ行を開いた範囲も、その内側に収まる別の濃さの面になる', async ({ page }, info) => {
+  await 開いた範囲が面で包まれる(page, info, 990, 900)
+})
+
+test('スマホの幅で、畳みを開いたとき、開いた範囲が地と見分けられる濃さの面で包まれ、中の畳みとまとめ行を開いた範囲も、その内側に収まる別の濃さの面になる', async ({ page }, info) => {
+  await 開いた範囲が面で包まれる(page, info, 390, 900)
+})
+
 test('作業が続いている間も、前の待ちの報告は次の作業が始まるとしまわれ、外には最新の1つだけが残る', async ({ page }, info) => {
   const input = await live(page, info)
   input.push([use('run', 'Bash')])

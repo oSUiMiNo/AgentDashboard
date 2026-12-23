@@ -171,6 +171,20 @@ describe('履歴ストア', () => {
     ])
   })
 
+  it('巻き戻す前の枝を開いたとき、見出しから枝の終わりまでを面の範囲として数え、いまの枝は含めない', () => {
+    appendNodes(CARD, [
+      node('u1', null, { kind: 'user_message', text: '最初の指示' }, 0),
+      node('k1', null, { kind: 'thinking', text: '考え' }, 0),
+      node('u2', null, { kind: 'user_message', text: 'やり直しの指示' }, 1),
+    ])
+    expect(foldSpansOf(CARD)).toEqual([])
+    toggleRewound(CARD)
+    expect(rowsOf(CARD).map((row) => row.kind)).toEqual(['rewound', 'node', 'fold', 'node'])
+    expect(foldSpansOf(CARD)).toEqual([{ from: 0, to: 2, level: 0 }])
+    toggleRewound(CARD)
+    expect(foldSpansOf(CARD)).toEqual([])
+  })
+
   it('巻き戻していなければ見出し行は出ない', () => {
     appendNodes(CARD, [
       node('u1', null, { kind: 'user_message', text: 'やって' }, 0),
@@ -1480,7 +1494,19 @@ describe('作業の記録の畳み', () => {
         toggleFold(CARD, foldOf().id)
         expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'r2', 'fold', 'fold-end', 'g1'])
         expect(folds().map((row) => row.kind === 'fold' && row.expanded)).toEqual([true, false, false, false])
-        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 7 }])
+        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 7, level: 0 }])
+      })
+
+      it('中の小さい畳みとまとめ行を開いたとき、その範囲も1段深い面の範囲として数え、閉じると外の1つに戻る', () => {
+        appendNodes(CARD, 長い依頼())
+        toggleFold(CARD, foldOf().id)
+        toggleFold(CARD, folds()[2]!.id)
+        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 9, level: 0 }, { from: 4, to: 6, level: 1 }])
+        toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}t2`)
+        expect(shape()).toEqual(['u1', 'fold', 'fold', 'r1', 'fold', 'n1', `${ACTIVITY_ROW_PREFIX}t2`, 't2', 'r2', 'fold', 'fold-end', 'g1'])
+        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 10, level: 0 }, { from: 4, to: 7, level: 1 }, { from: 6, to: 7, level: 2 }])
+        toggleFold(CARD, folds()[2]!.id)
+        expect(foldSpansOf(CARD)).toEqual([{ from: 1, to: 7, level: 0 }])
       })
 
       it('中の小さい畳みは1つだけ開き、外を閉じると中も閉じる', () => {
