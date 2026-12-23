@@ -1385,6 +1385,26 @@ pub struct SlashCommand {
     pub expansion: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentProgress {
+    pub outcome: SubagentOutcome,
+    pub started_at: Timestamp,
+    pub last_at: Timestamp,
+    pub tool_count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentOutcome {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Stopped,
+    #[serde(other)]
+    Unknown,
+}
+
 /// 正規化イベントモデル。transcript-parser の出力単位（設計§3）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1452,6 +1472,8 @@ pub enum Node {
     Subagent {
         agent_type: String,
         spawn_depth: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<SubagentProgress>,
     },
     /// 送った画像（`メッセージに画像を添付できるようにする` 設計§10-1）。
     ///
@@ -2466,6 +2488,17 @@ mod tests {
             Node::Subagent {
                 agent_type: "Explore".to_string(),
                 spawn_depth: 1,
+                progress: None,
+            },
+            Node::Subagent {
+                agent_type: "Explore".to_string(),
+                spawn_depth: 2,
+                progress: Some(SubagentProgress {
+                    outcome: SubagentOutcome::Stopped,
+                    started_at: 1,
+                    last_at: 2,
+                    tool_count: 3,
+                }),
             },
             Node::QueuedMessage {
                 text: "あとで直して".to_string(),
@@ -2499,6 +2532,35 @@ mod tests {
                 text: "あとで".to_string(),
                 taken: false,
             }
+        );
+    }
+
+    #[test]
+    fn サブエージェントの行は状態の欄が無くても解け_知らない状態はunknownになる() {
+        let old: Node =
+            serde_json::from_str(r#"{"kind":"subagent","agent_type":"Explore","spawn_depth":1}"#)
+                .expect("状態を知らない版が書いた行も解けること");
+        assert_eq!(
+            old,
+            Node::Subagent {
+                agent_type: "Explore".to_string(),
+                spawn_depth: 1,
+                progress: None,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&old).expect("書ける"),
+            json!({"kind":"subagent","agent_type":"Explore","spawn_depth":1})
+        );
+
+        let progress: SubagentProgress = serde_json::from_value(json!({
+            "outcome": "paused", "started_at": 1, "last_at": 2, "tool_count": 0
+        }))
+        .expect("知らない状態でも解けること");
+        assert_eq!(progress.outcome, SubagentOutcome::Unknown);
+        assert_eq!(
+            serde_json::to_value(SubagentOutcome::Cancelled).expect("書ける"),
+            json!("cancelled")
         );
     }
 

@@ -19,8 +19,9 @@ use crate::thread::{AgentMeta, SessionThreader};
 use protocol::CardId;
 use protocol::ipc::{ParsedNode, ParserEvent};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// 1回の巡回で1ファイルから出す `nodes` イベントの最大ノード数。
 ///
@@ -34,12 +35,23 @@ pub struct SessionState {
     path: PathBuf,
     threader: SessionThreader,
     tails: BTreeMap<PathBuf, FileTail>,
-    /// 読み込み済みの meta.json（1回書かれるだけなので繰り返し読まない）
-    metas_seen: HashSet<PathBuf>,
+    metas: BTreeMap<PathBuf, MetaFile>,
     /// 前回 stats を報告した時点のレコード数
     reported_records: u64,
     /// 再開時に「読むが発行しない」範囲。ファイル → そこまで
     catch_up_to: BTreeMap<PathBuf, u64>,
+}
+
+type Stamp = Option<(SystemTime, u64)>;
+
+struct MetaFile {
+    agent_id: String,
+    stamp: Stamp,
+}
+
+fn stamp_of(path: &Path) -> Stamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 impl SessionState {
@@ -68,7 +80,7 @@ impl SessionState {
             path,
             threader: SessionThreader::new(),
             tails,
-            metas_seen: HashSet::new(),
+            metas: BTreeMap::new(),
             reported_records: 0,
             catch_up_to,
         }
@@ -114,6 +126,10 @@ impl SessionState {
                 None => {}
             }
         }
+
+        self.recheck_metas();
+        let updates = self.threader.take_subagent_updates();
+        push_nodes(&mut events, self.card_id, &self.path, updates, None);
 
         // 名前は**健康状態より前**に出す。どちらも1巡に1回だが、名前のほうが
         // カードの見た目に直結するので、同じ巡回で運ぶなら先に流す（設計§2-2）。
@@ -284,24 +300,53 @@ impl SessionState {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            if !name.ends_with(".meta.json") || self.metas_seen.contains(&path) {
+            if !name.ends_with(".meta.json") || self.metas.contains_key(&path) {
                 continue;
             }
+            let stamp = stamp_of(&path);
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            self.metas_seen.insert(path.clone());
             if let Some(meta) = parse_meta(&name, &text, &subagents) {
+                let agent_id = meta.agent_id.clone();
+                self.metas.insert(path, MetaFile { agent_id, stamp });
                 metas.push(meta);
             }
         }
         metas
     }
 
+    fn recheck_metas(&mut self) {
+        let Some(subagents) = subagents_dir(&self.path) else {
+            return;
+        };
+        let active = self.threader.take_active_agents();
+        for (path, seen) in &mut self.metas {
+            if !active.contains(&seen.agent_id) && !self.threader.is_agent_running(&seen.agent_id) {
+                continue;
+            }
+            let stamp = stamp_of(path);
+            if stamp == seen.stamp {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if let Some(meta) = parse_meta(name, &text, &subagents) {
+                seen.stamp = stamp;
+                self.threader
+                    .set_agent_finished(&meta.agent_id, meta.finished);
+            }
+        }
+    }
+
     /// 木を捨てて先頭から読み直す準備をする。
     fn rebuild(&mut self) {
         self.threader = SessionThreader::new();
-        self.metas_seen.clear();
+        self.metas.clear();
         self.reported_records = 0;
         self.catch_up_to.clear();
         let paths: Vec<PathBuf> = self.tails.keys().cloned().collect();
@@ -380,6 +425,7 @@ fn parse_meta(file_name: &str, text: &str, subagents: &Path) -> Option<AgentMeta
             .join(format!("agent-{agent_id}.jsonl"))
             .to_string_lossy()
             .to_string(),
+        finished: value.get("finished").and_then(Value::as_bool) == Some(true),
         agent_id,
     })
 }
@@ -496,6 +542,126 @@ mod tests {
         )
         .unwrap();
         assert_eq!(meta.spawn_depth, None);
+    }
+
+    struct 置き場 {
+        dir: PathBuf,
+    }
+
+    impl 置き場 {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("transcript-parser-{name}-{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(dir.join("s/subagents")).expect("置き場を作れる");
+            std::fs::write(dir.join("s.jsonl"), "").expect("本体を作れる");
+            Self { dir }
+        }
+
+        fn main(&self) -> PathBuf {
+            self.dir.join("s.jsonl")
+        }
+
+        fn 追記(&self, file: &str, line: serde_json::Value) {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(file))
+                .expect("開ける");
+            writeln!(file, "{line}").expect("書ける");
+        }
+
+        fn meta(&self, finished: bool) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mut meta = serde_json::json!({"agentType":"Explore","toolUseId":"toolu_1"});
+            if finished {
+                meta["finished"] = serde_json::json!(true);
+            }
+            std::fs::write(
+                self.dir.join("s/subagents/agent-a1.meta.json"),
+                meta.to_string(),
+            )
+            .expect("書ける");
+        }
+
+        fn 起こす(&self) {
+            self.追記(
+                "s.jsonl",
+                serde_json::json!({"type":"assistant","uuid":"c1","timestamp":"2026-01-01T00:00:01.000Z",
+                    "message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{}}]}}),
+            );
+            self.meta(false);
+            self.発言("t1", 3);
+        }
+
+        fn 発言(&self, uuid: &str, 秒: u32) {
+            self.追記(
+                "s/subagents/agent-a1.jsonl",
+                serde_json::json!({"type":"assistant","uuid":uuid,
+                    "timestamp":format!("2026-01-01T00:00:{秒:02}.000Z"),
+                    "message":{"content":[{"type":"text","text":"調べています"}]}}),
+            );
+        }
+    }
+
+    impl Drop for 置き場 {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
+
+    fn 結末(session: &mut SessionState) -> Option<protocol::SubagentOutcome> {
+        let mut last = None;
+        for event in session.poll() {
+            let ParserEvent::Nodes { nodes, .. } = event else {
+                continue;
+            };
+            for parsed in nodes {
+                if let protocol::Node::Subagent {
+                    progress: Some(progress),
+                    ..
+                } = parsed.node.node
+                {
+                    last = Some(progress.outcome);
+                }
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn metaのfinishedが後から付けば終わり_書き直されて続けば実行中へ戻る() {
+        use protocol::SubagentOutcome::{Completed, Running};
+        let 場 = 置き場::new("finished");
+        場.起こす();
+        let mut session = SessionState::new(protocol::CardId::new(), 場.main(), &BTreeMap::new());
+        assert_eq!(結末(&mut session), Some(Running));
+        assert_eq!(結末(&mut session), None);
+
+        場.meta(true);
+        assert_eq!(結末(&mut session), Some(Completed));
+
+        場.meta(false);
+        場.発言("t2", 9);
+        assert_eq!(結末(&mut session), Some(Running));
+
+        場.meta(true);
+        assert_eq!(結末(&mut session), Some(Completed));
+    }
+
+    #[test]
+    fn 再開の後の最初の巡回で全員の状態が出る() {
+        let 場 = 置き場::new("resume");
+        場.起こす();
+        let mut offsets = BTreeMap::new();
+        for path in [場.main(), 場.dir.join("s/subagents/agent-a1.jsonl")] {
+            let size = std::fs::metadata(&path).expect("在る").len();
+            offsets.insert(path.to_string_lossy().to_string(), size);
+        }
+        let mut session = SessionState::new(protocol::CardId::new(), 場.main(), &offsets);
+        assert_eq!(結末(&mut session), Some(protocol::SubagentOutcome::Running));
+        assert_eq!(結末(&mut session), None);
     }
 
     #[test]

@@ -231,7 +231,7 @@ impl Changed {
 ///
 /// **ただしフックだけでは `WaitingSubagents` に入らない**（設計§14 読み替え）。この関数が
 /// 選ぶのは `WaitingInput` までで、そこからサブ待ちへ移す／戻すのは画面を読む
-/// [`sync_subagent_wait`] である。理由は `subagent_active` が当てにならないこと——
+/// [`sync_subagent_wait`] である。理由はサブのフックが当てにならないこと——
 /// `SubagentStop` は**サブが生きているうちに届く**（実機で確認）。
 pub fn apply(meta: &mut SessionMeta, input: &HookInput, now: Timestamp) -> Changed {
     apply_owned(meta, input, now, false)
@@ -356,7 +356,7 @@ pub fn apply_owned(
             set_unless_permission(meta, SessionStatus::WaitingInput, &mut changed);
         }
 
-        // **数だけを動かし、状態は触らない**（設計§14 読み替え）。
+        // **状態を動かさない**（設計§14 読み替え）。サブの数はパーサの報告が決める。
         //
         // このフックの数は**当てにならないと実測で分かっている**——`SubagentStop` は
         // サブがまだ生きているうちに届き、実機で `sub=1` のサブ待ちが2分後に `sub=0` へ
@@ -364,16 +364,8 @@ pub fn apply_owned(
         // 待ちのときに限って外す。**
         //
         // サブ待ちの出入りは、端末のフッタに出る**走っているサブの一覧**を根拠にする
-        // （[`sync_subagent_wait`]）。数はバッジの表示に残す。
-        HookEvent::SubagentStart => {
-            meta.subagent_active += 1;
-            changed.status = true;
-        }
-        HookEvent::SubagentStop => {
-            // 取りこぼしや二重送信で 0 を下回らないようにする
-            meta.subagent_active = meta.subagent_active.saturating_sub(1);
-            changed.status = true;
-        }
+        // （[`sync_subagent_wait`]）。
+        HookEvent::SubagentStart | HookEvent::SubagentStop => {}
 
         // **状態を動かさない。** フックは「会話が終わった」までしか言えない。
         //
@@ -407,7 +399,7 @@ fn set(meta: &mut SessionMeta, next: SessionStatus, changed: &mut Changed) {
 /// [`sweep_stalled_idle`] と同じ形で、**判定そのものをここへ持ち込まない**——この module は
 /// 時刻も副作用も持たず、遷移表をそのまま表駆動テストに落とせることを要点にしている。
 ///
-/// # なぜ本数（`subagent_active`）だけでは足りないのか
+/// # なぜサブのフックの本数では足りないのか
 ///
 /// **`SubagentStop` はサブがまだ生きているうちに届く。** 実機で、`sub=1` で立ったサブ待ちが
 /// 2分後に `sub=0` へ戻り、**そのときサブはまだ走っていた**。本数を根拠にすると、待ちが
@@ -930,19 +922,6 @@ mod tests {
     }
 
     #[test]
-    fn サブエージェントの数は0を下回らない() {
-        let mut meta = meta_with(SessionStatus::Working);
-        apply(&mut meta, &hook(HookEvent::SubagentStart), NOW);
-        apply(&mut meta, &hook(HookEvent::SubagentStart), NOW);
-        assert_eq!(meta.subagent_active, 2);
-
-        for _ in 0..5 {
-            apply(&mut meta, &hook(HookEvent::SubagentStop), NOW);
-        }
-        assert_eq!(meta.subagent_active, 0, "取りこぼしても負にならない");
-    }
-
-    #[test]
     fn stopで直前の応答が取り込まれる() {
         let mut meta = meta_with(SessionStatus::Working);
         let changed = apply(
@@ -1295,39 +1274,38 @@ mod tests {
         }
     }
 
-    /// **サブのフックは数だけを動かす**（設計§14 読み替え）。
+    /// **サブのフックは数も状態も動かさない**（設計§14 読み替え）。
     ///
     /// 手が空いていても状態は変わらない。`SubagentStart` は届いたのに端末には一覧が
     /// 出ない、という組み合わせがありうる（別の機械のサブなど）ためではなく、
     /// **出入りの根拠を1つ（画面）に寄せる**ためである。2つあると、片方が外したときに
     /// もう片方が打ち消して、どちらが効いているのか読めなくなる。
     #[test]
-    fn サブのフックは数だけを動かす() {
+    fn サブのフックは数も状態も動かさない() {
         let mut meta = meta_with(SessionStatus::WaitingInput);
         apply(&mut meta, &hook(HookEvent::SubagentStart), NOW);
-        assert_eq!(meta.subagent_active, 1);
+        assert_eq!(meta.subagent_active, 0);
         assert_eq!(meta.status, SessionStatus::WaitingInput, "状態は動かさない");
+        meta.subagent_active = 2;
+        apply(&mut meta, &hook(HookEvent::SubagentStop), NOW);
+        assert_eq!(meta.subagent_active, 2);
     }
 
-    /// **本数が0へ戻ってもサブ待ちは解かない**（設計§14 読み替え）。
+    /// **サブの終わりのフックではサブ待ちを解かない**（設計§14 読み替え）。
     ///
     /// `SubagentStop` はサブがまだ生きているうちに届く。解くのは画面の側
     /// （[`sync_subagent_wait`]）である。
     #[test]
     fn 本数が0へ戻ってもサブ待ちは解けない() {
         let mut meta = meta_with(SessionStatus::WaitingSubagents);
-        meta.subagent_active = 2;
+        meta.subagent_active = 0;
 
         apply(&mut meta, &hook(HookEvent::SubagentStop), NOW);
-        assert_eq!(meta.subagent_active, 1);
-        assert_eq!(meta.status, SessionStatus::WaitingSubagents);
-
-        apply(&mut meta, &hook(HookEvent::SubagentStop), NOW);
-        assert_eq!(meta.subagent_active, 0, "数は今までどおり数える");
+        assert_eq!(meta.subagent_active, 0);
         assert_eq!(
             meta.status,
             SessionStatus::WaitingSubagents,
-            "0 になっても状態は動かさない"
+            "0 でも状態は動かさない"
         );
     }
 

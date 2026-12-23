@@ -27,7 +27,10 @@ use crate::{
     auth::Identity,
     config::ServerConfig,
     refusal::{self, Attempt},
-    registry::{AccountEvent, PageError, SessionRecord, SessionRegistry, TranscriptPage},
+    registry::{
+        AccountEvent, PageError, SessionRecord, SessionRegistry, SubagentRoster, SubagentTree,
+        TranscriptPage,
+    },
     session_host::SessionHost,
 };
 use axum::{
@@ -437,10 +440,48 @@ pub async fn api_transcript(
         )
         .await
         .map(Json)
-        .map_err(|err| match err {
-            PageError::NotFound => StatusCode::NOT_FOUND,
-            PageError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-        })
+        .map_err(page_status)
+}
+
+pub async fn api_subagents(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Path(card_id): Path<String>,
+) -> Result<Json<SubagentRoster>, StatusCode> {
+    let card_id = card_id
+        .parse::<uuid::Uuid>()
+        .map(CardId)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    state
+        .registry
+        .subagents(identity.account_id, card_id)
+        .await
+        .map(Json)
+        .map_err(page_status)
+}
+
+pub async fn api_subagent(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Path((card_id, node_id)): Path<(String, String)>,
+) -> Result<Json<SubagentTree>, StatusCode> {
+    let card_id = card_id
+        .parse::<uuid::Uuid>()
+        .map(CardId)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    state
+        .registry
+        .subagent_tree(identity.account_id, card_id, NodeId(node_id))
+        .await
+        .map(Json)
+        .map_err(page_status)
+}
+
+fn page_status(err: PageError) -> StatusCode {
+    match err {
+        PageError::NotFound => StatusCode::NOT_FOUND,
+        PageError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 async fn client_loop(state: AppState, identity: Identity, socket: WebSocket) {

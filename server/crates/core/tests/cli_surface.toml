@@ -152,6 +152,18 @@ command = "session compactions"
 
 [[entry]]
 kind = "rest"
+target = "GET /api/sessions/{card_id}/subagents"
+skip = true
+reason = "画面がサブエージェントの一覧と中身を組み立てる材料を取る口。CLI は session transcript で同じ記録の行を読めるので写さない"
+
+[[entry]]
+kind = "rest"
+target = "GET /api/sessions/{card_id}/subagents/{node_id}"
+skip = true
+reason = "画面がサブエージェントの一覧と中身を組み立てる材料を取る口。CLI は session transcript で同じ記録の行を読めるので写さない"
+
+[[entry]]
+kind = "rest"
 target = "GET /api/sessions/{card_id}/transcript"
 command = "session transcript"
 

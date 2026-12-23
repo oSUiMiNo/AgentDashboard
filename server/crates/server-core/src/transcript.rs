@@ -17,7 +17,7 @@
 //! 直近ぶんを詰め直すので（[`crate::registry::SessionRegistry`]）、購読を始めた
 //! クライアントには同じものが届く。
 
-use protocol::TreeNode;
+use protocol::{Node, TreeNode};
 use std::collections::VecDeque;
 
 /// 直近ぶんだけを持つ窓。
@@ -48,6 +48,13 @@ impl TranscriptWindow {
             // 後ろから探すと実質1回で当たる
             match self.nodes.iter_mut().rev().find(|held| held.id == node.id) {
                 Some(slot) => *slot = node.clone(),
+                None if matches!(
+                    node.node,
+                    Node::Subagent {
+                        progress: Some(_),
+                        ..
+                    }
+                ) => {}
                 None => self.nodes.push_back(node.clone()),
             }
         }
@@ -84,7 +91,7 @@ mod tests {
     #![allow(non_snake_case)]
 
     use super::*;
-    use protocol::{Node, NodeId, ToolStatus};
+    use protocol::{Node, NodeId, SubagentOutcome, SubagentProgress, ToolStatus};
 
     fn text_node(id: &str) -> TreeNode {
         TreeNode {
@@ -97,6 +104,42 @@ mod tests {
             ts: 0,
             branch: 0,
         }
+    }
+
+    fn agent_node(id: &str, progressed: bool) -> TreeNode {
+        TreeNode {
+            id: NodeId(id.to_string()),
+            parent: None,
+            node: Node::Subagent {
+                agent_type: "Explore".to_string(),
+                spawn_depth: 1,
+                progress: progressed.then_some(SubagentProgress {
+                    outcome: SubagentOutcome::Completed,
+                    started_at: 1,
+                    last_at: 2,
+                    tool_count: 0,
+                }),
+            },
+            ts: 0,
+            branch: 0,
+        }
+    }
+
+    #[test]
+    fn 窓に無い状態つきの相手の行は足さない() {
+        let mut window = TranscriptWindow::new(3);
+        let held = [text_node("a"), text_node("b"), text_node("c")];
+        window.append(&held);
+        window.append(&[agent_node("agent:x", true)]);
+        assert_eq!(window.snapshot(), held);
+    }
+
+    #[test]
+    fn 取り付けの行は足し_状態つきの行で上書きする() {
+        let mut window = TranscriptWindow::new(3);
+        window.append(&[agent_node("agent:x", false)]);
+        window.append(&[agent_node("agent:x", true)]);
+        assert_eq!(window.snapshot(), [agent_node("agent:x", true)]);
     }
 
     fn tool_node(id: &str, status: ToolStatus) -> TreeNode {

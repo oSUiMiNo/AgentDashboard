@@ -117,6 +117,17 @@ pub struct TranscriptPage {
     pub has_more: bool,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SubagentRoster {
+    pub nodes: Vec<TreeNode>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SubagentTree {
+    pub nodes: Vec<TreeNode>,
+    pub truncated: bool,
+}
+
 /// 起こし直しの**終わった断り**なら、宛先のカード・答える頼みの番号・文面（寝ているカード
 /// ばかりなのに、メモリ不足でセッションを起こせない 設計§7-3・実装レビュー第6回 Astra 3）。
 ///
@@ -2683,6 +2694,42 @@ impl SessionRegistry {
         }
     }
 
+    pub async fn subagents(
+        &self,
+        account_id: Uuid,
+        card_id: CardId,
+    ) -> Result<SubagentRoster, PageError> {
+        if self.owned(account_id, card_id).is_none() {
+            return Err(PageError::NotFound);
+        }
+        match db_transcript::subagents(&self.db, card_id).await {
+            Ok(nodes) => Ok(SubagentRoster { nodes }),
+            Err(err) => {
+                tracing::error!(%card_id, "サブエージェントの一覧を読めません: {err}");
+                Err(PageError::Unavailable)
+            }
+        }
+    }
+
+    pub async fn subagent_tree(
+        &self,
+        account_id: Uuid,
+        card_id: CardId,
+        node_id: NodeId,
+    ) -> Result<SubagentTree, PageError> {
+        if self.owned(account_id, card_id).is_none() {
+            return Err(PageError::NotFound);
+        }
+        match db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await {
+            Ok(Some((nodes, truncated))) => Ok(SubagentTree { nodes, truncated }),
+            Ok(None) => Err(PageError::NotFound),
+            Err(err) => {
+                tracing::error!(%card_id, "サブエージェントの中身を読めません: {err}");
+                Err(PageError::Unavailable)
+            }
+        }
+    }
+
     /// セッションホストからの報告を1件取り込む。**書いてから配る。**
     ///
     /// 戻り値は「**取り込みが終わったか**」で、そのまま ack を返してよいかの判断になる
@@ -2902,6 +2949,7 @@ impl SessionRegistry {
         // 名乗られても通らないのは、ここで見ているのが**申告ではなく接続**だから（§8-5）
         meta.agent_id = origin.agent_id;
         meta.account = origin.account.clone();
+        meta.subagent_active = running_subagents(meta.status, meta.subagent_active);
         // **生まれた時刻もサーバが決める。** これは擬似ターミナルではなく**カードの性質**で、
         // カードは起こし直しをまたいで同じものであり続ける（初期実装§3）。
         //
@@ -3306,6 +3354,7 @@ impl SessionRegistry {
         let Some(record) = self.owned(origin.account_id, card_id) else {
             return Ok(());
         };
+        let subagent_active = running_subagents(status, subagent_active);
         entity::sessions::Entity::update_many()
             .col_expr(
                 entity::sessions::Column::Status,
@@ -4105,6 +4154,14 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
     }
 }
 
+fn running_subagents(status: SessionStatus, reported: u32) -> u32 {
+    if matches!(status, SessionStatus::Ended { .. }) {
+        0
+    } else {
+        reported
+    }
+}
+
 fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
     SessionMeta {
         card_id: CardId(row.card_id),
@@ -4117,7 +4174,7 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         model_requested: row.model_requested.map(ModelId::new),
         // 読めない状態は「不明」に落とす。**捨てずに、分からないと言う**
         status: serde_json::from_value(row.status).unwrap_or(SessionStatus::Unknown),
-        subagent_active: row.subagent_active as u32,
+        subagent_active: 0,
         last_activity_at: row.last_activity_at,
         last_assistant_message: row.last_assistant_message,
         created_at: row.created_at,

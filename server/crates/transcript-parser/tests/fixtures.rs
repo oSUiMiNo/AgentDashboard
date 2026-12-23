@@ -308,6 +308,7 @@ fn サブエージェントが親のツールコールにマウントされる()
         Node::Subagent {
             agent_type,
             spawn_depth,
+            ..
         } => {
             assert_eq!(agent_type, "general-purpose");
             assert_eq!(*spawn_depth, 1);

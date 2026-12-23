@@ -8,7 +8,10 @@
 
 mod common;
 
-use protocol::{SessionStatus, ws::ServerMessage};
+use protocol::{
+    Node, NodeId, SessionStatus, SubagentOutcome, SubagentProgress, TreeNode, ipc::ParsedNode,
+    ws::ServerMessage,
+};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use testkit::fake_claude;
 
@@ -138,9 +141,9 @@ async fn 注入したフックが起動して状態が順に変わる() {
     common::fire_hook(&session, &mut watcher, "PreToolUse", "").await;
     common::wait_for_status(&session, SessionStatus::Working).await;
 
-    // サブエージェントはバッジの数だけを動かす
+    // サブエージェントのフックは状態も数も動かさない
     common::fire_hook(&session, &mut watcher, "SubagentStart", "").await;
-    assert_eq!(session.meta().subagent_active, 1);
+    assert_eq!(session.meta().subagent_active, 0);
     assert_eq!(session.status(), SessionStatus::Working);
     common::fire_hook(&session, &mut watcher, "SubagentStop", "").await;
     assert_eq!(session.meta().subagent_active, 0);
@@ -1029,14 +1032,8 @@ async fn stop_failureは継ぎ目を通って入力待ちにする() {
 /// **注入した settings → 擬似 claude → HTTP → 受信口 → 状態機械**の一式が繋がっていること。
 /// `SubagentStart` は `HookEvent::ALL` に載っているだけで settings へ書き出されるので、
 /// **この経路が通ることは名前だけでは確かめられない。**
-///
-/// # なぜ数で状態を動かさないのか
-///
-/// `subagent_active` は**サブが生きているうちに 0 へ戻る**。実機のログで、`sub=1` で
-/// 立ったサブ待ちが2分後に `sub=0` へ戻り、そのときサブはまだ走っていた。出入りは
-/// 端末のフッタに出る**走っているサブの一覧**を根拠にする（下の2本）。
 #[tokio::test]
-async fn サブのフックは数だけを動かす() {
+async fn サブのフックは状態も数も動かさない() {
     let server = common::TestServer::start().await;
     let (session, mut watcher) = common::start_session(&server.manager).await;
 
@@ -1046,22 +1043,102 @@ async fn サブのフックは数だけを動かす() {
     // **同じイベントを続けて撃たない。** 擬似 claude は「撃った」合図を端末へ出し、
     // `fire_hook` はそれを待つ作りなので、2回続けると1回目の合図で待ちが解けてしまう
     common::fire_hook(&session, &mut watcher, "SubagentStart", "").await;
-    assert_eq!(session.meta().subagent_active, 1);
+    assert_eq!(session.meta().subagent_active, 0);
     assert_eq!(
         session.status(),
         SessionStatus::Working,
         "サブが立っても状態は動かさない"
     );
 
-    // メインが手を止めた。**数が残っていても行き先は入力待ち**
     common::fire_hook(&session, &mut watcher, "Stop", "").await;
     common::wait_for_status(&session, SessionStatus::WaitingInput).await;
-    assert_eq!(session.meta().subagent_active, 1, "数はそのまま");
 
     common::fire_hook(&session, &mut watcher, "SubagentStop", "").await;
     assert_eq!(session.meta().subagent_active, 0);
     assert_eq!(session.status(), SessionStatus::WaitingInput);
 }
+
+fn サブの行(agent: &str, outcome: SubagentOutcome) -> ParsedNode {
+    ParsedNode {
+        node: TreeNode {
+            id: NodeId(format!("agent:{agent}")),
+            parent: None,
+            node: Node::Subagent {
+                agent_type: "Explore".to_string(),
+                spawn_depth: 1,
+                progress: Some(SubagentProgress {
+                    outcome,
+                    started_at: 1,
+                    last_at: 2,
+                    tool_count: 0,
+                }),
+            },
+            ts: 1,
+            branch: 0,
+        },
+        offset: 0,
+    }
+}
+
+#[tokio::test]
+async fn サブの数はパーサの報告が決め_変わったときだけ配り_終わると0になる() {
+    let server = common::TestServer::start().await;
+    let (session, _watcher) = common::start_session(&server.manager).await;
+    let path = session
+        .transcript_path()
+        .unwrap_or_else(|| "/nonexistent/s.jsonl".to_string());
+    let report = |rows: &[ParsedNode]| {
+        server
+            .manager
+            .report_transcript(session.card_id, &path, &path, 0, rows);
+    };
+    let mut events = common::EventWatcher::attach(&server.manager);
+    let counts = |messages: Vec<ServerMessage>| -> Vec<u32> {
+        messages
+            .into_iter()
+            .filter_map(|message| match message {
+                ServerMessage::Status {
+                    subagent_active, ..
+                } => Some(subagent_active),
+                _ => None,
+            })
+            .collect()
+    };
+    let window = std::time::Duration::from_millis(300);
+    let is_status = |message: &ServerMessage| matches!(message, ServerMessage::Status { .. });
+
+    report(&[
+        サブの行("a1", SubagentOutcome::Running),
+        サブの行("a2", SubagentOutcome::Running),
+    ]);
+    assert_eq!(session.meta().subagent_active, 2);
+    assert_eq!(counts(events.collect_for(window, is_status).await), [2]);
+
+    report(&[サブの行("a1", SubagentOutcome::Running)]);
+    assert!(counts(events.collect_for(window, is_status).await).is_empty());
+
+    report(&[サブの行("a1", SubagentOutcome::Completed)]);
+    assert_eq!(session.meta().subagent_active, 1);
+    assert_eq!(counts(events.collect_for(window, is_status).await), [1]);
+
+    server.manager.report_transcript_reset(session.card_id);
+    assert_eq!(session.meta().subagent_active, 0);
+    assert_eq!(counts(events.collect_for(window, is_status).await), [0]);
+
+    report(&[サブの行("a3", SubagentOutcome::Running)]);
+    assert_eq!(session.meta().subagent_active, 1, "作り直しの後は数え直す");
+
+    common::send_line(&session, "exit");
+    common::wait_for_status(&session, SessionStatus::Ended { ok: true }).await;
+    assert_eq!(session.meta().subagent_active, 0);
+    report(&[サブの行("a4", SubagentOutcome::Running)]);
+    assert_eq!(
+        session.meta().subagent_active,
+        0,
+        "終わったカードは数えない"
+    );
+}
+
 /// 一覧を1回描いて、間引きを越えたところで1回だけ見張らせる。
 ///
 /// **`tree` はその場で上書きする**ので、同じ文字列を渡せば画面は変わらない——本物の
@@ -1096,7 +1173,7 @@ async fn 間引きを越える() {
 /// 進み、終わっている行は `1h 1m 20s` のまま動かなかった。**生バイトで並べても、
 /// 終わった行と走っている行に差は無い。**
 ///
-/// フックの本数（`subagent_active`）も当てにできない——**サブが生きているうちに 0 へ
+/// サブのフックの本数も当てにできない——**サブが生きているうちに 0 へ
 /// 戻る**（設計§14-7）。だから画面を見るのだが、**画面も1枚では決まらない。**
 #[tokio::test]
 async fn 一覧の時計が進めば入力待ちからサブ待ちへ移る() {

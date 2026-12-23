@@ -1268,7 +1268,7 @@ async fn サブエージェントの稼働と子ツリーのマウントを検�
         "サブエージェントを1つ起動して、このディレクトリの notes.md の中身を報告させてください。",
     );
 
-    // バッジのカウンタはフック（SubagentStart / SubagentStop）由来
+    // バッジのカウンタはパーサの報告由来
     let deadline = Instant::now() + CLI_TIMEOUT;
     let mut saw_subagent = false;
     while Instant::now() < deadline {
@@ -1280,7 +1280,7 @@ async fn サブエージェントの稼働と子ツリーのマウントを検�
     }
     assert!(
         saw_subagent,
-        "SubagentStart を受け取らず、稼働中のバッジが立ちませんでした"
+        "サブエージェントの実行中がパーサから届かず、稼働中のバッジが立ちませんでした"
     );
 
     // 子ツリーのマウントは JSONL 由来。パーサが subagents/ を見つけて繋ぐ

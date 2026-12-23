@@ -210,6 +210,89 @@ async fn 報告は書いてから配られる() {
 }
 
 #[tokio::test]
+async fn 終わったカードと読み戻したカードにサブエージェントの数を残さない() {
+    for backend in common::backends("subagentcount").await {
+        let account = server_core::db::LOCAL_ACCOUNT_ID;
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        let busy = |card_id: CardId, status: SessionStatus| {
+            let mut meta = meta(card_id);
+            meta.status = status;
+            meta.subagent_active = 2;
+            ServerMessage::SessionUpsert {
+                session: Box::new(meta),
+            }
+        };
+        let count = |registry: &SessionRegistry, card_id: CardId| {
+            registry
+                .list(account)
+                .into_iter()
+                .find(|meta| meta.card_id == card_id)
+                .expect("カードが在る")
+                .subagent_active
+        };
+
+        let working = CardId::new();
+        let ended = CardId::new();
+        let arrived_ended = CardId::new();
+        registry
+            .apply(&local(), busy(working, SessionStatus::Working))
+            .await;
+        registry
+            .apply(&local(), busy(ended, SessionStatus::Working))
+            .await;
+        registry
+            .apply(
+                &local(),
+                busy(arrived_ended, SessionStatus::Ended { ok: true }),
+            )
+            .await;
+        assert_eq!(count(&registry, working), 2, "[{}]", backend.name);
+        assert_eq!(count(&registry, arrived_ended), 0, "[{}]", backend.name);
+
+        let mut events = registry.subscribe_events();
+        registry
+            .apply(
+                &local(),
+                ServerMessage::Status {
+                    card_id: ended,
+                    status: SessionStatus::Ended { ok: true },
+                    subagent_active: 2,
+                    last_activity_at: 1,
+                    op: None,
+                },
+            )
+            .await;
+        assert_eq!(count(&registry, ended), 0, "[{}]", backend.name);
+        let event = events.recv().await.expect("配信されること");
+        assert!(
+            matches!(
+                event.message,
+                ServerMessage::Status {
+                    subagent_active: 0,
+                    ..
+                }
+            ),
+            "[{}] 実際: {:?}",
+            backend.name,
+            event.message
+        );
+
+        let other =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("同じ DB から立て直せること");
+        for card_id in [working, ended, arrived_ended] {
+            assert_eq!(count(&other, card_id), 0, "[{}]", backend.name);
+        }
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn 外したカードは後から届いた報告で戻らない() {
     // **回帰テスト。** 外す（archive）と記録は落ちるが、報告の待ち行列にはまだその
     // カードのぶんが残っている（切替の結果配信・見張りの1周・処理中のフック）。

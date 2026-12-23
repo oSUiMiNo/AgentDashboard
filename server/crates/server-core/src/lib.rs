@@ -80,6 +80,11 @@ pub fn routes(state: ws::AppState, auth: Arc<auth::AuthContext>) -> Router {
             "/api/sessions/{card_id}/transcript",
             get(ws::api_transcript),
         )
+        .route("/api/sessions/{card_id}/subagents", get(ws::api_subagents))
+        .route(
+            "/api/sessions/{card_id}/subagents/{node_id}",
+            get(ws::api_subagent),
+        )
         // 利用者の PC のフォルダとファイル（イシューグループ_2026_0805_0514 設計§10）。
         // **鍵の内側**に置く——中身のある口なので、素通しにしてよい理由が無い
         // 本文の上限は口ごとに書く（`body_limit`）。全体には書かない

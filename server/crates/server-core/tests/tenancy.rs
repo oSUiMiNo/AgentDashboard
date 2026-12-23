@@ -398,8 +398,61 @@ async fn 他人のカードは一覧にも履歴にも出ない() {
             .await;
         assert_eq!(status, 404, "[{}] 他人の履歴が読めてしまった", backend.name);
 
+        for card_id in [mine.card_id, theirs.card_id] {
+            seed_subagent(&backend.db, card_id).await;
+        }
+        for tail in ["subagents", "subagents/agent:a1"] {
+            let (status, body) = browser
+                .get(&format!("/api/sessions/{}/{tail}", mine.card_id))
+                .await;
+            assert_eq!(status, 200, "[{}] {tail} が読めない", backend.name);
+            assert!(body.contains("agent:a1"), "[{}] 実際: {body}", backend.name);
+
+            let (status, body) = browser
+                .get(&format!("/api/sessions/{}/{tail}", theirs.card_id))
+                .await;
+            assert_eq!(status, 404, "[{}] 他人の {tail} が読めた", backend.name);
+            assert!(
+                !body.contains("agent:a1"),
+                "[{}] 実際: {body}",
+                backend.name
+            );
+
+            let (status, _) = browser
+                .get(&format!("/api/sessions/{}/{tail}", CardId::new()))
+                .await;
+            assert_eq!(status, 404, "[{}] 無いカードの {tail}", backend.name);
+        }
+        let (status, _) = browser
+            .get(&format!(
+                "/api/sessions/{}/subagents/agent:none",
+                mine.card_id
+            ))
+            .await;
+        assert_eq!(status, 404, "[{}] 無い相手", backend.name);
+
         backend.finish().await;
     }
+}
+
+async fn seed_subagent(db: &DatabaseConnection, card_id: CardId) {
+    let row = protocol::TreeNode {
+        id: protocol::NodeId("agent:a1".to_string()),
+        parent: None,
+        node: protocol::Node::Subagent {
+            agent_type: "Explore".to_string(),
+            spawn_depth: 1,
+            progress: None,
+        },
+        ts: 0,
+        branch: 0,
+    };
+    let mut next = server_core::db::transcript::next_seq(db, card_id)
+        .await
+        .expect("番号を引けること");
+    server_core::db::transcript::append(db, card_id, &[row], &mut next)
+        .await
+        .expect("入れられること");
 }
 
 #[tokio::test]

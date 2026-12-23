@@ -152,6 +152,258 @@ async fn 同じノードを入れ直しても行は増えず内容だけ上書�
     }
 }
 
+fn node_of(id: &str, parent: Option<&str>, node: Node) -> TreeNode {
+    TreeNode {
+        id: NodeId(id.to_string()),
+        parent: parent.map(|parent| NodeId(parent.to_string())),
+        node,
+        ts: 0,
+        branch: 0,
+    }
+}
+
+fn launch(id: &str, parent: Option<&str>, result: serde_json::Value) -> TreeNode {
+    node_of(
+        id,
+        parent,
+        Node::ToolCall {
+            name: "Agent".to_string(),
+            input: serde_json::json!({
+                "name": "調べ役", "description": "調べる", "prompt": "長い指示"
+            }),
+            result: Some(result),
+            status: ToolStatus::Ok,
+            subagent: None,
+        },
+    )
+}
+
+fn agent(id: &str, parent: Option<&str>) -> TreeNode {
+    node_of(
+        id,
+        parent,
+        Node::Subagent {
+            agent_type: "Explore".to_string(),
+            spawn_depth: 1,
+            progress: None,
+        },
+    )
+}
+
+fn ids_of(nodes: &[TreeNode]) -> Vec<&str> {
+    nodes.iter().map(|node| node.id.0.as_str()).collect()
+}
+
+#[tokio::test]
+async fn サブエージェントの一覧は親を削り_中身は入れ子まで辿って上限で切る() {
+    for backend in common::backends("subagents").await {
+        let card_id = CardId::new();
+        seed_session(&backend.db, card_id).await;
+        let rows = [
+            text_node("m0"),
+            launch(
+                "call1",
+                Some("m0"),
+                serde_json::json!({
+                    "isAsync": true, "agentId": "a1", "status": "async_launched", "prompt": "長い指示"
+                }),
+            ),
+            agent("agent:a1", Some("call1")),
+            node_of("t1", Some("agent:a1"), text_node("t1").node),
+            launch("call2", Some("t1"), serde_json::json!("文だけの結果")),
+            text_node("m1"),
+            agent("agent:a2", Some("call2")),
+            node_of("u1", Some("agent:a2"), text_node("u1").node),
+            node_of("u2", Some("agent:a2"), text_node("u2").node),
+        ];
+        let mut next = 0;
+        transcript::append(&backend.db, card_id, &rows, &mut next)
+            .await
+            .expect("入れられる");
+
+        let roster = transcript::subagents(&backend.db, card_id)
+            .await
+            .expect("読める");
+        assert_eq!(
+            ids_of(&roster),
+            ["call1", "agent:a1", "call2", "agent:a2"],
+            "[{}]",
+            backend.name
+        );
+        let Node::ToolCall { input, result, .. } = &roster[0].node else {
+            panic!("[{}] 起こした呼び出しではない", backend.name);
+        };
+        assert_eq!(
+            input,
+            &serde_json::json!({ "name": "調べ役", "description": "調べる" })
+        );
+        assert_eq!(
+            result,
+            &Some(serde_json::json!({
+                "isAsync": true, "agentId": "a1", "status": "async_launched"
+            }))
+        );
+        let Node::ToolCall { result, .. } = &roster[2].node else {
+            panic!("[{}] 起こした呼び出しではない", backend.name);
+        };
+        assert_eq!(result, &None, "[{}]", backend.name);
+        assert_eq!(roster[0].parent, None, "[{}]", backend.name);
+        assert_eq!(
+            roster[2].parent,
+            rows[2].id.clone().into(),
+            "[{}]",
+            backend.name
+        );
+
+        let target = NodeId("agent:a1".to_string());
+        let (nodes, truncated) = transcript::subagent_tree(&backend.db, card_id, &target, 100)
+            .await
+            .expect("読める")
+            .expect("在る");
+        assert!(!truncated, "[{}]", backend.name);
+        assert_eq!(
+            ids_of(&nodes),
+            ["call1", "agent:a1", "t1", "call2", "agent:a2", "u1", "u2"],
+            "[{}]",
+            backend.name
+        );
+        assert_eq!(nodes[0], rows[1], "[{}] 呼び出しは削らない", backend.name);
+        assert_eq!(nodes[3], rows[4], "[{}] 元の親のまま", backend.name);
+
+        let (nodes, truncated) = transcript::subagent_tree(&backend.db, card_id, &target, 4)
+            .await
+            .expect("読める")
+            .expect("在る");
+        assert!(truncated, "[{}]", backend.name);
+        assert_eq!(
+            ids_of(&nodes),
+            ["call1", "agent:a1", "u1", "u2"],
+            "[{}]",
+            backend.name
+        );
+
+        for missing in ["agent:none", "call1"] {
+            let found =
+                transcript::subagent_tree(&backend.db, card_id, &NodeId(missing.to_string()), 100)
+                    .await
+                    .expect("読める");
+            assert!(found.is_none(), "[{}] {missing}", backend.name);
+        }
+
+        let looped = [
+            node_of("x", Some("y"), text_node("x").node),
+            node_of("y", Some("x"), text_node("y").node),
+            launch("call3", Some("x"), serde_json::json!({})),
+            agent("agent:a3", Some("call3")),
+        ];
+        transcript::append(&backend.db, card_id, &looped, &mut next)
+            .await
+            .expect("入れられる");
+        let roster = transcript::subagents(&backend.db, card_id)
+            .await
+            .expect("読める");
+        let call3 = roster
+            .iter()
+            .find(|node| node.id.0 == "call3")
+            .expect("呼び出しが載る");
+        assert_eq!(call3.parent, None, "[{}] 輪は根にする", backend.name);
+
+        let late = [
+            launch("call4", None, serde_json::json!({})),
+            node_of("c1", Some("agent:a4"), text_node("c1").node),
+            node_of("c2", Some("agent:a4"), text_node("c2").node),
+            agent("agent:a4", Some("call4")),
+        ];
+        transcript::append(&backend.db, card_id, &late, &mut next)
+            .await
+            .expect("入れられる");
+        let target = NodeId("agent:a4".to_string());
+        let (nodes, _) = transcript::subagent_tree(&backend.db, card_id, &target, 100)
+            .await
+            .expect("読める")
+            .expect("在る");
+        assert_eq!(
+            ids_of(&nodes),
+            ["call4", "c1", "c2", "agent:a4"],
+            "[{}] 相手の行より前の子も返す",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}
+
+fn progressed(id: &str, parent: &str, tool_count: u32) -> TreeNode {
+    node_of(
+        id,
+        Some(parent),
+        Node::Subagent {
+            agent_type: "Explore".to_string(),
+            spawn_depth: 1,
+            progress: Some(protocol::SubagentProgress {
+                outcome: protocol::SubagentOutcome::Completed,
+                started_at: 0,
+                last_at: 100,
+                tool_count,
+            }),
+        },
+    )
+}
+
+fn filler(prefix: &str, parent: &str, count: usize) -> Vec<TreeNode> {
+    (0..count)
+        .map(|n| node_of(&format!("{prefix}{n}"), Some(parent), text_node("x").node))
+        .collect()
+}
+
+#[tokio::test]
+async fn サブエージェントの中身は離れた行と後ろに来た親まで集める() {
+    for backend in common::backends("subagentwalk").await {
+        let card_id = CardId::new();
+        seed_session(&backend.db, card_id).await;
+        let mut rows = vec![
+            launch("call", None, serde_json::json!({})),
+            progressed("agent:a", "call", 2),
+            node_of("deep", Some("agent:b"), text_node("deep").node),
+            progressed("agent:b", "call-b", 0),
+            launch("call-b", Some("agent:a"), serde_json::json!({})),
+            progressed("agent:other", "call-other", 0),
+        ];
+        rows.extend(filler("other", "agent:other", 7_000));
+        rows.push(launch("late-call", Some("agent:a"), serde_json::json!({})));
+        rows.push(node_of("synthetic:1", Some("agent:a"), text_node("s").node));
+
+        rows.push(launch("call-old", None, serde_json::json!({})));
+        rows.push(agent("agent:old", Some("call-old")));
+        rows.push(node_of("o1", Some("agent:old"), text_node("o1").node));
+        rows.extend(filler("between", "agent:other", 4_000));
+        rows.push(node_of("o2", Some("agent:old"), text_node("o2").node));
+
+        let mut next = 0;
+        for chunk in rows.chunks(1_000) {
+            transcript::append(&backend.db, card_id, chunk, &mut next)
+                .await
+                .expect("入れられる");
+        }
+
+        for (target, expected) in [
+            (
+                "agent:a",
+                &["call", "agent:a", "deep", "agent:b", "call-b", "late-call"][..],
+            ),
+            ("agent:old", &["call-old", "agent:old", "o1", "o2"][..]),
+        ] {
+            let target = NodeId(target.to_string());
+            let (nodes, truncated) = transcript::subagent_tree(&backend.db, card_id, &target, 100)
+                .await
+                .expect("読める")
+                .expect("在る");
+            assert!(!truncated, "[{}] {}", backend.name, target.0);
+            assert_eq!(ids_of(&nodes), expected, "[{}]", backend.name);
+        }
+        backend.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn 上書きしても並びは動かない() {
     // 番号を振り直すと、結果が届いただけの古いツールコールが末尾へ飛び、画面が飛ぶ

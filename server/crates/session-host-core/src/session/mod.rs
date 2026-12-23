@@ -41,8 +41,8 @@ use crate::{
 use bytes::Bytes;
 use hooks_settings::HookSettings;
 use protocol::{
-    CardId, ClaudeSessionId, ContextUsage, ModelId, PendingPrompt, PermissionMode, ProjectId,
-    PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, Timestamp,
+    CardId, ClaudeSessionId, ContextUsage, ModelId, Node, PendingPrompt, PermissionMode, ProjectId,
+    PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, SubagentOutcome, Timestamp,
     a2s::KillOutcome,
     frame::{self, FrameKind},
     ipc::ParsedNode,
@@ -1195,6 +1195,7 @@ pub struct Session {
     /// 場所で、サーバに JSONL は存在しない（§3-3）ため、向こうへ置いても使えない。
     transcript_path: Mutex<Option<String>>,
     stale_source_noted: Mutex<Option<String>>,
+    subagents: Mutex<HashMap<String, SubagentOutcome>>,
     /// **利用者がダッシュボードから終わらせた**ことの印。立てるのは [`Session::kill`] だけで、
     /// 一度立つと下りない。
     ///
@@ -2826,6 +2827,40 @@ impl Session {
             .clone()
     }
 
+    fn store_subagents(&self, nodes: &[ParsedNode]) -> Changed {
+        let mut known = self.subagents.lock().expect("ロックが壊れていない");
+        for parsed in nodes {
+            if let Node::Subagent {
+                progress: Some(progress),
+                ..
+            } = &parsed.node.node
+            {
+                known.insert(parsed.node.id.0.clone(), progress.outcome);
+            }
+        }
+        let running = known
+            .values()
+            .filter(|outcome| **outcome == SubagentOutcome::Running)
+            .count();
+        self.set_subagent_active(u32::try_from(running).unwrap_or(u32::MAX))
+    }
+
+    fn forget_subagents(&self) -> Changed {
+        let mut known = self.subagents.lock().expect("ロックが壊れていない");
+        known.clear();
+        self.set_subagent_active(0)
+    }
+
+    fn set_subagent_active(&self, running: u32) -> Changed {
+        let mut meta = self.meta.lock().expect("ロックが壊れていない");
+        let mut changed = Changed::default();
+        if !matches!(meta.status, SessionStatus::Ended { .. }) && meta.subagent_active != running {
+            meta.subagent_active = running;
+            changed.status = true;
+        }
+        changed
+    }
+
     fn note_stale_source(&self, source: &str) -> bool {
         let mut noted = self
             .stale_source_noted
@@ -2987,8 +3022,8 @@ impl Session {
                 woke
             };
 
-        // **サブ待ちの出入りは画面が決める**（設計§14 読み替え）。フックの本数
-        // （`subagent_active`）は、サブがまだ生きているうちに 0 へ戻ることが実機で
+        // **サブ待ちの出入りは画面が決める**（設計§14 読み替え）。サブのフックの本数
+        // は、サブがまだ生きているうちに 0 へ戻ることが実機で
         // 分かっている——だから「解く」側を数に任せられない。
         //
         // **作業中も対象に入れる**（読み替え4）。サブのツールコールもメインと同じフックを
@@ -4629,6 +4664,7 @@ impl SessionManager {
             settings,
             transcript_path: Mutex::new(None),
             stale_source_noted: Mutex::new(None),
+            subagents: Mutex::default(),
             expected_exit: AtomicBool::new(false),
             end_waiters: Arc::default(),
             end_report: EndReportCell::default(),
@@ -6079,6 +6115,8 @@ impl SessionManager {
             }
             return;
         }
+        let changed = session.store_subagents(nodes);
+        self.publish(&session, changed);
         self.events.report_transcript(TranscriptReport {
             card_id,
             transcript_path: transcript_path.to_string(),
@@ -6118,9 +6156,11 @@ impl SessionManager {
 
     /// 巻き戻り（`/rewind`）を上へ報告する。
     pub fn report_transcript_reset(&self, card_id: CardId) {
-        if self.get(card_id).is_none() {
+        let Some(session) = self.get(card_id) else {
             return;
-        }
+        };
+        let changed = session.forget_subagents();
+        self.publish(&session, changed);
         self.events.reset_transcript(card_id);
     }
 
@@ -6626,6 +6666,7 @@ impl SessionManager {
                 let ok = ended_ok(exit.ok, expected, reported.is_some(), failed_to_start);
                 discounted_report = reported.is_some() && failed_to_start && !exit.ok && !expected;
                 meta.status = SessionStatus::Ended { ok };
+                meta.subagent_active = 0;
                 meta.last_activity_at = now_ms();
                 false
             }

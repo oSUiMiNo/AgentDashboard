@@ -38,9 +38,11 @@
 use crate::normalize::{self, Block};
 use crate::parse::{Kind, Record, truncate_text};
 use crate::stats::Stats;
-use protocol::{Node, NodeId, SubagentRef, ToolStatus, TreeNode};
+use protocol::{
+    Node, NodeId, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus, TreeNode,
+};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `agent-*.meta.json` から読んだ、サブエージェントの素性。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +56,7 @@ pub struct AgentMeta {
     /// 欠けている meta が実在するので `Option`
     pub spawn_depth: Option<u32>,
     pub transcript_path: String,
+    pub finished: bool,
 }
 
 /// ツールコール1件の、結果が届くまでの状態。
@@ -69,6 +72,157 @@ struct ToolCallState {
     ts: i64,
     /// 発行した時点の会話の枝。サブエージェントはこれを引き継ぐ
     branch: u32,
+    ending: Option<(i64, SubagentOutcome)>,
+}
+
+#[derive(Debug, Default)]
+struct AgentRun {
+    started_at: Option<i64>,
+    last_at: Option<i64>,
+    tools: HashSet<String>,
+    stop: Option<(i64, SubagentOutcome)>,
+    finished: bool,
+    node: Option<TreeNode>,
+    launched: bool,
+    reported: Option<Reported>,
+}
+
+type Reported = (SubagentOutcome, u32, Option<i64>, Option<i64>);
+
+impl AgentRun {
+    fn outcome(&self) -> SubagentOutcome {
+        match self.stop {
+            Some((at, outcome)) if self.last_at.is_none_or(|last| last <= at) => outcome,
+            _ if self.finished => SubagentOutcome::Completed,
+            _ => SubagentOutcome::Running,
+        }
+    }
+
+    fn update(&mut self) -> Option<TreeNode> {
+        let held = self.node.as_ref()?;
+        let outcome = self.outcome();
+        let tool_count = u32::try_from(self.tools.len()).unwrap_or(u32::MAX);
+        let ended_at = self.last_at.filter(|_| outcome != SubagentOutcome::Running);
+        let key = (outcome, tool_count, self.started_at, ended_at);
+        if self.reported == Some(key) {
+            return None;
+        }
+        let mut node = held.clone();
+        self.reported = Some(key);
+        if !self.launched {
+            node.ts = self.started_at.unwrap_or(node.ts);
+        }
+        if let Node::Subagent { progress, .. } = &mut node.node {
+            *progress = Some(SubagentProgress {
+                outcome,
+                started_at: self.started_at.unwrap_or(node.ts),
+                last_at: self.last_at.unwrap_or(node.ts),
+                tool_count,
+            });
+        }
+        Some(node)
+    }
+}
+
+const NOTICE_OPEN: &str = "<task-notification>";
+const NOTICE_CLOSE: &str = "</task-notification>";
+const NOTICE_BODIES: [(&str, &str); 3] = [
+    ("<summary>", "</summary>"),
+    ("<result>", "</result>"),
+    ("<event>", "</event>"),
+];
+
+fn task_notices(text: &str) -> Vec<(&str, SubagentOutcome)> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(NOTICE_OPEN) {
+        rest = &rest[at + NOTICE_OPEN.len()..];
+        let head_end = NOTICE_BODIES
+            .iter()
+            .map(|(open, _)| *open)
+            .chain([NOTICE_OPEN, NOTICE_CLOSE])
+            .filter_map(|mark| rest.find(mark))
+            .min()
+            .unwrap_or(rest.len());
+        let head = &rest[..head_end];
+        if let Some(status) = tag_values(head, "status").first() {
+            let outcome = match *status {
+                "completed" => SubagentOutcome::Completed,
+                "failed" => SubagentOutcome::Failed,
+                "cancelled" => SubagentOutcome::Cancelled,
+                "killed" | "stopped" => SubagentOutcome::Stopped,
+                _ => SubagentOutcome::Unknown,
+            };
+            found.extend(
+                tag_values(head, "task-id")
+                    .into_iter()
+                    .map(|id| (id, outcome)),
+            );
+        }
+        rest = past_bodies(&rest[head_end..]);
+    }
+    found
+}
+
+fn past_bodies(mut rest: &str) -> &str {
+    loop {
+        let end = [NOTICE_OPEN, NOTICE_CLOSE]
+            .iter()
+            .filter_map(|mark| rest.find(mark))
+            .min();
+        let body = NOTICE_BODIES
+            .iter()
+            .filter_map(|(open, close)| rest.find(open).map(|at| (at + open.len(), *close)))
+            .min_by_key(|(from, _)| *from)
+            .filter(|(from, _)| end.is_none_or(|end| *from <= end));
+        let Some((from, close)) = body else {
+            return rest;
+        };
+        let Some(length) = rest[from..].find(close) else {
+            return "";
+        };
+        rest = &rest[from + length + close.len()..];
+    }
+}
+
+fn tag_values<'a>(text: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    text.split(open.as_str())
+        .skip(1)
+        .filter_map(|part| part.split_once(close.as_str()))
+        .map(|(value, _)| value.trim())
+        .collect()
+}
+
+fn result_outcome(is_error: bool) -> SubagentOutcome {
+    if is_error {
+        SubagentOutcome::Failed
+    } else {
+        SubagentOutcome::Completed
+    }
+}
+
+fn forked_agent(record: &Record) -> Option<String> {
+    let result = record.tool_use_result()?;
+    (result.get("status")?.as_str()? == "forked")
+        .then(|| result.get("agentId")?.as_str().map(str::to_string))?
+}
+
+fn is_background_launch(record: &Record, content: &Value) -> bool {
+    let marked = record
+        .tool_use_result()
+        .and_then(|value| value.get("isAsync"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let text = content.as_str().or_else(|| {
+        content
+            .as_array()
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str)
+    });
+    marked || text.is_some_and(|text| text.starts_with("Async agent launched"))
 }
 
 impl ToolCallState {
@@ -267,6 +421,9 @@ pub struct SessionThreader {
     agent_branches: HashMap<String, u32>,
     /// マウント先がまだ決まらない meta。新しい索引が増えるたびに再挑戦する
     pending_metas: Vec<AgentMeta>,
+    runs: BTreeMap<String, AgentRun>,
+    launches: HashMap<String, String>,
+    active_agents: HashSet<String>,
     /// `uuid` を持たない未知レコードに振る通し番号
     synthetic_seq: u64,
     /// タイムスタンプが読めなかったときの代わり（0 にすると全部がエポックへ飛ぶ）
@@ -361,6 +518,7 @@ impl SessionThreader {
 
         // サブエージェントのファイルは、そのエージェントのルートの下に生える。
         // 一度 None で覚えてしまわないよう、根が判明した時点で必ず書き直す
+        let own_file = agent_id;
         let agent_id = agent_id.or(record.agent_id.as_deref());
         if let Some(agent_id) = agent_id {
             if let Some(root) = self.agent_roots.get(agent_id).cloned() {
@@ -369,10 +527,14 @@ impl SessionThreader {
         }
 
         match record.kind() {
-            Kind::Message => self.feed_message(source, record, ts),
+            Kind::Message => {
+                self.touch_agent(own_file, record.ts);
+                self.feed_message(source, own_file, record, ts)
+            }
             Kind::Transparent => {
                 if let Some(prompt) = record.absorbed_prompt() {
-                    return self.feed_message(source, &prompt, ts);
+                    self.touch_agent(own_file, record.ts);
+                    return self.feed_message(source, own_file, &prompt, ts);
                 }
                 // 表示はしないが、鎖は繋いでおく。ここで切ると、後続の未知レコードが
                 // 「どのあたりで起きたか」を見失って根に散らばる
@@ -404,9 +566,31 @@ impl SessionThreader {
         }
     }
 
+    pub fn take_subagent_updates(&mut self) -> Vec<TreeNode> {
+        self.runs
+            .values_mut()
+            .filter_map(AgentRun::update)
+            .collect()
+    }
+
+    pub fn set_agent_finished(&mut self, agent_id: &str, finished: bool) {
+        self.run(agent_id).finished = finished;
+    }
+
+    pub fn is_agent_running(&self, agent_id: &str) -> bool {
+        self.runs
+            .get(agent_id)
+            .is_none_or(|run| run.outcome() == SubagentOutcome::Running)
+    }
+
+    pub fn take_active_agents(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.active_agents)
+    }
+
     /// `agent-*.meta.json` を1件取り込む。
     pub fn feed_meta(&mut self, meta: AgentMeta) -> Vec<TreeNode> {
         let mut emitted = Vec::new();
+        self.set_agent_finished(&meta.agent_id, meta.finished);
         self.mount_agent(&meta, &mut emitted);
         emitted
     }
@@ -415,6 +599,43 @@ impl SessionThreader {
 
     fn file(&mut self, source: &str) -> &mut FileState {
         self.files.entry(source.to_string()).or_default()
+    }
+
+    fn run(&mut self, agent_id: &str) -> &mut AgentRun {
+        self.runs.entry(agent_id.to_string()).or_default()
+    }
+
+    fn touch_agent(&mut self, agent_id: Option<&str>, ts: Option<i64>) {
+        let Some(agent_id) = agent_id else {
+            return;
+        };
+        self.active_agents.insert(agent_id.to_string());
+        let run = self.run(agent_id);
+        let Some(ts) = ts else {
+            return;
+        };
+        run.started_at = Some(run.started_at.map_or(ts, |held| held.min(ts)));
+        run.last_at = Some(run.last_at.map_or(ts, |held| held.max(ts)));
+    }
+
+    fn stop_agent(&mut self, agent_id: &str, at: i64, outcome: SubagentOutcome) {
+        let run = self.run(agent_id);
+        if run.stop.is_none_or(|(held, _)| at >= held) {
+            run.stop = Some((at, outcome));
+        }
+    }
+
+    fn settle_launch(&mut self, tool_use_id: &str) {
+        let Some(agent_id) = self.launches.get(tool_use_id).cloned() else {
+            return;
+        };
+        if let Some((at, outcome)) = self
+            .tool_calls
+            .get(tool_use_id)
+            .and_then(|state| state.ending)
+        {
+            self.stop_agent(&agent_id, at, outcome);
+        }
     }
 
     /// **ノードは作らないが、鎖は繋いでおく**（`Kind::Transparent` と同じ手当て）。
@@ -540,7 +761,13 @@ impl SessionThreader {
         Some(node)
     }
 
-    fn feed_message(&mut self, source: &str, record: &Record, ts: i64) -> Vec<TreeNode> {
+    fn feed_message(
+        &mut self,
+        source: &str,
+        agent_id: Option<&str>,
+        record: &Record,
+        ts: i64,
+    ) -> Vec<TreeNode> {
         let root = self.files.get(source).and_then(|file| file.root.clone());
         let blocks = normalize::blocks(record);
         // 誰が入れたか（`人が打っていないものを、人の発言として出さない` 設計§1）。
@@ -610,6 +837,11 @@ impl SessionThreader {
                     last_emitted = Some(node_id);
                 }
                 Block::UserText(text) => {
+                    if origin == protocol::MessageOrigin::TaskNotification {
+                        for (agent, outcome) in task_notices(&text) {
+                            self.stop_agent(agent, ts, outcome);
+                        }
+                    }
                     // 展開後の中身なら、**新しい行にせず本体の吹き出しへ入れる**（設計§3-1）
                     if let Some(node) = self.absorb_expansion(source, record, &text) {
                         last_emitted = Some(node.id.clone());
@@ -752,7 +984,16 @@ impl SessionThreader {
                         subagent: None,
                         ts,
                         branch,
+                        ending: None,
                     };
+                    if let Some(agent_id) = agent_id {
+                        let key = if id.is_empty() {
+                            state.node_id.0.clone()
+                        } else {
+                            id.clone()
+                        };
+                        self.run(agent_id).tools.insert(key);
+                    }
                     emitted.push(state.to_tree_node());
                     if !id.is_empty() {
                         self.tool_calls.insert(id, state);
@@ -769,6 +1010,9 @@ impl SessionThreader {
                     // 結果は自分ではノードにならず、対応するツールコールへ合流する。
                     // 同じIDのノードを結果入りで送り直す（upsert 契約）
                     if let Some(state) = self.tool_calls.get_mut(&tool_use_id) {
+                        if !is_background_launch(record, &content) {
+                            state.ending = Some((ts, result_outcome(is_error)));
+                        }
                         // top-level の toolUseResult があればそちらを使う。Edit の
                         // structuredPatch のような差分表示に必要な情報はこちらにしかない
                         state.result = Some(match record.tool_use_result() {
@@ -783,6 +1027,10 @@ impl SessionThreader {
                         emitted.push(state.to_tree_node());
                     }
                     self.index_agent_from_result(record, &tool_use_id, &mut emitted);
+                    self.settle_launch(&tool_use_id);
+                    if let Some(agent_id) = forked_agent(record) {
+                        self.stop_agent(&agent_id, ts, result_outcome(is_error));
+                    }
                 }
             }
         }
@@ -1099,16 +1347,30 @@ impl SessionThreader {
             .insert(meta.agent_id.clone(), node_id.clone());
         self.agent_branches.insert(meta.agent_id.clone(), branch);
 
-        emitted.push(TreeNode {
+        let launched_at = tool_use_id
+            .as_ref()
+            .and_then(|id| self.tool_calls.get(id))
+            .map(|state| state.ts);
+        let node = TreeNode {
             id: node_id.clone(),
             parent: parent.clone(),
             node: Node::Subagent {
                 agent_type: meta.agent_type.clone(),
                 spawn_depth,
+                progress: None,
             },
-            ts: self.last_ts,
+            ts: launched_at.unwrap_or(self.last_ts),
             branch,
-        });
+        };
+        emitted.push(node.clone());
+        let run = self.run(&meta.agent_id);
+        run.node = Some(node);
+        run.launched = launched_at.is_some();
+        if let Some(tool_use_id) = tool_use_id.as_ref() {
+            self.launches
+                .insert(tool_use_id.clone(), meta.agent_id.clone());
+            self.settle_launch(tool_use_id);
+        }
 
         // 親のツールコールに「ここに子ツリーがある」ことを書き戻す（upsert）
         if let Some(tool_use_id) = tool_use_id {
@@ -1345,6 +1607,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: Some(1),
             transcript_path: "/p/s/subagents/agent-1.jsonl".to_string(),
+            finished: false,
         });
         let subagent = mounted
             .iter()
@@ -1855,6 +2118,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: Some(1),
             transcript_path: "/p/s/subagents/agent-a1.jsonl".to_string(),
+            finished: false,
         });
 
         assert_eq!(kinds(&mounted), vec!["subagent", "tool"]);
@@ -1884,6 +2148,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: Some(1),
             transcript_path: "/p/s/subagents/agent-a1.jsonl".to_string(),
+            finished: false,
         });
         let child = threader.feed_meta(AgentMeta {
             agent_id: "a2".to_string(),
@@ -1892,6 +2157,7 @@ mod tests {
             parent_agent_id: Some("a1".to_string()),
             spawn_depth: Some(2),
             transcript_path: "/p/s/subagents/agent-a2.jsonl".to_string(),
+            finished: false,
         });
 
         assert_eq!(child[0].parent.as_ref(), Some(&parent[0].id));
@@ -1912,6 +2178,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: Some(1),
             transcript_path: "/p/s/subagents/agent-a1.jsonl".to_string(),
+            finished: false,
         });
         assert!(early.is_empty(), "まだマウント先が無いので発行しない");
 
@@ -1934,6 +2201,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: None,
             transcript_path: "/p/s/subagents/agent-a1.jsonl".to_string(),
+            finished: false,
         });
         assert_eq!(kinds(&mounted), vec!["subagent"]);
         assert!(mounted[0].parent.is_none());
@@ -1954,6 +2222,7 @@ mod tests {
             parent_agent_id: None,
             spawn_depth: Some(1),
             transcript_path: "/p/s/subagents/agent-a1.jsonl".to_string(),
+            finished: false,
         });
 
         let record = parse_line(
@@ -2937,5 +3206,463 @@ mod 巻き戻しの分かれ目 {
                 "送り直しでも印が残る"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod サブエージェントの状態 {
+    #![allow(non_snake_case)]
+    use super::*;
+    use crate::parse::parse_line;
+    use protocol::{SubagentOutcome, SubagentProgress};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    const MAIN: &str = "/p/s.jsonl";
+
+    fn 時刻(秒: u32) -> String {
+        format!("2026-01-01T00:{:02}:{:02}.000Z", 秒 / 60, 秒 % 60)
+    }
+
+    fn ミリ秒(秒: u32) -> i64 {
+        parse_line(&json!({"type":"user","timestamp": 時刻(秒)}).to_string())
+            .ts
+            .expect("時刻が読める")
+    }
+
+    fn 呼び出し(uuid: &str, 秒: u32, tool_use_id: &str) -> String {
+        json!({"type":"assistant","uuid":uuid,"timestamp":時刻(秒),"message":{"content":[
+            {"type":"tool_use","id":tool_use_id,"name":"Agent","input":{"description":"調べる"}}]}})
+        .to_string()
+    }
+
+    fn 道具(uuid: &str, 秒: u32, tool_use_id: &str) -> String {
+        json!({"type":"assistant","uuid":uuid,"timestamp":時刻(秒),"message":{"content":[
+            {"type":"tool_use","id":tool_use_id,"name":"Read","input":{}}]}})
+        .to_string()
+    }
+
+    fn 本文(uuid: &str, 秒: u32) -> String {
+        json!({"type":"assistant","uuid":uuid,"timestamp":時刻(秒),
+            "message":{"content":[{"type":"text","text":"途中の本文"}]}})
+        .to_string()
+    }
+
+    fn 結果(uuid: &str, 秒: u32, tool_use_id: &str, text: &str, extra: Value) -> String {
+        let mut line = json!({"type":"user","uuid":uuid,"timestamp":時刻(秒),"message":{"content":[
+            {"type":"tool_result","tool_use_id":tool_use_id,
+             "content":[{"type":"text","text":text}]}]}});
+        if let (Some(line), Some(extra)) = (line.as_object_mut(), extra.as_object()) {
+            line.extend(extra.clone());
+        }
+        line.to_string()
+    }
+
+    fn 背景の結果(uuid: &str, 秒: u32, tool_use_id: &str, agent: &str) -> String {
+        結果(
+            uuid,
+            秒,
+            tool_use_id,
+            "Async agent launched successfully.",
+            json!({"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":agent}}),
+        )
+    }
+
+    fn 知らせ(uuid: &str, 秒: u32, text: &str) -> String {
+        json!({"type":"user","uuid":uuid,"timestamp":時刻(秒),
+            "origin":{"kind":"task-notification"},"message":{"content":text}})
+        .to_string()
+    }
+
+    fn 知らせの文(ids: &[&str], status: &str) -> String {
+        let ids: String = ids
+            .iter()
+            .map(|id| format!("<task-id>{id}</task-id>\n"))
+            .collect();
+        format!(
+            "<task-notification>\n{ids}<status>{status}</status>\n<summary>終わり</summary>\n</task-notification>"
+        )
+    }
+
+    fn file_of(agent: &str) -> String {
+        format!("/p/s/subagents/agent-{agent}.jsonl")
+    }
+
+    fn meta(agent: &str, tool_use_id: Option<&str>, parent: Option<&str>) -> AgentMeta {
+        AgentMeta {
+            agent_id: agent.to_string(),
+            agent_type: "Explore".to_string(),
+            tool_use_id: tool_use_id.map(str::to_string),
+            parent_agent_id: parent.map(str::to_string),
+            spawn_depth: None,
+            transcript_path: file_of(agent),
+            finished: false,
+        }
+    }
+
+    struct 台 {
+        threader: SessionThreader,
+        rows: BTreeMap<String, TreeNode>,
+    }
+
+    impl 台 {
+        fn new() -> Self {
+            Self {
+                threader: SessionThreader::new(),
+                rows: BTreeMap::new(),
+            }
+        }
+
+        fn 本体(&mut self, line: &str) -> &mut Self {
+            self.threader.feed_record(MAIN, None, &parse_line(line));
+            self
+        }
+
+        fn 相手(&mut self, agent: &str, line: &str) -> &mut Self {
+            self.threader
+                .feed_record(&file_of(agent), Some(agent), &parse_line(line));
+            self
+        }
+
+        fn meta(&mut self, meta: AgentMeta) -> &mut Self {
+            self.threader.feed_meta(meta);
+            self
+        }
+
+        fn 起こす(&mut self, agent: &str, 秒: u32) -> &mut Self {
+            let call = format!("toolu_{agent}");
+            self.meta(meta(agent, Some(&call), None));
+            self.本体(&呼び出し(&format!("call-{agent}"), 秒, &call))
+        }
+
+        fn 背景で起こす(&mut self, agent: &str, 秒: u32) -> &mut Self {
+            self.起こす(agent, 秒);
+            self.本体(&背景の結果(
+                &format!("launched-{agent}"),
+                秒 + 1,
+                &format!("toolu_{agent}"),
+                agent,
+            ))
+        }
+
+        fn 締める(&mut self) -> usize {
+            let updates = self.threader.take_subagent_updates();
+            let count = updates.len();
+            for node in updates {
+                self.rows.insert(node.id.0.clone(), node);
+            }
+            count
+        }
+
+        fn 状態(&mut self, agent: &str) -> SubagentProgress {
+            self.締める();
+            match &self
+                .rows
+                .get(&format!("agent:{agent}"))
+                .expect("行がある")
+                .node
+            {
+                Node::Subagent {
+                    progress: Some(progress),
+                    ..
+                } => progress.clone(),
+                other => panic!("状態の無い行: {other:?}"),
+            }
+        }
+
+        fn 結末(&mut self, agent: &str) -> SubagentOutcome {
+            self.状態(agent).outcome
+        }
+    }
+
+    #[test]
+    fn 一通の知らせの複数の番号は全員を止める() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1).背景で起こす("a2", 3);
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+        台.本体(&知らせ("n1", 10, &知らせの文(&["a1", "a2"], "stopped")));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Stopped);
+        assert_eq!(台.結末("a2"), SubagentOutcome::Stopped);
+    }
+
+    #[test]
+    fn 一つの文に並んだ知らせは一つずつ読む() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1).背景で起こす("a2", 3);
+        let text = format!(
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]\n{}\n{}",
+            知らせの文(&["a1"], "completed"),
+            知らせの文(&["a2"], "failed")
+        );
+        台.本体(&知らせ("n1", 10, &text));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+        assert_eq!(台.結末("a2"), SubagentOutcome::Failed);
+    }
+
+    #[test]
+    fn 知らせの結末を読み替える() {
+        for (status, outcome) in [
+            ("completed", SubagentOutcome::Completed),
+            ("failed", SubagentOutcome::Failed),
+            ("cancelled", SubagentOutcome::Cancelled),
+            ("killed", SubagentOutcome::Stopped),
+            ("stopped", SubagentOutcome::Stopped),
+            ("paused", SubagentOutcome::Unknown),
+        ] {
+            let mut 台 = 台::new();
+            台.背景で起こす("a1", 1);
+            台.本体(&知らせ("n1", 10, &知らせの文(&["a1"], status)));
+            assert_eq!(台.結末("a1"), outcome, "{status}");
+        }
+    }
+
+    #[test]
+    fn statusの無い知らせでは終わらない() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.本体(&知らせ(
+            "n1",
+            10,
+            "<task-notification>\n<task-id>a1</task-id>\n<summary>途中</summary>\n<event><status>completed</status></event>\n</task-notification>",
+        ));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+    }
+
+    #[test]
+    fn 本文の中の番号と結末は拾わない() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1)
+            .背景で起こす("a2", 3)
+            .背景で起こす("a3", 5);
+        let text = format!(
+            "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary><task-id>a2</task-id></summary>\n<result>引用：{}\n<task-id>a3</task-id><status>failed</status></result>\n</task-notification>",
+            知らせの文(&["a2"], "failed")
+        );
+        台.本体(&知らせ("n1", 10, &text));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+        assert_eq!(台.結末("a2"), SubagentOutcome::Running);
+        assert_eq!(台.結末("a3"), SubagentOutcome::Running);
+    }
+
+    #[test]
+    fn 人が引用した知らせでは終わらない() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.本体(
+            &json!({"type":"user","uuid":"h1","timestamp":時刻(10),"origin":{"kind":"human"},
+                "message":{"content":知らせの文(&["a1"], "completed")}})
+            .to_string(),
+        );
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+    }
+
+    #[test]
+    fn 作業の途中に届いた知らせでも終わる() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.本体(
+            &json!({"type":"attachment","uuid":"q1","timestamp":時刻(10),"attachment":{
+                "type":"queued_command","commandMode":"task-notification",
+                "origin":{"kind":"task-notification"},
+                "prompt":知らせの文(&["a1"], "completed")}})
+            .to_string(),
+        );
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+    }
+
+    #[test]
+    fn 相手のファイルに届いた知らせで入れ子が終わる() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.meta(meta("b1", Some("toolu_b1"), Some("a1")));
+        台.相手("a1", &呼び出し("c1", 3, "toolu_b1"));
+        台.相手(
+            "a1",
+            &結果(
+                "r1",
+                4,
+                "toolu_b1",
+                "Async agent launched successfully. (internal)",
+                json!({}),
+            ),
+        );
+        assert_eq!(
+            台.結末("b1"),
+            SubagentOutcome::Running,
+            "背景の起動は終わりではない"
+        );
+        台.相手("b1", &本文("t1", 5));
+        assert_eq!(台.結末("b1"), SubagentOutcome::Running);
+
+        台.相手("a1", &知らせ("n1", 9, &知らせの文(&["b1"], "completed")));
+        assert_eq!(台.結末("b1"), SubagentOutcome::Completed);
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+    }
+
+    #[test]
+    fn 前景の相手はツールの結果で終わる() {
+        let mut 台 = 台::new();
+        台.起こす("a1", 1).起こす("a2", 2);
+        台.本体(&結果(
+            "r1",
+            8,
+            "toolu_a1",
+            "報告",
+            json!({"toolUseResult":{"status":"completed","agentId":"a1"}}),
+        ));
+        let mut 失敗 = 結果("r2", 9, "toolu_a2", "boom", json!({}));
+        失敗 = 失敗.replace(
+            r#""type":"tool_result""#,
+            r#""type":"tool_result","is_error":true"#,
+        );
+        台.本体(&失敗);
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+        assert_eq!(台.結末("a2"), SubagentOutcome::Failed);
+    }
+
+    #[test]
+    fn スキルから分かれた相手は起こした印が無くてもスキルの結果で終わる() {
+        let 分かれた = |agent: &str| json!({"toolUseResult":{"status":"forked","commandName":"review","agentId":agent}});
+        let mut 台 = 台::new();
+        台.meta(meta("a1", None, None));
+        台.相手("a1", &本文("t1", 3));
+        台.本体(&呼び出し("c1", 1, "toolu_s1"));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+        台.本体(&結果("r1", 8, "toolu_s1", "済み", 分かれた("a1")));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+
+        台.meta(meta("a2", None, Some("a1")));
+        台.相手("a1", &呼び出し("c2", 10, "toolu_s2"));
+        台.相手("a2", &本文("t2", 12));
+        台.相手("a1", &結果("r2", 14, "toolu_s2", "済み", 分かれた("a2")));
+        assert_eq!(台.結末("a2"), SubagentOutcome::Completed);
+    }
+
+    #[test]
+    fn metaより先に読んだ結果でも終わる() {
+        let mut 台 = 台::new();
+        台.本体(&呼び出し("c1", 1, "toolu_a1"));
+        台.本体(&結果("r1", 8, "toolu_a1", "報告", json!({})));
+        台.meta(meta("a1", Some("toolu_a1"), None));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+    }
+
+    #[test]
+    fn 終わった後に続きが動いたら実行中に戻り次の知らせで終わる() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.相手("a1", &本文("t1", 3));
+        台.本体(&知らせ("n1", 5, &知らせの文(&["a1"], "completed")));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+
+        台.相手("a1", &本文("t2", 20));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+
+        台.本体(&知らせ("n2", 25, &知らせの文(&["a1"], "killed")));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Stopped);
+    }
+
+    #[test]
+    fn 届く順が時刻の順と違っても結果は同じ() {
+        let 本体の行 = [
+            知らせ("n1", 30, &知らせの文(&["a1"], "failed")),
+            知らせ("n0", 10, &知らせの文(&["a1"], "completed")),
+        ];
+        let 相手の行 = [本文("t1", 3), 道具("t2", 25, "toolu_x")];
+        let mut 本体が先 = 台::new();
+        本体が先.背景で起こす("a1", 1);
+        for line in &本体の行 {
+            本体が先.本体(line);
+        }
+        for line in &相手の行 {
+            本体が先.相手("a1", line);
+        }
+        let mut 相手が先 = 台::new();
+        相手が先.背景で起こす("a1", 1);
+        for line in &相手の行 {
+            相手が先.相手("a1", line);
+        }
+        for line in 本体の行.iter().rev() {
+            相手が先.本体(line);
+        }
+        let expected = SubagentProgress {
+            outcome: SubagentOutcome::Failed,
+            started_at: ミリ秒(3),
+            last_at: ミリ秒(25),
+            tool_count: 1,
+        };
+        assert_eq!(本体が先.状態("a1"), expected);
+        assert_eq!(相手が先.状態("a1"), expected);
+    }
+
+    #[test]
+    fn ツールは自分の分だけを一度ずつ数える() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.meta(meta("b1", Some("toolu_b1"), Some("a1")));
+        台.相手("a1", &道具("t1", 3, "toolu_1"));
+        台.相手("a1", &道具("t1", 3, "toolu_1"));
+        台.相手("a1", &呼び出し("c1", 4, "toolu_b1"));
+        台.相手("b1", &道具("u1", 5, "toolu_2"));
+        台.相手("b1", &道具("u2", 6, "toolu_3"));
+        台.相手("b1", &道具("u3", 7, "toolu_4"));
+        assert_eq!(台.状態("a1").tool_count, 2);
+        assert_eq!(台.状態("b1").tool_count, 3);
+    }
+
+    #[test]
+    fn finishedが付けば終わる() {
+        let mut 台 = 台::new();
+        台.meta(AgentMeta {
+            finished: true,
+            ..meta("a1", None, None)
+        });
+        台.相手("a1", &本文("t1", 3));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+    }
+
+    #[test]
+    fn finishedの相手は知らせが最後の発言より後ならその結果() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.threader.set_agent_finished("a1", true);
+        台.相手("a1", &本文("t1", 3));
+        台.本体(&知らせ("n1", 5, &知らせの文(&["a1"], "failed")));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Failed);
+        台.相手("a1", &本文("t2", 9));
+        assert_eq!(台.結末("a1"), SubagentOutcome::Completed);
+        台.threader.set_agent_finished("a1", false);
+        assert_eq!(台.結末("a1"), SubagentOutcome::Running);
+    }
+
+    #[test]
+    fn 行の時刻は起こした呼び出しの時刻() {
+        let mut 台 = 台::new();
+        台.本体(&呼び出し("c1", 2, "toolu_a1"));
+        台.本体(&本文("x", 50));
+        台.meta(meta("a1", Some("toolu_a1"), None));
+        台.meta(meta("s1", None, None));
+        台.相手("s1", &本文("t1", 33));
+        台.締める();
+        assert_eq!(台.rows["agent:a1"].ts, ミリ秒(2));
+        assert_eq!(台.rows["agent:s1"].ts, ミリ秒(33));
+    }
+
+    #[test]
+    fn 変わった相手だけを出し直す() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1).背景で起こす("a2", 3);
+        assert_eq!(台.締める(), 2);
+        assert_eq!(台.締める(), 0);
+        台.相手("a1", &本文("t1", 5));
+        assert_eq!(台.締める(), 1, "最初の発言で始まりの時刻が決まる");
+        台.相手("a1", &本文("t2", 6));
+        assert_eq!(
+            台.締める(),
+            0,
+            "実行中の相手は時刻が進むだけでは出し直さない"
+        );
+        台.相手("a1", &道具("t3", 7, "toolu_1"));
+        assert_eq!(台.締める(), 1);
     }
 }
