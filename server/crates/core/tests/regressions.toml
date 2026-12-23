@@ -3034,7 +3034,7 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "1つの依頼の畳みを開いたとき、途中の報告はそのまま読め、その間の作業は小さい畳みに分かれ、全体が1枚の面で包まれて終わりのボタンで閉じられる。開いて読んでいる間に次の返事が届いても閉じず、検索からは小さい畳みの奥まで開ける"
+behavior    = "1つの依頼の畳みを開いたとき、途中の報告はそのまま読め、その間の作業は小さい畳みに分かれ、全体が面で包まれて終わりのボタンで閉じられる。開いて読んでいる間に次の返事が届いても閉じず、検索からは小さい畳みの奥まで開ける"
 gate        = "unit"
 tests       = [
   { file = "web/src/stores/transcript.test.ts", name = "閉じていれば1つの畳みと最終回答だけ。開くと、途中の報告と、その間の小さい畳みが今までどおり並ぶ" },
@@ -3043,7 +3043,7 @@ tests       = [
   { file = "web/src/stores/transcript.test.ts", name = "後ろの畳みを開いて読んでいる間に前の報告が途中に変わったら、外を開いた形にして中身を見せ続ける" },
   { file = "web/src/stores/transcript.test.ts", name = "履歴の検索で、中の小さい畳みの奥の行まで開ける" },
   { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "開くと中が1枚の面で包まれ、終わりのボタンで畳みへ戻る" },
-  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "中の小さい畳みを開いても、面は外の畳み1枚のまま増えない" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.fold.test.tsx", name = "中の小さい畳みを開いたとき、その範囲に1段違う面が1枚重なり、外の面と字下げは変わらない" },
 ]
 breaks_when = "transcript.ts で1つずつ当てた：開いた中を分けない（7件が赤）／外を閉じても中を残す（1件）／開いたときに中の1つ目を開いた印を付けない（1件）／中が開いていても外を開かない（1件）／面の範囲を記録しない（3件）"
 verified    = true
@@ -3443,6 +3443,17 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "末尾で読んでいるとき、後着の長い差分とその収納で走る人が入力欄に潜らない" },
 ]
 breaks_when = "useFoldReveal.ts の restore で、位置を合わせる基準の行を `visible.find(id => …)` から `visible.find(() => false)` にすると、名指しの「上端の長い差分をしまっても…」が「expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)」で落ちる（Expected: <= 2・Received: 313。差分が縮んだ分だけ次の回答が上へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "中の小さい畳み・まとめ行・巻き戻す前の枝を開いたとき、開いた範囲の始まりと終わりを段つきで数え、閉じると元に戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "中の小さい畳みとまとめ行を開いたとき、その範囲も1段深い面の範囲として数え、閉じると外の1つに戻る" },
+  { file = "web/src/stores/transcript.test.ts", name = "巻き戻す前の枝を開いたとき、見出しから枝の終わりまでを面の範囲として数え、いまの枝は含めない" },
+]
+breaks_when = "transcript.ts の withPlane へ渡す条件を1つずつ false にした：小さい畳み（この1件と TranscriptTree.fold.test.tsx の1件が赤）／まとめ行（1件）／巻き戻す前の枝（1件）"
 verified    = true
 
 [[entry]]
@@ -3894,6 +3905,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "畳みを開いたとき、開いた範囲が地と見分けられる濃さの面で包まれる。中の小さい畳みとまとめ行を開いた範囲も、外の面の内側に収まる別の濃さの面になる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "パソコンの幅で、畳みを開いたとき、開いた範囲が地と見分けられる濃さの面で包まれ、中の畳みとまとめ行を開いた範囲も、その内側に収まる別の濃さの面になる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "スマホの幅で、畳みを開いたとき、開いた範囲が地と見分けられる濃さの面で包まれ、中の畳みとまとめ行を開いた範囲も、その内側に収まる別の濃さの面になる" },
+]
+breaks_when = "index.css で --fold-plane を前の色（card 70%）へ戻した形を当てると「地と見分けられる濃さ」で、--fold-plane-inner を外の面と同じ色にすると「2段目が外の面と見分けられる」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "畳みを開いたときは、途中の発言が最終回答と同じ字の色で（思考とは別の色で）、人以外の吹き出しが外にいたときと同じ見た目で出る。ストリームで届いたこれらは、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る"
 gate        = "e2e"
 tests       = [
@@ -3926,6 +3948,23 @@ tests       = [
 ]
 breaks_when = "（未検証）atMention.ts で、閉じる引用符を後ろの文から探す形へ戻すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末で選んだ字のコピーの知らせは、いま触っているタブで写せなかったときだけ、押して写すボタンとして出し、放っておけば8秒で消える。別のタブや、触っていないセッションには出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/osc52.test.ts", name = "いちばん最後にキーかポインタで触った区画のカードだけを写し、ほかのカードの合図には何もしない" },
+  { file = "web/src/lib/osc52.test.ts", name = "同じカードを開いた別のタブへ移ったときは、少し前に触っていても、後ろのタブでは何もしない" },
+  { file = "web/src/lib/osc52.test.ts", name = "触ってから少し遅れて届いた合図は勝手に写さず、押して写すかを聞く。もっと後なら何もしない" },
+  { file = "web/src/lib/osc52.test.ts", name = "長くなぞって選んだとき、押した瞬間から時間が経っていても、離した直後なら写す" },
+  { file = "web/src/components/TerminalPane/TerminalPane.test.tsx", name = "この端末で字を選んでいないときに届いた合図では、写さず、知らせも出さない（並んだ別のセッションや、別のタブで選んだ字）" },
+  { file = "web/src/components/TerminalPane/TerminalPane.test.tsx", name = "端末が隠れているときに写せなかったら、後で端末を開いたときに古い知らせを見せず、セッションの断りにだけ出す" },
+  { file = "web/src/components/TerminalPane/CopyAsk.test.tsx", name = "放っておけば8秒で消える。マウスを載せている間は消えない" },
+  { file = "web/src/components/TerminalPane/CopyAsk.test.tsx", name = "押しても写せなかったときは、字を選んで取れるように、閉じるまで残す" },
+]
+breaks_when = "1つずつ当てた：osc52.ts でカードの一致を見ない（2件が赤）／文書の焦点を見ない（1件）／離した時刻を見ない（1件）／いつでも ask を返す（1件）／TerminalPane.tsx で隠れているかを見ない（1件）／CopyAsk.tsx で時間切れを付けない・失敗しても時間切れにする（各1件）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
