@@ -193,15 +193,13 @@ function useSubagentDetail(cardId: CardId, nodeId: NodeId | null) {
     if (key === null || nodeId === null) {
       return
     }
-    let here = true
-    void fetchSubagentDetail(cardId, nodeId).then((answer) => {
-      if (here) {
+    const leaving = new AbortController()
+    void fetchSubagentDetail(cardId, nodeId, leaving.signal).then((answer) => {
+      if (!leaving.signal.aborted) {
         setAnswered({ key, answer })
       }
     })
-    return () => {
-      here = false
-    }
+    return () => leaving.abort()
   }, [cardId, nodeId, key])
 
   const answer = key !== null && answered?.key === key ? answered.answer : null

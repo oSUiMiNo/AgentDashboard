@@ -17,10 +17,10 @@ function isTreeNode(value: unknown): value is TreeNode {
   return typeof id === 'string' && typeof node === 'object' && node !== null && typeof (node as { kind?: unknown }).kind === 'string'
 }
 
-async function ask(url: string): Promise<SubagentDetail> {
+async function ask(url: string, signal?: AbortSignal): Promise<SubagentDetail> {
   let response: Response
   try {
-    response = await fetch(url)
+    response = await fetch(url, { signal })
   } catch {
     return { ok: false, reason: 'サーバに繋がりませんでした' }
   }
@@ -52,6 +52,6 @@ export async function fetchSubagentRoster(cardId: CardId): Promise<TreeNode[] | 
   return answer.ok ? answer.nodes : null
 }
 
-export function fetchSubagentDetail(cardId: CardId, nodeId: NodeId): Promise<SubagentDetail> {
-  return ask(`${urlOf(cardId)}/${encodeURIComponent(nodeId)}`)
+export function fetchSubagentDetail(cardId: CardId, nodeId: NodeId, signal: AbortSignal): Promise<SubagentDetail> {
+  return ask(`${urlOf(cardId)}/${encodeURIComponent(nodeId)}`, signal)
 }

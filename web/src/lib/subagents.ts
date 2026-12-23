@@ -264,6 +264,9 @@ export function deriveSubagents(
     } else {
       stops ??= stoppedByAgent(nodes)
       outcome = guessedOutcome(item, parent, stops.get(item.id.replace(/^agent:/, '')), lastAt)
+      if (outcome === 'running' && !nodes.has(item.id)) {
+        outcome = 'unknown'
+      }
     }
     if (ended && outcome === 'running') {
       outcome = progress ? 'stopped' : 'unknown'

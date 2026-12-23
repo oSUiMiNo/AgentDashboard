@@ -368,6 +368,17 @@ describe('状態はパーサが決めた物を正とする（progress）', () =>
       ['agent:new', '手元の呼び出し', 'completed', 3],
     ])
   })
+
+  it('手元に無く状態も載っていない古い相手は、背景で起こした印があっても「実行中」と推測せず「結果不明」にする。状態が届けばそれを出す', () => {
+    const { nodes, children } = build([])
+    const launch = { kind: 'tool_call', name: 'Agent', input: {}, result: { isAsync: true, agentId: 'old' }, status: 'ok', subagent: null } as Node
+    const outcomes = (node: Node) =>
+      deriveSubagents(nodes, children, {
+        roster: new Map([item('t-old', null, launch, 100), item('agent:old', 't-old', node, 101)].map((one) => [one.id, one])),
+      }).map((one) => [one.outcome, one.running])
+    expect(outcomes(sub())).toEqual([['unknown', false]])
+    expect(outcomes(sub(progress('running')))).toEqual([['running', true]])
+  })
 })
 
 describe('progress が無い古い記録の推測', () => {

@@ -632,15 +632,15 @@ describe('手元に行が足りない相手の中身は、サーバから取る'
   ]
 
   let requests: string[] = []
-  let detailReply: () => Promise<Response>
+  let detailReply: (signal?: AbortSignal | null) => Promise<Response>
   const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
   beforeEach(() => {
     requests = []
     detailReply = async () => ok({ nodes: detail, truncated: false })
-    vi.stubGlobal('fetch', (url: string) => {
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       requests.push(String(url))
-      return String(url).endsWith('/subagents') ? Promise.resolve(ok({ nodes: roster })) : detailReply()
+      return String(url).endsWith('/subagents') ? Promise.resolve(ok({ nodes: roster })) : detailReply(init?.signal)
     })
   })
 
@@ -711,13 +711,19 @@ describe('手元に行が足りない相手の中身は、サーバから取る'
     expect(detailRequests()).toHaveLength(2)
   })
 
-  it('画面を離れた後に届いた答えは捨てる', async () => {
+  it('取っている途中で画面を離れたら、サーバへ取りやめを伝え、後から届いた答えも捨てる', async () => {
     let release: (value: Response) => void = () => {}
-    detailReply = () => new Promise((resolve) => (release = resolve))
+    let asked: AbortSignal | null | undefined
+    detailReply = (signal) => {
+      asked = signal
+      return new Promise((resolve) => (release = resolve))
+    }
     const u = user()
     render(<Harness />)
     await 古い相手を開く(u)
+    expect(asked?.aborted).toBe(false)
     await u.click(screen.getByTestId('subagent-back'))
+    expect(asked?.aborted).toBe(true)
     await act(async () => release(ok({ nodes: detail, truncated: false })))
     expect(screen.queryByTestId('subagent-viewer')).toBeNull()
     expect(getRows(subagentViewId(CARD, 'agent:old'))).toEqual([])
