@@ -20,6 +20,16 @@ afterAll(async () => {
   if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
 }, milkdownTimerMs + 2_000)
 
+const virtualListScrollResetMs = 150
+const realNow = performance.now.bind(performance)
+const realSetTimeout = globalThis.setTimeout
+let lastScroll = -Infinity
+globalThis.addEventListener('scroll', () => { lastScroll = realNow() }, true)
+afterAll(async () => {
+  const remaining = lastScroll + virtualListScrollResetMs + 50 - realNow()
+  if (remaining > 0) await new Promise((resolve) => realSetTimeout(resolve, remaining))
+})
+
 if (typeof globalThis.IntersectionObserver === 'undefined') {
   globalThis.IntersectionObserver = class implements IntersectionObserver {
     readonly root = null
