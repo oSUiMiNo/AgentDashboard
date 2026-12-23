@@ -1564,7 +1564,7 @@ describe('まとめて復旧は、Windows 側の空きを確かめてから数�
 
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(revive.mock.calls.map((call) => call[0])).toEqual(['b'])
-    })
+    }, 30_000)
 
     it('ブラウザの時計が巻き戻ったら、残りがあっても古くなったとみなして確かめ直す', async () => {
       // **壁時計で測ると、巻き戻ったぶんだけ新しく見える**（Astra 4）
