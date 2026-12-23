@@ -232,6 +232,32 @@ describe('ほかの版・合成の画面', () => {
     expect(prose(screen)).toContain('Do you want to create report.txt?')
   })
 
+  it('コマンドの許可：字下げしたコマンドと説明は、つなげずに画面の行のまま出す', () => {
+    const text = [
+      '● 古いビルドを片付けます。',
+      '─'.repeat(100),
+      ' Bash command',
+      '',
+      '   rm -rf /tmp/old-build',
+      '   Remove the old build folder',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+      '',
+      ' tab to amend · esc to cancel',
+    ].join('\n')
+    const screen = parseRelayScreen(text)
+    expect(screen.title).toBe('Bash command')
+    expect(prose(screen)).toEqual(['Do you want to proceed?'])
+    const [command] = screen.before.filter((block) => block.kind === 'mono')
+    expect(screen.lines.slice(command.start, command.end).map((line) => line.trim())).toEqual([
+      'rm -rf /tmp/old-build',
+      'Remove the old build folder',
+    ])
+    expect(names(screen)).toEqual(['Yes', 'No'])
+  })
+
   it('複数選択：四角の印の一覧として読む', () => {
     const screen = parseRelayScreen(fixture('v2.1.232/screens/multi-select.txt'))
     expect(screen.title).toBe('2 new MCP servers found in this project')

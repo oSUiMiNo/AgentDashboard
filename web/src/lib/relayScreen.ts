@@ -450,7 +450,7 @@ function trimRange(lines: string[], start: number, end: number): [number, number
   return from < to ? [from, to] : null
 }
 
-function blocksOf(range: Range, start: number, end: number, structured: boolean): RelayBlock[] {
+function blocksOf(range: Range, start: number, end: number, structured: boolean, titleIndent = Infinity): RelayBlock[] {
   const blocks: RelayBlock[] = []
   const push = (from: number, to: number) => {
     const trimmed = trimRange(range.lines, from, to)
@@ -458,6 +458,7 @@ function blocksOf(range: Range, start: number, end: number, structured: boolean)
     const rows = range.lines.slice(...trimmed)
     const code =
       !structured ||
+      rows.every((row) => indentOf(row) > titleIndent) ||
       rows.some((row) => /\S {2,}\S/u.test(row.trim()) || /^\d+\s/u.test(row.trim()) || BOXED.test(row))
     blocks.push(
       code
@@ -561,7 +562,7 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   if (titleLine === null) {
     before = blocksOf(range, top, listStart, structured)
   } else {
-    before = [...blocksOf(range, top, titleLine, structured), ...blocksOf(range, titleLine + 1, listStart, structured)]
+    before = [...blocksOf(range, top, titleLine, structured), ...blocksOf(range, titleLine + 1, listStart, structured, indentOf(lines[titleLine]))]
   }
   const after = blocksOf(range, listEnd, end, structured)
 
