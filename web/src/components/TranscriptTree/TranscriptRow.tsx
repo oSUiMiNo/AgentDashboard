@@ -44,7 +44,7 @@ import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
-import type { CardId, Node } from '@/lib/protocol'
+import type { CardId, Node, TreeNode } from '@/lib/protocol'
 import { HostFsError, readBlob } from '@/lib/hostfs'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
@@ -304,12 +304,7 @@ export const TranscriptRow = memo(function TranscriptRow({
   }
   if (row.kind === 'images') {
     // **束ねた並びから、画像のノードを引き直す。** 行はIDだけを持つ
-    const items = row.members.flatMap((id) => {
-      const node = getNode(cardId, id)
-      return node !== undefined && node.node.kind === 'image'
-        ? [{ id, node: node.node }]
-        : []
-    })
+    const items = imageItemsOf(row.members.map((id) => getNode(cardId, id)))
     return (
       <div data-testid="transcript-row" data-kind="images">
         <ImageBody items={items} cardId={cardId} />
@@ -629,6 +624,20 @@ function ContextUsageHead({ node }: { node: Node }) {
 
 type ImageNode = Extract<Node, { kind: 'image' }>
 
+const IMAGE_TILE = 'size-24 shrink-0 overflow-hidden rounded-md'
+
+function ImageBlank({ text }: { text: string }) {
+  return (
+    <div
+      data-testid="transcript-image-blank"
+      title={text}
+      className={`${IMAGE_TILE} bg-foreground/10 text-foreground/75 flex items-center justify-center p-1.5 text-center text-[11px] leading-snug`}
+    >
+      <span className="line-clamp-5 min-w-0 [overflow-wrap:anywhere] [text-wrap:balance]">{text}</span>
+    </div>
+  )
+}
+
 /**
  * 画像1枚の正方形の札と、大きく見る窓（2026-12-07 の要望64・2026-12-09 の要望66）。
  *
@@ -688,15 +697,13 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
   // 置き場所そのものが無い（claude がクリップボードから直に受けた画像。§21 読み替え1）。
   // **絵は出せないが、画像があったことは出せる**
   if (path === null) {
-    return (
-      <p className="text-muted-foreground text-xs">画像（この画像は手元に残っていません）</p>
-    )
+    return <ImageBlank text="この画像は手元に残っていません" />
   }
   if (error !== null) {
-    return <p className="text-muted-foreground text-xs">{error}</p>
+    return <ImageBlank text={error} />
   }
   if (url === null) {
-    return <p className="text-muted-foreground text-xs">読み込み中…</p>
+    return <ImageBlank text="読み込み中…" />
   }
   const 名前 = node.file_name ?? '添付した画像'
   return (
@@ -708,7 +715,7 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
         aria-label={`${名前} を大きく見る`}
         title={名前}
         onClick={() => set拡大(true)}
-        className="border-border size-24 shrink-0 overflow-hidden rounded border"
+        className={`${IMAGE_TILE} border-foreground/10 border`}
       >
         <img src={url} alt={名前} className="size-full object-cover" />
       </button>
@@ -731,17 +738,23 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
 function ImageBody({
   items,
   cardId,
+  className = 'mt-1 ml-6',
 }: {
   items: { id: string; node: ImageNode }[]
   cardId: CardId
+  className?: string
 }) {
   return (
-    <div className="mt-1 ml-6 flex flex-wrap gap-2">
+    <div className={`flex flex-wrap gap-2 ${className}`}>
       {items.map((item) => (
         <ImageTile key={item.id} id={item.id} node={item.node} cardId={cardId} />
       ))}
     </div>
   )
+}
+
+function imageItemsOf(nodes: readonly (TreeNode | undefined)[]): { id: string; node: ImageNode }[] {
+  return nodes.flatMap((item) => (item?.node.kind === 'image' ? [{ id: item.id, node: item.node }] : []))
 }
 
 /**
@@ -814,6 +827,11 @@ function RowBody({
                 : 'text-foreground font-medium'
           }
           error={isApiError(node)}
+          images={
+            row.images ? (
+              <ImageBody items={imageItemsOf(row.images)} cardId={cardId} className="mt-1 mb-2" />
+            ) : undefined
+          }
           // **スラッシュコマンドのときだけ部品を作る。** 作らない行でも `useSessionCard`
           // を呼ばずに済むよう、hook は [`SlashCommandHead`] の中に閉じてある
           rewind={
@@ -976,6 +994,7 @@ function MarkdownBody({
   shell,
   tone,
   error = false,
+  images,
   head,
   rewind,
   onToggleBody,
@@ -1003,6 +1022,7 @@ function MarkdownBody({
    * 地の指定が付いてまわる。
    */
   error?: boolean
+  images?: React.ReactNode
   /**
    * 本文の**手前**に置く部品（設計§11-4）。打ったスラッシュコマンドの行がここへ来る。
    *
@@ -1198,6 +1218,7 @@ function MarkdownBody({
               {reporter !== null && <ReporterName cardId={cardId} agent={reporter} />}
             </div>
           )}
+          {images}
           {inner}
         </div>
         {machine && (

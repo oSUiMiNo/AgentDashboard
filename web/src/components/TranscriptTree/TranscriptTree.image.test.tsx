@@ -260,3 +260,71 @@ describe('出せないとき', () => {
     expect(readBlob).not.toHaveBeenCalled()
   })
 })
+
+describe('送った画像は、発言の吹き出しの中に出る', () => {
+  function 発言(id: string, text: string): TreeNode {
+    return {
+      id,
+      parent: null,
+      node: { kind: 'user_message', text, origin: { kind: 'human' } },
+      ts: 0,
+      branch: 0,
+    }
+  }
+  const 絵がある = () =>
+    vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+
+  it('画像は同じ吹き出しの中で、文の上に送った枚数ぶん並び、外には出ない', async () => {
+    絵がある()
+    appendNodes(CARD, [
+      発言('a.0', 'これを見て'),
+      { ...画像ノード(), id: 'a.1' },
+      { ...画像ノード(), id: 'a.2' },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitFor(() => expect(screen.getAllByTestId('transcript-image')).toHaveLength(2))
+    const 吹き出し = screen.getByTestId('user-bubble')
+    const 絵 = screen.getAllByTestId('transcript-image')
+    for (const one of 絵) expect(吹き出し.contains(one)).toBe(true)
+    expect(絵.map((one) => one.dataset.imageId)).toEqual(['a.1', 'a.2'])
+    const 文 = screen.getByTestId('row-body')
+    expect(絵[1]!.compareDocumentPosition(文) & globalThis.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getAllByTestId('transcript-row')).toHaveLength(1)
+  })
+
+  it('長い文を畳んでいても、吹き出しの中の画像は見えていて押せる', async () => {
+    絵がある()
+    appendNodes(CARD, [
+      発言('a.0', Array.from({ length: 80 }, (_, at) => `${at} 行目`).join('\n\n')),
+      { ...画像ノード(), id: 'a.1' },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    expect(await screen.findByTestId('body-toggle')).toHaveTextContent('続きを読む')
+    fireEvent.click(await screen.findByTestId('transcript-image'))
+    expect(await screen.findByTestId('transcript-image-preview')).toBeTruthy()
+  })
+
+  it('読み込み中も期限切れも、絵と同じ大きさの札で出し、吹き出しの高さを変えない', async () => {
+    let 断る: (reason: unknown) => void = () => {}
+    vi.spyOn(hostfs, 'readBlob').mockReturnValue(
+      new Promise((_, reject) => {
+        断る = reject
+      }),
+    )
+    appendNodes(CARD, [発言('a.0', 'これを見て'), { ...画像ノード(), id: 'a.1' }])
+    render(<TranscriptTree cardId={CARD} />)
+    const 待ち = await screen.findByTestId('transcript-image-blank')
+    expect(待ち).toHaveTextContent('読み込み中')
+    expect(待ち.className).toContain('size-24')
+    expect(screen.getByTestId('user-bubble').contains(待ち)).toBe(true)
+    断る(new hostfs.HostFsError(404, 'その場所は見つかりません'))
+    await waitFor(() =>
+      expect(screen.getByTestId('transcript-image-blank')).toHaveTextContent('保管期間を過ぎました'),
+    )
+    expect(screen.getByTestId('transcript-image-blank').className).toContain('size-24')
+  })
+})

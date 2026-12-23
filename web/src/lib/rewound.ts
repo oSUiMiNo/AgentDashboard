@@ -51,7 +51,7 @@ export function rewoundIdsOf(byId: ReadonlyMap<NodeId, TreeNode>): ReadonlySet<N
   return rewound
 }
 
-function recordKeyOf(id: NodeId): string {
+export function recordKeyOf(id: NodeId): string {
   const dot = id.lastIndexOf('.')
   return dot < 0 ? id : id.slice(0, dot)
 }

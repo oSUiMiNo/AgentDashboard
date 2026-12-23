@@ -123,7 +123,7 @@ test('終了したセッションでは指示を送れない', async ({ page }) 
  * → パーサが相棒レコードから置き場所を取る → 画面に絵が出る、という鎖の全部が
  * ここでしか一度に通らない。
  */
-test('添付した画像が履歴の行として出る', async ({ page }) => {
+test('添付した画像が、送った文と同じ吹き出しの中に出る', async ({ page }) => {
   await openDashboard(page)
   const tile = await spawnSession(page)
   await openSession(page, tile)
@@ -144,6 +144,9 @@ test('添付した画像が履歴の行として出る', async ({ page }) => {
   // 「画像」の文字は消し、要望64で正方形の札にした）
   await showTranscript(page)
   await expect(page.getByTestId('transcript-image').first()).toBeVisible({ timeout: 30_000 })
+  // **送った文と同じ吹き出しの中に出る**（外の別の行にしない）
+  await expect(page.getByTestId('user-bubble').getByTestId('transcript-image')).toHaveCount(1)
+  await expect(page.locator('[data-testid="transcript-row"][data-kind^="image"]')).toHaveCount(0)
 })
 
 test('付けてから外すと、添付なしの送信になる', async ({ page }) => {

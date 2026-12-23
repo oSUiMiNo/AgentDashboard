@@ -3878,6 +3878,40 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "画像を付けて送ったとき、パソコンの幅でもスマホの幅でも、画像の札が全部吹き出しの内側に収まり、長い文を畳んでも押せる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/bubble-images.spec.ts", name = "パソコンの幅で、送った画像が発言の吹き出しの中の、文の上に並ぶ" },
+  { file = "web/e2e/bubble-images.spec.ts", name = "スマホの幅で、送った画像が発言の吹き出しの中の、文の上に並ぶ" },
+  { file = "web/e2e/composer.spec.ts", name = "添付した画像が、送った文と同じ吹き出しの中に出る" },
+]
+breaks_when = "TranscriptRow.tsx の MarkdownBody で、画像を吹き出しの器の外へ出す"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を付けて送ったとき、画像は同じ記録の発言の吹き出しの中で、文の上に並び、別の行にならない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "同じ記録で送った画像は、別の行にならず、送った順で発言の行に付く" },
+  { file = "web/src/stores/transcript.test.ts", name = "別の記録の画像は、前の発言に付けず、今までどおり自分の行で出す" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "画像は同じ吹き出しの中で、文の上に送った枚数ぶん並び、外には出ない" },
+]
+breaks_when = "transcript.ts の imagesByMessage を外して画像を自分の行へ戻す、または記録の番号を見ずに直前の発言へ付ける"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を読み込んでいるときも出せないときも、絵と同じ大きさの札が出て、吹き出しの高さが変わらない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "読み込み中も期限切れも、絵と同じ大きさの札で出し、吹き出しの高さを変えない" },
+]
+breaks_when = "TranscriptRow.tsx の ImageBlank を、大きさを持たない1行の文へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "畳みの行は、まとめた中身の先頭が思考でもツールでも、挟む回答・発言の行と同じ深さ（同じ左端）に置く。中身の行は元の深さのまま"
 gate        = "unit"
 tests       = [

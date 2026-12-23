@@ -6,7 +6,7 @@ import {
   BODY_FOLD_LINES_BUBBLE,
   BODY_FOLD_LINES_THINKING,
 } from '@/lib/markdown'
-import type { ActivityRow } from './transcript'
+import type { ActivityRow, FlatRow } from './transcript'
 import {
   foldSpansOf,
   ACTIVITY_ROW_PREFIX,
@@ -873,6 +873,71 @@ describe('中身の無い思考', () => {
     const activities = rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
     expect(activities).toHaveLength(1)
     expect(activities[0].members).toEqual(['t1', 't2'])
+  })
+})
+
+describe('送った画像は、その発言の行が持つ', () => {
+  const 画像 = (id: string, path: string | null = `/state/${id}.png`): TreeNode =>
+    node(id, null, { kind: 'image', path, media_type: 'image/png', file_name: null })
+  const 発言 = (id: string, text = 'これを見て'): TreeNode =>
+    node(id, null, { kind: 'user_message', text, origin: { kind: 'human' } })
+  const 返事 = (id: string): TreeNode => node(id, null, { kind: 'assistant_text', text: '見ました' })
+  const 持つ画像 = (row: FlatRow | undefined) =>
+    row?.kind === 'node' ? row.images?.map((image) => image.id) : undefined
+
+  it('同じ記録で送った画像は、別の行にならず、送った順で発言の行に付く', () => {
+    appendNodes(CARD, [発言('a.0'), 画像('a.1'), 画像('a.2'), 返事('b.0')])
+    const rows = rowsOf(CARD)
+    expect(rows.map((row) => row.id)).toEqual(['a.0', 'b.0'])
+    expect(持つ画像(rows[0])).toEqual(['a.1', 'a.2'])
+  })
+
+  it('画像が文より先に書かれた記録でも、その発言の行に付く', () => {
+    appendNodes(CARD, [画像('a.0'), 発言('a.1')])
+    const rows = rowsOf(CARD)
+    expect(rows.map((row) => row.id)).toEqual(['a.1'])
+    expect(持つ画像(rows[0])).toEqual(['a.0'])
+  })
+
+  it('別の記録の画像は、前の発言に付けず、今までどおり自分の行で出す', () => {
+    appendNodes(CARD, [発言('a.0'), 画像('b.0'), 画像('c.0')])
+    const rows = rowsOf(CARD)
+    expect(rows.map((row) => row.kind)).toEqual(['node', 'images'])
+    expect(持つ画像(rows[0])).toBeUndefined()
+  })
+
+  it('続けて送った2つの発言は、それぞれ自分の画像だけを持つ', () => {
+    appendNodes(CARD, [発言('a.0'), 画像('a.1'), 発言('b.0', '次'), 画像('b.1')])
+    const rows = rowsOf(CARD)
+    expect(rows.map((row) => row.id)).toEqual(['a.0', 'b.0'])
+    expect(rows.map(持つ画像)).toEqual([['a.1'], ['b.1']])
+  })
+
+  it('発言が持つ画像の下にぶら下がった記録も、発言の下の畳みから辿れる', () => {
+    appendNodes(CARD, [
+      発言('a.0'),
+      画像('a.1'),
+      node('x', 'a.1', { kind: 'unknown', record_type: 'mystery', raw: {} }),
+    ])
+    openFolds()
+    const まとめ = rowsOf(CARD).filter((row): row is ActivityRow => row.kind === 'activity')
+    expect(まとめ.map((row) => row.members)).toEqual([['x']])
+  })
+
+  it('画像の置き場所が後から届いたら行を作り直し、何も変わらなければ同じ行を使い回す', () => {
+    appendNodes(CARD, [発言('a.0'), 画像('a.1', null)])
+    const 前 = rowsOf(CARD)[0]
+    appendNodes(CARD, [返事('b.0')])
+    expect(rowsOf(CARD)[0]).toBe(前)
+    appendNodes(CARD, [画像('a.1')])
+    const 後 = rowsOf(CARD)[0]
+    expect(後).not.toBe(前)
+    expect(後?.kind === 'node' && 後.images?.[0]?.node).toMatchObject({ path: '/state/a.1.png' })
+  })
+
+  it('画像の付いた発言の前後で、作業の畳みは今までどおり分かれる', () => {
+    appendNodes(CARD, [node('t1', null, tool('ok')), 発言('a.0'), 画像('a.1'), node('t2', null, tool('ok'))])
+    expect(rowsOf(CARD).map((row) => row.kind)).toEqual(['fold', 'node', 'fold'])
   })
 })
 

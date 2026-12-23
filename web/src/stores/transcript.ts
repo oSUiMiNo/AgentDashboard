@@ -28,7 +28,7 @@ import { deriveSubagents, type SubagentEntry } from '@/lib/subagents'
 import { isReportRow, readableNodes } from '@/lib/readableNodes'
 import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
-import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
+import { effectiveBranch, recordKeyOf, rewoundIdsOf } from '@/lib/rewound'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { hasContextUsageHead } from '@/lib/machineMessage'
 import { isMachine } from '@/lib/messageOrigin'
@@ -100,6 +100,7 @@ export interface NodeRow {
    * 開き直すことになる。[`bodyOpen`] と同じ理由で、ここに持つ。
    */
   rawOpen: boolean
+  images?: readonly TreeNode[]
   /**
    * どの畳みに属し、その行の操作がどの元IDを保護するか（設計§10）。
    *
@@ -658,6 +659,45 @@ export function setFoldPhaseForTests(
   }
 }
 
+function imagesByMessage(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, TreeNode>,
+): ReadonlyMap<string, readonly string[]> | null {
+  let byRecord: Map<string, string[]> | null = null
+  for (const id of ids) {
+    if (byId.get(id)?.node.kind !== 'image') continue
+    byRecord ??= new Map()
+    const key = recordKeyOf(id)
+    const same = byRecord.get(key)
+    if (same) same.push(id)
+    else byRecord.set(key, [id])
+  }
+  if (!byRecord) return null
+  const owned = new Map<string, readonly string[]>()
+  for (const id of ids) {
+    if (byId.get(id)?.node.kind !== 'user_message') continue
+    const key = recordKeyOf(id)
+    const images = byRecord.get(key)
+    if (!images) continue
+    owned.set(id, images)
+    byRecord.delete(key)
+  }
+  return owned.size > 0 ? owned : null
+}
+
+function withoutOwned(
+  ids: readonly string[],
+  owned: ReadonlyMap<string, readonly string[]> | null,
+): readonly string[] {
+  if (!owned) return ids
+  const inside = new Set([...owned.values()].flat())
+  return ids.filter((id) => !inside.has(id))
+}
+
+function sameImages(a: readonly TreeNode[] | undefined, b: readonly TreeNode[] | undefined): boolean {
+  return a === b || (a?.length === b?.length && a!.every((one, at) => one === b![at]))
+}
+
 /** 単位のID。畳みのIDの種には使わない（設計§2）ので、種別と元IDだけでよい。 */
 function unitIdOf(kind: 'thinking' | 'remark' | 'bubble' | 'subagent', id: string): string {
   return `#unit:${kind}:${id}`
@@ -708,6 +748,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   /** 直近に並べた行のID（畳みの行も含む）。 */
   let leftBoundary: string | null = null
   let openFoldDepth = 0
+  const imagesOf = new Map<string, readonly string[]>()
 
   function remember(row: FlatRow): void {
     leftBoundary = row.id
@@ -944,16 +985,22 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     // **落とす思考を除いてから数える。** ここを生の並びで数えると、子が中身の無い思考
     // だけの行が「開ける」ことになり、**開いても何も出ない**——いま直しているものと
     // 同じ壊れ方を、1つ内側に作ることになる
-    const cacheable = !fold && !state.children.has(id)
+    const imageIds = imagesOf.get(id)
+    const images = imageIds?.map((imageId) => state.byId.get(imageId)!)
+    const cacheable =
+      !fold && !state.children.has(id) && !imageIds?.some((imageId) => state.children.has(imageId))
     const cached = cacheable ? state.immutableRows.get(node) : undefined
     if (cached && cached.depth === depth && cached.expanded === state.expanded.has(id) &&
       cached.bodyOpen === state.bodyOpen.has(id) && cached.commandOpen === state.commandOpen.has(id) &&
-      cached.rawOpen === state.rawOpen.has(id) && cached.branch === branchOf(state, id)) {
+      cached.rawOpen === state.rawOpen.has(id) && cached.branch === branchOf(state, id) &&
+      sameImages(cached.images, images)) {
       rows.push(cached)
       remember(cached)
       return
     }
-    const childIds = (state.children.get(id) ?? []).filter((childId) => !droppable(state, childId))
+    const childIds = [id, ...(imageIds ?? [])]
+      .flatMap((parentId) => state.children.get(parentId) ?? [])
+      .filter((childId) => !droppable(state, childId))
     const hasChildren = childIds.length > 0
     // **活動は畳みへ移るので、本文の行では「開けば出るもの」として数えない**（設計§2-5）。
     // 本文を持つ種別に限る——全種別へ当てると、子がツールコールだけのサブエージェントが
@@ -980,6 +1027,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       bodyOpen: state.bodyOpen.has(id),
       commandOpen: state.commandOpen.has(id),
       rawOpen: state.rawOpen.has(id),
+      ...(images ? { images } : {}),
       ...(fold ? { fold } : {}),
     }
     rows.push(row)
@@ -1006,7 +1054,10 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   ): void {
     const alive = all.filter((id) => !droppable(state, id))
     // **待ちは、届いた順の位置から抜いて末尾へ回す**（設計§7-5）。抜くのは並べる前
-    const ids = alive.filter((id) => !isQueued(id))
+    const settled = alive.filter((id) => !isQueued(id))
+    const owned = imagesByMessage(settled, state.byId)
+    const ids = withoutOwned(settled, owned)
+    for (const [messageId, imageIds] of owned ?? []) imagesOf.set(messageId, imageIds)
     const queued = alive.filter((id) => isQueued(id))
     const imageAt = (i: number): boolean => state.byId.get(ids[i])?.node.kind === 'image'
     const talk = talkPlaces(ids, state.byId, state.children)
@@ -1101,7 +1152,9 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           scope,
           anchor,
         )
-        const childIds = (state.children.get(id) ?? []).filter((childId) => !droppable(state, childId))
+        const childIds = [id, ...(imagesOf.get(id) ?? [])]
+          .flatMap((parentId) => state.children.get(parentId) ?? [])
+          .filter((childId) => !droppable(state, childId))
         if (childIds.length > 0) {
           walkSiblings(childIds, depth + 1, () => scope, depth)
         }
@@ -1268,9 +1321,10 @@ function promoteRemarks(state: CardState) {
     else r.texts.delete(id)
   }
   for (const parent of parents) {
-    const ids = (state.children.get(parent) ?? []).filter(
+    const settled = (state.children.get(parent) ?? []).filter(
       (id) => !droppable(state, id) && state.byId.get(id)?.node.kind !== 'queued_message',
     )
+    const ids = withoutOwned(settled, imagesByMessage(settled, state.byId))
     const { mid } = talkPlaces(ids, state.byId, state.children)
     for (const id of ids) {
       const shown = r.texts.get(id)

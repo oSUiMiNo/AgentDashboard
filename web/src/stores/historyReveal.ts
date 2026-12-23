@@ -41,7 +41,10 @@ function ancestorChain(cardId: CardId, nodeId: NodeId): NodeId[] {
 }
 
 function nodeRowOf(rows: readonly FlatRow[], nodeId: NodeId): NodeRow | undefined {
-  return rows.find((row): row is NodeRow => row.kind === 'node' && row.id === nodeId)
+  return rows.find(
+    (row): row is NodeRow =>
+      row.kind === 'node' && (row.id === nodeId || !!row.images?.some((image) => image.id === nodeId)),
+  )
 }
 
 function openInside(cardId: CardId, row: NodeRow): void {
@@ -74,7 +77,7 @@ function openOneBlocker(cardId: CardId, rows: readonly FlatRow[], chain: readonl
   for (const id of chain.slice(1)) {
     const ancestor = nodeRowOf(rows, id)
     if (ancestor && ancestor.expandable && !ancestor.expanded) {
-      toggleNode(cardId, id)
+      toggleNode(cardId, ancestor.id)
       return true
     }
   }
