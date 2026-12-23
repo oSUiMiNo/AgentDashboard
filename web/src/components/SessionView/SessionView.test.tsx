@@ -1618,7 +1618,7 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
     )
     expect(screen.getByTestId('ctx-gauge')).toHaveTextContent('24%')
     expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('1M')
-    expect(screen.getByTestId('ctx-gauge')).not.toHaveTextContent('241.5k')
+    expect(screen.getByTestId('ctx-gauge')).not.toHaveTextContent('241k')
   })
 
   it('右に出すのは割合の分母（自動圧縮の窓）で、モデルの最大ではない', () => {
@@ -1637,7 +1637,7 @@ describe('コンテキストの使い具合（コンテキスト残量設計§6�
         },
       }),
     )
-    expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('446.1k')
+    expect(screen.getByTestId('ctx-gauge-limit')).toHaveTextContent('446k')
     expect(screen.getByTestId('ctx-gauge-limit')).not.toHaveTextContent('1M')
   })
 
@@ -1799,7 +1799,7 @@ describe('「i」の吹き出し（修正ラッシュ_2026-1206-0342 要望29）
       }),
     )
     await 開く()
-    expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('241.5k / 1M')
+    expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('241k / 1M')
     expect(screen.getByTestId('session-info-tokens')).toHaveTextContent('24%')
   })
 

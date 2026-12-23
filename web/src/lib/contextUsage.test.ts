@@ -3,17 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { formatTokens, parseTokens, windowForGauge } from '@/lib/contextUsage'
 
 describe('トークン数の畳み方', () => {
-  it('`/context` の見出しと同じ形になる', () => {
-    // 実測した見出しは `241.5k / 1m tokens (24%)`。**この2つが揃うことが目的**で、
-    // 利用者はここを突き合わせて「合っているか」を判断する
-    expect(formatTokens(241_479)).toBe('241.5k')
+  it('`k` は少数第一位を四捨五入して整数で出す', () => {
+    expect(formatTokens(518_500)).toBe('519k')
+    expect(formatTokens(241_479)).toBe('241k')
     expect(formatTokens(1_000_000)).toBe('1m')
   })
 
-  it('ちょうどの桁で `.0` が出ない', () => {
+  it('`m` は小数第一位まで出し、ちょうどの桁で `.0` が出ない', () => {
     // 分母はちょうど `1000000` で届く。落とさないと `1.0m` になって実物と食い違う
     expect(formatTokens(1_000)).toBe('1k')
     expect(formatTokens(2_000_000)).toBe('2m')
+    expect(formatTokens(1_500_000)).toBe('1.5m')
   })
 
   it('千に満たない数はそのまま出す', () => {

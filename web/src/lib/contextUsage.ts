@@ -7,12 +7,12 @@
  */
 
 /**
- * トークン数を `/context` と同じ見た目へ畳む（`241.5k` ／ `1m`）。
+ * トークン数を `k` ／ `m` の単位へ畳む（`241k` ／ `1m`）。
  *
- * **利用者が突き合わせるのは `/context` の表示なので、桁の畳み方をあちらに合わせる。**
- * 実測では見出しが `241.5k / 1m tokens (24%)` の形で出る。
+ * `k` は整数へ丸める（2026-12-23、利用者の指定）。`m` は丸めると `1.5m` が `2m` に
+ * なるので、小数第一位まで残す。
  *
- * 末尾の `.0` は落とす——分母はちょうど `1000000` で届くので、落とさないと
+ * `m` の末尾の `.0` は落とす——分母はちょうど `1000000` で届くので、落とさないと
  * `1.0m` になって実物と食い違う。
  */
 export function formatTokens(n: number): string {
@@ -20,7 +20,7 @@ export function formatTokens(n: number): string {
     return `${trimZero(n / 1_000_000)}m`
   }
   if (n >= 1_000) {
-    return `${trimZero(n / 1_000)}k`
+    return `${Math.round(n / 1_000)}k`
   }
   return String(n)
 }
@@ -33,8 +33,7 @@ function trimZero(value: number): string {
 /**
  * `/context` の表示（`447.7k` ／ `1m`）をトークン数へ戻す。読めなければ `null`。
  *
- * **`formatTokens` の逆で、丸めは 0.1k まで。** 表示の桁をそのまま使うので、
- * 元の値との差は最大でも 50 トークンである。
+ * **`/context` は `k` を 0.1 の刻みで出す**ので、元の値との差は最大でも 50 トークンである。
  */
 export function parseTokens(text: string): number | null {
   const m = /^\s*([\d.]+)\s*([km]?)\s*$/i.exec(text)
