@@ -406,6 +406,7 @@ function pump(cardId: CardId): void {
   }
   queue.lastAt = Date.now()
   terminals.get(cardId)?.(key)
+  queue.lastAt = Date.now()
   // 残りがあれば、次は必ず待ちに入る（上の `wait` が正になるため）
   pump(cardId)
 }

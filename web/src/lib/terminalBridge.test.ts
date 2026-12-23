@@ -217,6 +217,24 @@ describe('下り（キーを送る）', () => {
     release()
   })
 
+  it('1発目を送るのに時間がかかっても、送り終えてから間隔を空ける', () => {
+    const id = card()
+    const sent: TerminalKey[] = []
+    const release = registerTerminal(id, (key) => {
+      vi.setSystemTime(Date.now() + 10)
+      sent.push(key)
+    })
+    sendTerminalKey(id, 'up')
+    sendTerminalKey(id, 'down')
+
+    vi.advanceTimersByTime(KEY_GAP_MS - 1)
+    expect(sent).toEqual(['up'])
+
+    vi.advanceTimersByTime(1)
+    expect(sent).toEqual(['up', 'down'])
+    release()
+  })
+
   it('間隔が空いていれば待たせない', () => {
     const id = card()
     const { sent, release } = terminal(id)
