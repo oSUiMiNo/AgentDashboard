@@ -386,6 +386,17 @@ pub fn plain_input_visible(screen: &str) -> bool {
         .is_some_and(|first| split_cursor(first).0)
 }
 
+pub fn input_box_is_live(screen: &str) -> bool {
+    let lines = clean_lines(screen);
+    input_box_bounds(&lines).is_some_and(|(top, bottom)| {
+        lines[top + 1..bottom].first().is_some_and(|first| {
+            first
+                .strip_prefix('❯')
+                .is_some_and(|typed| numbered_label(typed.trim_start()).is_none())
+        })
+    })
+}
+
 pub fn error_line(screen: &str) -> Option<String> {
     let lines = clean_lines(screen);
     let end = input_box_bounds(&lines).map_or(lines.len(), |(top, _)| top);

@@ -802,6 +802,46 @@ async fn 走っている印が出ていれば停滞のまま戻らない() {
 }
 
 #[tokio::test]
+async fn 走っている印が古い出力へ押し出されていても停滞のまま戻らない() {
+    let config = agentdashboard_core::config::Config {
+        stalled_threshold_secs: 1,
+        pty_ring_buffer: 128 * 1024,
+        ..Default::default()
+    };
+    let server = common::TestServer::start_with(config).await;
+    let (session, mut watcher) = common::start_session(&server.manager).await;
+
+    server
+        .post_hook(session.token(), "UserPromptSubmit", "{}")
+        .await;
+    common::wait_for_status(&session, SessionStatus::Working).await;
+
+    session
+        .send_instruction("overdraw 400000 ✽ Ebbing… (2m 10s · ↓ 543 tokens · thinking)")
+        .await
+        .expect("印を描いたまま、ほかの行だけを動かさせる");
+    watcher
+        .wait_for(testkit::fake_claude::OVERDRAW_END_MARKER)
+        .await;
+    assert!(
+        !session.scrollback_text().contains("Ebbing"),
+        "印がまだ手元のバイトに残っていて、この試験の形になっていない"
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    server.manager.sweep_once();
+    assert_eq!(session.status(), SessionStatus::Stalled);
+
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    server.manager.sweep_once();
+    assert_eq!(
+        session.status(),
+        SessionStatus::Stalled,
+        "画面には印が出たままである。書かれたのが昔なだけ"
+    );
+}
+
+#[tokio::test]
 async fn 出力はあるのにフックが来なければ判断できない状態になる() {
     // 設計§11。注入した settings が効いていない（ポートが塞がっている等）とき、
     // 一覧が「起動中」のまま灰色で止まると、利用者は原因に気づけない

@@ -1,4 +1,4 @@
-use super::{Session, activity, tail_for_log};
+use super::{Session, activity, rewind, tail_for_log};
 use crate::state::{self, HookEvent, HookInput, PERMISSION_PROMPT};
 use protocol::{SessionStatus, Timestamp};
 use std::sync::{
@@ -137,7 +137,7 @@ fn numbered_menu(lines: &[&str]) -> bool {
 
 pub fn is_asking(screen: &str) -> bool {
     let lines = screen_lines(screen);
-    if lines.is_empty() {
+    if lines.is_empty() || rewind::input_box_is_live(screen) {
         return false;
     }
     last_lines(&lines, HINT_WINDOW).into_iter().any(has_hint) || numbered_menu(&lines)
@@ -499,5 +499,56 @@ mod tests {
     fn 空の画面は選択待ちにしない() {
         assert!(!is_asking(""));
         assert!(!is_asking("\n\n  \n"));
+    }
+
+    fn 入力欄のある画面(above: &str, typed: &str, below: &str) -> String {
+        let rule = "─".repeat(100);
+        format!("● 直しました。\n{above}\n{rule}\n❯ {typed}\n{rule}\n{below}")
+    }
+
+    #[test]
+    fn 入力欄が見えている画面は下の案内に_esc_や_enter_があっても選択待ちにしない() {
+        for (above, typed, below) in [
+            (
+                "",
+                "",
+                "  Opus 5.6\n  ⏵⏵ bypass permissions on · 1 shell · enter to view tasks",
+            ),
+            (
+                "",
+                "",
+                "  Continuing automatically at 1am · esc to cancel · /usage-credits to continue now\n  Opus 5.5\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents",
+            ),
+            (
+                "",
+                "",
+                "3      s · esc to inte rupt · ← 3 agents · ↓ to manage",
+            ),
+            (
+                "",
+                "",
+                "  ⏵⏵ bypass permissions on (shift+tab to  ycle) · esc  o interrupt",
+            ),
+            ("", "途中まで打った字", "  ? for shortcuts · esc to clear"),
+        ] {
+            let screen = 入力欄のある画面(above, typed, below);
+            assert!(!is_asking(&screen), "{screen}");
+        }
+    }
+
+    #[test]
+    fn 枠線の間に番号の選択肢が並ぶ画面は入力欄と取り違えない() {
+        let rule = "─".repeat(100);
+        for screen in [
+            format!(
+                "{rule}\n❯ 1. Yes\n  2. No\n{rule}\n  3. Chat about this\n\nEnter to select · Esc to cancel"
+            ),
+            format!(
+                "{rule}\n Bash command\n ❯ 1. Yes\n   2. No\n tab to amend · esc to cancel\n{} some-name ─",
+                "─".repeat(80)
+            ),
+        ] {
+            assert!(is_asking(&screen), "{screen}");
+        }
     }
 }

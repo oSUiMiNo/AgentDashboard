@@ -269,24 +269,6 @@ pub(crate) fn 印を待つ上限(基本: Duration, 合計バイト: u64) -> Dura
     基本 + 足す.min(Duration::from_secs(60))
 }
 
-/// 停滞したカードの画面を描き直すときに読む、スクロールバックの末尾の長さ（バイト）。
-///
-/// **[`FOOTER_TAIL`] と比べてはいけない。** 数字が近いのは偶然で、根拠が別である——
-/// あちらは「フッタ**1行**を読むのに要る厚み」、こちらは「**画面全体**を描き直すのに要る
-/// 厚み」。片方を動かしたときにもう片方が黙って壊れる形にしないため、定数を分けてある。
-///
-/// 値は実測で決めた（設計§13-3）。頭から全量再生した画面を正解として、末尾 N バイトだけを
-/// 新しいパーサへ食わせて一致する最小の N を探した結果、最悪が 32 KiB（`basic` の録画）
-/// だった。**そこは 16 KiB が外れて 32 KiB で当たった境目そのもの**で余裕が無いので、
-/// 1つ上の段を採っている。
-///
-/// **足りなかったときは安全側へ倒れる。** 末尾が薄いと画面が崩れて走っている印が見つからず、
-/// 設計§3-3 のとおり入力待ちへ倒れる——「放っておけば直る」ほうである。
-///
-/// 停滞したカードだけが**5秒に1回**複製する量なので、厚くしても負担は変わらない
-/// （`pty_ring_buffer` の既定は 1 MiB）。
-const ACTIVITY_TAIL: usize = 64 * 1024;
-
 /// 一覧が消えたと認めるまでに要る、続けて見えなかった回数（設計§14 読み替え5）。
 ///
 /// **1回では認めない。** メインが走り出す瞬間、TUI は一覧を消してからスピナーを描くので、
@@ -907,14 +889,21 @@ pub enum EffortSwitchError {
     Write(String),
 }
 
+const FRAME_START: &[u8] = b"\x1b[?25l";
+const CUT_SEARCH: usize = 16 * 1024;
+
 /// スクロールバック用の固定容量バッファ。
 ///
 /// 上限を超えたら古いバイトから捨てる。ブラウザを開き直したときに「直前までの画面」を
 /// 復元するのが目的なので、全履歴を持つ必要はない。
-#[derive(Debug)]
+///
+/// **捨てたバイトは `base` に描いてから捨てる。** claude の TUI は変わった字しか書き直さない
+/// ので、残ったバイトだけでは、ずっと変わっていない字が抜けた画面になる。
 pub struct RingBuffer {
     buffer: VecDeque<u8>,
     capacity: usize,
+    size: (u16, u16),
+    base: Option<vt100::Parser>,
     /// これまでに書き込まれた累計バイト数。**捨てた分も数え続ける**。
     ///
     /// [`RingBuffer::len`] は容量で頭打ちになるので、位置の目印には使えない。
@@ -923,11 +912,20 @@ pub struct RingBuffer {
 }
 
 impl RingBuffer {
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize, cols: u16, rows: u16) -> Self {
         Self {
             buffer: VecDeque::new(),
             capacity,
+            size: (cols.max(1), rows.max(1)),
+            base: None,
             written: 0,
+        }
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.size = (cols.max(1), rows.max(1));
+        if let Some(base) = &mut self.base {
+            base.screen_mut().set_size(self.size.1, self.size.0);
         }
     }
 
@@ -936,20 +934,49 @@ impl RingBuffer {
         // 容量を超える1回の書き込みで数え落とす
         self.written += data.len() as u64;
 
-        if data.len() >= self.capacity {
-            // 1回の書き込みだけで容量を超える場合は、末尾の容量分だけを残す
-            self.buffer.clear();
-            self.buffer.extend(&data[data.len() - self.capacity..]);
-            return;
-        }
         self.buffer.extend(data);
         if self.buffer.len() > self.capacity {
-            let excess = self.buffer.len() - self.capacity;
-            self.buffer.drain(..excess);
+            let cut = self.cut_point(self.buffer.len() - self.capacity);
+            let (cols, rows) = self.size;
+            let base = self
+                .base
+                .get_or_insert_with(|| vt100::Parser::new(rows, cols, 0));
+            let dropped: Vec<u8> = self.buffer.drain(..cut).collect();
+            base.process(&dropped);
         }
     }
 
+    fn cut_point(&self, excess: usize) -> usize {
+        let window = CUT_SEARCH.min(self.capacity / 4);
+        let end = self.buffer.len().min(excess + window);
+        let starts_with = |at: usize, mark: &[u8]| {
+            self.buffer.len() >= at + mark.len()
+                && mark
+                    .iter()
+                    .enumerate()
+                    .all(|(offset, byte)| self.buffer[at + offset] == *byte)
+        };
+        let find = |mark: &[u8]| (excess..end).find(|at| starts_with(*at, mark));
+        find(FRAME_START)
+            .or_else(|| find(b"\x1b"))
+            .or_else(|| (excess..end).find(|at| self.buffer[*at] & 0xC0 != 0x80))
+            .unwrap_or(excess)
+    }
+
     pub fn snapshot(&self) -> Vec<u8> {
+        let mut restored = Vec::with_capacity(self.buffer.len());
+        if let Some(base) = &self.base {
+            let screen = base.screen();
+            if screen.alternate_screen() {
+                restored.extend_from_slice(b"\x1b[?1049h");
+            }
+            restored.extend(screen.state_formatted());
+        }
+        restored.extend(&self.buffer);
+        restored
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
         self.buffer.iter().copied().collect()
     }
 
@@ -1490,7 +1517,7 @@ impl Session {
     /// （自己修復が無人でセッションを操るときに要る。フェーズ3で、画面を見ずに送った
     /// キーが別の相手に吸われる事故を実測している）。
     pub fn scrollback_text(&self) -> String {
-        let payload = self.ring.lock().expect("ロックが壊れていない").snapshot();
+        let payload = self.ring.lock().expect("ロックが壊れていない").bytes();
         String::from_utf8_lossy(&payload).into_owned()
     }
 
@@ -1530,13 +1557,15 @@ impl Session {
 
     /// 停滞したカードの端末に、走っている印が出ているか（設計§3・§5）。
     ///
-    /// **`ring` のロックの中で描かない。** 64 KiB の複製を取ったらすぐ離す——毎フレーム
+    /// **`ring` のロックの中で描かない。** 複製を取ったらすぐ離す——毎フレーム
     /// `ring` を握る出力の配信と、一覧を読む側を待たせないためである（[`Session::sweep`]
     /// の既存の並びと同じ考え方）。
+    ///
+    /// **末尾だけで描かない。** 変わっていない字が抜けた画面になり、走っている印を見落とす。
     fn terminal_shows_activity(&self) -> bool {
         let (cols, rows) = *self.terminal_size.lock().expect("ロックが壊れていない");
-        let tail = self.scrollback_tail_bytes(ACTIVITY_TAIL);
-        let screen = activity::render(&tail, cols, rows);
+        let payload = self.ring.lock().expect("ロックが壊れていない").snapshot();
+        let screen = activity::render(&payload, cols, rows);
         let running = activity::is_running(&screen);
         // **材料を並べる。** ここを外すと「走っているのに入力待ち」になり、しかも
         // 停滞から出たあとは二度と見に行かないので**その1回で確定してしまう**。
@@ -1548,7 +1577,7 @@ impl Session {
             running,
             cols,
             rows,
-            tail_bytes = tail.len(),
+            replay_bytes = payload.len(),
             screen_chars = screen.chars().count(),
             "停滞したカードの画面を見た"
         );
@@ -1586,8 +1615,7 @@ impl Session {
     ///
     /// リングの既定は 1 MiB で、描き直しは release で **7.4 ms**（実測）。5秒に1回まで
     /// かつ**端末が1バイトも動いていなければ読まない**ので、止まっているカードは何枚
-    /// あってもここへ来ない。**停滞判定を末尾のままにしてあるのは、あちらが見ている
-    /// スピナーが毎フレーム描き直されるもので、64 KiB で足りて 15 倍安いからである。**
+    /// あってもここへ来ない。
     fn terminal_subagent_view(&self) -> (bool, bool, bool) {
         let (cols, rows) = *self.terminal_size.lock().expect("ロックが壊れていない");
         // **`ring` のロックの中で描かない**（[`Session::terminal_shows_activity`] と同じ作法）
@@ -2717,6 +2745,10 @@ impl Session {
         // **PTY へ通ったあとに控える**（設計§5-1）。先に書くと、`process` 側が失敗した
         // ときに PTY が知らない幅を持ち、画面を作り直すときの折り返しがずれる
         *self.terminal_size.lock().expect("ロックが壊れていない") = (cols, rows);
+        self.ring
+            .lock()
+            .expect("ロックが壊れていない")
+            .resize(cols, rows);
         Ok(())
     }
 
@@ -4658,7 +4690,11 @@ impl SessionManager {
                 cost: None,
             }),
             process,
-            ring: Mutex::new(RingBuffer::new(self.config.pty_ring_buffer)),
+            ring: Mutex::new(RingBuffer::new(
+                self.config.pty_ring_buffer,
+                INITIAL_COLS,
+                INITIAL_ROWS,
+            )),
             output,
             pause_requests: Mutex::new(HashSet::new()),
             settings,
@@ -7182,35 +7218,138 @@ mod tests {
 
     #[test]
     fn リングバッファは容量を超えたら古いバイトから捨てる() {
-        let mut ring = RingBuffer::new(8);
+        let mut ring = RingBuffer::new(8, 80, 24);
         ring.push(b"12345");
-        assert_eq!(ring.snapshot(), b"12345");
+        assert_eq!(ring.bytes(), b"12345");
+        assert_eq!(
+            ring.snapshot(),
+            b"12345",
+            "捨てていなければ、下敷きを足さない"
+        );
 
         ring.push(b"6789");
         assert_eq!(ring.len(), 8);
-        assert_eq!(ring.snapshot(), b"23456789", "先頭の 1 が押し出される");
+        assert_eq!(ring.bytes(), b"23456789", "先頭の 1 が押し出される");
     }
 
     #[test]
     fn 容量より大きい書き込みは末尾だけが残る() {
-        let mut ring = RingBuffer::new(4);
+        let mut ring = RingBuffer::new(4, 80, 24);
         ring.push(b"abcdefghij");
-        assert_eq!(ring.snapshot(), b"ghij");
+        assert_eq!(ring.bytes(), b"ghij");
         assert_eq!(ring.len(), 4);
     }
 
     #[test]
     fn 空のリングバッファのスナップショットは空になる() {
-        let ring = RingBuffer::new(16);
+        let ring = RingBuffer::new(16, 80, 24);
         assert!(ring.is_empty());
         assert!(ring.snapshot().is_empty());
+    }
+
+    const 案内: &str = "\u{23f5}\u{23f5} bypass permissions on \u{b7} 2 shells \u{b7} esc to interrupt \u{b7} \u{2190} 3 agents \u{b7} \u{2193} to manage";
+
+    fn 変わった字だけを書く(row: u16, before: &str, after: &str) -> Vec<u8> {
+        let before: Vec<char> = before.chars().collect();
+        let mut out = String::from("\x1b[?25l");
+        for (col, ch) in after.chars().enumerate() {
+            if before.get(col) != Some(&ch) {
+                out.push_str(&format!("\x1b[{row};{}H{ch}", col + 1));
+            }
+        }
+        out.push_str("\x1b[K\x1b[?25h");
+        out.into_bytes()
+    }
+
+    #[test]
+    fn 古い出力を捨てた後でも書き直されていない字が抜けない() {
+        let (cols, rows) = (100, 10);
+        let mut ring = RingBuffer::new(4 * 1024, cols, rows);
+        ring.push("\x1b[2J\x1b[4;1H────────────\x1b[5;1H❯ \x1b[6;1H────────────".as_bytes());
+        ring.push(&変わった字だけを書く(7, "", 案内));
+        for tick in 0..2_000 {
+            ring.push(format!("\x1b[?25l\x1b[1;1H* Working {tick}\x1b[?25h").as_bytes());
+        }
+        let shifted = 案内.replace("2 shells", "1 shell");
+        ring.push(&変わった字だけを書く(7, 案内, &shifted));
+
+        assert!(ring.len() <= 4 * 1024);
+        let 残りだけ = activity::render(&ring.bytes(), cols, rows);
+        assert!(
+            残りだけ.contains("esc to inter upt"),
+            "この試験が、字の抜ける形を作れていない: {残りだけ}"
+        );
+        let 組み直した = activity::render(&ring.snapshot(), cols, rows);
+        assert!(
+            組み直した.contains(&shifted),
+            "字が抜けている: {組み直した}"
+        );
+        assert!(!asking::is_asking(&組み直した));
+        assert!(!activity::render(&ring.snapshot(), cols, rows).contains("inter upt"));
+    }
+
+    #[test]
+    fn どこで捨てても全部を描いた画面と同じになる() {
+        let (cols, rows) = (60, 12);
+        for capacity in [257, 512, 1_000, 4_096] {
+            let mut ring = RingBuffer::new(capacity, cols, rows);
+            let mut whole = vt100::Parser::new(rows, cols, 0);
+            for tick in 0..400u32 {
+                let row = 1 + tick * 7 % 12;
+                let color = 31 + tick % 6;
+                let step = format!(
+                    "\x1b[?25l\x1b[{row};{}H\x1b[{color}m読み込み {tick} 件\x1b[1mok\x1b[m\x1b[?25h",
+                    1 + tick * 5 % 30
+                );
+                for part in step.as_bytes().chunks(7) {
+                    ring.push(part);
+                    whole.process(part);
+                    let restored = activity::render_parser(&ring.snapshot(), cols, rows);
+                    assert_eq!(
+                        restored.screen().state_formatted(),
+                        whole.screen().state_formatted(),
+                        "容量 {capacity}・{tick} 回目"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn 捨てた後に大きさが変わっても控えた画面が付いてくる() {
+        let mut ring = RingBuffer::new(64, 20, 4);
+        ring.push(b"\x1b[1;1Hstays here");
+        for tick in 0..40 {
+            ring.push(format!("\x1b[?25l\x1b[2;1H{tick}\x1b[?25h").as_bytes());
+        }
+        ring.resize(40, 8);
+        ring.push(b"\x1b[8;30Hcorner");
+        for tick in 0..40 {
+            ring.push(format!("\x1b[?25l\x1b[2;1H{tick}\x1b[?25h").as_bytes());
+        }
+        assert!(!String::from_utf8_lossy(&ring.bytes()).contains("corner"));
+        let screen = activity::render(&ring.snapshot(), 40, 8);
+        assert!(screen.contains("stays here"), "{screen}");
+        assert!(screen.contains("corner"), "{screen}");
+    }
+
+    #[test]
+    fn 別画面に切り替えた後で古い出力を捨てても別画面のまま組み直す() {
+        let mut ring = RingBuffer::new(64, 20, 4);
+        ring.push(b"main\x1b[?1049h\x1b[1;1Hpicker");
+        for tick in 0..40 {
+            ring.push(format!("\x1b[?25l\x1b[2;1H{tick}\x1b[?25h").as_bytes());
+        }
+        let restored = activity::render_parser(&ring.snapshot(), 20, 4);
+        assert!(restored.screen().alternate_screen());
+        assert!(restored.screen().contents().contains("picker"));
     }
 
     #[test]
     fn 目印より後に届いたぶんだけを取り出す() {
         // モデル切替の確認を探す範囲を限るための土台。ここが崩れると、
         // 前回の切替で出たダイアログの残骸に反応して端末へキーを送ってしまう
-        let mut ring = RingBuffer::new(64);
+        let mut ring = RingBuffer::new(64, 80, 24);
         ring.push(b"Switch model?");
         let mark = ring.written();
         ring.push("新しい出力".as_bytes());
@@ -7225,7 +7364,7 @@ mod tests {
 
     #[test]
     fn 目印を打った直後は何も返らない() {
-        let mut ring = RingBuffer::new(64);
+        let mut ring = RingBuffer::new(64, 80, 24);
         ring.push(b"abcde");
         let mark = ring.written();
         assert!(ring.since(mark, 64).is_empty());
@@ -7233,7 +7372,7 @@ mod tests {
 
     #[test]
     fn 目印より後でも上限を超えたぶんは返らない() {
-        let mut ring = RingBuffer::new(64);
+        let mut ring = RingBuffer::new(64, 80, 24);
         let mark = ring.written();
         ring.push(b"123456789");
         assert_eq!(ring.since(mark, 4), b"6789", "末尾から上限ぶんだけ");
@@ -7243,7 +7382,7 @@ mod tests {
     fn 目印より後の一部が捨てられていたら残りが全部返る() {
         // 目印以降が容量を超えた場合。残っているバイトはすべて目印より後なので、
         // 全部返すのが正しい（過去を巻き込む心配は無い）
-        let mut ring = RingBuffer::new(4);
+        let mut ring = RingBuffer::new(4, 80, 24);
         ring.push(b"ab");
         let mark = ring.written();
         ring.push(b"cdefgh");
@@ -7254,7 +7393,7 @@ mod tests {
     #[test]
     fn 累計は捨てたぶんも数え続ける() {
         // len() は容量で頭打ちになるので、位置の目印には使えない
-        let mut ring = RingBuffer::new(4);
+        let mut ring = RingBuffer::new(4, 80, 24);
         ring.push(b"abcdef");
         ring.push(b"gh");
 
