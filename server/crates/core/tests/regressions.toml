@@ -3242,6 +3242,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの中身を取っている途中で画面を離れたときは、サーバへ取りやめを伝え、重い読みを重ねない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "取っている途中で画面を離れたら、サーバへ取りやめを伝え、後から届いた答えも捨てる" },
+]
+breaks_when = "SubagentSheet.tsx の useSubagentDetail で leaving.abort() を呼ばない形にすると、「expected false to be true」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントの中身を見ているとき、「作業中」の印は親ではなく見ている1体が走っている間だけ出す"
 gate        = "unit"
 tests       = [
@@ -3714,6 +3724,16 @@ tests       = [
   { file = "web/src/components/InputDock/InputDock.test.tsx", name = "画面の中継の台が出ているあいだも、十字を出さない" },
 ]
 breaks_when = "InputDock.tsx で十字を出す条件から、応答の台・中継の台の有無を外すと、名指しの2本が落ちる（直す係が直す前の版で2本落ちるのを見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "手元に無い昔のサブエージェントに状態が載っていないとき（前の版が読んだ記録）は、「実行中」と推測せず「結果不明」にし、入口の数に入れない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/subagents.test.ts", name = "手元に無く状態も載っていない古い相手は、背景で起こした印があっても「実行中」と推測せず「結果不明」にする。状態が届けばそれを出す" },
+]
+breaks_when = "subagents.ts の deriveSubagents で、手元に無い相手の推測の結果をそのまま使うと「expected [ [ 'running', true ] ] to deeply equal [ [ 'unknown', false ] ]」で落ちる"
 verified    = true
 
 [[entry]]
