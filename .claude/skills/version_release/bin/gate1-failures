@@ -38,8 +38,8 @@ clean="$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")"
 failures="$(
   {
     printf '%s\n' "$clean" \
-      | grep -E '^[[:space:]]*(FAIL|SIGSEGV|SIGABRT|SIGKILL|SIGTERM|TIMEOUT|ABORT|LEAK-FAIL)[[:space:]]+\[' \
-      | sed -E 's/^[[:space:]]*[A-Z-]+[[:space:]]+\[[^]]*\][[:space:]]*(\([^)]*\)[[:space:]]*)?//'
+      | grep -E '^[[:space:]]*(TRY 3 )?(FAIL|SIGSEGV|SIGABRT|SIGKILL|SIGTERM|TIMEOUT|ABORT|LEAK-FAIL)[[:space:]]+\[' \
+      | sed -E 's/^[[:space:]]*(TRY 3 )?[A-Z-]+[[:space:]]+\[[^]]*\][[:space:]]*(\([^)]*\)[[:space:]]*)?//'
     printf '%s\n' "$clean" \
       | grep -E '^[[:space:]]*FAIL[[:space:]]+[^[]' \
       | sed -E 's/^[[:space:]]*FAIL[[:space:]]+//'

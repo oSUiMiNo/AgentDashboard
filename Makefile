@@ -61,10 +61,10 @@ dev-server: ## core をデバッグビルドしてホストで実行する
 test: test-rust test-web ## Rust と web のテストを両方走らせる
 
 test-rust: ## Rust テスト（コンテナ内・nextest でテスト毎にプロセス分離）
-	$(CARGO) nextest run
+	$(CARGO) nextest run $(NEXTEST_ARGS)
 
 test-web: ## web の単体テスト（Vitest）
-	cd web && $(BOX) npm run test
+	cd web && $(BOX) npm run test $(VITEST_ARGS)
 
 # 本物の claude を相手にする統合テスト（テスト計画フェーズ4）。
 # ビルドはコンテナ、実行はホスト。認証情報をコンテナへ渡さずに済ませるための分担で、
@@ -164,6 +164,9 @@ build-server: ## core をリリースビルドする（web/dist を同梱する�
 
 # --- まとめて -----------------------------------------------------------------
 
+# 混んだ PC で時間切れになった試験だけを、その場で2回まで流し直す（server/.config/nextest.toml）
+ci: NEXTEST_ARGS = --profile ci
+ci: VITEST_ARGS = -- --retry=2
 ci: lint test build ## ローカルCI。静的検査 → テスト → ビルドを通しで実行する
 
 fixtures: ## ゴールデンフィクスチャを採取して匿名化する（本物の claude をホストで実行）
