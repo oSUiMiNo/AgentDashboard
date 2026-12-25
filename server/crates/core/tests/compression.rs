@@ -84,14 +84,9 @@ async fn 一覧の応答は頼まれた形式で縮めて返す() {
         .expect("終わること");
     assert!(!plain_head.contains("content-encoding"), "{plain_head}");
     assert!(plain > 8_000, "縮める前の大きさ: {plain}");
-    for kind in ["gzip", "br"] {
-        let (head, size) = tokio::task::spawn_blocking(move || fetch(addr, Some(kind)))
-            .await
-            .expect("終わること");
-        assert!(
-            head.contains(&format!("content-encoding: {kind}")),
-            "{head}"
-        );
-        assert!(size < plain / 4, "{kind}: {size} / {plain}");
-    }
+    let (head, size) = tokio::task::spawn_blocking(move || fetch(addr, Some("gzip, deflate, br")))
+        .await
+        .expect("終わること");
+    assert!(head.contains("content-encoding: gzip"), "{head}");
+    assert!(size < plain / 4, "{size} / {plain}");
 }

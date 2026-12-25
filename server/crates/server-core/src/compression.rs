@@ -13,7 +13,10 @@ use tower_http::compression::{
 /// これより小さい応答は縮めない（縮める手間のほうが高くつく）。
 const MIN_BYTES: u64 = 1024;
 
-/// ルータの応答を gzip・br で返せるようにする。速さ寄りの強さにする。
+/// ルータの応答を gzip で返せるようにする。速さ寄りの強さにする。
+///
+/// br は使わない。大きい応答でも1割しか小さくならず、時間は2倍かかる。`/` の候補集めの
+/// ように小さいファイルを何百回も読む所では、縮まないまま遅くなる（2026-12-25 に実測）。
 pub fn compressed(router: Router) -> Router {
     let worth_it = SizeAbove::new(MIN_BYTES)
         .and(NotForContentType::GRPC)
