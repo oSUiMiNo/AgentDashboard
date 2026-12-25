@@ -1163,7 +1163,9 @@ test('端末のスクロールバーは、他の箱と同じ見た目で、帯�
 
   /*
     **つまみより上（帯の上端）を押す。** 位置を決めてから押すのは、ホバーで
-    `pointer-events` が切り替わるのを待つため（押した瞬間の当たり判定に効く）。
+    `pointer-events` が切り替わるのを待つため（押した瞬間の当たり判定に効く）。帯は
+    遡ってから1秒ほどで消えるので、**帯の上へ動いてから遡る**（逆だと、混んだ機械では
+    着く前に消える）。
 
     **見た目の退行（14px・直角へ戻る）を守るのは、上の計算値の検査である。**
     ここで見るのは「帯を押せば遡れる」こと——幅を直しても
@@ -1171,9 +1173,10 @@ test('端末のスクロールバーは、他の箱と同じ見た目で、帯�
   */
   const box = await 帯.boundingBox()
   if (!box) throw new Error('端末の帯の位置が取れません')
-  const before = (await terminalScroll(page)).viewportY
   await page.mouse.move(box.x + box.width / 2, box.y + 4)
+  await page.mouse.wheel(0, -200)
   await expect(帯).toHaveCSS('pointer-events', 'auto')
+  const before = (await terminalScroll(page)).viewportY
   await page.mouse.down()
   await page.mouse.up()
   await expect
