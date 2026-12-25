@@ -18,19 +18,35 @@ import {
  *
  * サーバの `prompt` 便は**画面の中から偽の便として注入**する（サーバ側の作り込みに依らず、
  * 画面だけで「便が届く → 台が出る → 押す → `answer_prompt` が出る」を通すため）。
- * 送る側の `answer_prompt` はサーバへ流さず、ここで受けて中身を見る。
+ * 送る側の `answer_prompt` はサーバへ流さず、ここで受けて中身を見る。サーバはこの確認を知らないので、
+ * 全体像（`/api/sessions`）にも同じ確認を足して返す。足さないと、張り直しの全体像で確認が消える。
  */
 
 interface Captured {
   sent: string[]
 }
 
+const injected = new WeakMap<Page, Map<string, unknown>>()
+
 async function installSocketTap(page: Page) {
+  const prompts = new Map<string, unknown>()
+  injected.set(page, prompts)
+  await page.route('**/api/sessions', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const list = (await response.json()) as { card_id: string; pending_prompt?: unknown }[]
+    for (const meta of list) {
+      if (prompts.has(meta.card_id)) meta.pending_prompt = prompts.get(meta.card_id)
+    }
+    await route.fulfill({ response, json: list })
+  })
   await page.addInitScript(() => {
-    const box: { sent: string[]; sockets: WebSocket[]; prompts: Map<string, unknown> } = {
+    const box: { sent: string[]; sockets: WebSocket[]; prompts: Map<string, unknown>; down: boolean } = {
       sent: [],
       sockets: [],
       prompts: new Map(),
+      down: false,
     }
     ;(window as unknown as { __tap: typeof box }).__tap = box
     const NativeWebSocket = window.WebSocket
@@ -73,6 +89,11 @@ async function installSocketTap(page: Page) {
         })
       },
     })
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(box.down ? new URL('/__line_down__', url) : url, protocols)
+      }
+    }
     const send = NativeWebSocket.prototype.send
     NativeWebSocket.prototype.send = function (this: WebSocket, data) {
       if (typeof data === 'string' && data.includes('"t":"answer_prompt"')) {
@@ -103,7 +124,45 @@ async function acceptAnswer(page: Page, cardId: string) {
   }, cardId)
 }
 
+async function cutLine(page: Page) {
+  await page.evaluate(() => {
+    const box = (window as unknown as { __tap: { sockets: WebSocket[]; down: boolean } }).__tap
+    box.down = true
+    for (const socket of box.sockets) socket.close()
+  })
+}
+
+async function restoreLine(page: Page) {
+  await page.evaluate(() => {
+    ;(window as unknown as { __tap: { down: boolean } }).__tap.down = false
+  })
+}
+
+async function answers(page: Page) {
+  return (await captured(page)).sent.map((raw) => JSON.parse(raw) as { op: string; request_id: string; answer: { kind: string } })
+}
+
+async function settled(page: Page) {
+  await page.getByTestId('prompt-dock').evaluate(async (el) => {
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished))
+  })
+}
+
+const PAST_GUARD_MS = 900
+
+async function openPermission(page: Page, prompt: unknown = PERMISSION) {
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTranscript(page)
+  await deliverPrompt(page, cardId, prompt)
+  await expect(page.getByTestId('prompt-dock')).toBeVisible()
+  return cardId
+}
+
 async function deliverPrompt(page: Page, cardId: string, prompt: unknown) {
+  injected.get(page)!.set(cardId, prompt)
   await page.evaluate(
     ([card, body]) => {
       const box = (window as unknown as { __tap: { sockets: WebSocket[]; prompts: Map<string, unknown> } }).__tap
@@ -227,13 +286,14 @@ test('単独画面：質問の台が入力欄の真上に出て、答えが answ
     },
   })
 
-  await deliverPrompt(page, cardId, null)
   await expect(dock).toHaveCount(0)
-  await expect(page.locator('.prompt-release')).toBeHidden()
-  await expect(page.locator('.prompt-release')).toHaveText('')
+  await expect(page.getByTestId('prompt-sent')).toContainText('答えを送っています')
+  await acceptAnswer(page, cardId)
+  await deliverPrompt(page, cardId, null)
+  await expect(page.getByTestId('prompt-sent')).toHaveCount(0)
 })
 
-test('質問の登場・数字での選択・送信中と、動きを減らす設定', async ({ page }, testInfo) => {
+test('質問の登場・数字での選択・送った後の1行と、動きを減らす設定', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await openDashboard(page)
   const tile = await spawnSession(page)
@@ -241,98 +301,49 @@ test('質問の登場・数字での選択・送信中と、動きを減らす�
   await openSession(page, tile)
   await showTranscript(page)
   const dock = page.getByTestId('prompt-dock')
-  await page.addStyleTag({ content: '.prompt-dock, .prompt-dock * { animation-play-state: paused !important; }' })
+  const paused = await page.addStyleTag({
+    content: '.decision-card, .decision-card *, .decision-card::after { animation-play-state: paused !important; }',
+  })
   await deliverPrompt(page, cardId, QUESTION)
   await expect(dock).toBeVisible()
   const names = await dock.evaluate((el) => el.getAnimations({ subtree: true }).map((a) => (a as CSSAnimation).animationName))
-  expect(names).toContain('prompt-dock-in')
-  expect(names.filter((name) => name === 'operation-advance')).toHaveLength(3)
-  for (const ms of [30, 105, 250]) {
+  expect(names).toContain('decision-in')
+  for (const ms of [30, 105, 180]) {
     await dock.evaluate((el, time) => {
       for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = time
     }, ms)
     await page.screenshot({ path: testInfo.outputPath(`question-${ms}.png`) })
   }
+  await paused.evaluate((el) => (el as unknown as Element).remove())
+  await page.waitForTimeout(PAST_GUARD_MS)
   await dock.focus()
-  await page.keyboard.press('Enter')
   await page.keyboard.press('2')
-  const selected = dock.getByRole('radio', { name: /みかん/ })
-  await expect(selected).toBeChecked()
-  await selected.locator('.prompt-mark').evaluate((el) => {
-    const settle = el.getAnimations().find((a) => (a as CSSAnimation).animationName === 'operation-settle')
-    if (!settle) throw new Error('選んだ印に動きがありません')
-    settle.currentTime = 124
-  })
-  await page.screenshot({ path: testInfo.outputPath('question-selected-124.png') })
+  await expect(dock.getByRole('radio', { name: /みかん/ })).toBeChecked()
   expect((await captured(page)).sent).toHaveLength(0)
   await page.keyboard.press('Enter')
-  await expect(dock.getByTestId('prompt-sending')).toBeVisible()
-  expect((await captured(page)).sent).toHaveLength(1)
+  await expect(dock).toHaveCount(0)
+  const strip = page.getByTestId('prompt-sent')
+  await expect(strip).toBeVisible()
+  await expect.poll(async () => (await captured(page)).sent.length).toBe(1)
   await page.screenshot({ path: testInfo.outputPath('question-sending.png') })
-  const release = page.locator('.prompt-release')
-  await expect(release).not.toBeVisible()
-  const composer = page.getByTestId('composer')
-  const before = (await composer.boundingBox())!
-  await release.evaluate((el) => {
-    const observer = new MutationObserver(() => {
-      const exit = el.getAnimations().find((animation) => animation.id === 'prompt-release')
-      if (exit) {
-        exit.pause()
-        exit.currentTime = 85
-        observer.disconnect()
-      }
-    })
-    observer.observe(el.parentElement!, { childList: true })
-  })
   await acceptAnswer(page, cardId)
   await deliverPrompt(page, cardId, null)
-  await expect(dock).toHaveCount(0)
-  await expect(release).toBeVisible()
-  expect(await release.evaluate((el) => el.querySelectorAll('button, input, textarea').length)).toBe(0)
-  await page.screenshot({ path: testInfo.outputPath('question-release-85.png') })
-  expect(await release.textContent()).toBe('みかん')
-  await expect(release).toHaveAttribute('inert', '')
-  await expect(release).toHaveAttribute('aria-hidden', 'true')
-  const receipt = (await release.boundingBox())!
-  expect(receipt.y + receipt.height).toBeLessThanOrEqual(before.y)
-  expect(receipt.y).toBeGreaterThanOrEqual(before.y - 64)
-  expect((await composer.boundingBox())!.y).toBe(before.y)
-  const fold = await release.evaluate((el) => {
-    const exit = el.getAnimations().find((animation) => animation.id === 'prompt-release')!
-    const middle = el.getBoundingClientRect().top
-    const clip = getComputedStyle(el).clipPath
-    exit.currentTime = 0
-    const start = el.getBoundingClientRect().top
-    const open = getComputedStyle(el).clipPath
-    exit.currentTime = 175
-    return { start, middle, end: el.getBoundingClientRect().top, clip, open }
-  })
-  expect(fold.start).toBeLessThan(fold.middle)
-  expect(fold.middle).toBeLessThan(fold.end)
-  expect(fold.clip).not.toBe(fold.open)
-  await deliverPrompt(page, cardId, PERMISSION)
-  await expect(dock).toHaveAttribute('data-kind', 'permission')
-  await expect(release).toBeHidden()
-  await expect(release).toHaveText('')
-  await deliverPrompt(page, cardId, null)
-  await expect(dock).toHaveCount(0)
-  expect(await release.evaluate((el) => el.getAnimations().length)).toBe(0)
+  await expect(strip).toHaveCount(0)
+
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await deliverPrompt(page, cardId, { ...QUESTION, request_id: 'req-q-2' })
   await expect(dock).toBeVisible()
-  await expect(release).not.toBeVisible()
+  await page.waitForTimeout(PAST_GUARD_MS * 2)
   await dock.focus()
   await page.keyboard.press('1')
   await expect(dock.getByRole('radio', { name: /りんご/ })).toBeChecked()
   expect(await dock.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('question-still.png') })
   await page.keyboard.press('Enter')
-  await expect(dock.getByTestId('prompt-sending')).toBeVisible()
+  await expect(strip).toBeVisible()
+  expect(await strip.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => (a as CSSAnimation).animationName === undefined).length)).toBe(0)
   await deliverPrompt(page, cardId, null)
-  await expect(dock).toHaveCount(0)
-  await expect(release).not.toBeVisible()
-  expect(await release.evaluate((el) => el.getAnimations().length)).toBe(0)
-  expect(await release.textContent()).toBe('')
+  await expect(strip).toHaveCount(0)
 })
 
 test('単独画面：ターミナル表示でも台が出る', async ({ page }) => {
@@ -369,7 +380,7 @@ test('390px：端末の長い計画は台の内側で送り、差分のパスは
   const dock = page.getByTestId('prompt-dock')
   await expect(dock).toBeVisible()
   await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
-  const area = dock.locator('.prompt-body')
+  const area = dock.locator('.decision-body')
   await expect.poll(() => area.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
   expect(await dock.evaluate((el) => el.offsetHeight)).toBeLessThanOrEqual(312)
   const confirm = dock.getByTestId('prompt-plan-manual')
@@ -493,12 +504,12 @@ test('390px：長い MCP の道具の名前は2段で全部読め、MultiEdit �
   })
   await expect(dock).toBeVisible()
   await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
-  const main = dock.getByTestId('prompt-title-main')
-  await expect(main).toHaveText(operation)
-  expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-  expect(await main.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(
-    await dock.getByTestId('prompt-title-lead').evaluate((el) => el.getBoundingClientRect().height),
-  )
+  const title = dock.getByTestId('prompt-title')
+  await expect(title).toHaveText(operation)
+  await expect(dock.getByTestId('decision-kind-detail')).toContainText('plugin_google_workspace')
+  expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  expect(await title.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  expect(await title.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(30)
   const box = (await dock.boundingBox())!
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   await expect(dock.getByTestId('prompt-allow')).toBeInViewport()
@@ -520,8 +531,8 @@ test('390px：長い MCP の道具の名前は2段で全部読め、MultiEdit �
   })
   const edits = dock.getByTestId('prompt-diff-edit')
   await expect(edits).toHaveCount(2)
-  await expect(edits.nth(0).getByTestId('diff-view')).toHaveAttribute('data-highlighted', 'true')
-  await expect(edits.nth(1).getByTestId('diff-view')).toHaveAttribute('data-highlighted', 'true')
+  await expect(edits.nth(0).locator('.decision-diff-line span[style]').first()).toBeAttached()
+  await expect(edits.nth(1).locator('.decision-diff-line span[style]').first()).toBeAttached()
   await expect(edits.nth(0)).toContainText('const limit = 2')
   await expect(edits.nth(0)).not.toContainText('updateB()')
   await expect(edits.nth(1)).toContainText('updateA()')
@@ -562,16 +573,16 @@ test('390px：複数の質問で長い選択肢を下まで読んで「次へ」
   const dock = page.getByTestId('prompt-dock')
   await expect(dock).toBeVisible()
   await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
-  const area = dock.locator('.prompt-body')
+  const area = dock.locator('.decision-body')
   await expect.poll(() => area.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
   await area.evaluate((el) => { el.scrollTop = el.scrollHeight })
   expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   await dock.getByRole('radio', { name: /案6/ }).click()
   expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   await dock.getByTestId('prompt-next').click()
-  await expect(dock.getByTestId('prompt-question')).toHaveText('2つ目の質問の文')
+  await expect(dock.getByTestId('prompt-title')).toHaveText('2つ目の質問の文')
   await expect.poll(() => area.evaluate((el) => el.scrollTop)).toBe(0)
-  await expect(dock.getByTestId('prompt-question')).toBeInViewport()
+  await expect(dock.getByTestId('prompt-title')).toBeInViewport()
 })
 
 test.describe('タッチ', () => {
@@ -603,4 +614,116 @@ test.describe('タッチ', () => {
     const sent = await takeSentFrames(page)
     expect(sent.keys.map((key) => keyPayload(key).join())).not.toContain('13')
   })
+})
+
+test('入力欄に焦点があって空のままなら、→ で印が動き、Enter で送る', async ({ page }) => {
+  const cardId = await openPermission(page)
+  const dock = page.getByTestId('prompt-dock')
+  await expect(dock.getByTestId('prompt-allow')).toHaveAttribute('data-on', 'true')
+  await page.waitForTimeout(PAST_GUARD_MS)
+  await page.getByTestId('composer-input').click()
+  await page.keyboard.press('ArrowRight')
+  await expect(dock.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await answers(page)).map((sent) => sent.answer.kind)).toEqual(['deny'])
+  await acceptAnswer(page, cardId)
+})
+
+test('入力欄に1字あると、Enter は台に届かない', async ({ page }) => {
+  await openPermission(page)
+  await page.waitForTimeout(PAST_GUARD_MS)
+  const composer = page.getByTestId('composer-input')
+  await composer.fill('あ')
+  await composer.press('Enter')
+  await page.waitForTimeout(500)
+  expect((await captured(page)).sent).toHaveLength(0)
+  await expect(page.getByTestId('prompt-dock')).toBeVisible()
+})
+
+test('押した瞬間に1行へたたみ、サーバーが黙ったままでも60秒戻らない', async ({ page }) => {
+  await page.clock.install()
+  await openPermission(page)
+  await page.getByTestId('prompt-allow').click()
+  const strip = page.getByTestId('prompt-sent')
+  await expect(page.getByTestId('prompt-dock')).toHaveCount(0)
+  await expect(strip).toContainText('許可を送っています')
+  await page.clock.runFor(60_000)
+  await expect(strip).toBeVisible()
+  await expect(page.getByTestId('prompt-dock')).toHaveCount(0)
+  const ops = (await answers(page)).map((sent) => sent.op)
+  expect(new Set(ops).size).toBe(1)
+})
+
+test('線が切れているあいだの答えは、つながりしだい同じ op で届く', async ({ page }) => {
+  const cardId = await openPermission(page)
+  await cutLine(page)
+  await page.getByTestId('prompt-allow').click()
+  const strip = page.getByTestId('prompt-sent')
+  await expect(strip).toContainText('つながりしだい届けます')
+  await expect(strip.getByTestId('prompt-cancel')).toBeVisible()
+  expect((await captured(page)).sent).toHaveLength(0)
+  await restoreLine(page)
+  await expect.poll(async () => (await captured(page)).sent.length, { timeout: 30_000 }).toBe(1)
+  await acceptAnswer(page, cardId)
+  await deliverPrompt(page, cardId, null)
+  await expect(strip).toHaveCount(0)
+  expect((await captured(page)).sent).toHaveLength(1)
+
+  await deliverPrompt(page, cardId, { ...PERMISSION, request_id: 'req-p-2' })
+  await page.waitForTimeout(PAST_GUARD_MS * 2)
+  await page.getByTestId('prompt-allow').click()
+  await expect.poll(async () => (await captured(page)).sent.length).toBe(2)
+  await cutLine(page)
+  await restoreLine(page)
+  await expect.poll(async () => (await captured(page)).sent.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(3)
+  const [, first, ...resent] = await answers(page)
+  expect(first.request_id).toBe('req-p-2')
+  for (const again of resent) expect(again.op).toBe(first.op)
+  await acceptAnswer(page, cardId)
+  await deliverPrompt(page, cardId, null)
+  await expect(strip).toHaveCount(0)
+})
+
+test('次の確認がすぐ出ても、続けて押しただけでは2件目は送られない', async ({ page }) => {
+  const cardId = await openPermission(page)
+  await page.waitForTimeout(PAST_GUARD_MS)
+  await page.getByTestId('composer-input').click()
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await captured(page)).sent.length).toBe(1)
+  await acceptAnswer(page, cardId)
+  await deliverPrompt(page, cardId, { ...PERMISSION, request_id: 'req-p-2' })
+  await page.keyboard.press('Enter')
+  const allow = page.getByTestId('prompt-allow')
+  const box = (await allow.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(300)
+  expect((await captured(page)).sent).toHaveLength(1)
+  await page.waitForTimeout(PAST_GUARD_MS * 2)
+  await allow.click()
+  await expect.poll(async () => (await answers(page)).map((sent) => sent.request_id)).toEqual(['req-p-1', 'req-p-2'])
+  await acceptAnswer(page, cardId)
+})
+
+test('390・420・1280px：長い命令でも横にはみ出さず、決める段がいつも見えている', async ({ page }, testInfo) => {
+  const command = Array.from({ length: 40 }, (_, index) => `echo step-${index} ${'x'.repeat(160)}`).join('\n')
+  await openPermission(page, { ...PERMISSION, tool_input: { command } })
+  const dock = page.getByTestId('prompt-dock')
+  for (const width of [390, 420, 1280]) {
+    await page.setViewportSize({ width, height: 780 })
+    await settled(page)
+    const box = (await dock.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+    expect(await dock.locator('.decision-code').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    for (const id of ['prompt-allow', 'prompt-deny']) {
+      await expect(dock.getByTestId(id)).toBeInViewport({ ratio: 1 })
+    }
+    await page.screenshot({ path: testInfo.outputPath(`long-command-${width}.png`) })
+  }
+  await dock.getByTestId('code-all').click()
+  await dock.locator('.decision-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  for (const id of ['prompt-allow', 'prompt-deny']) {
+    await expect(dock.getByTestId(id)).toBeInViewport({ ratio: 1 })
+  }
 })

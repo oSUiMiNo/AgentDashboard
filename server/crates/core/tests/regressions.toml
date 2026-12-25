@@ -3164,6 +3164,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "まとめの画面から質問へ戻ったときでも、台にフォーカスが残りキーが効く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "まとめの画面から質問へ戻っても、焦点は台に残る" },
+]
+breaks_when = "QuestionCard.tsx の、質問を移ったときに台へ焦点を戻す処理を外すと、名指しの試験が落ちる見込み（作り直した後は当てていない）"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "やることがあるときは、畳んだ状態でいまの作業と完了の数が出て、押すと全部が出る"
 gate        = "e2e"
 tests       = [
@@ -3317,6 +3327,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サーバーが黙ったままのときでも、カードの矢印で印がその場で動き、空の入力欄からでも Enter で決まる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "矢印を押した瞬間に印が動き、Enter はその印の所を決める" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "入力欄に焦点があって空なら Enter で決まり、入力欄の働きより先に取る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "サーバが何も返さなくても、矢印と数字は印をすぐ動かし、止まってから pick を1回だけ送る" },
+]
+breaks_when = "直す前の版（印を端末の写しから取り、台を押すまでキーを受けない）で、名指しの1本目と2本目が落ちる（作業役が直す前の版の写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "スキルから分かれたサブエージェント（起こした印の無い相手）のスキルの結果が返ったとき、その相手を「実行中」のまま残さない"
 gate        = "unit"
 tests       = [
@@ -3380,6 +3402,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ターミナルで答えられたとき・次の確認の窓に替わったときは、カードの表示を下ろし、窓がまた見えれば戻す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "端末の窓が消えて作業中なら表示を下ろし窓が戻れば表示も戻す" },
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "次の確認の窓に替わったら前の確認の表示は作業中の印が無くても下ろす" },
+]
+breaks_when = "prompt.rs の observe_window で隠す条件を running だけにすると、名指しの2本目が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "ターミナルで許可を拒否して確認のフックが切れたときは、画面にダイアログが無ければ権限確認待ちを下ろす"
 gate        = "unit"
 tests       = [
@@ -3399,6 +3432,16 @@ tests       = [
 ]
 breaks_when = "（未検証）待ちを解く条件のどれかを外すと、確認が画面に残り続け、名指しのテストが落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "ブラウザが縮めた形を受け取れるときは、カードの一覧の応答を圧縮して返す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/compression.rs", name = "一覧の応答は頼まれた形式で縮めて返す" },
+]
+breaks_when = "core/src/lib.rs の compressed を外すと、23536 バイトが圧縮なしで返って落ちる（作業役が外して見た）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3503,6 +3546,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話が少なくて再開の一覧（/resume）が下まで見えているときでも、最後の会話の日時の行を、一覧の下にもう一度出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "会話が少ない再開の一覧でも、最後の会話の説明を一覧の下に重ねて出さない" },
+]
+breaks_when = "relayScreen.ts の parseRelayScreen で、最後の選択肢の説明の行を一覧の終わりに含めない形に戻すと、この1本が落ちる（2026-12-25 に実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "作業の途中に読まれた追加の指示は、灰色の行から青い吹き出しに変わり、読み込み直しても残る"
 gate        = "e2e"
 tests       = [
@@ -3569,6 +3622,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "作業役の確認が出ているときに、親の返答が終わったり次の指示が届いたりしても、その確認を消さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "親の終わりや次の入力では作業役の確認は消えない" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "作業役の終わりはその作業役の確認を消す" },
+]
+breaks_when = "prompt.rs の hook_ends_prompt で Stop・UserPromptSubmit をいつも真にする（0.1.206 の決まり）と、名指しの1本目が落ちる（作業役が古い決まりへ戻して見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "入れ子のサブエージェントを親の中身から開いたとき、戻る先は親になり、一覧から開いたときはメインの会話になる"
 gate        = "unit"
 tests       = [
@@ -3576,6 +3640,31 @@ tests       = [
 ]
 breaks_when = "SubagentSheet.tsx の backName をいつも undefined にすると、名指しの試験がボタンの名前の違いで落ちる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "入力欄で / を打ったとき、回線が遅くて候補を集め終わっていなくても、組み込みの命令がその場で出て、届いた後も選んでいた命令が選ばれたままになる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "打った瞬間に組み込みの命令が出て、読み込み中だと言い、届いたら入れ替わる" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "届いて並びが変わっても、選ばれていた命令が選ばれたまま。Enter で別の命令にならない" },
+  { file = "web/src/lib/slashCandidates.test.ts", name = "同時に6本まで読み、返る順がばらばらでも並びは変わらない" },
+  { file = "web/src/lib/slashHarvest.test.ts", name = "同じ PC・同じ PJT の画面が何枚開いても、読みに行くのは1回だけ" },
+]
+breaks_when = "Composer.tsx の最初の setHarvest（組み込みを先に出す）と付け替えを外し、slashCandidates.ts の AT_ONCE を1、slashHarvest.ts の相乗りを外すと、名指しの4本がすべて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "入力欄に1字でもあるとき・裏の作業役の確認が出ているときは、Enter や Esc をカードが横取りしない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "入力欄に字が1つでもあれば決まらない" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "裏の作業役の確認では、入力欄の Esc を取らない" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "横並びでは、焦点のある区画だけに効く" },
+]
+breaks_when = "dockKeys.ts の placeOf で入力欄の中身を見ない形にすると、名指しの1本目が落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3642,6 +3731,28 @@ tests       = [
 ]
 breaks_when = "stores/rewind.ts で会話を戻せた結果を受けたときの markRewoundPending の呼び出しを外すと、名指しの1本目が落ちる（直す係が直す前の版で見た）"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "回線がつながり直したときに同じ答えがもう一度届いても、断らずに渡せたと返す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同じ答えがもう一度届いたら渡せたと返す" },
+]
+breaks_when = "prompt.rs の answered の控えを外すと落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "回線が切れているあいだに答えたときでも、つながりしだい同じ答えを1回だけ届け、断られて確認が残っていればカードを戻す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "線が切れている間は手元に残り、つながったら同じ印で1回だけ送り直す" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "断られて確認が残っていれば、理由を添えてカードを戻し、選んだ答えも残る" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "4秒返事も便も無ければ線を張り直し、続くと 8→16 秒へ延ばす。便が1つ届けば4秒に戻る" },
+]
+breaks_when = "promptOutbox.ts の flushOutbox を ws.ts の onopen から外すと、名指しの1本目が落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3770,6 +3881,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "探す欄がある設定の画面（/config）でも、矢印を押すとサーバーの返事を待たずに印が動く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "探す欄に居る設定の画面でも、矢印を押すと印がすぐ次の行へ動く" },
+]
+breaks_when = "RelayPanel.tsx の strike で、上下の矢印を !searching のときだけ手元で動かす形に戻すと、この1本が落ちる（2026-12-25 に実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "操作の列からエフォートを選んだときは、スライダーを開いて1段ずつ動かし、「このセッションの間だけ」のキーで確定する。そのキーが無い画面では確定せずに閉じる"
 gate        = "unit"
 tests       = [
@@ -3805,6 +3926,16 @@ tests       = [
   { file = "web/src/lib/rewind.test.ts", name = "貼り付けた発言は、目印を除いた文を手掛かりにする（一覧には目印なしで載る）" },
 ]
 breaks_when = "readableNodes.ts で withoutMarks を外すと、吹き出しに目印の行が出て落ち、巻き戻しの手掛かりも目印で始まって一覧の文と合わなくなる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "文字を打つ窓（作業フォルダを足す、など）を開いたとき、打つ欄が出て、打った字がその欄に見える"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "文字を打つ窓（/add-dir）は、例を薄く見せた打つ欄にし、打った字はその欄に出る" },
+]
+breaks_when = "relayScreen.ts の entry をいつも -1 にすると、打つ欄（relay-entry）が見つからずに落ちる（2026-12-25 に実測）"
 verified    = true
 
 [[entry]]
@@ -3948,6 +4079,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "画面が1つもつながっていないときに来た確認も持ち続け、後からつないだ画面で答えられる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "答える画面が無くても確認を持ち後からつないだ画面が答えられる" },
+]
+breaks_when = "mod.rs の open_prompt に、画面がつながっていなければ返す分岐（0.1.206 の prompt_listener_present）を戻すと落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "畳みの行は、まとめた中身の先頭が思考でもツールでも、挟む回答・発言の行と同じ深さ（同じ左端）に置く。中身の行は元の深さのまま"
 gate        = "unit"
 tests       = [
@@ -4011,6 +4152,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "確認が同時に何件か届いたときは、捨てずに届いた順に並べ、1件ずつ答えられる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同時に来た確認は順に並び先頭に答えると次が出る" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "並んだ真ん中のフックが切れても先頭は動かず件数だけが減る" },
+]
+breaks_when = "prompt.rs の open で前の確認を追い出す（0.1.206 の決まり）と、名指しの2本が落ちる（作業役が古い決まりへ戻して見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "空白入りのフォルダを @ で選んだ後に続けてファイルを選んでも、後ろの文の引用符を巻き込まない"
 gate        = "unit"
 tests       = [
@@ -4038,6 +4190,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "端末の確認の窓をカードに描いたときに、縦の柱の線・英語の決まり文句・文の切れ端の見出し・括弧の補足を残さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayScreens.test.tsx", name = "どの窓の写しも、端末の線・英語の決まり文句・切れ端の見出し・括弧の補足を残さない" },
+]
+breaks_when = "0.1.206 の台で同じ試験を流すと、写しのうち18件が落ちる（作業役が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "答えの結果がいつまでも届かないときでも、待ちの上限で送信中を解いて答え直せるようにする"
 gate        = "unit"
 tests       = [
@@ -4046,15 +4208,16 @@ tests       = [
 ]
 breaks_when = "parts.tsx の usePromptSender から待ちの上限のタイマーを外すと、名指しの1本目が落ちる（メインが直す前の版で見た）"
 verified    = true
+retired     = { by = "構造化ビュー強化", on = "2026-12-25" }
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "答えを待つ確認があるとき、別の動き手（サブエージェント）の道具のフックや、遅れて届いた同じ呼び出しの前フックでは確認を消さない"
+behavior    = "答えを待つ確認があるとき、別の動き手（サブエージェント）の道具のフックや、同じ動き手の並列の呼び出しの前フックでは確認を消さない"
 gate        = "unit"
 tests       = [
   { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "別の動き手の道具のフックでは確認は消えない" },
   { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "遅れて届いた同じ呼び出しの道具の前フックでは確認は消えない" },
-  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同じ動き手の別の呼び出しの道具の前フックなら確認は消える" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "同じ動き手の別の呼び出しの道具の前フックでは確認は消えない" },
 ]
 breaks_when = "prompt.rs の確認を消す判定を、PreToolUse・PostToolUse なら照合せずに常に消す形（0.1.201 の prompt_ending_event）へ戻すと、「別の動き手の道具のフックでは確認は消えない」が落ちる（直す係が当てて確かめた）"
 verified    = true
@@ -4069,6 +4232,17 @@ tests       = [
 ]
 breaks_when = "thread.rs の AgentRun::outcome で最後の発言の時刻を見ない形にすると、続きの後も Completed のままで落ちる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "続けて押しているときに次の確認が同じ場所に出ても、指とキーが離れてしばらくたつまで答えにしない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "連打で出た次の確認は、指が離れて 600ms たつまで、押しても何も起きない（見た目は押せるまま）" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "連打のキーが押されたままなら、次の確認は離すまで受けない" },
+]
+breaks_when = "dockKeys.ts の useDecisionGate がいつも偽を返す形にすると、名指しの2本が落ちる見込み"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4096,20 +4270,10 @@ issue       = "構造化ビュー強化"
 behavior    = "自分で開いたのではない選択画面（権限の確認など）が出たとき、打とうとしていた入力欄から焦点を奪わない"
 gate        = "unit"
 tests       = [
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "自分で開いたのではない選択画面は、空の入力欄からも焦点を奪わず、押せば選べると案内する" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "自分で開いたのではない選択画面は、空の入力欄からも焦点を奪わない" },
   { file = "web/src/lib/relayAsk.test.ts", name = "/ で始まる指示を送ったカードだけを、しばらくの間、自分で開いたと見る" },
 ]
 breaks_when = "useRelayKeyboard.ts の canTakeFocus で、入力欄に居るときも必ず奪う形にすると「expected <textarea …(8)></textarea> to be <textarea …(1)></textarea>」で落ちる"
-verified    = true
-
-[[entry]]
-issue       = "構造化ビュー強化"
-behavior    = "自由入力で答えて Enter で次の質問へ進んだときでも、台にフォーカスが残り数字キーが効く"
-gate        = "unit"
-tests       = [
-  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "自由入力で答えて Enter で次の質問へ進んでも、台にフォーカスが残り、数字キーが効く" },
-]
-breaks_when = "QuestionCard.tsx の goTo でフォーカスを台へ戻す処理を外すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
 verified    = true
 
 [[entry]]
@@ -4158,6 +4322,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "見出しで分かれた一覧や、下に説明が付く一覧を開いたとき、1件が1行になり、どのまとまりの行も押せる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "見出しで分かれた一覧（/hooks）は、どのまとまりの行も押せて、見出しは押せない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "印の下に説明が付く一覧（/plugin）は、説明を同じ行の中に出し、1件を1行として押せる" },
+]
+breaks_when = "relayScreen.ts の ROW_MARK を記号1つだけ（^\\p{S}\\s）に戻すと2本とも落ちる（2026-12-25 に実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "見出しの一部だけをしまうときでも、最初のコマから札を出す"
 gate        = "e2e"
 tests       = [
@@ -4179,6 +4354,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "許可などの答えを押したときは、その場で1行へたたみ、サーバーの返事が遅くても元のカードへ戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "サーバが黙ったままでも、押した瞬間に1行へたたみ、二重には送らない" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "20秒たっても元のカードへは戻らない" },
+]
+breaks_when = "直す前の版（返事を待ってカードを残し、20秒で元へ戻す usePromptSender）で、名指しの2本が落ちる（作業役が直す前の版の写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "許可の確認に拒否で答えたとき、権限確認待ちを下ろし、返答が終われば入力待ちになる"
 gate        = "unit"
 tests       = [
@@ -4187,6 +4373,17 @@ tests       = [
 ]
 breaks_when = "（未検証）Session::release_permission_wait_after_answer の呼び出しを外すと、拒否のあとも権限確認待ちが残り、名指しのテストが落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "許可の確認を理由なしで断っても、利用者が自分で断ったことが Claude へ伝わる（フックに止められたと読ませない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "拒否は利用者が断ったことと理由を伝える" },
+  { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "要求idが違う答えは断られ確認も受け口も動かない" },
+]
+breaks_when = "prompt.rs の denial_text が理由だけを返す形に戻すと、2本とも落ちる（2026-12-25 に実測）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4254,11 +4451,11 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "選択画面が勝手に出たとき・別の画面へ替わったときは、直後の 0.4 秒だけ、Enter・数字などの決めるキーを端末へ送らない"
+behavior    = "選択画面が勝手に出たとき・別の画面へ替わったときは、直後の 0.8 秒だけ、Enter・数字などの決めるキーを端末へ送らない"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "自分で開いたのではない選択画面が出た直後は、決めるキーを送らずに理由を出す。矢印は通し、間を空ければ決まる" },
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "開いたまま別の画面へ替わった直後も、決めるキーを送らない。自分のキーで替わった時は送る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "開いたまま別の画面へ替わった直後も、決めるキーを送らない。自分のキーで替わった時も、入れ替わりの間は送らない" },
 ]
 breaks_when = "RelayPanel.tsx の strike で FRESH_MS を見ない形にする、または替わったときに fresh を更新しない形にすると、「expected [ 'enter' ] to deeply equal []」で落ちる"
 verified    = true
@@ -4300,7 +4497,7 @@ issue       = "構造化ビュー強化"
 behavior    = "選択画面の台で行を押したときはカーソルが動くだけで、同じ行をもう一度押したときに初めて決まる。はじめから選ばれている行も同じ"
 gate        = "unit"
 tests       = [
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "行を押すと pick を送って印を先に移し、届いたら確かな印になる。選ばれた行をもう一度押すと決定" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "行を押すと印をすぐ移し、少し待って pick を1回送る。選ばれた行をもう一度押すと決定" },
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "二度押しの2回目は決定にしない" },
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "はじめから選ばれている行も、1回押しただけでは決まらない" },
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "指の端末でも、はじめから選ばれている行は、1回押しただけでは決まらない" },
@@ -4317,7 +4514,7 @@ gate        = "unit"
 tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "閉じるキーの後はすぐ下りて_二度押しは黙って捨てる" },
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "閉じる前に一度描き直す画面でも_二度押しは端末へ入らない" },
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Enter の二度押しは1回だけ送る（次に出た確かめの窓まで決めてしまわない）。間を空ければ送る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Enter の二度押しと、入れ替わった直後の Enter は送らない（次に出た確かめの窓まで決めてしまわない）" },
 ]
 breaks_when = "relay.rs の closed_by_key をいつも偽にすると「閉じるキーの後は…」が、RelayPanel.tsx の press で DOUBLE_ENTER_MS を見ない形にすると「expected [ 'enter', 'enter' ] to deeply equal [ 'enter' ]」で落ちる"
 verified    = true
@@ -4328,10 +4525,13 @@ behavior    = "選択画面を Enter・Esc で閉じた直後に打った字は�
 gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "消えかけになった瞬間に、焦点を入力欄へ返す" },
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "台が続いていたら、貯めた字を端末へ送る" },
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "何も届かなければ、少し待って端末へ送る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "台が続いていたら、貯めた字は端末へ送らず入力欄へ入れる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "返事が来ないまま待つと、ためた字と焦点を入力欄へ渡し、続きが見える所に打てる。端末へは送らない" },
+  { file = "web/src/components/ScreenRelay/useClosingHold.test.tsx", name = "描き直しの後始末が残っているうちに決めても、続けて打った字をためる" },
+  { file = "web/src/components/ScreenRelay/useClosingHold.test.tsx", name = "台が消えるときに渡した字は、入力欄が描き直されても残る" },
+  { file = "web/src/components/ScreenRelay/useClosingHold.test.tsx", name = "台が消えるときに渡した変換の途中の字は、入力欄が描き直されても残る" },
 ]
-breaks_when = "RelayPanel.tsx の press で hold.start() を呼ばない形にすると、「閉じる操作の前後で打った字を落とさない」の組が5本落ちる（expected [ 'enter', 'text:n', … ] to have a length of 1 but got 10）"
+breaks_when = "RelayPanel.tsx の press で hold.start() を呼ばない形にすると、名指しの2本目と3本目を含む15本が落ちる。useClosingHold.ts の、ためた字を放す処理を useEffect に戻すと4本目が、台が消えるときの insertText を queueMicrotask から出すと5本目と6本目が落ちる（どれも 2026-12-25 に実測）"
 verified    = true
 
 [[entry]]
@@ -4352,6 +4552,18 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "選択画面を閉じたら_画面が立てた権限確認待ちも次の見回りを待たずに下りる" },
 ]
 breaks_when = "relay.rs の sync_and_emit_screen_relay で release_asking_with_relay を呼ばない形にすると、「★待ちの表示が、台が消えた後まで残る」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "閉じ方の案内が上にある窓（/mobile）を開いたとき、カードが出て、QR コードと閉じるボタンが見える"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/asking.rs", name = "画面の見本で選択待ちを見分けられる" },
+  { file = "server/crates/session-host-core/src/session/asking.rs", name = "閉じ方だけの行は_窓の頭の線より下にあるときだけ窓と見る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "閉じ方が上、QR コードが下にある窓（/mobile）は、読み取れる QR コードと「閉じる」にする" },
+]
+breaks_when = "asking.rs の is_asking から closes_below_rule を外すと、上の2本が落ちる（2026-12-25 に実測）。窓が見えないまま残り、次に送った命令がその窓に吸い込まれる"
 verified    = true
 
 [[entry]]

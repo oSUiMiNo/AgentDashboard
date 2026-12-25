@@ -164,9 +164,13 @@ async function showRelay(page: Page, cardId: string) {
   )
 }
 
-async function pressRelayKey(page: Page, cardId: string, key: string) {
-  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: RELAY })
-  await page.getByTestId('screen-relay').locator(`[data-key="${key}"]`).click()
+async function 出し直す(page: Page, cardId: string, relay: object) {
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
+  await expect(page.getByTestId('screen-relay')).toHaveCount(0)
+  const dock = await 中継を出す(page, cardId, relay)
+  await page.waitForTimeout(出たばかりの間)
+  await takeRelayKeys(page)
+  return dock
 }
 
 async function takeRelayKeys(page: Page): Promise<Array<{ t: string; card_id: string; key: string; requested_at: number }>> {
@@ -194,7 +198,16 @@ const 本物の画面 = (name: string) => readFileSync(join('..', 'fixtures/v2.1
 const MODEL = 本物の画面('select-model')
 const MODEL_RELAY = { text: MODEL, requested_at: 5, rev: 1 }
 
-const 出たばかりの間 = 450
+const 出たばかりの間 = 1_000
+const 打ち止めを待つ間 = 600
+const 生の窓 = { text: ' Status\n\n  Version: 1\n\n Esc to cancel', requested_at: 2 }
+const 探す窓 = { text: 本物の画面('resume'), requested_at: 6, rev: 1 }
+const 許可の窓 = {
+  text: readFileSync(join('..', 'fixtures/v2.1.358/screens', 'permission-bash-safety.txt'), 'utf8'),
+  requested_at: 7,
+  rev: 1,
+  decides: true,
+}
 
 async function 選択画面を自分で開く(page: Page) {
   const 欄 = page.getByTestId('composer-input')
@@ -234,8 +247,7 @@ async function 溢れを確かめる(page: Page, dock: Locator) {
       .map(({ text }) => text)
   })
   expect(outside).toEqual([])
-  for (const part of ['relay-body', 'relay-options']) {
-    const target = dock.getByTestId(part)
+  for (const target of [dock.locator('.decision-body'), dock.getByTestId('relay-options')]) {
     if ((await target.count()) === 0) continue
     expect(await target.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   }
@@ -244,7 +256,7 @@ async function 溢れを確かめる(page: Page, dock: Locator) {
 async function 一覧の中にある(dock: Locator) {
   await expect(async () => {
     const [row, body] = await dock.evaluate((el) =>
-      ['[data-testid="relay-option"][data-on="true"]', '[data-testid="relay-body"]'].map((selector) => {
+      ['[data-testid="relay-option"][data-on="true"]', '.decision-body'].map((selector) => {
         const rect = el.querySelector(selector)!.getBoundingClientRect()
         return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
       }),
@@ -257,16 +269,18 @@ async function 一覧の中にある(dock: Locator) {
 }
 
 async function 操作は1段(dock: Locator) {
-  const middles = await dock
-    .getByTestId('relay-actions')
-    .locator('button')
-    .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2)))
-  expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2)
+  await expect(dock.locator('.decision-btn')).toHaveCount(2)
+  for (const 段 of ['.decision-btn', '[data-testid="relay-actions"] button']) {
+    const middles = await dock
+      .locator(段)
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2)))
+    if (middles.length > 0) expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2)
+  }
 }
 
-function 行の位置つき(text: string, word: string) {
+function 行の位置つき(text: string, word: string, 鍵: 'pick' | 'decide' = 'pick') {
   const at = text.split('\n').findIndex((line) => line.includes(word))
-  return `pick@${at}:${text.split('\n')[at].trim().replace(/^❯\s*/u, '')}`
+  return `${鍵}@${at}:${text.split('\n')[at].trim().replace(/^❯\s*/u, '')}`
 }
 
 const 送られたキー = async (page: Page, 溜まり: string[]) => {
@@ -403,7 +417,7 @@ test('単独画面：画面の中継の台が出て、キーが端末へ送ら�
   const dock = page.getByTestId('screen-relay')
   await deliverUntil(page, [{ t: 'screen_relay', card_id: cardId, relay: RELAY }], async () => {
     await expect(dock).toBeVisible({ timeout: 3000 })
-    await expect(dock.getByTestId('relay-title')).toHaveText('Do you trust the files in this folder?', { timeout: 3000 })
+    await expect(dock.getByTestId('relay-title')).toHaveText('このフォルダを信用しますか？', { timeout: 3000 })
     await expect(dock.getByTestId('relay-option')).toHaveCount(2, { timeout: 3000 })
   })
   await expect(page.getByTestId('tile-tag')).toHaveCount(0)
@@ -418,17 +432,23 @@ test('単独画面：画面の中継の台が出て、キーが端末へ送ら�
   await 撮る(page, 'single-relay')
 
   await takeRelayKeys(page)
-  for (const key of ['enter', 'esc']) {
-    await pressRelayKey(page, cardId, key)
-  }
+  await dock.locator('.decision-btn[data-side="yes"]').click()
   const 溜まり: string[] = []
-  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual(['enter', 'esc'])
+  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual(['enter'])
+  await expect(dock.getByTestId('relay-sent')).toContainText('選んだ内容を送っています')
+  await expect(dock.getByTestId('relay-option')).toHaveCount(0)
+
+  await 出し直す(page, cardId, RELAY)
+  await dock.getByTestId('relay-title').click()
+  await page.keyboard.press('Escape')
+  await expect
+    .poll(async () => (await takeRelayKeys(page)).map((sent) => [sent.key, sent.requested_at]), 届くまで)
+    .toEqual([['esc', RELAY.requested_at]])
 
   await showTerminal(page)
   await expect(page.getByTestId('screen-relay')).toBeVisible()
-  await takeRelayKeys(page)
-  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: RELAY })
-  await page.getByTestId('relay-title').click()
+  await 出し直す(page, cardId, RELAY)
+  await dock.getByTestId('relay-title').click()
   await page.keyboard.press('3')
   await expect
     .poll(async () => (await takeRelayKeys(page)).map((sent) => [sent.key, sent.requested_at]))
@@ -438,16 +458,14 @@ test('単独画面：画面の中継の台が出て、キーが端末へ送ら�
   await expect(page.getByTestId('screen-relay')).toHaveCount(0)
 })
 
-test('単独画面：キーボードの矢印・Tab・Enter・Esc・数字が、押した中継の時刻を添えて押した順にサーバへ送られる', async ({ page }) => {
+test('単独画面：行の無い画面では矢印・Tab・Enter・Esc・数字が、押した中継の時刻を添えて押した順にサーバへ送られ、行のある画面の数字は印を動かす', async ({ page }) => {
   const cardId = await startSession(page)
-  await showRelay(page, cardId)
-  const dock = page.getByTestId('screen-relay')
-  await expect(dock).toBeVisible()
+  const dock = await 中継を出す(page, cardId, 生の窓)
   await dock.getByTestId('relay-title').click()
   await expect(dock.getByTestId('relay-input')).toBeFocused()
   await page.waitForTimeout(出たばかりの間)
   await takeRelayKeys(page)
-  for (const key of ['ArrowUp', 'ArrowDown', 'ArrowDown', 'Tab', 'Enter', 'Escape', '1', '9']) {
+  for (const key of ['ArrowUp', 'ArrowDown', 'ArrowDown', 'Tab', '1', '9', 'Enter']) {
     await page.keyboard.press(key)
   }
   const sent: Array<[string, number]> = []
@@ -456,11 +474,24 @@ test('単独画面：キーボードの矢印・Tab・Enter・Esc・数字が、
       sent.push(...(await takeRelayKeys(page)).map((one): [string, number] => [one.key, one.requested_at]))
       return sent.length
     }, 届くまで)
-    .toBe(8)
+    .toBe(7)
   expect(sent).toEqual(
-    ['up', 'down', 'down', 'tab', 'enter', 'esc', '1', '9'].map((key) => [key, RELAY.requested_at]),
+    ['up', 'down', 'down', 'tab', '1', '9', 'enter'].map((key) => [key, 生の窓.requested_at]),
   )
-  await expect(dock.getByTestId('relay-input')).toBeFocused()
+
+  await 出し直す(page, cardId, 生の窓)
+  await dock.getByTestId('relay-title').click()
+  await page.keyboard.press('Escape')
+  await expect
+    .poll(async () => (await takeRelayKeys(page)).map((one) => [one.key, one.requested_at]), 届くまで)
+    .toEqual([['esc', 生の窓.requested_at]])
+
+  await 出し直す(page, cardId, { ...MODEL_RELAY, decides: true })
+  await dock.getByTestId('relay-title').click()
+  await page.keyboard.press('2')
+  await expect(dock.getByTestId('relay-option').nth(1)).toHaveAttribute('data-on', 'true')
+  const 溜まり: string[] = []
+  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual([行の位置つき(MODEL_RELAY.text, '2.  Opus')])
 })
 
 test('/model の選択画面：台へ焦点が入り、キーと行の押下が送られ、狭い窓でも横に溢れない', async ({ page }) => {
@@ -469,18 +500,17 @@ test('/model の選択画面：台へ焦点が入り、キーと行の押下が�
   await 選択画面を自分で開く(page)
   const dock = await 中継を出す(page, cardId, MODEL_RELAY)
   await expect(dock.getByTestId('relay-option')).toHaveCount(10)
-  await expect(dock.getByTestId('relay-input')).toBeFocused()
-  await expect(dock.getByTestId('relay-focus-hint')).toHaveCount(0)
+  await expect(dock).toBeFocused()
+  await expect(dock).toHaveAttribute('data-keys', 'true')
   await expect(dock.getByTestId('relay-pad')).toHaveCount(0)
   await 溢れを確かめる(page, dock)
   await 絵にする(page, 'model-1280-focused')
 
   await takeRelayKeys(page)
-  for (const key of ['ArrowDown', 'Enter', 's', 'Escape']) {
-    await page.keyboard.press(key)
-  }
+  await page.keyboard.press('ArrowDown')
+  await expect(dock.getByTestId('relay-option').nth(5)).toHaveAttribute('data-on', 'true')
   const 溜まり: string[] = []
-  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual(['down', 'enter', 'text:s', 'esc'])
+  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual([行の位置つき(MODEL_RELAY.text, '6.  Astra')])
 
   await dock.getByTestId('relay-option').filter({ hasText: 'Sonnet 5.6' }).click()
   const 押した後: string[] = []
@@ -488,7 +518,7 @@ test('/model の選択画面：台へ焦点が入り、キーと行の押下が�
     .poll(() => 送られたキー(page, 押した後), 届くまで)
     .toEqual([行の位置つき(MODEL_RELAY.text, '4.  Sonnet')])
   await expect(dock.getByTestId('relay-option').nth(3)).toHaveAttribute('data-pending', 'true')
-  await expect(dock.getByTestId('relay-input')).toBeFocused()
+  await expect(dock).toHaveAttribute('data-keys', 'true')
   await 絵にする(page, 'model-1280-pending')
   const moved = MODEL.replace('    4.  Sonnet ', '  ❯ 4.  Sonnet ').replace('  ❯ 5.  Haiku', '    5.  Haiku')
   await deliver(page, { t: 'screen_relay', card_id: cardId, relay: { ...MODEL_RELAY, text: moved, rev: 2 } })
@@ -497,8 +527,13 @@ test('/model の選択画面：台へ焦点が入り、キーと行の押下が�
 
   await 操作は1段(dock)
 
+  await takeRelayKeys(page)
   await page.getByTestId('composer-input').focus()
-  await expect(dock.getByTestId('relay-focus-hint')).toBeVisible()
+  await expect(dock).toHaveAttribute('data-keys', 'false')
+  await page.keyboard.type('x')
+  await expect(page.getByTestId('composer-input')).toHaveValue('x')
+  await page.getByTestId('composer-input').fill('')
+  expect(await takeRelayKeys(page)).toEqual([])
   await 絵にする(page, 'model-1280-unfocused')
 
   await page.setViewportSize({ width: 390, height: 780 })
@@ -508,6 +543,10 @@ test('/model の選択画面：台へ焦点が入り、キーと行の押下が�
   await page.setViewportSize({ width: 1280, height: 720 })
 
   await dock.getByTestId('relay-title').click()
+  await page.keyboard.press('s')
+  const 最後の: string[] = []
+  await expect.poll(() => 送られたキー(page, 最後の), 届くまで).toEqual(['text:s'])
+  await expect(dock.getByTestId('relay-sent')).toBeVisible()
   await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
   await expect(page.getByTestId('screen-relay')).toHaveCount(0)
   await expect(page.getByTestId('composer-input')).toBeFocused()
@@ -520,7 +559,7 @@ test('自分で開いたのではない選択画面は、入力欄に居る人�
   await page.waitForTimeout(出たばかりの間)
   const dock = await 中継を出す(page, cardId, MODEL_RELAY)
   await expect(page.getByTestId('composer-input')).toBeFocused()
-  await expect(dock.getByTestId('relay-focus-hint')).toBeVisible()
+  await expect(dock).toHaveAttribute('data-keys', 'false')
   await takeRelayKeys(page)
   await page.keyboard.type('1 next')
   await expect(page.getByTestId('composer-input')).toHaveValue('1 next')
@@ -541,7 +580,7 @@ test('Enter のすぐ後に打ち始めた字は、台が消えると入力欄�
   await showTranscript(page)
   const dock = await 中継を出す(page, cardId, MODEL_RELAY)
   await dock.getByTestId('relay-title').click()
-  await expect(dock.getByTestId('relay-input')).toBeFocused()
+  await expect(dock).toBeFocused()
   await page.waitForTimeout(出たばかりの間)
   await takeRelayKeys(page)
   await page.keyboard.press('Enter')
@@ -557,13 +596,13 @@ test('Enter のすぐ後に打ち始めた字は、台が消えると入力欄�
 test('変換の途中で台が消えかけても、打ちかけの字は入力欄に残り、二重にならない', async ({ page }) => {
   const cardId = await startSession(page)
   await showTranscript(page)
-  const dock = await 中継を出す(page, cardId, MODEL_RELAY)
+  const dock = await 中継を出す(page, cardId, 探す窓)
   await dock.getByTestId('relay-title').click()
   await expect(dock.getByTestId('relay-input')).toBeFocused()
   await takeRelayKeys(page)
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.imeSetComposition', { text: 'つぎのしじ', selectionStart: 5, selectionEnd: 5 })
-  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: { ...MODEL_RELAY, fading: true, rev: 2 } })
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: { ...探す窓, fading: true, rev: 2 } })
   await expect(page.getByTestId('composer-input')).toBeFocused()
   await expect(page.getByTestId('composer-input')).toHaveValue('つぎのしじ')
   await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
@@ -571,6 +610,126 @@ test('変換の途中で台が消えかけても、打ちかけの字は入力�
   await expect(page.getByTestId('composer-input')).toHaveValue('つぎのしじ')
   const 溜まり: string[] = []
   expect(await 送られたキー(page, 溜まり)).toEqual([])
+})
+
+test('決めた直後の1行の間に日本語入力で打った字は、台が消えると入力欄へ入る', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  const dock = await 中継を出す(page, cardId, MODEL_RELAY)
+  await dock.getByTestId('relay-title').click()
+  await page.waitForTimeout(出たばかりの間)
+  await takeRelayKeys(page)
+  await page.keyboard.press('Enter')
+  await expect(dock.getByTestId('relay-sent')).toBeVisible()
+  await expect(dock.getByTestId('relay-input')).toBeFocused()
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'つぎ', selectionStart: 2, selectionEnd: 2 })
+  await cdp.send('Input.insertText', { text: '次' })
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: null })
+  await expect(page.getByTestId('screen-relay')).toHaveCount(0)
+  await expect(page.getByTestId('composer-input')).toHaveValue('次')
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+  const 溜まり: string[] = []
+  expect(await 送られたキー(page, 溜まり)).toEqual(['enter'])
+})
+
+test('入力欄に焦点があって空のままでも、↓ を押すと、サーバーが黙ったままで印がすぐ動く', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  await page.getByTestId('composer-input').click()
+  const dock = await 中継を出す(page, cardId, { ...MODEL_RELAY, decides: true })
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+  await expect(dock.getByTestId('relay-option').nth(4)).toHaveAttribute('data-on', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(dock.getByTestId('relay-option').nth(5)).toHaveAttribute('data-on', 'true', { timeout: 1000 })
+  await expect(dock.getByTestId('relay-option').nth(4)).toHaveAttribute('data-on', 'false')
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+})
+
+test('入力欄が空なら、↓↓ のあと Enter で、決めるキーは decide@ の1つだけ送られる', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  await page.getByTestId('composer-input').click()
+  const dock = await 中継を出す(page, cardId, { ...MODEL_RELAY, decides: true })
+  await page.waitForTimeout(出たばかりの間)
+  await takeRelayKeys(page)
+  for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+    await page.keyboard.press(key)
+  }
+  await expect(dock.getByTestId('relay-sent')).toBeVisible()
+  await page.waitForTimeout(打ち止めを待つ間)
+  const 送った = (await takeRelayKeys(page)).map((one) => one.key)
+  expect(送った.filter((key) => !key.startsWith('pick@'))).toEqual([行の位置つき(MODEL_RELAY.text, '7.  Sol', 'decide')])
+  expect(送った.filter((key) => key.startsWith('pick@')).length).toBeLessThanOrEqual(1)
+})
+
+test('入力欄に1字でもあれば、↓ も Enter も中継の台に届かない', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  await page.getByTestId('composer-input').fill('a')
+  await page.getByTestId('composer-input').click()
+  const dock = await 中継を出す(page, cardId, { ...MODEL_RELAY, decides: true })
+  await page.waitForTimeout(出たばかりの間)
+  await takeRelayKeys(page)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(打ち止めを待つ間)
+  expect(await takeRelayKeys(page)).toEqual([])
+  await expect(dock.getByTestId('relay-option').nth(4)).toHaveAttribute('data-on', 'true')
+  await expect(dock.getByTestId('relay-sent')).toHaveCount(0)
+  await expect(page.getByTestId('composer-input')).toHaveValue(/a/)
+})
+
+test('decides の無い古いホストの写しでは、印が着くまで Enter を送らない', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  await page.getByTestId('composer-input').click()
+  const dock = await 中継を出す(page, cardId, MODEL_RELAY)
+  await page.waitForTimeout(出たばかりの間)
+  await takeRelayKeys(page)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(打ち止めを待つ間)
+  expect((await takeRelayKeys(page)).map((one) => one.key)).toEqual([行の位置つき(MODEL_RELAY.text, '6.  Astra')])
+  const moved = MODEL.replace('    6.  Astra', '  ❯ 6.  Astra').replace('  ❯ 5.  Haiku', '    5.  Haiku')
+  await deliver(page, { t: 'screen_relay', card_id: cardId, relay: { ...MODEL_RELAY, text: moved, rev: 2 } })
+  await expect(dock.getByTestId('relay-option').nth(5)).toHaveAttribute('data-pending', 'false')
+  await page.keyboard.press('Enter')
+  const 溜まり: string[] = []
+  await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual(['enter'])
+})
+
+test('許可の窓は端末の罫線と英語の決まり文句を出さず、どの幅でも横に溢れず、決める段が見える', async ({ page }) => {
+  const cardId = await startSession(page)
+  await showTranscript(page)
+  const dock = await 中継を出す(page, cardId, 許可の窓)
+  await expect(dock.getByTestId('relay-command')).toContainText('note.md')
+  await expect(dock.locator('.decision-btn[data-side="yes"]')).toContainText('許可')
+  await expect(dock.locator('.decision-btn[data-side="no"]')).toContainText('拒否')
+  for (const [width, height] of [
+    [390, 780],
+    [420, 780],
+    [1280, 720],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    const shown = await dock.evaluate((el) => (el as HTMLElement).innerText)
+    for (const 写し of [/│/u, /╌/u, /Do you want to proceed/u, /\bYes\b/u, /\bNo\b/u]) {
+      expect(shown).not.toMatch(写し)
+    }
+    const 縦の柱 = await dock.evaluate(
+      (el) =>
+        [...el.querySelectorAll('*')]
+          .filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && (child.textContent?.trim().length ?? 0) >= 4))
+          .map((node) => node.getBoundingClientRect())
+          .filter((rect) => rect.width > 1 && rect.width < 32 && rect.height > 48).length,
+    )
+    expect(縦の柱).toBe(0)
+    await 溢れを確かめる(page, dock)
+    for (const side of ['yes', 'no']) {
+      await expect(dock.locator(`.decision-btn[data-side="${side}"]`)).toBeInViewport({ ratio: 1 })
+    }
+    await 絵にする(page, `permission-${width}`)
+  }
 })
 
 test('390px で開いた直後も、選んでいる行が一覧の中に見える', async ({ page }) => {
@@ -613,9 +772,9 @@ test('ほかの本物の画面：一覧に読めるものは行に、読めな�
       await page.setViewportSize({ width: 390, height: 780 })
       await 溢れを確かめる(page, dock)
       const 決める側 = await dock
-        .getByTestId('relay-actions')
-        .locator('button:not([data-key="tab"])')
+        .locator('.decision-btn')
         .evaluateAll((nodes) => nodes.map((node) => [node.getBoundingClientRect().top, node.getBoundingClientRect().height]))
+      expect(決める側).toHaveLength(2)
       expect(new Set(決める側.map(([top]) => Math.round(top))).size).toBe(1)
       expect(Math.max(...決める側.map(([, height]) => height))).toBeLessThanOrEqual(48)
       await 絵にする(page, 'screen-select-effort-390')
@@ -625,7 +784,7 @@ test('ほかの本物の画面：一覧に読めるものは行に、読めな�
       await page.setViewportSize({ width: 390, height: 640 })
       await expect(async () => {
         const [row, body] = await dock.evaluate((el) =>
-          ['[data-testid="relay-cursor-line"]', '[data-testid="relay-body"]'].map((selector) => {
+          ['.relay-line[data-on="true"]', '.decision-body'].map((selector) => {
             const rect = el.querySelector(selector)!.getBoundingClientRect()
             return { top: rect.top, bottom: rect.bottom }
           }),
@@ -663,7 +822,7 @@ test('タブは押すと差の数だけ左右が送られ、カーソルの無�
   )
   const relay = { text, styled, requested_at: 300, rev: 1 }
   const dock = await 中継を出す(page, cardId, relay)
-  const body = dock.getByTestId('relay-body')
+  const body = dock.locator('.decision-body')
   await expect(dock.getByText('Version: 1')).toBeInViewport()
   await expect(dock.getByTestId('relay-adjust')).toHaveCount(0)
   expect(await body.evaluate((el) => el.scrollTop)).toBe(0)
@@ -692,7 +851,7 @@ test.describe('指で触る端末', () => {
     await 操作は1段(dock)
     await 絵にする(page, 'model-touch-390')
     const 見える行 = await dock.evaluate((el) => {
-      const body = el.querySelector('[data-testid="relay-body"]')!.getBoundingClientRect()
+      const body = el.querySelector('.decision-body')!.getBoundingClientRect()
       return [...el.querySelectorAll('[data-testid="relay-option"]')].filter((row) => {
         const rect = row.getBoundingClientRect()
         return rect.top >= body.top - 1 && rect.bottom <= body.bottom + 1
@@ -846,8 +1005,8 @@ test('PJT 専用画面の横並び：区画ごとに入口と台が出る', asyn
   await 撮る(page, 'compact-relay')
 
   await takeRelayKeys(page)
-  await pressRelayKey(page, cardId, 'enter')
-  await expect.poll(async () => (await takeRelayKeys(page)).length).toBeGreaterThan(0)
+  await page.getByTestId('screen-relay').locator('.decision-btn[data-side="yes"]').click()
+  await expect.poll(async () => (await takeRelayKeys(page)).map((one) => [one.card_id, one.key])).toEqual([[cardId, 'enter']])
 })
 
 test('390px：選択肢に読めない長い行は折り返さず、台の中で横に送って読める', async ({ page }) => {
@@ -873,12 +1032,14 @@ test('390px：長い一覧でも、選んでいる行と操作のボタンが同
   await expect(async () => {
     const inside = await dock.evaluate((el) => {
       const row = el.querySelector('[data-testid="relay-option"][data-on="true"]')!.getBoundingClientRect()
-      const scroller = el.querySelector('[data-testid="relay-body"]')!.getBoundingClientRect()
+      const scroller = el.querySelector('.decision-body')!.getBoundingClientRect()
       return row.top >= scroller.top - 1 && row.bottom <= scroller.bottom + 1
     })
     expect(inside).toBe(true)
   }).toPass({ timeout: 5000 })
-  await expect(dock.getByTestId('relay-key').first()).toBeInViewport({ ratio: 1 })
+  for (const id of ['relay-decide', 'relay-cancel']) {
+    await expect(dock.getByTestId(id)).toBeInViewport({ ratio: 1 })
+  }
 })
 
 test('390px：入口のメニューも中継の台も横にはみ出さない', async ({ page }) => {
@@ -899,7 +1060,8 @@ test('390px：入口のメニューも中継の台も横にはみ出さない', 
   const box = (await dock.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(390)
-  const keys = await dock.getByTestId('relay-key').evaluateAll((nodes) =>
+  await expect(dock.locator('.decision-btn')).toHaveCount(2)
+  const keys = await dock.locator('.decision-btn').evaluateAll((nodes) =>
     nodes.map((node) => {
       const rect = node.getBoundingClientRect()
       return { x: rect.x, w: rect.width, h: rect.height }
