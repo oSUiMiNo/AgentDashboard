@@ -358,6 +358,9 @@ fn 起きているか(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// 重い検査と並ぶと、起動だけで10秒を超える（2026-12-25 に実測）。止まりを見つけるための上限なので、長めに取る。
+const 起動を待つ上限: Duration = Duration::from_secs(60);
+
 /// ダッシュボードを1本起こし、パーサを起こした行が出るまで待つ。
 fn ダッシュボードを起こす(
     dir: &Path,
@@ -398,7 +401,8 @@ fn ダッシュボードを起こす(
         .expect("ダッシュボードを起こせること");
 
     let mut child = child;
-    for _ in 0..200 {
+    let 始め = std::time::Instant::now();
+    while 始め.elapsed() < 起動を待つ上限 {
         // **前に無かったファイル**を探す。同じ置き場所を使い回すので、
         // 前の起動のぶんを掴むと自分の子の pid を読み違える
         if let Some(path) = ダッシュボードのログ(state_dir)
