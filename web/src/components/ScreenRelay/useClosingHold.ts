@@ -22,12 +22,14 @@ export function useClosingHold(
   {
     fading,
     waiting,
+    silent,
     searching,
     coarse,
     send,
   }: {
     fading: boolean
     waiting: boolean
+    silent: boolean
     searching: boolean
     coarse: boolean
     send: (key: RelayKeyName) => void
@@ -37,9 +39,9 @@ export function useClosingHold(
   const composing = useRef(false)
   const taken = useRef(false)
   const gave = useRef(false)
-  const latest = useRef({ fading, coarse })
+  const latest = useRef({ fading, silent, coarse })
   useLayoutEffect(() => {
-    latest.current = { fading, coarse }
+    latest.current = { fading, silent, coarse }
   })
 
   const release = () => {
@@ -107,19 +109,31 @@ export function useClosingHold(
     salvage(field, input.current)
   })
 
-  const salvaging = useRef(salvage)
+  const showHeld = () => {
+    const field = composerNear(panel)
+    if (!field || held.current === null) return
+    const text = held.current
+    held.current = ''
+    if (text !== '') insertText(field, text)
+    if (!latest.current.coarse && panel.current?.contains(document.activeElement)) field.focus({ preventScroll: true })
+  }
+  const showing = useRef(showHeld)
   useLayoutEffect(() => {
-    salvaging.current = salvage
+    showing.current = showHeld
   })
+  useEffect(() => {
+    if (silent && !composing.current) showing.current()
+  }, [silent])
+
   useLayoutEffect(() => {
     const element = panel.current
     const typing = input.current
     const field = element ? composerOf(element) : null
     return () => {
-      const text = release()
-      if (!field) return
-      if (text !== '') insertText(field, text)
-      salvaging.current(field, typing)
+      const unfinished = composing.current && typing ? typing.value : ''
+      const text = release() + unfinished
+      composing.current = false
+      if (field && text !== '') queueMicrotask(() => insertText(field, text))
     }
   }, [panel, input])
 
@@ -160,6 +174,7 @@ export function useClosingHold(
       }
       if (held.current !== null) {
         held.current += text
+        if (latest.current.silent) showHeld()
         return true
       }
       if (!latest.current.fading) return false

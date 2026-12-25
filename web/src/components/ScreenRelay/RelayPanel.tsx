@@ -418,6 +418,7 @@ export function LivePanel({
   const hold = useClosingHold(panel, input, {
     fading,
     waiting: collapsed,
+    silent: collapsed && silent,
     searching,
     coarse,
     send: transmit,

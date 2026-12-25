@@ -11,6 +11,7 @@ const CURSOR_WINDOW: usize = 6;
 const SELECTION_CURSORS: &str = "❯>*›▶│";
 const GONE_SETTLED: u32 = 2;
 const TAIL_LINES: usize = 3;
+const RULE_MIN: usize = 10;
 
 fn screen_lines(screen: &str) -> Vec<&str> {
     let mut lines: Vec<&str> = screen.split('\n').collect();
@@ -135,12 +136,30 @@ fn numbered_menu(lines: &[&str]) -> bool {
     with_cursor && without_cursor
 }
 
+/// 窓の頭の線（`▔`）より下に、閉じ方だけを書いた1行があるか。`/mobile` は閉じ方が上、
+/// QR コードが下にあり、画面の末尾だけを見ると窓だと分からない。
+fn closes_below_rule(lines: &[&str]) -> bool {
+    let Some(rule) = lines.iter().rposition(|line| {
+        let line = line.trim();
+        line.chars().count() >= RULE_MIN && line.chars().all(|ch| ch == '▔')
+    }) else {
+        return false;
+    };
+    lines[rule + 1..].iter().any(|line| {
+        ["esc to close", "esc to cancel", "esc to exit"]
+            .iter()
+            .any(|close| line.trim().eq_ignore_ascii_case(close))
+    })
+}
+
 pub fn is_asking(screen: &str) -> bool {
     let lines = screen_lines(screen);
     if lines.is_empty() || rewind::input_box_is_live(screen) {
         return false;
     }
-    last_lines(&lines, HINT_WINDOW).into_iter().any(has_hint) || numbered_menu(&lines)
+    last_lines(&lines, HINT_WINDOW).into_iter().any(has_hint)
+        || numbered_menu(&lines)
+        || closes_below_rule(&lines)
 }
 
 fn screen_tail(screen: &str) -> String {
@@ -332,6 +351,10 @@ mod tests {
 
     const 陽性: &[(&str, &str)] = &[
         (
+            "閉じ方が上にある窓（/mobile）",
+            include_str!("../../../../../fixtures/v2.1.358/screens/mobile.txt"),
+        ),
+        (
             "広い幅 permission",
             include_str!("../../../../../fixtures/v2.1.232/screens/permission.txt"),
         ),
@@ -462,6 +485,18 @@ mod tests {
         let screen = "Esc to cancel\n\n\na\nb\nc\nd";
         assert!(!is_asking(screen));
         assert!(is_asking("a\nb\nEsc to cancel"));
+    }
+
+    #[test]
+    fn 閉じ方だけの行は_窓の頭の線より下にあるときだけ窓と見る() {
+        let rule = "▔".repeat(20);
+        let body = "題\n\n  esc to close\n\n\na\nb\nc\nd";
+        assert!(is_asking(&format!("{rule}\n{body}")));
+        assert!(!is_asking(body));
+        assert!(!is_asking(&format!("  esc to close\n{rule}\na\nb\nc\nd")));
+        assert!(!is_asking(&format!(
+            "{rule}\n  押すのは esc to close です\na\nb\nc\nd"
+        )));
     }
 
     #[test]

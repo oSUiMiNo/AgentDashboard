@@ -1,0 +1,6 @@
+  Dynamic workflows
+
+  No dynamic workflows yet
+  Ask Claude to run a workflow and it shows here
+
+  esc to close

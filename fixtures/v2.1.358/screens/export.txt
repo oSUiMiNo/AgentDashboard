@@ -1,0 +1,6 @@
+  Export conversation
+
+  ❯ Copy to clipboard  Copy the conversation to your system clipboard
+    Save to file       Save the conversation to a file in the current directory
+
+  ↑/↓ to navigate · enter to select · esc to cancel

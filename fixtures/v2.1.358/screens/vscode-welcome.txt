@@ -1,0 +1,24 @@
+     - default (current)
+     - Proactive: Claude executes immediately, minimizes interruptions, and prefers action over planning
+     - Concise: Claude responds tersely, leading with results and skipping preamble and narration
+     - Explanatory: Claude explains its implementation choices and codebase patterns
+     - Learning: Claude pauses and asks you to write small pieces of code for hands-on practice
+
+     Usage: /output-style <style>
+
+❯ /ide
+  ⎿  Installed the Claude Code extension in VS Code.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ✻ Welcome to Claude Code for VS Code
+  installed extension v2.1.358
+
+  ● Claude has context of ⧉ open files and ⧉ selected lines
+
+  ● Review Claude Code's changes +11 -22 in the comfort of your IDE
+
+  ● Ctrl+Esc to open Claude Code
+
+  ● Ctrl+Alt+K to reference files or lines in your input
+
+  enter to continue · esc to close

@@ -259,6 +259,61 @@ describe('画面の中継の台', () => {
     expect(screen.queryByTestId('relay-sent')).toBeNull()
   })
 
+  it('見出しで分かれた一覧（/hooks）は、どのまとまりの行も押せて、見出しは押せない', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/hooks.txt') })
+    const rows = screen.getAllByTestId('relay-line').map((row) => row.textContent)
+    expect(rows).toHaveLength(20)
+    expect(rows.filter((row) => /ToolUse|Notification|SessionStart|PromptSubmit/u.test(row ?? ''))).toEqual([])
+    expect(rows[3]).toBe('f="$HOME/.claude/hooks/sample_slots/main.py"; if…Agent|Taskユーザー')
+    expect(screen.getByText('PostToolUse')).toBeInTheDocument()
+  })
+
+  it('印の下に説明が付く一覧（/plugin）は、説明を同じ行の中に出し、1件を1行として押せる', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/plugin-discover.txt') })
+    const rows = screen.getAllByTestId('relay-line').map((row) => row.textContent)
+    expect(rows[0]).toBe('frontend-designAnthropic Directory · 入れた人 1.3MFrontend design skill for UI/UX implementation')
+    expect(rows.every((row) => row?.includes('入れた人'))).toBe(true)
+  })
+
+  it('文字を打つ窓（/add-dir）は、例を薄く見せた打つ欄にし、打った字はその欄に出る', async () => {
+    const text = fixture('v2.1.358/screens/add-dir.txt')
+    const styled = (typed: string, dim: boolean) =>
+      text.split('\n').map((line) =>
+        line.trim().startsWith('>') ? [{ t: '  ' }, { t: '>', fg: '248' }, { t: ' ' }, { t: typed, d: dim }] : [{ t: line }],
+      )
+    await show({ ...model, text, styled: styled('../other-project', true) })
+    expect(screen.getByTestId('relay-title')).toHaveTextContent('作業フォルダを足す')
+    expect(screen.getByTestId('relay-entry')).toHaveTextContent(/^例：\.\.\/other-project$/u)
+    expect(screen.queryByTestId('relay-screen')).toBeNull()
+    expect(screen.getByTestId('relay-decide')).toHaveTextContent('足す')
+    fireEvent.click(screen.getByTestId('relay-entry'))
+    expect(screen.getByTestId('relay-input')).toHaveFocus()
+    act(() => patchSessionRelay(CARD, { ...model, rev: 2, text: text.replace('../other-project', 'docs'), styled: styled('docs', false) }))
+    await waitFor(() => expect(screen.getByTestId('relay-entry')).toHaveTextContent(/^docs$/u))
+  })
+
+  it('閉じ方が上、QR コードが下にある窓（/mobile）は、読み取れる QR コードと「閉じる」にする', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/mobile.txt') })
+    expect(screen.getByTestId('relay-title')).toHaveTextContent('スマホに Claude を入れる')
+    expect(screen.getByTestId('relay-qr').getAttribute('viewBox')).toBe('0 0 38 38')
+    expect(screen.queryByTestId('relay-screen')).toBeNull()
+    expect(screen.getByTestId('screen-relay')).not.toHaveTextContent('esc to close')
+    expect(keyButton('esc')).toHaveTextContent('閉じる')
+  })
+
+  it('文だけの窓（/fast・/workflows）は、端末の文字ではなく本文として出す', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/fast-mode.txt') })
+    expect(screen.queryByTestId('relay-screen')).toBeNull()
+    expect(screen.getByTestId('relay-notes')).toHaveTextContent('Opus 5.5 が速く答えます')
+  })
+
+  it('前の命令の跡（❯ /ide）が上に残っていても、罫線の下の窓だけを出す', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/vscode-welcome.txt') })
+    expect(screen.getByTestId('relay-title')).toHaveTextContent('Welcome to Claude Code for VS Code')
+    expect(screen.getByTestId('screen-relay')).not.toHaveTextContent('/ide')
+    expect(screen.getByTestId('screen-relay')).not.toHaveTextContent('Usage: /output-style')
+  })
+
   it('設定の Status は、名前と値の表と、折り返す注意の行で出し、横に送らせない', async () => {
     await show({ ...model, text: fixture('v2.1.358/screens/settings-status.txt') })
     expect(screen.getByTestId('relay-pairs').querySelectorAll('dt')).toHaveLength(17)
@@ -716,7 +771,7 @@ describe('画面の中継の台', () => {
     act(() => patchSessionRelay(CARD, { text, requested_at: 1 }))
     await waitFor(() => expect(screen.getByTestId('relay-tabs').querySelector('[aria-current]')).toBeNull())
     expect(screen.getByTestId('relay-tabs')).toHaveTextContent('StatusConfig')
-    expect(screen.getByTestId('relay-screen').textContent).toBe('値')
+    expect(screen.getByTestId('relay-notes').textContent).toBe('値')
   })
 
   it('長い一覧では、選んでいる行を見える所へ運び、カーソルが動くたびに追う', async () => {
@@ -1051,19 +1106,18 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     expect(sent()).toEqual(['enter'])
   })
 
-  it('何も届かなければ、いつまでも持ち、端末へは送らない', async () => {
+  it('返事が来ないまま待つと、ためた字と焦点を入力欄へ渡し、続きが見える所に打てる。端末へは送らない', async () => {
     await open()
     vi.useFakeTimers()
     type('Enter', 'a')
+    expect(composer().value).toBe('')
     later(PICK_WAIT_MS + 60_000)
     expect(screen.getByTestId('relay-sent')).toHaveTextContent(RELAY_SENT_SILENT)
-    type('b')
-    later(60_000)
-    expect(sent()).toEqual(['enter'])
-    expect(composer().value).toBe('')
+    expect(composer().value).toBe('a')
+    expect(composer()).toHaveFocus()
     remove()
-    later(50)
-    expect(composer().value).toBe('ab')
+    await act(async () => {})
+    expect(composer().value).toBe('a')
     expect(sent()).toEqual(['enter'])
   })
 
@@ -1189,6 +1243,7 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     expect(sent()).toHaveLength(1)
     remove()
     later(50)
+    await act(async () => {})
     expect(screen.queryByTestId('screen-relay')).toBeNull()
     expect(composer().value).toBe('長い指示')
     expect(sent()).toHaveLength(1)

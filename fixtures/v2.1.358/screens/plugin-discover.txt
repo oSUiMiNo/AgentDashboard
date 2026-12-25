@@ -1,0 +1,36 @@
+  Plugins  Discover   Installed   Built-in   Marketplaces   Errors   Stats
+
+  ⌕ Search plugins…
+
+   All 7293 · Anthropic Directory 7214 · claude-plugins-official 307  (ctrl+s to filter by marketplace)
+
+  ❯ [ ] frontend-design                                      Anthropic Directory · 1.3M installs
+        Frontend design skill for UI/UX implementation
+    [ ] Superpowers                                          Anthropic Directory · 1.2M installs
+        Core skills library for Claude Code: TDD, debugging, collaboration patterns, and proven techniques
+    [ ] code-review                                          Anthropic Directory · 483.2K installs
+        Automated code review for pull requests using multiple specialized agents with confidence-based scoring
+    [ ] skill-creator                                        Anthropic Directory · 433.8K installs
+        Create new skills, improve existing skills, and measure skill performance. Use when users want to create a…
+    [ ] code-simplifier                                      Anthropic Directory · 374.2K installs
+        Agent that simplifies and refines code for clarity, consistency, and maintainability while preserving func…
+    [ ] Vercel                                               Anthropic Directory · 339.3K installs
+        Build and deploy web apps and agents
+    [ ] claude-md-management                                 Anthropic Directory · 316.9K installs
+        Tools to maintain and improve CLAUDE.md files - audit quality, capture session learnings, and keep project…
+    [ ] Security Guidance                                    Anthropic Directory · 276.4K installs
+        Security review for Claude-generated code. Pattern-based warnings on edits, LLM-powered diff review on Sto…
+    [ ] feature-dev                                          Anthropic Directory · 271.5K installs
+        Comprehensive feature development workflow with specialized agents for codebase exploration, architecture …
+    [ ] typescript-lsp                                       claude-plugins-official · 239.1K installs
+        TypeScript/JavaScript language server for enhanced code intelligence
+    [ ] claude-code-setup                                    Anthropic Directory · 231.4K installs
+        Analyze codebases and recommend tailored Claude Code automations such as hooks, skills, MCP servers, and s…
+    [ ] ralph-loop                                           Anthropic Directory · 199.9K installs
+        Continuous self-referential AI loops for interactive iterative development, implementing the Ralph Wiggum …
+    [ ] figma                                                claude-plugins-official · 195.8K installs
+        Figma design platform integration. Access design files, extract component information, read design tokens,…
+
+    ↓ 7280 more
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · / to search · enter to select · esc to close

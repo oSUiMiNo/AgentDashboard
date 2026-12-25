@@ -1,0 +1,37 @@
+  Hooks
+  31 hooks on 11 events
+
+  This menu is read-only. To add or change a hook, edit settings.json or ask Claude. Learn more
+
+    PreToolUse  before tool execution
+  ❯ [Startup] '/home/user/.cache/sample-app/state/hooks/settin…   * · command
+    [User]    f="$HOME/.claude/hooks/sample_guard/main.py"; if…   command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [User]    f="$HOME/.claude/hooks/sample_slots/main.py"; if…   Agent|Task · command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   AskUserQuestion · command
+
+    PostToolUse  after tool execution
+    [Startup] '/home/user/.cache/sample-app/state/hooks/settin…   * · command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   Edit|Write · command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   Skill · command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   Write · command
+
+    Notification  when notifications are sent
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [Startup] '/home/user/.cache/sample-app/state/hooks/settin…   command
+
+    UserPromptSubmit  when the user submits a prompt
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [User]    uv run --project "$HOME/.claude/hooks" python "$H…   command
+    [Startup] '/home/user/.cache/sample-app/state/hooks/settin…   command
+
+    SessionStart  when a new session is started
+    [Startup] '/home/user/.cache/sample-app/state/hooks/settin…   command
+    [User]    f="$HOME/.claude/hooks/sample_sync/main.py"; if […   startup|resume|clear · command
+    [User]    f="$HOME/.claude/hooks/sample_context/main.py"; i…   startup|resume|clear|compact · command
+    ↓ 12 more
+
+  ↑/↓ to navigate · enter to view · esc to close

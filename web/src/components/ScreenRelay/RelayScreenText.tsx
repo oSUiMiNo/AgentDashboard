@@ -1,7 +1,7 @@
 import { spanStyle } from '@/lib/relayColor'
 import type { RelaySpan } from '@/lib/protocol'
 import { spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
-import { labelOf } from './relayWords'
+import { labelOf, wordsOf } from './relayWords'
 
 export function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] {
   let left = columns
@@ -72,6 +72,8 @@ interface Pair {
   spaced: boolean
 }
 
+const STATE_MARK = /^(?:[\u25CB\u25CF\u25EF\u2714\u2718\u26A0]\s+)?/u
+
 export function pairsOf(lines: readonly string[]): { pairs: Pair[]; rest: number } | null {
   const pairs: Pair[] = []
   let column = -1
@@ -86,7 +88,7 @@ export function pairsOf(lines: readonly string[]): { pairs: Pair[]; rest: number
     const from = found ? line.length - found[4].length : line.length - line.trimStart().length
     if (column < 0) column = from
     if (from !== column || (!found && (pairs.length === 0 || gap))) break
-    if (found) pairs.push({ name: found[2], lines: [{ at, from }], spaced: gap })
+    if (found) pairs.push({ name: found[2], lines: [{ at, from: from + STATE_MARK.exec(found[4])![0].length }], spaced: gap })
     else pairs[pairs.length - 1].lines.push({ at, from })
     gap = false
     rest = at + 1
@@ -117,14 +119,63 @@ export function RelayNotes({
 }) {
   const filled = screen.lines.slice(start, end).flatMap((line, index) => (line.trim() === '' ? [] : [start + index]))
   if (filled.length === 0) return null
+  const words = (at: number) => {
+    const text = screen.lines[at].trim()
+    const said = wordsOf(text)
+    return said === text ? null : said
+  }
   return (
     <div data-testid="relay-notes" className="decision-plane relay-notes">
       {filled.map((at) => (
-        <p key={at}>
-          <Spans screen={screen} styled={styled} at={at} from={screen.lines[at].length - screen.lines[at].trimStart().length} />
+        <p key={at} data-spaced={at > start && screen.lines[at - 1].trim() === ''}>
+          {words(at) ?? (
+            <Spans screen={screen} styled={styled} at={at} from={screen.lines[at].length - screen.lines[at].trimStart().length} />
+          )}
         </p>
       ))}
     </div>
+  )
+}
+
+const SHAPED = /\S {2,}\S|^\s*\d+\s|[\u2500-\u259F]/u
+
+export function isPlainText(lines: readonly string[]): boolean {
+  const filled = lines.filter((line) => line.trim() !== '')
+  const indents = filled.map((line) => line.length - line.trimStart().length)
+  return filled.length > 0 && Math.max(...indents) - Math.min(...indents) <= 2 && !filled.some((line) => SHAPED.test(line.trim()))
+}
+
+export function qrOf(lines: readonly string[]): string[] | null {
+  const filled = lines.filter((line) => line.trim() !== '')
+  if (filled.length < 10 || !filled.every((line) => /^[ \u2580\u2584\u2588]+$/u.test(line))) return null
+  const from = Math.min(...filled.map((line) => line.length - line.trimStart().length))
+  return filled.map((line) => line.slice(from).trimEnd())
+}
+
+const QUIET = 4
+
+export function RelayQr({ rows }: { rows: readonly string[] }) {
+  const size = Math.max(rows.length * 2, ...rows.map((row) => row.length))
+  const path = rows
+    .flatMap((row, y) =>
+      [...row].map((mark, x) => {
+        const top = mark === '\u2584' ? 1 : 0
+        const height = mark === '\u2588' ? 2 : 1
+        return mark === ' ' ? '' : `M${x + QUIET} ${y * 2 + top + QUIET}h1v${height}h-1z`
+      }),
+    )
+    .join('')
+  return (
+    <svg
+      data-testid="relay-qr"
+      role="img"
+      aria-label="QR コード"
+      viewBox={`0 0 ${size + QUIET * 2} ${size + QUIET * 2}`}
+      shapeRendering="crispEdges"
+      className="relay-qr"
+    >
+      <path d={path} />
+    </svg>
   )
 }
 

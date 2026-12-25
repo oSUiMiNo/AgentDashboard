@@ -38,6 +38,7 @@ export interface ParsedRelay {
   cursorLine: number
   checkbox: boolean
   search: boolean
+  entry: number
   slider: RelaySlider | null
   pressable: number[]
   scrolls: boolean
@@ -71,7 +72,8 @@ const SWITCH = /^(\S(?:.*?\S)?)\s{2,}(\S+)$/u
 const COLUMNS = /\S {2,}\S/u
 const CURSOR_PREFIX = /^\s*(?:[❯›▶]\s+)?/u
 const INDENTED_CURSOR = /^\s+❯/u
-const STATUS_MARK = /^\p{S}\s/u
+const ENTRY = /^\s*>(?:\s|$)/u
+const ROW_MARK = /^(?:\p{S}|\[(?:[ ✔x×]|[^\]\s][^\]]+)\])\s/u
 
 const ACTION_LABELS: Record<string, string> = {
   navigate: '移動',
@@ -112,6 +114,8 @@ const ACTION_LABELS: Record<string, string> = {
   apply: '反映する',
   filter: '絞り込む',
   scroll: 'スクロール',
+  sort: '並べ替える',
+  add: '足す',
 }
 
 const STAYING = new Set(['clear', 'go back', 'back'])
@@ -357,9 +361,9 @@ function pressableLines(range: Range, cursorLine: number): number[] {
   const { lines, end } = range
   const bare = (line: string) => CURSOR_PREFIX.exec(line)![0].length
   const start = bare(lines[cursorLine])
-  if (STATUS_MARK.test(lines[cursorLine].slice(start))) {
+  if (ROW_MARK.test(lines[cursorLine].slice(start))) {
     return lines.flatMap((line, at) =>
-      at < end && !range.skip.has(at) && bare(line) === start && STATUS_MARK.test(line.slice(start)) ? [at] : [],
+      at < end && !range.skip.has(at) && bare(line) === start && ROW_MARK.test(line.slice(start)) ? [at] : [],
     )
   }
   const column = textColumn(lines[cursorLine])
@@ -385,6 +389,8 @@ function pressableLines(range: Range, cursorLine: number): number[] {
   }
   return [...rows].sort((a, b) => a - b)
 }
+
+const LONE_FOOTER = /^\s*esc\s+to\s+(?:close|cancel|exit)\s*$/iu
 
 function footerStart(lines: string[]): number {
   const footerLine = (line: string) => line.trim().split(/\s+·\s+/u).some((part) => FOOTER_PART.test(part))
@@ -500,9 +506,18 @@ function idleCursors(lines: string[], styled: RelaySpan[][] | null | undefined, 
   return idle.length === rows.length - 1 ? idle : []
 }
 
+function windowUnderEcho(lines: string[]): number {
+  const rule = lines.findLastIndex((line) => DIALOG_RULE.test(line))
+  if (rule < 0 || lines.some((line) => INDENTED_CURSOR.test(line))) return 0
+  const echoed = lines.slice(0, rule).some((line) => CURSOR.test(line))
+  const below = lines.slice(rule + 1)
+  if (!echoed || below.some((line) => CURSOR.test(line) || numberedRow(line))) return 0
+  return trimRange(below, 0, footerStart(below)) ? rule + 1 : 0
+}
+
 export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): ParsedRelay {
   const all = text.replace(/\r/g, '').split('\n')
-  const offset = all.findLastIndex((line) => BOUNDARY.test(line)) + 1
+  const offset = Math.max(all.findLastIndex((line) => BOUNDARY.test(line)) + 1, windowUnderEcho(all))
   const shown = all.slice(offset)
   while (shown.length > 0 && shown[shown.length - 1].trim() === '') shown.pop()
   const idle = idleCursors(shown, styled, offset)
@@ -510,6 +525,8 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
 
   const end = footerStart(lines)
   const skip = new Set<number>()
+  const lone = end === lines.length ? lines.findIndex((line) => LONE_FOOTER.test(line)) : -1
+  if (lone >= 0) skip.add(lone)
   let above = 0
   let below = 0
   let adjustLabel: string | null = null
@@ -577,7 +594,7 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   const after = blocksOf(range, listEnd, end, structured)
 
   const checkbox = options.length > 0 && options.every((option) => option.checked !== null)
-  const footer = readFooter(lines.slice(end).map((line) => line.trim()).join(' '), structured, checkbox, adjustLabel !== null)
+  const footer = readFooter((lone >= 0 ? [lines[lone]] : lines.slice(end)).map((line) => line.trim()).join(' '), structured, checkbox, adjustLabel !== null)
   if (found) {
     footer.adjust = null
     if (found.toggle) {
@@ -593,6 +610,9 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
           .filter((at) => at !== titleLine)
           .sort((a, b) => a - b)
   const cursor = options.findIndex((option) => option.line === cursorLine)
+  const entries = lines.slice(top, end).flatMap((line, at) => (ENTRY.test(line) ? [top + at] : []))
+  const entry =
+    !structured && entries.length === 1 && footer.actions.some((action) => action.key === 'enter') ? entries[0] : -1
 
   return {
     lines: shown,
@@ -607,6 +627,7 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
     cursorLine,
     checkbox,
     search: lines.slice(0, listStart).some((line) => line.includes('⌕')),
+    entry,
     slider: found?.slider ?? null,
     pressable,
     scrolls:

@@ -33,6 +33,16 @@ const TITLES: [RegExp, string][] = [
   [/^Background\b/u, '裏で動いている作業'],
   [/^Rewind$/u, '巻き戻す地点を選ぶ'],
   [/^Hooks$/u, 'フックの一覧'],
+  [/^Skills$/u, 'スキルの一覧'],
+  [/^Plugins$/u, 'プラグイン'],
+  [/^Claude in Chrome$/u, 'Chrome とのつなぎ'],
+  [/^Add directory to workspace$/u, '作業フォルダを足す'],
+  [/^Export conversation$/u, '会話を書き出す'],
+  [/^Fast mode$/u, '速く答えるモード'],
+  [/^Sandbox$/u, '命令を囲いの中で動かす'],
+  [/^Dynamic workflows$/u, 'ワークフロー'],
+  [/^Help$/u, '使い方'],
+  [/^Get the Claude app on your phone$/u, 'スマホに Claude を入れる'],
 ]
 
 const OPTIONS: Record<string, string> = {
@@ -76,11 +86,31 @@ const TEXTS: Record<string, string> = {
   'MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP documentation.':
     'MCP サーバーは、コードを実行したり、この PC の中身に触れたりします。道具を使うたびに許可を聞きます',
   'Restore the code and/or conversation to the point before…': '選んだ発言より前の状態に戻します',
+  'Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.':
+    'Claude が、足したフォルダのファイルを読めるようになります。編集を自動で受け入れる設定なら、書き換えもします',
+  'Directory path': 'フォルダの場所',
+  'Scan the QR code, or visit claude.ai/mobile': 'スマホのカメラで読むか、claude.ai/mobile を開きます',
+  'Sandbox commands, with auto-allow': '囲いの中で、聞かずに動かす',
+  'Sandbox commands, with regular permissions': '囲いの中で、いつもどおり聞く',
+  'No sandbox': '囲いを使わない',
+  'Auto-allow mode: Commands will try to run in the sandbox automatically, and attempts to run outside of the sandbox fallback to regular permissions. Explicit ask/deny rules are always respected.':
+    '「聞かずに動かす」でも、囲いの外で動かす命令は、いつもどおり聞きます。自分で決めた「聞く」「断る」のきまりは、いつも効きます',
+  'No dynamic workflows yet': 'まだありません',
+  'Ask Claude to run a workflow and it shows here': 'Claude にワークフローを頼むと、ここに出ます',
+  '\u2139 Fast mode requires usage credits · /usage-credits to turn them on':
+    '使うには、追加で払う枠（usage credits）が要ります。/usage-credits で入れます',
+  'Copy to clipboard': 'クリップボードへ写す',
+  'Save to file': 'ファイルに保存する',
+  'Copy the conversation to your system clipboard': 'Claude が動いている PC のクリップボードへ入れます',
+  'Save the conversation to a file in the current directory': '今の作業フォルダへ置きます',
   'No tasks currently running': '動いている作業はありません',
   'Add a new rule…': 'きまりを足す…',
   'Open auto-memory folder': '自動メモリのフォルダを開く',
   'type to search': '打って探す',
   'Search settings…': '打って設定を探す',
+  'Search skills…': '打ってスキルを探す',
+  'Search plugins…': '打ってプラグインを探す',
+  'Plugin skills are managed via /plugin': 'プラグインのスキルは /plugin で変えます',
   'needs sign-in': 'サインインが要る',
   'agent-only': 'エージェント専用',
   'No code changes': 'コードの変更なし',
@@ -100,6 +130,10 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(\d+) weeks? ago\b/u, '$1週間前'],
   [/\b(\d+) months? ago\b/u, '$1か月前'],
   [/^Learn more:\s*/u, 'くわしく：'],
+  [
+    /^High-speed mode for (.+?)\. Draws from usage credits at a higher rate\. Separate rate limits apply\.$/u,
+    '$1 が速く答えます。追加で払う枠を、ふだんより多く使います',
+  ],
   [/^(\d+) files? changed\b/u, '$1ファイル'],
   [/\+(\d+) -(\d+)\b/u, '+$1 −$2'],
   [/^User MCPs(?: \((.+)\))?$/u, '自分の MCP　$1'],
@@ -107,6 +141,11 @@ const PATTERNS: [RegExp, string][] = [
   [/^Checked in at (\S+)$/u, '$1 に保存'],
   [/^(\d+) hooks? on (\d+) events?$/u, 'フック $1個、きっかけ $2種類'],
   [/^(\d+) servers$/u, '$1個'],
+  [/^(\d+) skills$/u, 'スキル $1個'],
+  [/~([\d.]+[kKM]?) tokens\b/u, '約$1トークン'],
+  [/^claude\.ai sync\b/u, 'claude.ai と同期'],
+  [/^locked by plugin\b/u, 'プラグインが管理'],
+  [/([\d.]+[KM]?) installs$/u, '入れた人 $1'],
   [/^(\d+) tools$/u, '道具 $1個'],
   [/^Earlier in this session \((\d+)\)$/u, 'この会話の前の作業 $1件'],
 ]
@@ -149,6 +188,19 @@ export function movementWordsOf(movement: string[], listed: boolean, tabbed: boo
   return movement.filter(
     (line) => !(listed && /^[↑↓]+\s*で移動$/u.test(line)) && !(tabbed && line.includes('タブを切り替え')),
   )
+}
+
+const SOURCES: Record<string, string> = {
+  User: 'ユーザー',
+  Project: 'プロジェクト',
+  Local: 'この PC だけ',
+  Startup: '起動時の設定',
+  Session: 'この会話',
+  Plugin: 'プラグイン',
+}
+
+export function sourceWordsOf(source: string): string {
+  return Object.hasOwn(SOURCES, source) ? SOURCES[source] : source
 }
 
 const ACTIONS: Record<string, string> = { 書き足す: '一言そえて答える' }
@@ -210,7 +262,7 @@ export function windowHead(screen: ParsedRelay): WindowHead {
       intro: ['環境を知ると、自動モードがうまく働きます。1分ほどかかります。'],
     }
   }
-  const title = screen.title
+  const title = screen.title?.replace(/^\p{S}\s+/u, '') ?? null
   const servers = /^(\d+) new MCP servers? found/u.exec(title ?? '')
   if (servers) return { ...base, icon: 'plug', title: `新しい MCP サーバーが${servers[1]}個あります` }
   if (screen.options.some((option) => /^(Type something\.|Chat about this)$/u.test(option.name))) {

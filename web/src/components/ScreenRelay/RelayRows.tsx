@@ -1,9 +1,9 @@
 import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
 import type { RelaySpan } from '@/lib/protocol'
-import type { ParsedRelay, RelayBlock } from '@/lib/relayScreen'
-import { RelayNotes, RelayPairs, RelayScreenText, pairsOf } from './RelayScreenText'
-import { labelOf, wordsOf, type Label } from './relayWords'
+import { spansOfLine, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
+import { labelOf, sourceWordsOf, wordsOf, type Label } from './relayWords'
 
 export interface LineRows {
   lines: ReadonlySet<number>
@@ -22,6 +22,12 @@ const RULE = /[─━▔▁╌]{3,}/gu
 const SEARCH_HINT = /^(type to search|Search\b.*…)$/iu
 const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
+const COLUMNS = /\S\s{2,}\S/u
+
+function textStartOf(line: string): number {
+  return /^\s*(?:[❯›\u25B6]\s+)?/u.exec(line)![0].length
+}
+
 function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }
@@ -32,14 +38,38 @@ function follows(next: string, first: string, said: string): boolean {
   return indentOf(line) > indentOf(first) || (indentOf(line) === indentOf(first) && !/[.。!?！？]$/u.test(said))
 }
 
+function detailOf(next: string, row: string): boolean {
+  const line = next.replace(SIDES, '')
+  return line.trim() !== '' && !CURSOR_MARK.test(line) && !COLUMNS.test(line.trim()) && indentOf(line) > textStartOf(row)
+}
+
 function valueWordsOf(value: string): string {
   if (value === 'on') return 'オン'
   if (value === 'off') return 'オフ'
   return wordsOf(value.replace(/^Ask each time\b/u, '毎回聞く'))
 }
 
+const SOURCED = /^\[([^\]\s][^\]]+)\]\s+(\S.*)$/u
+const ANY_TOOL = /^\*(?= · |$)/u
+const PLAIN_COMMAND = /(?:^| · )command$/u
+
+const CHECKED = /^\[[✔x×]\]\s+/u
+const UNCHECKED = /^\[ \]\s+/u
+
 function cellsOf(line: string): [Label, Label] {
-  const [name, ...rest] = line.replace(CURSOR_MARK, '').trim().split(/\s{2,}/u)
+  const marked = line.replace(CURSOR_MARK, '').trim()
+  if (CHECKED.test(marked)) {
+    const [name, value] = cellsOf(marked.replace(CHECKED, ''))
+    return [{ ...name, badge: '選択中' }, value]
+  }
+  const text = marked.replace(UNCHECKED, '')
+  const sourced = SOURCED.exec(text)
+  if (sourced) {
+    const [command, ...where] = sourced[2].split(/\s{2,}/u)
+    const when = where.join(' ').replace(PLAIN_COMMAND, '').replace(ANY_TOOL, 'すべての道具')
+    return [{ name: command, badge: sourceWordsOf(sourced[1]) }, { name: when }]
+  }
+  const [name, ...rest] = text.split(/\s{2,}/u)
   const earlier = /^Earlier in this session \((\d+)\)$/u.exec(name)
   if (earlier) return [{ name: 'この会話の前の作業', badge: earlier[1] }, { name: '' }]
   return [labelOf(wordsOf(name)), labelOf(rest.map(valueWordsOf).join(' '))]
@@ -54,12 +84,15 @@ function serverOf(glyph: string, value: string): { state: 'up' | 'down' | 'signi
   return { state: 'up', words: value === '' ? 'つながっています' : value }
 }
 
-function Cells({ line, servers }: { line: string; servers: boolean }) {
+type Marked = 'servers' | 'skills' | null
+
+function Cells({ line, marked, detail }: { line: string; marked: Marked; detail: string }) {
   const [name, value] = cellsOf(line)
-  const server = servers ? SERVER.exec(name.name) : null
-  const status = server ? serverOf(server[1], value.name) : null
-  const badge = name.badge ?? value.badge
-  const note = [name.note, value.note].filter(Boolean).join('・')
+  const server = marked ? SERVER.exec(name.name) : null
+  const status = server && marked === 'servers' ? serverOf(server[1], value.name) : null
+  const off = server !== null && marked === 'skills' && server[1] !== '\u2714'
+  const badge = off ? 'オフ' : (name.badge ?? value.badge)
+  const note = [name.note, value.note, detail].filter(Boolean).join('・')
   return (
     <>
       <span className="relay-cell">{server ? server[2] : name.name}</span>
@@ -88,7 +121,7 @@ function ListBlock({
   rows: LineRows
 }) {
   const shown: React.ReactNode[] = []
-  const servers = screen.title === 'MCP servers'
+  const marked: Marked = screen.title === 'MCP servers' ? 'servers' : screen.title === 'Skills' ? 'skills' : null
   let gap = false
   for (let at = start; at < end; at += 1) {
     const raw = screen.lines[at].replace(SIDES, '')
@@ -97,6 +130,7 @@ function ListBlock({
       continue
     }
     const text = raw.trim()
+    const line = at
     const on = at === rows.target
     const cursor = at === screen.cursorLine
     const spaced = gap ? ' relay-gap' : ''
@@ -114,6 +148,7 @@ function ListBlock({
           tabIndex={-1}
           data-testid="relay-search"
           data-typing=""
+          data-live={rows.onSearch === null}
           data-key={rows.onSearch ? 'text:/' : undefined}
           disabled={rows.disabled}
           onClick={rows.onSearch ?? undefined}
@@ -134,25 +169,31 @@ function ListBlock({
       )
       continue
     }
+    const described: string[] = []
+    const row = rows.lines.has(at)
+    while (row && at + 1 < end && detailOf(screen.lines[at + 1], raw) && !rows.lines.has(at + 1)) {
+      described.push(screen.lines[(at += 1)].replace(SIDES, '').trim())
+    }
+    const detail = wordsOf(described.join(' '))
     const body = cursor ? (
       <span data-testid="relay-cursor-line" className="relay-cursor-line">
-        <Cells line={raw} servers={servers} />
+        <Cells line={raw} marked={marked} detail={detail} />
       </span>
     ) : (
-      <Cells line={raw} servers={servers} />
+      <Cells line={raw} marked={marked} detail={detail} />
     )
-    if (rows.lines.has(at)) {
+    if (row) {
       shown.push(
         <button
-          key={at}
+          key={line}
           type="button"
           tabIndex={-1}
           data-testid="relay-line"
           data-on={on}
-          data-pending={at === rows.pending}
+          data-pending={line === rows.pending}
           data-scroll-target={on ? '' : undefined}
           disabled={rows.disabled}
-          onClick={(event) => rows.onPress(at, event.detail)}
+          onClick={(event) => rows.onPress(line, event.detail)}
           className={`relay-line${spaced}`}
         >
           {body}
@@ -199,6 +240,67 @@ function diffOf(lines: string[]): DiffLine[] | null {
   })
 }
 
+function EntryBlock({
+  screen,
+  styled,
+  start,
+  end,
+  rows,
+}: {
+  screen: ParsedRelay
+  styled?: RelaySpan[][] | null
+  start: number
+  end: number
+  rows: LineRows
+}) {
+  const paragraphs: string[][] = [[]]
+  for (const line of screen.lines.slice(start, screen.entry)) {
+    if (line.trim() === '') paragraphs.push([])
+    else paragraphs[paragraphs.length - 1].push(line.trim())
+  }
+  const label = wordsOf(paragraphs.pop()!.join(' '))
+  const value = screen.lines[screen.entry].replace(/^\s*>\s?/u, '')
+  const spans = spansOfLine(screen, styled, screen.entry)?.filter((span) => span.t.trim() !== '' && span.t.trim() !== '>')
+  const example = spans !== undefined && spans.length > 0 && spans.every((span) => span.d === true)
+  const typed = example ? '' : value.trimEnd()
+  const rest = screen.lines.slice(screen.entry + 1, end).some((line) => line.trim() !== '')
+  return (
+    <>
+      {paragraphs
+        .filter((lines) => lines.length > 0)
+        .map((lines) => (
+          <p key={lines[0]} data-testid="relay-prose" className="decision-note">
+            {wordsOf(lines.join(' '))}
+          </p>
+        ))}
+      <div className="relay-entry">
+        {label !== '' && <span className="relay-entry-label">{label}</span>}
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="relay-entry"
+          data-typing=""
+          data-live
+          disabled={rows.disabled}
+          className="relay-search"
+        >
+          <span className={typed === '' ? 'relay-search-hint' : 'relay-search-typed'}>
+            {typed !== '' ? typed : example ? `例：${value.trim()}` : ''}
+          </span>
+        </button>
+      </div>
+      {rest && (
+        <RelayBlocks
+          blocks={[{ kind: 'mono', start: screen.entry + 1, end }]}
+          screen={{ ...screen, entry: -1 }}
+          styled={styled}
+          rows={rows}
+        />
+      )}
+    </>
+  )
+}
+
 export function RelayBlocks({
   blocks,
   screen,
@@ -219,6 +321,9 @@ export function RelayBlocks({
         </p>
       )
     }
+    if (screen.entry >= block.start && screen.entry < block.end) {
+      return <EntryBlock key={index} screen={screen} styled={styled} start={block.start} end={block.end} rows={rows} />
+    }
     const lines = screen.lines.slice(block.start, block.end)
     const listed = lines.some(
       (line, at) => rows.lines.has(block.start + at) || CURSOR_MARK.test(line) || line.includes('⌕'),
@@ -226,6 +331,8 @@ export function RelayBlocks({
     if (listed) return <ListBlock key={index} screen={screen} start={block.start} end={block.end} rows={rows} />
     const diff = diffOf(lines)
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
+    const qr = qrOf(lines)
+    if (qr) return <RelayQr key={index} rows={qr} />
     const table = pairsOf(lines)
     if (table) {
       return (
@@ -234,6 +341,9 @@ export function RelayBlocks({
           <RelayNotes screen={screen} styled={styled} start={block.start + table.rest} end={block.end} />
         </Fragment>
       )
+    }
+    if (isPlainText(lines)) {
+      return <RelayNotes key={index} screen={screen} styled={styled} start={block.start} end={block.end} />
     }
     return <RelayScreenText key={index} screen={screen} styled={styled} start={block.start} end={block.end} />
   })

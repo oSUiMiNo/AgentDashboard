@@ -1,0 +1,20 @@
+  Claude in Chrome
+
+  Let Claude use your Chrome browser: open sites, fill forms, take screenshots, and read console logs and network
+  requests.
+
+  Status:      ◯ not enabled in this session
+  Extension:   ⚠ not detected
+  By default:  ◯ off
+
+  ❯ Install Chrome extension
+    Manage permissions (needs extension)
+    Reconnect extension (needs extension)
+    Turn on by default
+
+  For one session, start with claude --chrome or claude --no-chrome. Claude Code asks before Claude acts on a site,
+  unless your permission mode or a rule in /permissions answers for you.
+
+  Learn more: https://code.claude.com/docs/en/chrome
+
+  ↑/↓ to navigate · enter to select · esc to close
