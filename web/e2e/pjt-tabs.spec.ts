@@ -243,6 +243,7 @@ test('掴んで並べ替えた順は、読み込み直しても残る', async ({
 })
 
 test.describe('指で触る画面', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', '指を運ぶ操作は CDP で送る')
   test.use({ hasTouch: true, viewport: { width: 1200, height: 330 } })
 
   /** 指を置き、`待つ` ミリ秒おいてから `縦` px 運んで離す。 */
@@ -266,8 +267,7 @@ test.describe('指で触る画面', () => {
     await cdp.detach()
   }
 
-  test('長押しで掴むと並べ替わり、長押しの前に動かすと列が送られるだけ', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', '指を運ぶ操作は CDP で送る')
+  test('長押しで掴むと並べ替わり、長押しの前に動かすと列が送られるだけ', async ({ page }) => {
     const 置き場 = ['a', 'b', 'c', 'd', 'e'].map((字) => 一時の置き場(`pjt-tab-${字}-`))
     await 枠を開く(page, 置き場)
     const 元の並び = 置き場.map(名前)
