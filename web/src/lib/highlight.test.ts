@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { HunkData, TokenNode } from 'react-diff-view'
 import { toDiffSource } from '@/lib/diff'
-import { tokenizeHunks } from './highlight'
+import { tokenizeCode, tokenizeHunks } from './highlight'
 
 function textOf(nodes: readonly TokenNode[] | undefined): string {
   return (nodes ?? [])
@@ -45,5 +45,17 @@ describe('差分の色付けは、行番号の位置へ置く', () => {
     expect(textOf(tokens?.new[2])).toBe('const uno = 1')
     expect(textOf(tokens?.old[89])).toBe('const two = 2')
     expect(textOf(tokens?.new[89])).toBe('const dos = 2')
+  })
+})
+
+describe('命令の色付けは、撮るたびに変わらない', () => {
+  it('読み込みや負荷で遅い回でも、途中で打ち切らず同じ色になる', async () => {
+    const command = "python3 - <<'E'\nvalue = 'text' + str(3)\nE\necho \"$HOME/$(date +%F)\" | wc -l"
+    const usual = await tokenizeCode(command, 'shell')
+    let clock = 0
+    const slow = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1_000))
+    const late = await tokenizeCode(command, 'shell')
+    slow.mockRestore()
+    expect(late).toEqual(usual)
   })
 })

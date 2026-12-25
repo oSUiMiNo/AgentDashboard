@@ -268,6 +268,8 @@ export type RelayKeyName =
   | `ctrl+${string}`
   | `text:${string}`
   | `pick@${number}:${string}`
+  | `decide@${number}:${string}`
+  | `toggle@${number}:${string}`
 
 export interface RelaySpan {
   t: string
@@ -292,6 +294,7 @@ export interface ScreenRelay {
    * この間はキーを押せない見た目にする（押したキーが次の画面〈入力欄など〉へ入らないように）
    */
   fading?: boolean
+  decides?: boolean
 }
 
 /**
@@ -365,6 +368,10 @@ export interface PendingPrompt {
   permission_mode?: string
   /** ミリ秒（他の時刻欄と同じ単位） */
   requested_at: number
+  agent_type?: string
+  subagent?: boolean
+  waiting?: number
+  notice?: { reason?: string[]; auto_deny_at?: number }
 }
 
 /** 質問1つへの答え。`values` が複数なら複数選択、自由入力は書いた文を1つだけ入れる。 */

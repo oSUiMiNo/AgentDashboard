@@ -15,9 +15,10 @@
  *
  * # 復元はいつも同じ手順
  *
- * 「REST で全体を取る → WebSocket を開く → 開いていた購読を出し直す」。この順序は
- * **初回接続・ブラウザのリロード・自動再接続のすべてで同じ**（設計§4/§11）。
- * 逆順にすると、遅れて届いた REST の結果が新しい差分を古い値で上書きしてしまう。
+ * 「REST の全体像を当てる → 線で届いた便を順に流す → 開いていた購読を出し直す」。この順序は
+ * **初回接続・ブラウザのリロード・自動再接続のすべてで同じ**（設計§4/§11）。線は全体像と並行して
+ * 開き、全体像を当てるまで届いた便は溜める（逆順にすると、遅れて届いた REST の結果が新しい差分を
+ * 古い値で上書きする）。送り箱の答えは、線が開いたところで先に出す。
  * 真実は常にサーバ側にあり、ブラウザはその写しを持つだけなので、迷ったら取り直す。
  *
  * # 購読は接続ではなくストアが覚えている
@@ -62,13 +63,12 @@ import type {
   SessionStatus,
 } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
-import { applyPromptConnectionLost, applyPromptResult } from '@/stores/promptReplies'
+import { applyOutboxResult, flushOutbox, outboxCards, outboxHeard, settlePrompt } from '@/stores/promptOutbox'
 import { applyRewindOutcome } from '@/stores/rewind'
 import { useSettingsStore } from '@/stores/settings'
 import {
   applySessionSnapshot,
   getSession,
-  hasSessionSnapshotArrived,
   markBranching,
   markReviving,
   patchSessionContextUsage,
@@ -223,10 +223,12 @@ interface WsState {
   /**
    * いま待っている質問・権限確認・プラン承認に答える（構造化ビューの操作の強化 設計§2-3）。
    *
-   * **楽観更新しない。** 台を畳むのは、サーバが配る `prompt: null` を受けたとき——先に畳むと、
-   * 断られた答え（古い `requestId`）に気づけない。**送れたら真**（線が切れているときは偽）。
+   * 台は答えを送り箱（`stores/promptOutbox.ts`）へ入れた時点で1行にたたみ、断りが返れば
+   * カードへ戻す。**送れたら真**（線が切れているときは偽）。
    */
   answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer, op?: string) => boolean
+  /** 答えの返事が来ないまま線が黙ったときに、線を捨てて張り直す */
+  reconnectStalled: () => void
   /**
    * 画面の中継の台から押したキーを送る。**押した中継（`requestedAt`）がまだ出ているときだけ**
    * サーバが端末へ届ける（消えた後のキーが次の画面へ入らない）。**送れたら真**
@@ -437,24 +439,30 @@ function send(message: ClientMessage): boolean {
 
 type SetState = (partial: Partial<WsState>) => void
 
+const SNAPSHOT_TIMEOUT_MS = 20_000
+
 /**
  * `GET /api/sessions` で現在の一覧を取り込む（設計§4 の初期スナップショット）。
  *
  * サーバが居ない状態でも画面は出したいので、失敗しても接続処理は続ける。
  */
-async function loadSnapshot() {
+async function loadSnapshot(): Promise<boolean> {
   try {
-    const response = await fetch('/api/sessions')
+    const response = await fetch('/api/sessions', { signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS) })
     if (response.status === 401) {
       // **401 は障害ではない。** 入館証が切れただけなので、赤いバナーを出さずに
       // ログイン画面へ戻す（バナーを出しても利用者にできることが無い）
       useAuthStore.getState().markSignedOut()
-      return
+      return false
     }
     if (!response.ok) {
-      return
+      return false
     }
-    applySessionSnapshot((await response.json()) as SessionMeta[])
+    const list = (await response.json()) as SessionMeta[]
+    applySessionSnapshot(list)
+    for (const cardId of outboxCards()) {
+      settlePrompt(cardId, list.find((meta) => meta.card_id === cardId)?.pending_prompt?.request_id ?? null)
+    }
     // **ここで `alive` を種付けしても意味が無い**（設計§7 の案 A を実装して分かった）。
     // この直後に `onopen` が [`resubscribe`] を呼び、そこで `alive` は消される。
     // 種付けを効かせるには消す側か消す時期を変えることになり、それは
@@ -462,8 +470,10 @@ async function loadSnapshot() {
     // **断られたぶんを覚えておく道**（[`断られた`]）が本体なので、ここは触らない。
     // 枠も同じ契機で取り直す。**カードと枠が揃って初めて一覧の箱が作れる**（設計§13）
     void loadProjects()
+    return true
   } catch {
     // 接続できないこと自体は WebSocket 側の onerror で画面に出る
+    return false
   }
 }
 
@@ -591,14 +601,21 @@ async function openSocket(set: SetState) {
   }
   set({ status: 'connecting' })
 
-  // 先に全体像を取ってから WebSocket を開く。逆順だと、遅れて届いた
-  // スナップショットが差分より後に適用され、状態が巻き戻って見える
-  await loadSnapshot()
-
   const next = new WebSocket(socketUrl())
   // PTY のバイトをコピーせず扱うために ArrayBuffer で受け取る
   next.binaryType = 'arraybuffer'
   socket = next
+  // 全体像と線は並行して開き、全体像を当てるまで届いた便は順番のまま溜める。当てる前に
+  // 流すと、遅れて届いたスナップショットが差分より後に適用され、状態が巻き戻って見える
+  let held: (string | ArrayBuffer)[] | null = []
+  let missed = false
+  const deliver = (data: string | ArrayBuffer) => {
+    if (typeof data === 'string') {
+      handleJson(data, set)
+      return
+    }
+    handleBinary(data)
+  }
 
   next.onopen = () => {
     if (socket !== next) return
@@ -606,6 +623,7 @@ async function openSocket(set: SetState) {
     set({ status: 'open' })
     // 開き直したときに台帳の購読を出し直す。初回は台帳が空なので何も起きない
     resubscribe()
+    flushOutbox()
     // **繋がった相手の版を聞き直す**（CICD設計§11）。版を切り替えるとサーバごと
     // 入れ替わるので、繋ぎ直した瞬間が「画面のほうが古い」と気づける唯一の機会になる
     void useAuthStore.getState().load()
@@ -613,10 +631,11 @@ async function openSocket(set: SetState) {
     // （`agent_presence`）は届かないので、開いた時点の写しを取らないと、復旧ボタンが
     // 古い在否のまま残る。先に取るスナップショット（`loadSnapshot`）には PC の一覧が無い
     void useSettingsStore.getState().load()
-    // **最初の写しが取れていなければ、線が開いたところで取り直す。** 先に取る1回が
-    // 失敗したまま（5xx・途中で切れた）線だけ開くと、一覧は空のまま次の繋ぎ直しまで
-    // 届かず、URL を直接開いたセッションの画面が「探しています」のまま動かない
-    if (!hasSessionSnapshotArrived()) {
+    // **全体像が取れていなければ、線が開いたところで取り直す。** 1回目が失敗したまま
+    // （5xx・途中で切れた）線だけ開くと、一覧は空のまま次の繋ぎ直しまで届かず、URL を
+    // 直接開いたセッションの画面が「探しています」のまま動かない
+    if (missed) {
+      missed = false
       void loadSnapshot()
     }
   }
@@ -624,7 +643,6 @@ async function openSocket(set: SetState) {
   next.onclose = (event) => {
     if (socket !== next) return
     for (const card of transcripts) awaitTranscript(card)
-    applyPromptConnectionLost()
     // 台帳は消さない。消すと繋ぎ直せても画面が二度と更新されない
     set({ status: 'closed' })
     // **切れたことをログへ残す**（設計§12-1）。画面には出さない——切断は繋ぎ直しで
@@ -647,11 +665,23 @@ async function openSocket(set: SetState) {
 
   next.onmessage = (event) => {
     if (socket !== next || next.readyState !== WebSocket.OPEN) return
-    if (typeof event.data === 'string') {
-      handleJson(event.data, set)
+    outboxHeard()
+    const data = event.data as string | ArrayBuffer
+    if (held && !(typeof data === 'string' && data.startsWith('{"t":"prompt_result"'))) {
+      held.push(data)
       return
     }
-    handleBinary(event.data as ArrayBuffer)
+    deliver(data)
+  }
+
+  const taken = await loadSnapshot()
+  const waiting: (string | ArrayBuffer)[] = held
+  held = null
+  if (socket !== next) return
+  for (const data of waiting) deliver(data)
+  if (!taken) {
+    if (next.readyState === WebSocket.OPEN) void loadSnapshot()
+    else missed = true
   }
 }
 
@@ -668,6 +698,17 @@ export const useWsStore = create<WsState>((set) => ({
   connect: async () => {
     closedByUs = false
     await openSocket(set)
+  },
+
+  reconnectStalled: () => {
+    const old = socket
+    if (!old || closedByUs) return
+    socket = null
+    for (const card of transcripts) awaitTranscript(card)
+    set({ status: 'closed' })
+    old.close()
+    report('ws_close', 'WARN', '答えの返事が届かないので WebSocket を張り直します')
+    void openSocket(set)
   },
 
   disconnect: () => {
@@ -837,6 +878,7 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'session_upsert':
       upsertSession(message.session)
+      settlePrompt(message.session.card_id, message.session.pending_prompt?.request_id ?? null)
       noteTranscriptStatus(message.session)
       // 起こし直しは線に触らないので、**状態を見て自分で気づくしかない**
       noteLiveness(message.session.card_id, message.session.status)
@@ -846,6 +888,7 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'session_removed':
       removeSession(message.card_id)
+      settlePrompt(message.card_id, null)
       feeds.delete(message.card_id)
       transcripts.delete(message.card_id)
       resetTranscript(message.card_id)
@@ -875,13 +918,14 @@ function handleJson(raw: string, set: SetState) {
     case 'prompt':
       // **出る向きも消える向きも運ぶ**（設計§2-2）。`null` を落とすと、答え済みの台が居座る
       patchSessionPrompt(message.card_id, message.prompt)
+      settlePrompt(message.card_id, message.prompt?.request_id ?? null)
       break
     case 'screen_relay':
       // **`prompt` と同じ。** 消える向き（`relay: null`）も運ぶ
       patchSessionRelay(message.card_id, message.relay)
       break
     case 'prompt_result':
-      applyPromptResult(message.op, message.ok, message.message)
+      applyOutboxResult(message.op, message.ok, message.message)
       break
     case 'rewind_outcome':
       // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ

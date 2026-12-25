@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { PromptDock } from './PromptDock'
 import type { PendingPrompt, PromptAnswer, SessionMeta } from '@/lib/protocol'
-import { applyPromptConnectionLost, applyPromptResult, resetPromptReplies } from '@/stores/promptReplies'
-import { applySessionSnapshot, clearSessions, getCardNotices, patchSessionPrompt, pushCardNotice } from '@/stores/sessions'
+import { resetDockKeys } from '@/lib/dockKeys'
+import { applyOutboxResult, flushOutbox, outboxHeard, resetPromptOutbox, settlePrompt } from '@/stores/promptOutbox'
+import { applySessionSnapshot, clearSessions, patchSessionPrompt } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
-import { ANSWER_RESULT_WAIT_MS, ANSWER_UNCONFIRMED_NOTICE } from './parts'
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 const REQUEST = '9f2c0000000000000000000000000001'
@@ -115,6 +115,14 @@ const plan: PendingPrompt = {
 }
 
 let answerPrompt: Mock<(cardId: string, requestId: string, answer: PromptAnswer) => boolean>
+let reconnectStalled: Mock<() => void>
+let sentOps: (string | undefined)[] = []
+let clock = 1_800_000_000_000
+
+function later(ms: number) {
+  clock += ms
+  vi.setSystemTime(clock)
+}
 
 async function show(prompt: PendingPrompt | null) {
   act(() => applySessionSnapshot([baseMeta(prompt)]))
@@ -122,16 +130,32 @@ async function show(prompt: PendingPrompt | null) {
   if (prompt !== null) {
     await screen.findByTestId('prompt-dock')
   }
+  later(1_000)
 }
 
-let sentOp: string | undefined
+async function next(prompt: PendingPrompt | null) {
+  act(() => patchSessionPrompt(CARD, prompt))
+  if (prompt === null) {
+    await waitFor(() => expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument())
+  } else {
+    await waitFor(() => expect(screen.getByTestId('prompt-dock')).toHaveAttribute('data-request', prompt.request_id))
+  }
+}
+
+const press = (key: string, extra: object = {}) =>
+  fireEvent.keyDown(document.activeElement ?? document.body, { key, ...extra })
 
 beforeEach(() => {
-  sentOp = undefined
+  vi.useFakeTimers({ toFake: ['Date'] })
+  later(10_000)
+  sentOps = []
   answerPrompt = vi.fn(() => true)
+  reconnectStalled = vi.fn()
   useWsStore.setState({
+    status: 'open',
+    reconnectStalled,
     answerPrompt: (cardId, requestId, answer, op) => {
-      sentOp = op
+      sentOps.push(op)
       return answerPrompt(cardId, requestId, answer)
     },
   })
@@ -139,7 +163,9 @@ beforeEach(() => {
 
 afterEach(() => {
   clearSessions()
-  resetPromptReplies()
+  resetPromptOutbox()
+  resetDockKeys()
+  vi.useRealTimers()
 })
 
 describe('台の出入り', () => {
@@ -150,115 +176,124 @@ describe('台の出入り', () => {
 
   it('待つものが届くと現れ、消える向きの便で消える', async () => {
     await show(null)
-    act(() => patchSessionPrompt(CARD, bashPermission))
-    await screen.findByTestId('prompt-dock')
-    act(() => patchSessionPrompt(CARD, null))
-    await waitFor(() => expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument())
+    await next(bashPermission)
+    await next(null)
   })
 })
 
 describe('質問のカード', () => {
-  it('選択肢と自由入力が同じ大きさの面で並ぶ', async () => {
+  it('選択肢と「自分で書く」が番号つきで並び、単一選択は最初の1つに印が付く', async () => {
     await show(singleQuestion)
     const faces = screen.getAllByRole('radio')
     expect(faces.map((face) => face.textContent)).toEqual([
       expect.stringContaining('りんご'),
       expect.stringContaining('みかん'),
-      expect.stringContaining('自由入力'),
+      expect.stringContaining('自分で書く'),
     ])
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('好きな果物を1つ選んでください。')
+    expect(screen.getByTestId('decision-kind-detail')).toHaveTextContent('好きな果物')
+    expect(faces[0]).toHaveAttribute('data-on', 'true')
   })
 
   it('選んで「送る」を押すと、選んだラベルだけが答えとして出る', async () => {
     await show(singleQuestion)
-    const send = screen.getByTestId('prompt-submit')
-    expect(send).toBeDisabled()
     fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
-    expect(send).toBeEnabled()
-    fireEvent.click(send)
+    fireEvent.click(screen.getByTestId('prompt-submit'))
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
       kind: 'question',
       answers: [{ question: '好きな果物を1つ選んでください。', values: ['みかん'] }],
     })
   })
 
-  it('数字は選択だけ、未回答の Enter と連打と変換中と入力欄の数字は送らない', async () => {
+  it('名前の末尾の括弧は札と説明へ分け、答えは元の名前で送る', async () => {
+    await show({
+      ...singleQuestion,
+      tool_input: {
+        questions: [
+          {
+            question: 'どちらにしますか？',
+            header: '置き場所',
+            multiSelect: false,
+            options: [
+              { label: '直下に置く（推奨）', description: 'すぐ見つかる' },
+              { label: '参考に置く（資料と並ぶ）', description: '' },
+            ],
+          },
+        ],
+      },
+    })
+    const [first, second] = screen.getAllByRole('radio')
+    expect(first.querySelector('.decision-opt-name')).toHaveTextContent('直下に置く')
+    expect(first.querySelector('.decision-recommended')).toHaveTextContent('おすすめ')
+    expect(second.querySelector('.decision-opt-detail')).toHaveTextContent('資料と並ぶ')
+    expect(second.textContent).not.toMatch(/[（）]/)
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: 'どちらにしますか？', values: ['直下に置く（推奨）'] }],
+    })
+  })
+
+  it('↑↓ で印が動いて選び直され、Enter で送る', async () => {
     await show(singleQuestion)
-    const dock = screen.getByTestId('prompt-dock')
-    expect(dock).toHaveFocus()
-    fireEvent.keyDown(dock, { key: 'Enter' })
-    for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }, { ctrlKey: true }]) {
-      fireEvent.keyDown(dock, { key: '1', ...extra })
-    }
-    fireEvent.keyDown(document.body, { key: '1' })
-    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
-    fireEvent.keyDown(dock, { key: '3' })
-    const input = screen.getByTestId('prompt-free-input')
-    fireEvent.change(input, { target: { value: 'メロン' } })
-    fireEvent.keyDown(input, { key: '2' })
-    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
-    expect(input).toHaveValue('メロン')
-    fireEvent.keyDown(dock, { key: '2' })
-    const choice = screen.getByRole('radio', { name: /みかん/ })
-    expect(choice).toHaveFocus()
-    expect(choice).toHaveAttribute('aria-checked', 'true')
-    fireEvent.keyDown(choice, { key: 'Enter', repeat: true })
-    expect(answerPrompt).not.toHaveBeenCalled()
-    fireEvent.keyDown(choice, { key: 'Enter' })
-    fireEvent.keyDown(dock, { key: 'Enter' })
-    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    press('ArrowDown')
+    expect(screen.getByRole('radio', { name: /みかん/ })).toBeChecked()
+    press('ArrowUp')
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
+    press('2')
+    press('Enter')
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
       kind: 'question',
       answers: [{ question: '好きな果物を1つ選んでください。', values: ['みかん'] }],
     })
   })
 
-  it('入力中に届いた質問は入力欄のフォーカスを奪わない', async () => {
-    render(<input aria-label="指示" />)
-    const composer = screen.getByLabelText('指示')
-    composer.focus()
-    await show(singleQuestion)
-    expect(composer).toHaveFocus()
-    fireEvent.keyDown(composer, { key: '1' })
-    fireEvent.keyDown(composer, { key: 'Enter' })
-    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
-    expect(answerPrompt).not.toHaveBeenCalled()
-  })
-
-  it('並んだ台は自動でフォーカスを取らず、数字・Enter は選んだ区画の要求だけに届く', async () => {
-    const second = '11111111-2222-3333-4444-555555555556'
-    const request = 'request-2'
-    act(() => applySessionSnapshot([
-      baseMeta(singleQuestion),
-      { ...baseMeta({ ...singleQuestion, request_id: request }), card_id: second },
-    ]))
-    render(
-      <>
-        <section data-testid="session-view"><PromptDock cardId={CARD} /></section>
-        <section data-testid="session-view"><PromptDock cardId={second} /></section>
-      </>,
-    )
-    await waitFor(() => expect(screen.getAllByTestId('prompt-dock')).toHaveLength(2))
-    const [firstDock, secondDock] = screen.getAllByTestId('prompt-dock')
-    expect(firstDock).not.toHaveFocus()
-    expect(secondDock).not.toHaveFocus()
-    secondDock.focus()
-    fireEvent.keyDown(secondDock, { key: '1' })
-    expect(within(firstDock).getByTestId('prompt-submit')).toBeDisabled()
-    fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
-    expect(answerPrompt).toHaveBeenCalledTimes(1)
-    expect(answerPrompt).toHaveBeenCalledWith(second, request, {
-      kind: 'question',
-      answers: [{ question: '好きな果物を1つ選んでください。', values: ['りんご'] }],
+  it('複数選択は印だけが動き、Space で付け外し、何も選ばなければ送れない', async () => {
+    await show({
+      ...multiQuestions,
+      tool_input: { questions: [(multiQuestions.tool_input as { questions: unknown[] }).questions[1]] },
     })
-  })
-
-  it('複数質問は数字と Enter でまとめを経てから送る', async () => {
-    await show(multiQuestions)
-    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+    expect(screen.getByTestId('prompt-submit')).toBeDisabled()
+    press('ArrowDown')
+    expect(screen.getByRole('checkbox', { name: /緑/ })).toHaveAttribute('data-on', 'true')
+    expect(screen.getByRole('checkbox', { name: /緑/ })).not.toBeChecked()
+    press(' ')
+    expect(screen.getByRole('checkbox', { name: /緑/ })).toBeChecked()
+    press(' ')
+    expect(screen.getByRole('checkbox', { name: /緑/ })).not.toBeChecked()
     press('1')
     press('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: '色は？（いくつでも）', values: ['赤'] }],
+    })
+  })
+
+  it('「自分で書く」の欄の数字と Space は台が取らず、Enter で送る。変換中の Enter は送らない', async () => {
+    await show(singleQuestion)
+    press('3')
+    const input = screen.getByTestId('prompt-free-input')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'メロン' } })
     press('2')
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(answerPrompt).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
+      kind: 'question',
+      answers: [{ question: '好きな果物を1つ選んでください。', values: ['メロン'] }],
+    })
+  })
+
+  it('複数質問は、←→ と Enter で進み、まとめを経てから送る', async () => {
+    await show(multiQuestions)
+    press('Enter')
+    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
+    press('ArrowLeft')
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeInTheDocument()
+    press('ArrowRight')
     press('1')
+    press('2')
     press('Enter')
     expect(screen.getByTestId('prompt-summary')).toBeInTheDocument()
     expect(answerPrompt).not.toHaveBeenCalled()
@@ -272,185 +307,12 @@ describe('質問のカード', () => {
     })
   })
 
-  it('自由入力で答えて Enter で次の質問へ進んでも、台にフォーカスが残り、数字キーが効く', async () => {
-    await show(multiQuestions)
-    fireEvent.click(screen.getByTestId('prompt-free-toggle'))
-    const input = await screen.findByTestId('prompt-free-input')
-    input.focus()
-    fireEvent.change(input, { target: { value: 'ぶどう' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
-    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
-    fireEvent.keyDown(document.activeElement as Element, { key: '1' })
-    expect(screen.getByRole('checkbox', { name: /赤/ })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('まとめの画面から質問へ戻っても、フォーカスは台に残る', async () => {
-    await show(multiQuestions)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
-    const row = within(screen.getByTestId('prompt-summary')).getAllByRole('button')[0] as HTMLElement
-    row.focus()
-    fireEvent.click(row)
-
-    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
-  })
-
-  it('「次へ」で次の質問へ移ったら、本文のスクロールは先頭へ戻る。選ぶだけでは戻らない', async () => {
-    await show(multiQuestions)
-    const body = screen.getByTestId('prompt-dock').querySelector<HTMLElement>('.prompt-body') as HTMLElement
-    body.scrollTop = 240
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    expect(body.scrollTop).toBe(240)
-    fireEvent.click(screen.getByTestId('prompt-next'))
-    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
-    expect(body.scrollTop).toBe(0)
-  })
-
-  it('タブやまとめの行で質問・まとめを切り替えても、本文のスクロールは先頭へ戻る', async () => {
-    await show(multiQuestions)
-    const body = screen.getByTestId('prompt-dock').querySelector<HTMLElement>('.prompt-body') as HTMLElement
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    body.scrollTop = 180
-    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
-    expect(body.scrollTop).toBe(0)
-    body.scrollTop = 90
-    const row = within(screen.getByTestId('prompt-summary')).getAllByRole('button')[0] as HTMLElement
-    fireEvent.click(row)
-    expect(body.scrollTop).toBe(0)
-  })
-
-  it('選び直すと前の選択は外れる（単一選択）', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
-    expect(screen.getByRole('radio', { name: /りんご/ })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByRole('radio', { name: /みかん/ })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('自由入力を選ぶと入力欄が現れ、書いた文が答えになる', async () => {
-    await show(singleQuestion)
-    expect(screen.queryByTestId('prompt-free-input')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('prompt-free-toggle'))
-    const input = await screen.findByTestId('prompt-free-input')
-    fireEvent.change(input, { target: { value: 'ぶどう' } })
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, {
-      kind: 'question',
-      answers: [{ question: '好きな果物を1つ選んでください。', values: ['ぶどう'] }],
-    })
-  })
-
-  it('送ったあとは「送っています」を出し、二重には送らない', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    expect(await screen.findByTestId('prompt-sending')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    expect(answerPrompt).toHaveBeenCalledTimes(1)
-  })
-
-  it('断られた（自分の印の結果が「渡せなかった」）ら、理由を出して、もう一度送れる', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    await screen.findByTestId('prompt-sending')
-    expect(sentOp).toEqual(expect.any(String))
-    act(() => applyPromptResult(sentOp, false, 'その質問はもう終わっています'))
-    await waitFor(() => expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument())
-    expect(screen.getByTestId('prompt-submit')).toBeEnabled()
-    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain('その質問はもう終わっています')
-    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
-  })
-
-  it('無関係なカードの知らせや、別の印の結果では「送っています」を解かない', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    await screen.findByTestId('prompt-sending')
-    act(() => pushCardNotice(CARD, '別の操作の断り'))
-    act(() => applyPromptResult('別の画面の印', false, '別の画面の答えの断り'))
-    expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
-    act(() => applyPromptResult(sentOp, true, undefined))
-    expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
-  })
-
-  it('答えの文字が吸い込まれる退場は、自分の印の結果が「渡せた」ときだけ出し、渡せなかったときは出さない', async () => {
-    const animate = vi.fn(() => ({ onfinish: null, cancel: vi.fn() }))
-    Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true })
-    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
-    try {
-      for (const delivered of [false, true]) {
-        animate.mockClear()
-        act(() => applySessionSnapshot([baseMeta(singleQuestion)]))
-        const view = render(
-          <div className="session-dock-float">
-            <PromptDock cardId={CARD} />
-          </div>,
-        )
-        await screen.findByTestId('prompt-dock')
-        fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-        fireEvent.click(screen.getByTestId('prompt-submit'))
-        await screen.findByTestId('prompt-sending')
-        act(() => applyPromptResult(sentOp, delivered, delivered ? undefined : '受け取られませんでした'))
-        act(() => patchSessionPrompt(CARD, null))
-        await waitFor(() => expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument())
-        expect(animate.mock.calls.length > 0, `渡せた=${delivered}`).toBe(delivered)
-        view.unmount()
-        clearSessions()
-      }
-    } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
-    }
-  })
-
-  it('答えを送った直後に接続が切れたら、選んだ答えを残して送信中を解き、確かめられなかったと言う（自動で送り直さない）', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    await screen.findByTestId('prompt-sending')
-    act(() => applyPromptConnectionLost())
-    await waitFor(() => expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument())
-    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(ANSWER_UNCONFIRMED_NOTICE)
-    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
-    expect(answerPrompt).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    expect(answerPrompt).toHaveBeenCalledTimes(2)
-  })
-
-  it('答えの結果がいつまでも届かないときは、待ちの上限で送信中を解き、確かめられなかったと言う（結果を返さない古い PC）', async () => {
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    vi.useFakeTimers()
-    try {
-      fireEvent.click(screen.getByTestId('prompt-submit'))
-      expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
-      act(() => vi.advanceTimersByTime(ANSWER_RESULT_WAIT_MS - 1))
-      expect(screen.getByTestId('prompt-sending')).toBeInTheDocument()
-      act(() => vi.advanceTimersByTime(1))
-      expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument()
-    } finally {
-      vi.useRealTimers()
-    }
-    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(ANSWER_UNCONFIRMED_NOTICE)
-    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
-  })
-
-  it('送れなかったときは「送っています」にならない', async () => {
-    answerPrompt.mockReturnValue(false)
-    await show(singleQuestion)
-    fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    fireEvent.click(screen.getByTestId('prompt-submit'))
-    expect(screen.queryByTestId('prompt-sending')).not.toBeInTheDocument()
-  })
-
-  it('2問以上はタブになり、全部答えるまで「まとめて送る」を押せない', async () => {
+  it('右上の棒は質問ごとの読み上げの名前を持ち、全部答えるまで「送る」を押せない', async () => {
     await show(multiQuestions)
     expect(screen.getAllByTestId('prompt-tab')).toHaveLength(2)
+    expect(screen.getByRole('tab', { name: '未回答：果物' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: /りんご/ }))
-    expect(screen.getAllByTestId('prompt-tab')[0]).toHaveAttribute('data-answered', 'true')
-    expect(screen.getAllByTestId('prompt-tab')[1]).toHaveAttribute('data-answered', 'false')
+    expect(screen.getByRole('tab', { name: '答え済み：果物' })).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('prompt-tab-summary'))
     expect(screen.getByTestId('prompt-submit')).toBeDisabled()
     expect(screen.getByTestId('prompt-unanswered')).toHaveTextContent('色')
@@ -473,41 +335,50 @@ describe('質問のカード', () => {
       ],
     })
   })
+
+  it('質問を切り替えたら本文のスクロールは先頭へ戻る。選ぶだけでは戻らない', async () => {
+    await show(multiQuestions)
+    const body = screen.getByTestId('prompt-dock').querySelector<HTMLElement>('.decision-body') as HTMLElement
+    body.scrollTop = 240
+    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
+    expect(body.scrollTop).toBe(240)
+    fireEvent.click(screen.getByTestId('prompt-next'))
+    expect(screen.getByRole('checkbox', { name: /赤/ })).toBeInTheDocument()
+    expect(body.scrollTop).toBe(0)
+    body.scrollTop = 90
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    expect(body.scrollTop).toBe(0)
+  })
+
+  it('まとめの画面から質問へ戻っても、焦点は台に残る', async () => {
+    await show(multiQuestions)
+    fireEvent.click(screen.getByTestId('prompt-tab-summary'))
+    const row = within(screen.getByTestId('prompt-summary')).getAllByRole('button')[0] as HTMLElement
+    row.focus()
+    fireEvent.click(row)
+    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
+  })
+
+  it('入力中に届いた質問は入力欄の焦点を奪わない', async () => {
+    render(<input aria-label="指示" />)
+    const composer = screen.getByLabelText('指示')
+    composer.focus()
+    await show(singleQuestion)
+    expect(composer).toHaveFocus()
+  })
 })
 
 describe('権限確認のカード', () => {
-  it('見出しはツール名、本文は実行する命令を等幅の複数行で出す', async () => {
+  it('見出しは種類と短い題、本文は実行する命令を等幅の複数行で出す', async () => {
     await show(bashPermission)
-    expect(screen.getByTestId('prompt-title')).toHaveTextContent('Bash')
+    expect(screen.getByTestId('decision-kind')).toHaveTextContent('コマンドの実行')
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('テストを流す')
     expect(screen.getByTestId('prompt-command').textContent).toBe('npm test\nnpm run build')
   })
 
-  it('「許可」「拒否」は同じ大きさの2つで、どちらも最初は選ばれていない', async () => {
-    await show(bashPermission)
-    const allow = screen.getByTestId('prompt-allow')
-    const deny = screen.getByTestId('prompt-deny')
-    expect(allow.className).toBe(deny.className)
-    expect(allow).not.toHaveFocus()
-    expect(answerPrompt).not.toHaveBeenCalled()
-  })
-
-  it('Enter だけでは何も決まらない', async () => {
-    await show(bashPermission)
-    fireEvent.keyDown(document.body, { key: 'Enter' })
-    expect(answerPrompt).not.toHaveBeenCalled()
-  })
-
-  it('権限の左右キーはフォーカスの移動だけで、数字でも決まらない', async () => {
-    await show(bashPermission)
-    const allow = screen.getByTestId('prompt-allow')
-    const deny = screen.getByTestId('prompt-deny')
-    fireEvent.keyDown(screen.getByTestId('prompt-dock'), { key: '1' })
-    allow.focus()
-    fireEvent.keyDown(allow, { key: 'ArrowRight' })
-    expect(deny).toHaveFocus()
-    fireEvent.keyDown(deny, { key: 'ArrowLeft' })
-    expect(allow).toHaveFocus()
-    expect(answerPrompt).not.toHaveBeenCalled()
+  it('説明の無い命令は、最初の命令の名前を題にする', async () => {
+    await show({ ...bashPermission, tool_input: { command: 'cd web && npm test' } })
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('cd を実行する')
   })
 
   it('「許可」で suggestion なしの許可を送る', async () => {
@@ -516,10 +387,12 @@ describe('権限確認のカード', () => {
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: null })
   })
 
-  it('候補は「許可（このセッションの間）」の形で並び、番号つきで送る', async () => {
+  it('候補は範囲を言い切った行の下に対象を並べ、番号つきで送る', async () => {
     await show(bashPermission)
     const suggestion = screen.getByTestId('prompt-allow-suggestion')
-    expect(suggestion).toHaveTextContent('許可（このセッションの間）')
+    expect(suggestion).toHaveTextContent('このセッションの間は聞かない')
+    expect(suggestion).toHaveTextContent('npm testで始まる命令')
+    expect(suggestion.textContent).not.toMatch(/[（）]/)
     fireEvent.click(suggestion)
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: 0 })
   })
@@ -532,6 +405,16 @@ describe('権限確認のカード', () => {
       message: null,
       interrupt: false,
     })
+  })
+
+  it('理由の欄の Esc は拒否にせず、決める段へ戻る', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
+    const reason = await screen.findByTestId('prompt-deny-reason')
+    fireEvent.keyDown(reason, { key: 'Escape' })
+    expect(screen.queryByTestId('prompt-deny-reason')).not.toBeInTheDocument()
+    expect(screen.getByTestId('prompt-allow')).toBeInTheDocument()
+    expect(answerPrompt).not.toHaveBeenCalled()
   })
 
   it('理由つきの拒否は、欄を開いて書いてから送る', async () => {
@@ -568,7 +451,7 @@ describe('権限確認のカード', () => {
     const reason = await screen.findByTestId('prompt-deny-reason')
     fireEvent.change(reason, { target: { value: '理由' } })
     fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true })
-    await screen.findByTestId('prompt-sending')
+    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('拒否を送っています')
     fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true })
     expect(answerPrompt).toHaveBeenCalledTimes(1)
   })
@@ -605,7 +488,7 @@ describe('権限確認のカード', () => {
     expect(within(edits[1]).getByTestId('prompt-diff-replace-all').textContent).toContain('すべて置き換え')
     await waitFor(() => {
       for (const edit of edits) {
-        expect(within(edit).getByTestId('diff-view').getAttribute('data-highlighted')).toBe('true')
+        expect(edit.querySelector('.decision-diff-line span[style]')).not.toBeNull()
       }
     })
     expect(edits[0].textContent).toContain('const limit = 2')
@@ -626,7 +509,7 @@ describe('権限確認のカード', () => {
     expect(screen.queryByTestId('prompt-diff-edit-heading')).toBeNull()
   })
 
-  it('MCP の道具は、提供元と操作の名前を2段に分け、長い操作の名前も切らずに全部出す', async () => {
+  it('MCP の道具は、提供元を小さい行に、操作の名前を題に出し、長い名前も全部出す', async () => {
     const operation = 'manage_calendar_event_with_a_very_long_operation_name__and_more'
     await show({
       ...bashPermission,
@@ -634,16 +517,9 @@ describe('権限確認のカード', () => {
       tool_input: { calendar: 'primary' },
       suggestions: [],
     })
-    expect(screen.getByTestId('prompt-title-lead').textContent).toBe('plugin_google_workspace')
-    expect(screen.getByTestId('prompt-title-main').textContent).toBe(operation)
-    expect(screen.getByTestId('prompt-title').className).not.toContain('truncate')
-    expect(screen.getByTestId('prompt-title-main').className).not.toContain('truncate')
-  })
-
-  it('MCP でない道具の名前は、1段のまま', async () => {
-    await show(bashPermission)
-    expect(screen.queryByTestId('prompt-title-lead')).toBeNull()
-    expect(screen.getByTestId('prompt-title').textContent).toBe('Bash')
+    expect(screen.getByTestId('decision-kind')).toHaveTextContent('拡張の道具')
+    expect(screen.getByTestId('decision-kind-detail').textContent).toBe('plugin_google_workspace')
+    expect(screen.getByTestId('prompt-title').textContent).toBe(operation)
   })
 
   it('WebFetch は URL を出す', async () => {
@@ -663,12 +539,32 @@ describe('権限確認のカード', () => {
       tool_input: { a: 1, nested: { b: [1, 2] } },
       suggestions: [],
     })
-    expect(screen.getByTestId('prompt-title')).toHaveTextContent('srv')
+    expect(screen.getByTestId('decision-kind-detail')).toHaveTextContent('srv')
     const args = screen.getByTestId('prompt-args')
     expect(within(args).getByText('a')).toBeInTheDocument()
     expect(args.textContent).toContain('1')
     expect(args.textContent).toContain('nested')
     expect(args.textContent).toContain('"b"')
+  })
+
+  it('スキルは、道具の英語の名前でなく、日本語の種類とスキルの名前を題に出す', async () => {
+    await show({ ...bashPermission, tool_name: 'Skill', tool_input: { skill: 'note_write' }, suggestions: [] })
+    expect(screen.getByTestId('decision-kind')).toHaveTextContent('スキルの実行')
+    expect(screen.getByRole('heading', { name: 'note_write' })).toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-args')).toBeNull()
+  })
+
+  it('サブエージェントの起動は、頼みごとの題と種類と、頼む内容を日本語の名前で出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_name: 'Agent',
+      tool_input: { description: 'メモの写し', subagent_type: 'Explore', prompt: 'メモを写す' },
+      suggestions: [],
+    })
+    expect(screen.getByTestId('decision-kind')).toHaveTextContent('サブエージェントの起動')
+    expect(screen.getByTestId('decision-kind-detail')).toHaveTextContent('Explore')
+    expect(screen.getByRole('heading', { name: 'メモの写し' })).toBeInTheDocument()
+    expect(screen.getByTestId('prompt-args').textContent).toBe('頼む内容メモを写す')
   })
 
   it('url と command を持つ知らないツールは、専用の見せ方にせず、ほかの引数も落とさない', async () => {
@@ -740,7 +636,8 @@ describe('権限確認のカード', () => {
     })
     expect(screen.queryByTestId('prompt-diff')).not.toBeInTheDocument()
     const write = screen.getByTestId('prompt-write')
-    expect(write.textContent).toContain('/work/a.txt')
+    expect(screen.getByTestId('prompt-title').textContent).toBe('a.txt')
+    expect(screen.getByTestId('diff-open-file').textContent).toBe('/work/a.txt')
     expect(screen.getByTestId('prompt-write-content').textContent).toBe('one\ntwo')
     expect(write.textContent).toContain('同じ名前のファイルがあれば中身は置き換わります')
   })
@@ -752,6 +649,18 @@ describe('計画のカード', () => {
     const body = screen.getByTestId('prompt-plan')
     expect(within(body).getByRole('heading', { name: '計画' })).toBeInTheDocument()
     expect(within(body).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('最初の印は「進める」で、Enter は自動の承認。Esc は直す欄を開く', async () => {
+    await show(plan)
+    expect(screen.getByTestId('prompt-title')).toHaveTextContent('この計画で進めますか？')
+    expect(screen.getByTestId('prompt-plan-auto')).toHaveAttribute('data-on', 'true')
+    press('Escape')
+    expect(await screen.findByTestId('prompt-plan-revise-message')).toBeInTheDocument()
+    expect(answerPrompt).not.toHaveBeenCalled()
+    press('Escape')
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'plan_approve', mode: 'auto' })
   })
 
   it('2つの承認はそれぞれの mode で送る', async () => {
@@ -777,5 +686,351 @@ describe('計画のカード', () => {
       kind: 'plan_revise',
       message: '手順2を先に',
     })
+  })
+})
+
+describe('送り箱と1行', () => {
+  const sent = () => screen.getByTestId('prompt-sent')
+
+  it('サーバが黙ったままでも、押した瞬間に1行へたたみ、二重には送らない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
+    expect(sent()).toHaveTextContent('許可を送っています')
+    expect(sent()).toHaveTextContent('テストを流す')
+    expect(sent()).toHaveAttribute('data-state', 'sent')
+    expect(screen.queryByTestId('prompt-cancel')).not.toBeInTheDocument()
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('20秒たっても元のカードへは戻らない', async () => {
+    await show(bashPermission)
+    vi.useRealTimers()
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
+    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('回線が不安定です。つながりしだい届けます')
+  })
+
+  it('返事が来て確認が消えたら、1行も消える', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    act(() => applyOutboxResult(sentOps[0], true, undefined))
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
+    act(() => patchSessionPrompt(CARD, null))
+  })
+
+  it('返事を待たずに確認が消えても、1行は残らない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    act(() => {
+      patchSessionPrompt(CARD, null)
+      settlePrompt(CARD, null)
+    })
+    await waitFor(() => expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument())
+  })
+
+  it('線が切れている間は手元に残り、つながったら同じ印で1回だけ送り直す', async () => {
+    answerPrompt.mockReturnValue(false)
+    useWsStore.setState({ status: 'closed' })
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    expect(sent()).toHaveAttribute('data-state', 'queued')
+    expect(sent()).toHaveTextContent('回線が不安定です')
+    answerPrompt.mockReturnValue(true)
+    answerPrompt.mockClear()
+    act(() => {
+      useWsStore.setState({ status: 'open' })
+      flushOutbox()
+    })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: null })
+    expect(sentOps[1]).toBe(sentOps[0])
+    expect(sent()).toHaveAttribute('data-state', 'sent')
+  })
+
+  it('まだ送れていない答えは取り消せて、カードが戻る', async () => {
+    answerPrompt.mockReturnValue(false)
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    fireEvent.click(screen.getByTestId('prompt-cancel'))
+    expect(await screen.findByTestId('prompt-dock')).toBeInTheDocument()
+    answerPrompt.mockClear()
+    act(() => flushOutbox())
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('断られて確認が残っていれば、理由を添えてカードを戻し、選んだ答えも残る', async () => {
+    await show(singleQuestion)
+    fireEvent.click(screen.getByRole('radio', { name: /みかん/ }))
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    act(() => applyOutboxResult(sentOps[0], false, 'その質問はもう終わっています'))
+    expect(await screen.findByTestId('prompt-refused')).toHaveTextContent('その質問はもう終わっています')
+    expect(screen.getByRole('radio', { name: /みかん/ })).toBeChecked()
+    later(1_000)
+    fireEvent.click(screen.getByTestId('prompt-submit'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('prompt-refused')).not.toBeInTheDocument()
+  })
+
+  it('別の画面の印の結果では、1行は変わらない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    act(() => applyOutboxResult('別の画面の印', false, '断り'))
+    expect(sent()).toBeInTheDocument()
+  })
+
+  it('画面を離れて戻っても、送っている1行のまま', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    const view = render(<PromptDock cardId={CARD} />)
+    await screen.findByTestId('prompt-dock')
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    view.unmount()
+    render(<PromptDock cardId={CARD} />)
+    expect(await screen.findByTestId('prompt-sent')).toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
+  })
+
+  it('4秒返事も便も無ければ線を張り直し、続くと 8→16 秒へ延ばす。便が1つ届けば4秒に戻る', async () => {
+    await show(bashPermission)
+    vi.useRealTimers()
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    const waits = [4_000, 8_000, 16_000, 16_000]
+    for (const [index, wait] of waits.entries()) {
+      act(() => vi.advanceTimersByTime(wait - 1))
+      expect(reconnectStalled).toHaveBeenCalledTimes(index)
+      act(() => vi.advanceTimersByTime(1))
+      expect(reconnectStalled).toHaveBeenCalledTimes(index + 1)
+      act(() => flushOutbox())
+    }
+    act(() => vi.advanceTimersByTime(1_000))
+    act(() => outboxHeard())
+    act(() => vi.advanceTimersByTime(15_000))
+    expect(reconnectStalled).toHaveBeenCalledTimes(4)
+    act(() => vi.advanceTimersByTime(3_999))
+    expect(reconnectStalled).toHaveBeenCalledTimes(4)
+    act(() => vi.advanceTimersByTime(1))
+    expect(reconnectStalled).toHaveBeenCalledTimes(5)
+  })
+})
+
+describe('キー', () => {
+  const rows = () => screen.getByTestId('prompt-dock')
+
+  it('矢印を押した瞬間に印が動き、Enter はその印の所を決める', async () => {
+    await show(bashPermission)
+    expect(screen.getByTestId('prompt-allow')).toHaveAttribute('data-on', 'true')
+    press('ArrowRight')
+    expect(screen.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+    expect(screen.getByTestId('prompt-allow')).toHaveAttribute('data-on', 'false')
+    press('ArrowLeft')
+    press('ArrowDown')
+    expect(screen.getByTestId('prompt-allow-suggestion')).toHaveAttribute('data-on', 'true')
+    expect(answerPrompt).not.toHaveBeenCalled()
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: 0 })
+  })
+
+  it('Esc は拒否', async () => {
+    await show(bashPermission)
+    press('Escape')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+  })
+
+  it('出てから 800ms は、Enter も Esc も数字も受けない。矢印は効く', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    render(<PromptDock cardId={CARD} />)
+    await screen.findByTestId('prompt-dock')
+    later(799)
+    press('Enter')
+    press('Escape')
+    expect(answerPrompt).not.toHaveBeenCalled()
+    press('ArrowRight')
+    expect(screen.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+    later(1)
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('窓に戻ってきたら 800ms を数え直す', async () => {
+    await show(bashPermission)
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    press('Enter')
+    expect(answerPrompt).not.toHaveBeenCalled()
+    later(800)
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('押しっぱなし・変換中・修飾キー付きでは決まらない。小窓が開いていても受けない', async () => {
+    await show(bashPermission)
+    for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      press('Enter', extra)
+    }
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.append(dialog)
+    press('Enter')
+    dialog.remove()
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  async function withComposer(prompt: PendingPrompt) {
+    act(() => applySessionSnapshot([baseMeta(prompt)]))
+    render(
+      <section data-testid="session-view">
+        <PromptDock cardId={CARD} />
+        <textarea data-testid="composer-input" aria-label="指示" />
+      </section>,
+    )
+    await screen.findByTestId('prompt-dock')
+    later(1_000)
+    const composer = screen.getByLabelText('指示')
+    composer.focus()
+    return composer
+  }
+
+  it('入力欄に焦点があって空なら Enter で決まり、入力欄の働きより先に取る', async () => {
+    const composer = await withComposer(bashPermission)
+    const passed = vi.fn()
+    composer.addEventListener('keydown', passed)
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(passed).not.toHaveBeenCalled()
+  })
+
+  it('入力欄に字が1つでもあれば決まらない', async () => {
+    const composer = await withComposer(bashPermission)
+    fireEvent.change(composer, { target: { value: 'あ' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    fireEvent.keyDown(composer, { key: 'Escape' })
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('裏の作業役の確認では、入力欄の Esc を取らない', async () => {
+    const composer = await withComposer({ ...bashPermission, subagent: true, agent_type: 'worker' })
+    const passed = vi.fn()
+    composer.addEventListener('keydown', passed)
+    fireEvent.keyDown(composer, { key: 'Escape' })
+    expect(passed).toHaveBeenCalledTimes(1)
+    expect(answerPrompt).not.toHaveBeenCalled()
+    screen.getByTestId('prompt-dock').focus()
+    press('Escape')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+  })
+
+  it('入力欄の数字と Space は台が取らない', async () => {
+    const composer = await withComposer(singleQuestion)
+    const passed = vi.fn()
+    composer.addEventListener('keydown', passed)
+    fireEvent.keyDown(composer, { key: '2' })
+    fireEvent.keyDown(composer, { key: ' ' })
+    expect(passed).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('radio', { name: /りんご/ })).toBeChecked()
+  })
+
+  it('横並びでは、焦点のある区画だけに効く', async () => {
+    const second = '11111111-2222-3333-4444-555555555556'
+    act(() => applySessionSnapshot([
+      baseMeta(bashPermission),
+      { ...baseMeta({ ...bashPermission, request_id: 'request-2' }), card_id: second },
+    ]))
+    render(
+      <>
+        <section data-testid="session-view"><PromptDock cardId={CARD} /></section>
+        <section data-testid="session-view"><PromptDock cardId={second} /></section>
+      </>,
+    )
+    await waitFor(() => expect(screen.getAllByTestId('prompt-dock')).toHaveLength(2))
+    later(1_000)
+    press('Enter')
+    expect(answerPrompt).not.toHaveBeenCalled()
+    screen.getAllByTestId('prompt-dock')[1].focus()
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(answerPrompt).toHaveBeenCalledWith(second, 'request-2', { kind: 'allow', suggestion: null })
+  })
+
+  const following: PendingPrompt = { ...bashPermission, request_id: 'request-2' }
+
+  it('連打で出た次の確認は、指が離れて 600ms たつまで、押しても何も起きない（見た目は押せるまま）', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    await next(following)
+    expect(rows()).toBeInTheDocument()
+    expect(screen.getByTestId('prompt-allow')).toBeEnabled()
+    later(700)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
+    expect(screen.queryByTestId('prompt-deny-reason')).not.toBeInTheDocument()
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    later(200)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('連打のキーが押されたままなら、次の確認は離すまで受けない', async () => {
+    await show(bashPermission)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    fireEvent.keyDown(document.body, { key: 'Enter', code: 'Enter' })
+    await next(following)
+    later(5_000)
+    press('Enter', { code: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    fireEvent.keyUp(document.body, { key: 'Enter', code: 'Enter' })
+    later(599)
+    fireEvent.click(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    later(1)
+    press('Enter', { code: 'Enter' })
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('注意の面と残り時間', () => {
+  it('消す命令があれば注意を出し、最初の印は拒否', async () => {
+    await show({ ...bashPermission, tool_input: { command: 'cd out\nrm -rf cache' } })
+    expect(screen.getByTestId('decision-notice')).toHaveTextContent('ファイルを消す命令が入っています')
+    expect(screen.getByTestId('decision-notice')).toHaveTextContent('rm -rf cache')
+    expect(screen.getByTestId('prompt-dock')).toHaveAttribute('data-tone', 'warn')
+    expect(screen.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+  })
+
+  it('端末の窓の理由があれば、そちらを優先して、残り時間を出す', async () => {
+    await show({
+      ...bashPermission,
+      tool_input: { command: 'rm -rf cache' },
+      notice: { reason: ['Contains simple_expansion'], auto_deny_at: clock + 90_000 },
+    })
+    const notice = screen.getByTestId('decision-notice')
+    expect(notice).not.toHaveTextContent('ファイルを消す命令')
+    expect(screen.getByTestId('decision-countdown')).toBeInTheDocument()
+    expect(notice).toHaveTextContent('自動で拒否')
+  })
+
+  it('訳の無い英語の理由は見出しにせず、下の行に原文を出す', async () => {
+    await show({ ...bashPermission, notice: { reason: ['Unrecognized shell construct'] } })
+    const notice = screen.getByTestId('decision-notice')
+    expect(notice.querySelector('b')).toHaveTextContent('Claude Code からの注意')
+    expect(notice).toHaveTextContent('Unrecognized shell construct')
+  })
+
+  it('注意が無ければ面を出さず、最初の印は許可', async () => {
+    await show(bashPermission)
+    expect(screen.queryByTestId('decision-notice')).not.toBeInTheDocument()
+    expect(screen.getByTestId('prompt-allow')).toHaveAttribute('data-on', 'true')
+  })
+
+  it('ほかに待っている確認があれば件数を、裏の作業役なら種類を出す', async () => {
+    await show({ ...bashPermission, waiting: 2, subagent: true, agent_type: 'reviewer' })
+    expect(screen.getByTestId('prompt-waiting')).toHaveTextContent('ほか2件')
+    expect(screen.getByTestId('decision-kind-detail')).toHaveTextContent('サブエージェント・reviewer')
   })
 })

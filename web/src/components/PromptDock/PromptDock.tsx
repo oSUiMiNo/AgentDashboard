@@ -1,79 +1,107 @@
 import { useLayoutEffect, useRef } from 'react'
-import { SendGlyph } from '@/components/ui/glyphs'
-import { promptStatusLabel, type CardId, type PromptAnswer } from '@/lib/protocol'
+import { useDecisionGate } from '@/lib/dockKeys'
+import { promptStatusLabel, type CardId, type PendingPrompt, type PromptAnswer } from '@/lib/protocol'
+import { submitAnswer, usePromptOutbox } from '@/stores/promptOutbox'
 import { useSessionPrompt } from '@/stores/sessions'
-import { OutgoingAnswer, type PendingReply } from './parts'
+import type { CardProps } from './card'
 import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
+import { SentStrip, type Fold } from './SentStrip'
 
-function answerLabel(answer: PromptAnswer): string {
+function answerName(answer: PromptAnswer): string {
   switch (answer.kind) {
     case 'question':
-      return answer.answers.map(({ values }) => values.join('、')).join(' ／ ')
+      return '答え'
     case 'allow':
       return '許可'
     case 'deny':
       return '拒否'
     case 'plan_approve':
-      return answer.mode === 'auto' ? '承認して進める（自動）' : '承認（1つずつ確認）'
+      return '承認'
     case 'plan_revise':
-      return '修正を依頼'
+      return '修正の依頼'
+  }
+}
+
+function Card(props: CardProps) {
+  switch (props.prompt.kind) {
+    case 'question':
+      return <QuestionCard {...props} />
+    case 'permission':
+      return <PermissionCard {...props} />
+    case 'plan':
+      return <PlanCard {...props} />
+    default:
+      return null
+  }
+}
+
+function foldOf(prompt: PendingPrompt, root: HTMLElement | null, from: Element | null): Fold {
+  const card = root?.querySelector<HTMLElement>('[data-testid="prompt-dock"]') ?? null
+  const glyph = from?.querySelector('svg') ?? null
+  const rect = glyph?.getBoundingClientRect()
+  return {
+    requestId: prompt.request_id,
+    height: card?.offsetHeight ?? 0,
+    mark: glyph && rect ? { left: rect.left, top: rect.top, html: glyph.outerHTML } : null,
   }
 }
 
 export function PromptDock({ cardId }: { cardId: CardId }) {
   const prompt = useSessionPrompt(cardId)
-  const request = prompt && prompt.request_id
-  const outgoing = useRef<PendingReply | null>(null)
-  const release = useRef<HTMLSpanElement>(null)
-  const text = useRef<HTMLSpanElement>(null)
+  const request = prompt?.request_id ?? null
+  const entry = usePromptOutbox((state) => (request === null ? undefined : state.entries[request]))
+  const refusal = usePromptOutbox((state) => (request === null ? undefined : state.refusals[request]))
+  const locked = useDecisionGate(cardId, request)
+  const root = useRef<HTMLDivElement>(null)
+  const fold = useRef<Fold | null>(null)
+  const hadFocus = useRef(false)
+  const shown = entry ? entry.state : request === null ? null : 'card'
 
   useLayoutEffect(() => {
-    const reply = outgoing.current
-    outgoing.current = null
-    const face = release.current
-    const label = text.current
-    if (request !== null || reply?.cardId !== cardId || !face || !label || !face.animate) return
-    if (!face.closest('.session-dock-float') || face.closest('[data-quiet]') ||
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    label.textContent = answerLabel(reply.answer)
-    face.hidden = false
-    const width = label.parentElement?.offsetWidth ?? face.offsetWidth
-    const folded = `inset(0 ${Math.max(0, (face.offsetWidth - width) / 2)}px round 14px 6px)`
-    const exit = face.animate([
-      { transform: 'translateY(0)', clipPath: 'inset(0 round 8px)', easing: 'cubic-bezier(.2,.8,.2,1)' },
-      { transform: 'translateY(.5rem)', clipPath: folded, offset: .45 },
-      { transform: 'translateY(.75rem)', clipPath: folded, offset: .65, easing: 'ease-in' },
-      { transform: 'translateY(1.25rem) scaleY(.4)', clipPath: 'inset(50% 50% round 8px)' },
-    ], { duration: 200, id: 'prompt-release' })
-    const clear = () => {
-      face.hidden = true
-      label.textContent = ''
+    if (shown !== 'card' || !hadFocus.current) return
+    hadFocus.current = false
+    if (document.activeElement === document.body) {
+      root.current?.querySelector<HTMLElement>('[data-testid="prompt-dock"]')?.focus({ preventScroll: true })
     }
-    exit.onfinish = clear
-    return () => {
-      exit.cancel()
-      clear()
-    }
-  }, [cardId, request])
+  }, [shown, request])
+
+  const answer = (value: PromptAnswer, title: string, draft: unknown, from: Element | null) => {
+    if (!prompt || locked()) return
+    hadFocus.current = root.current?.contains(document.activeElement) === true
+    fold.current = foldOf(prompt, root.current, from)
+    submitAnswer({ cardId, requestId: prompt.request_id, answer: value, label: answerName(value), title, draft })
+  }
 
   return (
-    <OutgoingAnswer value={outgoing}>
+    <>
       <div role="status" aria-live="polite" data-testid="prompt-live" className="sr-only">
-        {prompt ? `${promptStatusLabel(prompt.kind)}：答えると Claude が先へ進みます` : ''}
+        {!prompt || entry?.state === 'done'
+          ? ''
+          : entry
+            ? `${entry.label}を送っています`
+            : `${promptStatusLabel(prompt.kind)}：答えると Claude が先へ進みます`}
       </div>
-      <span ref={release} aria-hidden inert hidden className="prompt-release">
-        <span className="flex min-w-0 items-center gap-2 px-4">
-          <SendGlyph className="size-4 shrink-0" />
-          <span ref={text} className="truncate" />
-        </span>
-      </span>
-      {prompt?.kind === 'question' && <QuestionCard key={prompt.request_id} cardId={cardId} prompt={prompt} />}
-      {prompt?.kind === 'permission' && (
-        <PermissionCard key={prompt.request_id} cardId={cardId} prompt={prompt} />
-      )}
-      {prompt?.kind === 'plan' && <PlanCard key={prompt.request_id} cardId={cardId} prompt={prompt} />}
-    </OutgoingAnswer>
+      <div ref={root} className="contents">
+        {prompt && entry && entry.state !== 'done' && (
+          <SentStrip
+            key={prompt.request_id}
+            entry={entry}
+            fold={fold.current?.requestId === prompt.request_id ? fold.current : null}
+          />
+        )}
+        {prompt && !entry && (
+          <Card
+            key={prompt.request_id}
+            prompt={prompt}
+            restore={refusal?.draft}
+            refusal={refusal?.message ?? null}
+            locked={locked}
+            onAnswer={answer}
+          />
+        )}
+      </div>
+    </>
   )
 }

@@ -1,3 +1,5 @@
+import type { DecisionIcon } from '@/components/DecisionCard/DecisionCard'
+import { commandHead } from '@/lib/commandRisk'
 import { toDiffSource, type DiffSource } from '@/lib/diff'
 import { permissionModeInfo, type PendingPrompt, type QuestionAnswer } from '@/lib/protocol'
 
@@ -262,15 +264,24 @@ export function permissionBody(toolName: string, toolInput: unknown): Permission
 
 const DESTINATIONS: Record<string, string> = {
   session: 'このセッションの間',
-  localSettings: 'このプロジェクト（自分用の設定）',
-  projectSettings: 'このプロジェクト（共有の設定）',
-  userSettings: 'すべてのプロジェクト',
+  localSettings: 'この PJT でずっと',
+  projectSettings: 'この PJT でずっと',
+  userSettings: 'この PC でずっと',
   cliArg: 'この起動の間',
+}
+
+const RULE_LABELS: Record<string, string> = {
+  session: 'このセッションの間は聞かない',
+  localSettings: 'この PJT ではもう聞かない',
+  projectSettings: 'この PJT ではもう聞かない',
+  userSettings: 'この PC ではもう聞かない',
+  cliArg: 'この起動の間は聞かない',
 }
 
 export interface SuggestionView {
   label: string
-  detail: string | null
+  code: string | null
+  tail: string | null
 }
 
 function summarizeJson(value: unknown): string {
@@ -278,49 +289,202 @@ function summarizeJson(value: unknown): string {
   return text.length > 120 ? `${text.slice(0, 120)}…` : text
 }
 
-function ruleText(rule: unknown): string | null {
+interface Rule {
+  toolName: string
+  content: string
+}
+
+function ruleOf(rule: unknown): Rule | null {
   const record = asRecord(rule)
   const toolName = asString(record?.toolName)
   if (record === null || toolName === null) {
     return null
   }
-  const content = asString(record.ruleContent)
-  return content === null || content === '' ? toolName : `${toolName}(${content})`
+  return { toolName, content: asString(record.ruleContent) ?? '' }
+}
+
+function rulesView(rules: Rule[]): { code: string | null; tail: string | null } {
+  if (rules.length === 0) {
+    return { code: null, tail: null }
+  }
+  if (rules.length > 1) {
+    return { code: rules.map(({ toolName, content }) => (content === '' ? toolName : `${toolName} ${content}`)).join('、'), tail: null }
+  }
+  const [{ toolName, content }] = rules
+  if (content === '') {
+    return { code: displayToolName(toolName), tail: 'の全部' }
+  }
+  if (COMMAND_TOOLS.has(toolName)) {
+    return content.endsWith(':*')
+      ? { code: content.slice(0, -2), tail: 'で始まる命令' }
+      : { code: content, tail: 'という命令' }
+  }
+  if (toolName === 'WebFetch' && content.startsWith('domain:')) {
+    return { code: content.slice('domain:'.length), tail: 'の読み取り' }
+  }
+  if (toolName === 'Skill') {
+    return { code: content, tail: 'というスキル' }
+  }
+  return { code: `${toolName} ${content}`, tail: null }
 }
 
 export function suggestionView(suggestion: unknown): SuggestionView {
   const record = asRecord(suggestion)
-  const destinationKey = asString(record?.destination)
-  const destination =
-    destinationKey === null ? null : (DESTINATIONS[destinationKey] ?? destinationKey)
-  const withDestination = (head: string) => (destination === null ? head : `${head}（${destination}）`)
+  const destination = asString(record?.destination)
+  const scope = destination === null ? null : (DESTINATIONS[destination] ?? destination)
   if (record === null) {
-    return { label: '許可（候補）', detail: summarizeJson(suggestion) }
+    return { label: '候補のとおりに許可', code: summarizeJson(suggestion), tail: scope }
   }
   const type = asString(record.type)
   if (type === 'addRules' && record.behavior !== 'deny') {
     const rules = Array.isArray(record.rules)
-      ? record.rules.map(ruleText).filter((text): text is string => text !== null)
+      ? record.rules.map(ruleOf).filter((rule): rule is Rule => rule !== null)
       : []
-    return { label: withDestination('許可'), detail: rules.length > 0 ? rules.join('、') : null }
+    const label = (destination === null ? undefined : RULE_LABELS[destination]) ?? '次から聞かない'
+    return { label, ...rulesView(rules) }
   }
   if (type === 'setMode') {
     const mode = asString(record.mode)
-    return {
-      label: withDestination('許可して権限モードを変える'),
-      detail: mode === null ? null : `権限モード：${permissionModeInfo(mode).label}`,
-    }
+    const label = mode === null
+      ? '権限モードを変えて許可'
+      : mode === 'acceptEdits'
+        ? '書き換えを自動で許可'
+        : `権限モードを「${permissionModeInfo(mode).label}」にして許可`
+    return { label, code: null, tail: scope }
   }
+  const tail = scope === null ? null : `・${scope}`
   if (type === 'addDirectories') {
     const directories = Array.isArray(record.directories)
       ? record.directories.filter((entry): entry is string => typeof entry === 'string')
       : []
-    return {
-      label: withDestination('許可して作業フォルダを足す'),
-      detail: directories.length > 0 ? directories.join('、') : null,
-    }
+    return directories.length > 0
+      ? { label: '作業フォルダを足して許可', code: directories.join('、'), tail }
+      : { label: '作業フォルダを足して許可', code: null, tail: scope }
   }
-  return { label: withDestination('許可'), detail: summarizeJson(suggestion) }
+  return { label: '候補のとおりに許可', code: summarizeJson(suggestion), tail }
+}
+
+export interface DiffLine {
+  mark: ' ' | '+' | '-'
+  number: number | null
+  text: string
+}
+
+export function diffLinesOf(edit: DiffEdit): DiffLine[] {
+  const changes = edit.source.hunks.flatMap((hunk) => hunk.changes)
+  const before = changes.filter((change) => change.type !== 'insert').map((change) => change.content)
+  const after = changes.filter((change) => change.type !== 'delete').map((change) => change.content)
+  let head = 0
+  while (head < before.length && head < after.length && before[head] === after[head]) head += 1
+  let tail = 0
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1
+  const row = (mark: DiffLine['mark']) => (text: string): DiffLine => ({ mark, number: null, text })
+  return [
+    ...before.slice(0, head).map(row(' ')),
+    ...before.slice(head, before.length - tail).map(row('-')),
+    ...after.slice(head, after.length - tail).map(row('+')),
+    ...before.slice(before.length - tail).map(row(' ')),
+  ]
+}
+
+export interface CardHead {
+  icon: DecisionIcon
+  kind: string
+  detail: string[]
+  title: string
+  path: string | null
+  shown: string | null
+}
+
+interface KnownTool {
+  icon: DecisionIcon
+  kind: string
+  title: string
+  detail?: string
+  names?: Record<string, string>
+}
+
+const KNOWN_TOOLS: Record<string, KnownTool> = {
+  Skill: { icon: 'list', kind: 'スキルの実行', title: 'skill', names: { args: '渡す言葉' } },
+  Agent: { icon: 'tool', kind: 'サブエージェントの起動', title: 'description', detail: 'subagent_type', names: { prompt: '頼む内容', model: 'モデル' } },
+  Task: { icon: 'tool', kind: 'サブエージェントの起動', title: 'description', detail: 'subagent_type', names: { prompt: '頼む内容', model: 'モデル' } },
+  Grep: { icon: 'search', kind: 'ファイルの中身の検索', title: 'pattern', names: { path: '場所', glob: '対象' } },
+  Glob: { icon: 'search', kind: 'ファイルの検索', title: 'pattern', names: { path: '場所' } },
+  SendMessage: { icon: 'tool', kind: 'メッセージの送信', title: 'summary', names: { to: '宛先', message: '本文' } },
+}
+
+export function argsWithoutHead(prompt: PendingPrompt, head: CardHead, entries: readonly ArgEntry[]): ArgEntry[] {
+  const known = KNOWN_TOOLS[prompt.tool_name]
+  return entries
+    .filter(({ name }) => name !== head.shown && (head.shown === null || name !== known?.detail))
+    .map((entry) => ({ ...entry, name: known?.names?.[entry.name] ?? entry.name }))
+}
+
+function baseName(path: string): string {
+  return path.split(/[\\/]/).filter((part) => part !== '').pop() ?? path
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
+
+function firstCommand(command: string): string | null {
+  const line = command.split('\n').map((text) => text.trim()).find((text) => text !== '' && !text.startsWith('#'))
+  return line ? (commandHead(line.split(/\s+/))?.head ?? null) : null
+}
+
+export function cardHead(prompt: PendingPrompt): CardHead {
+  const input = asRecord(prompt.tool_input)
+  const name = prompt.tool_name
+  const detail: string[] = []
+  const done = (icon: DecisionIcon, kind: string, title: string, path: string | null = null, shown: string | null = null): CardHead => {
+    if (prompt.subagent) {
+      detail.push('サブエージェント')
+      if (prompt.agent_type && prompt.agent_type !== 'general-purpose') detail.push(prompt.agent_type)
+    }
+    return { icon, kind, detail, title, path, shown }
+  }
+  if (COMMAND_TOOLS.has(name)) {
+    const description = asString(input?.description)
+    const head = firstCommand(asString(input?.command) ?? '')
+    return done('command', 'コマンドの実行', description || (head ? `${head} を実行する` : 'コマンドを実行する'))
+  }
+  const filePath = asString(input?.file_path) ?? asString(input?.notebook_path)
+  if (EDIT_TOOLS.has(name) && filePath !== null) {
+    detail.push(`${Array.isArray(input?.edits) ? input.edits.length : 1}か所`)
+    return done('file', 'ファイルの書き換え', baseName(filePath), filePath)
+  }
+  if (name === 'Write' && filePath !== null) {
+    return done('file', 'ファイルの書き込み', baseName(filePath), filePath)
+  }
+  if (name === 'Read' && filePath !== null) {
+    return done('file', 'ファイルの読み取り', baseName(filePath), filePath, 'file_path')
+  }
+  const url = asString(input?.url)
+  if (URL_TOOLS.has(name) && url !== null) {
+    return done('web', 'ウェブページの読み取り', hostOf(url))
+  }
+  const query = asString(input?.query)
+  if (name === 'WebSearch' && query !== null) {
+    return done('search', 'ウェブ検索', query, null, 'query')
+  }
+  const known = KNOWN_TOOLS[name]
+  const title = known && asString(input?.[known.title])
+  if (known && title) {
+    const extra = known.detail ? asString(input?.[known.detail]) : null
+    if (extra) detail.push(extra)
+    return done(known.icon, known.kind, title, null, known.title)
+  }
+  const mcp = mcpToolParts(name)
+  if (mcp) {
+    detail.push(mcp.provider)
+    return done('plug', '拡張の道具', mcp.operation)
+  }
+  return done('tool', '道具の実行', name)
 }
 
 export function planTextOf(prompt: PendingPrompt): string {

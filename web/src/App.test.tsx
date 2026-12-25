@@ -127,7 +127,7 @@ describe('App', () => {
     render(<App />)
 
     await screen.findByText('セッションはまだありません')
-    expect(fetch).toHaveBeenCalledWith('/api/sessions')
+    expect(fetch).toHaveBeenCalledWith('/api/sessions', { signal: expect.any(AbortSignal) })
   })
 
   it('版がタイトルの近くに出る', async () => {

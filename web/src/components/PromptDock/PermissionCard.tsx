@@ -1,94 +1,82 @@
 import { useState } from 'react'
-import { DiffView } from '@/components/TranscriptTree/DiffView'
-import type { CardId, PendingPrompt } from '@/lib/protocol'
+import { CodeSurface, DiffSurface } from '@/components/DecisionCard/CodeSurface'
+import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
+import { DecisionPair } from '@/components/DecisionCard/DecisionPair'
+import { NoticePlane } from '@/components/DecisionCard/NoticePlane'
+import { commandRisk } from '@/lib/commandRisk'
+import { languageOf } from '@/lib/highlight'
+import { requestOpenFile } from '@/lib/openFile'
+import { permissionReason } from '@/lib/permissionReason'
+import type { PendingPrompt, PromptAnswer } from '@/lib/protocol'
 import {
-  displayToolName,
-  mcpToolParts,
+  Refused,
+  Waiting,
+  cardLabel,
+  cursorOf,
+  moveChoice,
+  sectionProps,
+  useCardKeys,
+  type CardProps,
+  type Choice,
+} from './card'
+import { ArgList, ExtraArgs, MessageBox } from './parts'
+import {
+  argsWithoutHead,
+  cardHead,
+  diffLinesOf,
   permissionBody,
-  type ArgEntry,
   suggestionView,
   suggestionsOf,
+  type CardHead,
   type PermissionBody,
 } from './promptModel'
-import { ActionButton, MessageBox, PromptFrame, VariantRow, usePromptSender } from './parts'
 
-const LONG_VALUE_CHARS = 120
-
-function isLong(text: string): boolean {
-  return text.length > LONG_VALUE_CHARS || text.includes('\n')
-}
-
-function ArgList({ entries, testId }: { entries: readonly ArgEntry[]; testId: string }) {
-  return (
-    <dl
-      data-testid={testId}
-      className="bg-background/60 flex max-h-56 min-w-0 flex-col gap-1.5 overflow-auto rounded-lg px-3 py-2 text-xs"
-    >
-      {entries.length === 0 && <p className="text-muted-foreground">引数はありません</p>}
-      {entries.map((entry) => (
-        <div key={entry.name} className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-muted-foreground font-mono break-all">{entry.name}</dt>
-          <dd className="min-w-0">
-            {isLong(entry.text) ? (
-              <details>
-                <summary className="cursor-pointer font-mono break-all">
-                  {entry.text.split('\n')[0].slice(0, 60)}…（{entry.text.length} 文字・開くと全文）
-                </summary>
-                <pre className="mt-1 font-mono break-words whitespace-pre-wrap">{entry.text}</pre>
-              </details>
-            ) : (
-              <span className="font-mono break-all whitespace-pre-wrap">{entry.text}</span>
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-function ExtraArgs({ entries }: { entries: readonly ArgEntry[] }) {
-  if (entries.length === 0) {
-    return null
+function Url({ url }: { url: string }) {
+  let host = ''
+  try {
+    host = new URL(url).host
+  } catch {
+    host = ''
   }
+  const at = host ? url.indexOf(host) : -1
   return (
-    <div className="flex flex-col gap-1">
-      <p className="text-muted-foreground text-xs">ほかの引数</p>
-      <ArgList entries={entries} testId="prompt-extra-args" />
-    </div>
+    <p data-testid="prompt-url" className="decision-plane decision-url">
+      {at < 0 ? (
+        url
+      ) : (
+        <>
+          {url.slice(0, at)}
+          <b>{host}</b>
+          {url.slice(at + host.length)}
+        </>
+      )}
+    </p>
   )
 }
 
-function BodyView({ body }: { body: PermissionBody }) {
+function BodyView({ body, titled }: { body: PermissionBody; titled: boolean }) {
   switch (body.kind) {
     case 'command':
       return (
-        <div className="flex flex-col gap-1.5">
-          {body.description && (
-            <p className="text-muted-foreground text-xs break-words">{body.description}</p>
-          )}
-          <pre
-            data-testid="prompt-command"
-            className="bg-background/60 max-h-56 overflow-auto rounded-lg px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
-          >
-            {body.command}
-          </pre>
+        <>
+          <CodeSurface text={body.command} lang="shell" testId="prompt-command" />
           <ExtraArgs entries={body.extras} />
-        </div>
+        </>
       )
     case 'diff':
       return (
-        <div data-testid="prompt-diff" className="flex flex-col gap-2">
+        <div data-testid="prompt-diff" className="flex flex-col gap-3">
           {body.edits.map((edit, index) => (
             <div key={index} data-testid="prompt-diff-edit" className="flex flex-col gap-1">
               {body.edits.length > 1 && (
-                <p data-testid="prompt-diff-edit-heading" className="text-muted-foreground text-xs font-medium">
-                  {index + 1} つ目の編集（全 {body.edits.length} 件）
+                <p data-testid="prompt-diff-edit-heading" className="decision-note">
+                  {index + 1} つ目の編集・全 {body.edits.length} 件
                 </p>
               )}
-              <DiffView diff={edit.source} />
+              <DiffSurface lines={diffLinesOf(edit)} lang={languageOf(edit.source.filePath)} />
               {edit.replaceAll && (
-                <p data-testid="prompt-diff-replace-all" className="text-muted-foreground text-xs break-words">
-                  すべて置き換え（同じ文字列を全部）
+                <p data-testid="prompt-diff-replace-all" className="decision-note">
+                  同じ文字列をすべて置き換え
                 </p>
               )}
             </div>
@@ -98,145 +86,176 @@ function BodyView({ body }: { body: PermissionBody }) {
       )
     case 'write':
       return (
-        <div data-testid="prompt-write" className="flex flex-col gap-1.5">
-          <p className="font-mono text-xs break-all">{body.filePath}</p>
-          <p className="text-muted-foreground text-xs">
-            書き込む全文（同じ名前のファイルがあれば中身は置き換わります）
-          </p>
-          <pre
-            data-testid="prompt-write-content"
-            className="bg-background/60 max-h-56 overflow-auto rounded-lg px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
-          >
-            {body.content}
-          </pre>
+        <div data-testid="prompt-write" className="flex flex-col gap-1">
+          <p className="decision-note">書き込む全文。同じ名前のファイルがあれば中身は置き換わります</p>
+          <CodeSurface text={body.content} lang={languageOf(body.filePath)} testId="prompt-write-content" />
           <ExtraArgs entries={body.extras} />
         </div>
       )
     case 'url':
       return (
-        <div className="flex flex-col gap-1.5">
-          <p data-testid="prompt-url" className="font-mono text-xs break-all">
-            {body.url}
-          </p>
-          {body.prompt && (
-            <p className="text-muted-foreground text-xs break-words whitespace-pre-wrap">
-              {body.prompt}
-            </p>
-          )}
+        <>
+          <Url url={body.url} />
+          {body.prompt && <p className="decision-note whitespace-pre-wrap">{body.prompt}</p>}
           <ExtraArgs entries={body.extras} />
-        </div>
+        </>
       )
     case 'args':
-      return <ArgList entries={body.entries} testId="prompt-args" />
+      return body.entries.length === 0 && titled ? null : <ArgList entries={body.entries} testId="prompt-args" />
     case 'json':
-      return (
-        <pre
-          data-testid="prompt-json"
-          className="bg-background/60 max-h-56 overflow-auto rounded-lg px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
-        >
-          {body.text}
-        </pre>
-      )
+      return <CodeSurface text={body.text} lang="json" testId="prompt-json" />
   }
 }
 
-export function PermissionCard({ cardId, prompt }: { cardId: CardId; prompt: PendingPrompt }) {
-  const { sending, send } = usePromptSender(cardId, prompt)
-  const [reasonOpen, setReasonOpen] = useState(false)
-  const [reason, setReason] = useState('')
+function bodyWithoutHead(prompt: PendingPrompt, head: CardHead): PermissionBody {
   const body = permissionBody(prompt.tool_name, prompt.tool_input)
-  const mcp = mcpToolParts(prompt.tool_name)
+  return body.kind === 'args' ? { kind: 'args', entries: argsWithoutHead(prompt, head, body.entries) } : body
+}
+
+interface Warning {
+  reason: { title: string; detail?: string; code?: boolean }
+  autoDenyAt: number | null
+}
+
+function warningOf(prompt: PendingPrompt, body: PermissionBody): Warning | null {
+  const autoDenyAt = prompt.notice?.auto_deny_at ?? null
+  const noticed = prompt.notice?.reason ? permissionReason(prompt.notice.reason) : null
+  if (noticed) return { reason: noticed, autoDenyAt }
+  const risk = body.kind === 'command' ? commandRisk(body.command) : null
+  if (risk) return { reason: { ...risk, code: true }, autoDenyAt }
+  if (autoDenyAt !== null) return { reason: { title: '端末に確認の窓が出ています' }, autoDenyAt }
+  return null
+}
+
+export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: CardProps) {
+  const [moved, setMoved] = useState<Choice | null>(null)
+  const [reason, setReason] = useState(typeof restore === 'string' ? restore : '')
+  const [reasonOpen, setReasonOpen] = useState(typeof restore === 'string')
+  const head = cardHead(prompt)
+  const body = bodyWithoutHead(prompt, head)
+  const warning = warningOf(prompt, permissionBody(prompt.tool_name, prompt.tool_input))
+  const choice = moved ?? { side: warning ? 'no' : 'yes', sub: -1 }
   const suggestions = suggestionsOf(prompt)
 
-  const deny = (message: string | null) => send({ kind: 'deny', message, interrupt: false })
+  const from = (testId: string) => panel.current?.querySelector(`[data-testid="${testId}"]`) ?? null
+  const answer = (value: PromptAnswer, testId: string, draft?: string) =>
+    onAnswer(value, head.title, draft, from(testId))
+  const deny = () => answer({ kind: 'deny', message: null, interrupt: false }, 'prompt-deny')
+  const openReason = () => {
+    if (!locked()) setReasonOpen(true)
+  }
   const denyWithReason = () => {
     const text = reason.trim()
-    if (sending || text === '') {
-      return
-    }
-    deny(text)
+    if (text !== '') answer({ kind: 'deny', message: text, interrupt: false }, 'prompt-deny-reason-send', text)
+  }
+  const closeReason = () => {
+    setReasonOpen(false)
+    panel.current?.focus({ preventScroll: true })
+  }
+  const allow = (suggestion: number | null) =>
+    answer({ kind: 'allow', suggestion }, suggestion === null ? 'prompt-allow' : 'prompt-allow-suggestion')
+
+  const activate = ({ side, sub }: Choice) => {
+    if (side === 'yes') allow(sub < 0 ? null : sub)
+    else if (sub < 0) deny()
+    else openReason()
   }
 
+  const panel = useCardKeys(prompt, locked, (key) => {
+    if (reasonOpen) {
+      if (key !== 'esc') return false
+      closeReason()
+      return true
+    }
+    if (key === 'enter') {
+      activate(choice)
+      return true
+    }
+    if (key === 'esc') {
+      deny()
+      return true
+    }
+    const next = moveChoice(choice, key, { yes: suggestions.length, no: 1 })
+    if (!next) return false
+    setMoved(next)
+    return true
+  })
+
   return (
-    <PromptFrame
-      prompt={prompt}
-      title={mcp?.operation ?? displayToolName(prompt.tool_name)}
-      titleLead={mcp?.provider}
-      sending={sending}
+    <DecisionCard
+      testId="prompt-dock"
+      label={cardLabel(prompt)}
+      icon={head.icon}
+      kind={head.kind}
+      kindDetail={head.detail.join('・') || undefined}
+      title={head.title}
+      path={head.path ?? undefined}
+      onOpenPath={head.path === null ? undefined : () => requestOpenFile(head.path!)}
+      tone={warning ? 'warn' : 'plain'}
+      aside={(prompt.waiting ?? 0) > 0 ? <Waiting prompt={prompt} /> : undefined}
+      sectionProps={sectionProps(prompt, panel)}
       footer={
-        <>
-          <div
-            className="grid grid-cols-2 gap-2"
-            role="group"
-            aria-label="権限の確認"
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey ||
-                  event.ctrlKey || event.metaKey || event.shiftKey) return
-              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-              event.preventDefault()
-              const buttons = event.currentTarget.querySelectorAll('button')
-              buttons[event.key === 'ArrowLeft' ? 0 : 1]?.focus()
+        reasonOpen ? (
+          <>
+            <MessageBox
+              testId="prompt-deny-reason"
+              label="拒否の理由"
+              placeholder="Claude へ伝える理由。Ctrl+Enter で送る"
+              value={reason}
+              onChange={setReason}
+              onSubmit={denyWithReason}
+              onBack={closeReason}
+            />
+            <div className="decision-buttons">
+              <button
+                type="button"
+                data-testid="prompt-deny-reason-send"
+                data-tone="deny"
+                disabled={reason.trim() === ''}
+                onClick={denyWithReason}
+                className="decision-send"
+              >
+                拒否する
+              </button>
+              <button type="button" data-testid="prompt-deny-reason-back" onClick={closeReason} className="decision-back">
+                戻る
+              </button>
+            </div>
+          </>
+        ) : (
+          <DecisionPair
+            groupLabel="権限の確認"
+            cursor={cursorOf(choice)}
+            yes={{
+              label: '許可',
+              testId: 'prompt-allow',
+              onDecide: () => allow(null),
+              subs: suggestions.map((suggestion, index) => {
+                const view = suggestionView(suggestion)
+                return {
+                  icon: 'loop',
+                  label: view.label,
+                  code: view.code ?? undefined,
+                  tail: view.tail ?? undefined,
+                  testId: 'prompt-allow-suggestion',
+                  onDecide: () => allow(index),
+                }
+              }),
             }}
-          >
-            <ActionButton
-              tone="allow"
-              testId="prompt-allow"
-              disabled={sending}
-              onClick={() => send({ kind: 'allow', suggestion: null })}
-            >
-              許可
-            </ActionButton>
-            <ActionButton tone="deny" testId="prompt-deny" disabled={sending} onClick={() => deny(null)}>
-              拒否
-            </ActionButton>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            {suggestions.map((suggestion, index) => {
-              const view = suggestionView(suggestion)
-              return (
-                <VariantRow
-                  key={index}
-                  testId="prompt-allow-suggestion"
-                  detail={view.detail}
-                  disabled={sending}
-                  onClick={() => send({ kind: 'allow', suggestion: index })}
-                >
-                  {view.label}
-                </VariantRow>
-              )
-            })}
-            <VariantRow
-              testId="prompt-deny-reason-toggle"
-              expanded={reasonOpen}
-              disabled={sending}
-              onClick={() => setReasonOpen((open) => !open)}
-            >
-              理由をつけて拒否
-            </VariantRow>
-            {reasonOpen && (
-              <>
-                <MessageBox
-                  testId="prompt-deny-reason"
-                  label="拒否の理由"
-                  placeholder="Claude へ伝える理由（Ctrl+Enter で送る）"
-                  value={reason}
-                  onChange={setReason}
-                  onSubmit={denyWithReason}
-                />
-                <ActionButton
-                  testId="prompt-deny-reason-send"
-                  disabled={sending || reason.trim() === ''}
-                  onClick={denyWithReason}
-                >
-                  理由をつけて拒否する
-                </ActionButton>
-              </>
-            )}
-          </div>
-        </>
+            no={{
+              label: '拒否',
+              tone: 'deny',
+              testId: 'prompt-deny',
+              onDecide: deny,
+              subs: [{ icon: 'pen', label: '理由をつけて拒否', testId: 'prompt-deny-reason-toggle', onDecide: openReason }],
+            }}
+          />
+        )
       }
     >
-      <BodyView body={body} />
-    </PromptFrame>
+      <Refused refusal={refusal} />
+      {warning && <NoticePlane reason={warning.reason} autoDenyAt={warning.autoDenyAt} />}
+      <BodyView body={body} titled={head.shown !== null} />
+    </DecisionCard>
   )
 }

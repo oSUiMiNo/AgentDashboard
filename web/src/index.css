@@ -24,6 +24,7 @@
 @import './transcriptWorking.css';
 /* 答えを待つ質問・許可・計画の確認の台。位置の理由は上と同じ（操作の強化 設計§3-1） */
 @import './promptDock.css';
+@import './decisionCard.css';
 @import './relay.css';
 
 @custom-variant dark (&:is(.dark *));

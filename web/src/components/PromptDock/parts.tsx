@@ -1,136 +1,46 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { KeyboardEventHandler, ReactNode, RefObject } from 'react'
-import type { CardId, PendingPrompt, PromptAnswer } from '@/lib/protocol'
-import { promptStatusLabel } from '@/lib/protocol'
-import { newOpId } from '@/lib/rewind'
-import { watchPromptReply, type PromptReply } from '@/stores/promptReplies'
-import { pushCardNotice } from '@/stores/sessions'
-import { useWsStore } from '@/stores/ws'
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { ArgEntry } from './promptModel'
 
-export type PendingReply = { cardId: CardId; answer: PromptAnswer }
-export const OutgoingAnswer = createContext<RefObject<PendingReply | null> | null>(null)
+const LONG_VALUE_CHARS = 120
 
-export const ANSWER_UNCONFIRMED_NOTICE =
-  '送れたか確かめられませんでした。まだ待っていれば、もう一度答えられます'
-
-export const ANSWER_RESULT_WAIT_MS = 20_000
-
-export function usePromptSender(cardId: CardId, prompt: PendingPrompt) {
-  const outgoing = useContext(OutgoingAnswer)
-  const [sending, setSending] = useState(false)
-  const unwatch = useRef<(() => void) | null>(null)
-
-  useEffect(
-    () => () => {
-      unwatch.current?.()
-      unwatch.current = null
-    },
-    [],
-  )
-
-  const send = (answer: PromptAnswer) => {
-    if (sending) {
-      return
-    }
-    const op = newOpId()
-    unwatch.current?.()
-    const settle = (reply: PromptReply) => {
-      unwatch.current?.()
-      unwatch.current = null
-      if (reply.kind === 'delivered') {
-        if (outgoing) outgoing.current = { cardId, answer }
-        return
-      }
-      if (outgoing) outgoing.current = null
-      setSending(false)
-      pushCardNotice(cardId, reply.kind === 'refused' ? reply.message : ANSWER_UNCONFIRMED_NOTICE)
-    }
-    const stopWatching = watchPromptReply(op, settle)
-    const timer = setTimeout(() => settle({ kind: 'unconfirmed' }), ANSWER_RESULT_WAIT_MS)
-    unwatch.current = () => {
-      clearTimeout(timer)
-      stopWatching()
-    }
-    const sent = useWsStore.getState().answerPrompt(cardId, prompt.request_id, answer, op)
-    if (!sent) {
-      unwatch.current?.()
-      unwatch.current = null
-      pushCardNotice(cardId, 'サーバへ繋がっていないので、答えを送れませんでした')
-      return
-    }
-    setSending(true)
-  }
-
-  return { sending, send }
+function isLong(text: string): boolean {
+  return text.length > LONG_VALUE_CHARS || text.includes('\n')
 }
 
-export function PromptFrame({
-  prompt,
-  title,
-  titleLead,
-  sending,
-  children,
-  footer,
-  onKeyDown,
-}: {
-  onKeyDown?: KeyboardEventHandler<HTMLElement>
-  prompt: PendingPrompt
-  title: string
-  titleLead?: string
-  sending: boolean
-  children: ReactNode
-  footer: ReactNode
-}) {
-  const label = promptStatusLabel(prompt.kind)
-  const frame = useRef<HTMLElement>(null)
-  useEffect(() => {
-    const element = frame.current
-    if (prompt.kind !== 'question' || !element || document.activeElement !== document.body) return
-    if (document.querySelectorAll('[data-testid="session-view"]').length > 1) return
-    if (document.querySelector('[role="dialog"]')) return
-    element.focus({ preventScroll: true })
-  }, [prompt.kind])
+export function ArgList({ entries, testId }: { entries: readonly ArgEntry[]; testId: string }) {
   return (
-    <section
-      ref={frame}
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      data-testid="prompt-dock"
-      data-kind={prompt.kind}
-      data-sending={sending}
-      aria-label={label}
-      aria-busy={sending}
-      className="prompt-dock bg-popover flex max-h-[min(58dvh,30rem)] min-w-0 flex-col gap-2 rounded-xl p-3 shadow-[var(--lift-1)]"
-    >
-      <header className="flex min-w-0 shrink-0 items-center gap-2">
-        <span className="prompt-state">{label}</span>
-        {titleLead === undefined ? (
-          <h2 data-testid="prompt-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
-            {title}
-          </h2>
-        ) : (
-          <h2 data-testid="prompt-title" className="flex min-w-0 flex-1 flex-col text-sm font-semibold">
-            <span data-testid="prompt-title-lead" className="text-muted-foreground text-xs font-normal break-all">
-              {titleLead}
-            </span>
-            <span data-testid="prompt-title-main" className="break-all">
-              {title}
-            </span>
-          </h2>
-        )}
-        {sending && (
-          <p role="status" data-testid="prompt-sending" className="operation-busy shrink-0 text-xs">
-            送っています…
-          </p>
-        )}
-      </header>
-      <div data-edge-fade="" className="prompt-body flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-        {children}
-      </div>
-      <footer className="prompt-actions flex flex-col gap-2">
-        {footer}
-      </footer>
-    </section>
+    <dl data-testid={testId} className="decision-plane decision-kv">
+      {entries.length === 0 && <dt>引数はありません</dt>}
+      {entries.map((entry) => (
+        <div key={entry.name} className="contents">
+          <dt>{entry.name}</dt>
+          <dd>
+            {isLong(entry.text) ? (
+              <details>
+                <summary className="cursor-pointer break-all">
+                  {entry.text.split('\n')[0].slice(0, 60)}…　{entry.text.length} 文字・開くと全文
+                </summary>
+                <pre className="mt-1 break-words whitespace-pre-wrap">{entry.text}</pre>
+              </details>
+            ) : (
+              <span className="break-all">{entry.text}</span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+export function ExtraArgs({ entries }: { entries: readonly ArgEntry[] }) {
+  if (entries.length === 0) {
+    return null
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="decision-note">ほかの引数</p>
+      <ArgList entries={entries} testId="prompt-extra-args" />
+    </div>
   )
 }
 
@@ -220,42 +130,11 @@ export function ActionButton({
   )
 }
 
-export function VariantRow({
-  children,
-  detail,
-  onClick,
-  disabled,
-  expanded,
-  testId,
-}: {
-  children: ReactNode
-  detail?: string | null
-  onClick: () => void
-  disabled?: boolean
-  expanded?: boolean
-  testId?: string
-}) {
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      aria-expanded={expanded}
-      disabled={disabled}
-      onClick={onClick}
-      className="prompt-face focus-visible:ring-ring flex min-h-10 w-full flex-col items-start justify-center rounded-lg px-3 py-1.5 text-left outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
-    >
-      <span className="text-sm break-words">{children}</span>
-      {detail && (
-        <span className="text-muted-foreground font-mono text-xs break-all">{detail}</span>
-      )}
-    </button>
-  )
-}
-
 export function MessageBox({
   value,
   onChange,
   onSubmit,
+  onBack,
   placeholder,
   label,
   testId,
@@ -263,6 +142,7 @@ export function MessageBox({
   value: string
   onChange: (value: string) => void
   onSubmit: () => void
+  onBack: () => void
   placeholder: string
   label: string
   testId: string
@@ -285,9 +165,15 @@ export function MessageBox({
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
           event.preventDefault()
           onSubmit()
+          return
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          onBack()
         }
       }}
-      className="bg-input/30 focus-visible:ring-ring max-h-40 min-h-16 w-full resize-none rounded-lg px-3 py-2 text-sm outline-none focus-visible:ring-2"
+      className="decision-input"
     />
   )
 }

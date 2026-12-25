@@ -61,9 +61,13 @@ const EXTENSIONS: Record<string, keyof typeof LANG_LOADERS> = {
 }
 
 const THEME = 'github-dark-default'
+const MAX_LINE_CHARS = 2000
 
 type Highlighter = {
-  codeToHast: (code: string, options: { lang: string; theme: string }) => unknown
+  codeToHast: (
+    code: string,
+    options: { lang: string; theme: string; tokenizeTimeLimit?: number; tokenizeMaxLineLength?: number },
+  ) => unknown
 }
 
 let highlighter: Promise<Highlighter | null> | null = null
@@ -171,6 +175,28 @@ export async function tokenizeHunks(
     return { old: oldTokens, new: newTokens }
   } catch {
     // 言語の判定を外した場合など。色が付かないだけで差分は読める
+    return null
+  }
+}
+
+export async function tokenizeCode(code: string, lang: string): Promise<TokenNode[][] | null> {
+  if (!Object.hasOwn(LANG_LOADERS, lang)) {
+    return null
+  }
+  const shiki = await ensureHighlighter()
+  if (!shiki) {
+    return null
+  }
+  try {
+    return linesOf(
+      shiki.codeToHast(code.replace(/\r\n?/g, '\n'), {
+        lang,
+        theme: THEME,
+        tokenizeTimeLimit: 0,
+        tokenizeMaxLineLength: MAX_LINE_CHARS,
+      }),
+    )
+  } catch {
     return null
   }
 }

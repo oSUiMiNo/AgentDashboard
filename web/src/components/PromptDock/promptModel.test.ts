@@ -152,29 +152,48 @@ describe('権限確認の本文', () => {
 })
 
 describe('許可の候補の言い方', () => {
-  it('保存先から「許可（…）」の言葉を作る', () => {
+  it('命令の決まりは、範囲を上の行に言い切り、下の行は対象だけにする', () => {
     const view = suggestionView({
       type: 'addRules',
       rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
       behavior: 'allow',
       destination: 'session',
     })
-    expect(view.label).toBe('許可（このセッションの間）')
-    expect(view.detail).toContain('npm test:*')
+    expect(view).toEqual({ label: 'このセッションの間は聞かない', code: 'npm test', tail: 'で始まる命令' })
   })
 
-  it('権限モードを変える候補は、モードの綴りでなく画面の表示名で見せる', () => {
-    const view = suggestionView({ type: 'setMode', mode: 'acceptEdits', destination: 'session' })
-    expect(view.label).toBe('許可して権限モードを変える（このセッションの間）')
-    expect(view.detail).toBe('権限モード：編集自動承認')
-    expect(suggestionView({ type: 'setMode', mode: 'futureMode', destination: 'session' }).detail).toBe(
-      '権限モード：futureMode',
+  it('保存先ごとに範囲の言葉を変え、分からなければ「次から聞かない」', () => {
+    const label = (destination?: string) =>
+      suggestionView({ type: 'addRules', rules: [{ toolName: 'Read' }], behavior: 'allow', destination }).label
+    expect(label('localSettings')).toBe('この PJT ではもう聞かない')
+    expect(label('projectSettings')).toBe('この PJT ではもう聞かない')
+    expect(label('userSettings')).toBe('この PC ではもう聞かない')
+    expect(label()).toBe('次から聞かない')
+  })
+
+  it('権限モードを変える候補は、モードの綴りでなく画面の表示名で見せ、範囲は下の行', () => {
+    expect(suggestionView({ type: 'setMode', mode: 'acceptEdits', destination: 'session' })).toEqual({
+      label: '書き換えを自動で許可',
+      code: null,
+      tail: 'このセッションの間',
+    })
+    expect(suggestionView({ type: 'setMode', mode: 'futureMode', destination: 'session' }).label).toBe(
+      '権限モードを「futureMode」にして許可',
     )
+  })
+
+  it('どの候補の言い方にも、括弧の補足を入れない', () => {
+    const views = ['session', 'localSettings', 'projectSettings', 'userSettings', 'cliArg'].flatMap((destination) => [
+      suggestionView({ type: 'addRules', rules: [{ toolName: 'Write', ruleContent: 'a/**' }], destination }),
+      suggestionView({ type: 'setMode', mode: 'acceptEdits', destination }),
+      suggestionView({ type: 'addDirectories', directories: ['/srv/data'], destination }),
+    ])
+    for (const view of views) expect(`${view.label}${view.code ?? ''}${view.tail ?? ''}`).not.toMatch(/[（）()]/)
   })
 
   it('知らない形は JSON の要約で出し、落ちない', () => {
     const view = suggestionView({ type: 'somethingNew', x: 1 })
-    expect(view.label.startsWith('許可')).toBe(true)
-    expect(view.detail).toContain('somethingNew')
+    expect(view.label).toBe('候補のとおりに許可')
+    expect(view.code).toContain('somethingNew')
   })
 })

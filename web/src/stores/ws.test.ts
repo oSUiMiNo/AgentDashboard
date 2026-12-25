@@ -15,7 +15,7 @@ import {
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { useWsStore } from './ws'
-import { watchPromptReply, type PromptReply } from './promptReplies'
+import { resetPromptOutbox, submitAnswer, usePromptOutbox } from './promptOutbox'
 import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
 import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
 import type { TreeNode } from '@/lib/protocol'
@@ -1196,30 +1196,138 @@ describe('答えを待つものの便', () => {
     })
   })
 
-  it('答えに印を付けて送り、prompt_result の便は自分の印の分だけ待っている画面へ届く。接続が切れたら確かめられなかったと届く', async () => {
+  const 答える = () =>
+    submitAnswer({ cardId: CARD, requestId: REQUEST, answer: { kind: 'allow', suggestion: null }, label: '許可', title: '題' })
+  const 送った答え = (socket: FakeSocket) => socket.requests().filter((message) => message.t === 'answer_prompt')
+
+  it('答えは印を付けて送り、prompt_result の便は自分の印の分だけが送り箱へ届く', async () => {
     await カードを1枚立てる()
-    const replies: Array<{ op: string; reply: PromptReply }> = []
-    for (const op of ['op-1', 'op-2', 'op-3']) {
-      watchPromptReply(op, (reply) => replies.push({ op, reply }))
-    }
-    expect(useWsStore.getState().answerPrompt(CARD, REQUEST, { kind: 'allow', suggestion: null }, 'op-1')).toBe(true)
-    expect(latest().requests().at(-1)).toEqual({
-      t: 'answer_prompt',
-      card_id: CARD,
-      request_id: REQUEST,
-      answer: { kind: 'allow', suggestion: null },
-      op: 'op-1',
-    })
-    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null })
-    expect(replies).toEqual([])
-    latest().deliver({ t: 'prompt_result', card_id: CARD, op: 'op-1', ok: true })
-    latest().deliver({ t: 'prompt_result', card_id: CARD, op: 'op-2', ok: false, message: 'もう終わっています' })
-    expect(replies).toEqual([
-      { op: 'op-1', reply: { kind: 'delivered' } },
-      { op: 'op-2', reply: { kind: 'refused', message: 'もう終わっています' } },
-    ])
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    答える()
+    const sent = 送った答え(latest())
+    expect(sent).toHaveLength(1)
+    const op = (sent[0] as { op: string }).op
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op: '別の印', ok: false, message: '別の画面' })
+    expect(usePromptOutbox.getState().entries[REQUEST].state).toBe('sent')
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op, ok: false, message: 'もう終わっています' })
+    expect(usePromptOutbox.getState().entries[REQUEST]).toBeUndefined()
+    expect(usePromptOutbox.getState().refusals[REQUEST].message).toBe('もう終わっています')
+    resetPromptOutbox()
+  })
+
+  it('線が切れている間の答えは、つながったら同じ印でもう一度送る', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    答える()
+    const op = (送った答え(latest())[0] as { op: string }).op
+    写し = [{ ...getSession(CARD)!, pending_prompt: 待ち }]
     latest().drop()
-    expect(replies.at(-1)).toEqual({ op: 'op-3', reply: { kind: 'unconfirmed' } })
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    const again = 送った答え(latest())
+    expect(again).toHaveLength(1)
+    expect((again[0] as { op: string }).op).toBe(op)
+    resetPromptOutbox()
+  })
+
+  function 全体像を待たせる() {
+    let release: (list: SessionMeta[]) => void = () => {}
+    const held = new Promise<SessionMeta[]>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetched.push(String(url))
+      const body = String(url).includes('/api/sessions')
+        ? await held
+        : String(url).includes('/api/settings')
+          ? useSettingsStore.getState().settings
+          : []
+      return { ok: true, json: async () => body } as unknown as Response
+    })
+    return release
+  }
+
+  it('全体像が10秒返らなくても、送り箱の答えは線が開いたところで出る', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    latest().drop()
+    答える()
+    全体像を待たせる()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(FakeSocket.instances).toHaveLength(2)
+    latest().accept()
+    expect(送った答え(latest())).toHaveLength(1)
+    resetPromptOutbox()
+  })
+
+  it('全体像より先に届いた便は溜めて、全体像を当てた後に順に流す', async () => {
+    await カードを1枚立てる()
+    latest().drop()
+    const release = 全体像を待たせる()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null })
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: { ...待ち, request_id: '後の確認' } })
+    release([{ ...getSession(CARD)!, pending_prompt: 待ち }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('後の確認')
+  })
+
+  it('全体像が20秒返らなければ諦めて、溜めた便を流してから取り直す', async () => {
+    await カードを1枚立てる()
+    latest().drop()
+    const controllers: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController()
+      controllers.push(controller)
+      setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms)
+      return controller.signal
+    })
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      fetched.push(String(url))
+      if (!String(url).includes('/api/sessions')) {
+        return { ok: true, json: async () => useSettingsStore.getState().settings } as unknown as Response
+      }
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+      })
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: { ...待ち, request_id: '溜まった確認' } })
+    const asked = snapshots()
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(getSession(CARD)?.pending_prompt?.request_id).not.toBe('溜まった確認')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(timeout).toHaveBeenCalledWith(20_000)
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('溜まった確認')
+    expect(snapshots()).toBe(asked + 1)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(snapshots()).toBe(asked + 1)
+    timeout.mockRestore()
+  })
+
+  it('張り直しの全体像で確認が消えていれば、送り箱の答えは捨てる', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    latest().drop()
+    答える()
+    写し = [{ ...getSession(CARD)!, pending_prompt: null }]
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(usePromptOutbox.getState().entries[REQUEST]).toBeUndefined()
+    resetPromptOutbox()
+  })
+
+  it('reconnectStalled は線を捨てて張り直し、古い線の知らせは効かない', async () => {
+    await カードを1枚立てる()
+    const old = latest()
+    useWsStore.getState().reconnectStalled()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(old.readyState).toBe(FakeSocket.CLOSED)
+    expect(FakeSocket.instances).toHaveLength(2)
+    latest().accept()
+    old.drop()
+    expect(useWsStore.getState().status).toBe('open')
   })
 
   it('答えを送っただけでは、台を閉じない（待つものはサーバの便でだけ消える）', async () => {

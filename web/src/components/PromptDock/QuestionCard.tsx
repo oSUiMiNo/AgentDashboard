@@ -1,355 +1,323 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { CardId, PendingPrompt } from '@/lib/protocol'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
+import { OptionRow } from '@/components/DecisionCard/OptionRow'
+import { splitName } from '@/components/DecisionCard/splitName'
+import type { DockKey } from '@/lib/dockKeys'
+import { useCoarsePointer } from '@/lib/pointer'
+import { Refused, Waiting, cardLabel, sectionProps, useCardKeys, type CardProps } from './card'
 import {
   EMPTY_DRAFT,
   buildQuestionAnswers,
   draftValues,
-  isAnswered,
   parseQuestions,
   type QuestionDraft,
   type QuestionItem,
 } from './promptModel'
-import { ActionButton, ChoiceFace, PromptFrame, usePromptSender } from './parts'
 
-function FreeFace({
-  item,
-  draft,
-  disabled,
-  onChange,
-  onEnter,
-}: {
-  item: QuestionItem
-  draft: QuestionDraft
-  disabled: boolean
-  onChange: (draft: QuestionDraft) => void
-  onEnter: () => void
-}) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const shortcut = item.options.length < 9 ? String(item.options.length + 1) : undefined
-  const on = draft.otherOn
-  const toggle = () => {
-    const next = !on
-    onChange({
-      picked: item.multiSelect || next === false ? draft.picked : [],
-      otherOn: next,
-      otherText: draft.otherText,
-    })
-    if (next) {
-      requestAnimationFrame(() => inputRef.current?.focus())
-    }
-  }
-  return (
-    <div
-      className="prompt-face flex min-h-11 w-full flex-col rounded-lg"
-      data-on={on}
-    >
-      <button
-        type="button"
-        role={item.multiSelect ? 'checkbox' : 'radio'}
-        aria-checked={on}
-        data-testid="prompt-free-toggle"
-        disabled={disabled}
-        onClick={toggle}
-        aria-keyshortcuts={shortcut}
-        className="focus-visible:ring-ring flex min-h-11 w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 disabled:opacity-60"
-      >
-        <span
-          aria-hidden
-          className="prompt-mark mt-0.5"
-          data-shape={item.multiSelect ? 'square' : 'round'}
-          data-on={on}
-        />
-        <span className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium">自由入力</span>
-          {!on && <span className="text-muted-foreground text-xs">選択肢に無い答えを書く</span>}
-        </span>
-        {shortcut && <kbd aria-hidden className="prompt-shortcut">{shortcut}</kbd>}
-      </button>
-      {on && (
-        <input
-          ref={inputRef}
-          data-testid="prompt-free-input"
-          aria-label="自由入力の答え"
-          value={draft.otherText}
-          disabled={disabled}
-          placeholder="ここに書いて答える"
-          onChange={(event) => onChange({ ...draft, otherText: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && !event.repeat) {
-              event.preventDefault()
-              onEnter()
-            }
-          }}
-          className="bg-input/30 focus-visible:ring-ring mr-3 mb-2 ml-[2.375rem] min-w-0 rounded-md px-2 py-1 text-sm outline-none focus-visible:ring-2"
-        />
-      )}
-    </div>
-  )
-}
-
-function QuestionPanel({
-  item,
-  draft,
-  disabled,
-  onChange,
-  onEnter,
-}: {
-  item: QuestionItem
-  draft: QuestionDraft
-  disabled: boolean
-  onChange: (draft: QuestionDraft) => void
-  onEnter: () => void
-}) {
-  const role = item.multiSelect ? 'checkbox' : 'radio'
-  const pick = (label: string) => {
-    const has = draft.picked.includes(label)
-    if (item.multiSelect) {
-      onChange({
-        ...draft,
-        picked: has ? draft.picked.filter((entry) => entry !== label) : [...draft.picked, label],
-      })
-      return
-    }
-    onChange({ picked: has ? [] : [label], otherOn: false, otherText: draft.otherText })
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <p data-testid="prompt-question" className="text-sm break-words whitespace-pre-wrap">
-        {item.question}
-      </p>
-      <div
-        role={item.multiSelect ? 'group' : 'radiogroup'}
-        aria-label={item.question}
-        className="prompt-choices flex flex-col gap-1.5"
-      >
-        {item.options.map((option, index) => (
-          <ChoiceFace
-            key={option.label}
-            shortcut={index < 9 ? String(index + 1) : undefined}
-            role={role}
-            on={draft.picked.includes(option.label)}
-            label={option.label}
-            description={option.description}
-            disabled={disabled}
-            onToggle={() => pick(option.label)}
-          />
-        ))}
-        <FreeFace
-          item={item}
-          draft={draft}
-          disabled={disabled}
-          onChange={onChange}
-          onEnter={onEnter}
-        />
-      </div>
-      {item.multiSelect && (
-        <p className="text-muted-foreground text-xs">いくつでも選べます</p>
-      )}
-    </div>
-  )
+interface Restored {
+  drafts: (QuestionDraft | null)[]
+  active: number
 }
 
 function tabLabel(item: QuestionItem, index: number): string {
   return item.header !== '' ? item.header : `質問${index + 1}`
 }
 
-export function QuestionCard({ cardId, prompt }: { cardId: CardId; prompt: PendingPrompt }) {
-  const items = parseQuestions(prompt.tool_input)
-  const [drafts, setDrafts] = useState<QuestionDraft[]>(() => items.map(() => EMPTY_DRAFT))
-  const [active, setActive] = useState(0)
-  const anchor = useRef<HTMLSpanElement>(null)
-  const { sending, send } = usePromptSender(cardId, prompt)
-  const shownActive = useRef(active)
+function shownValue(item: QuestionItem, value: string): string {
+  return item.options.some((option) => option.label === value) ? splitName(value).name : value
+}
 
-  useLayoutEffect(() => {
-    if (shownActive.current === active) {
-      return
-    }
-    shownActive.current = active
-    const body = anchor.current?.closest<HTMLElement>('.prompt-body')
-    if (body) {
-      body.scrollTop = 0
-    }
-  }, [active])
+function untouched(item: QuestionItem): QuestionDraft {
+  return item.multiSelect || item.options.length === 0
+    ? EMPTY_DRAFT
+    : { picked: [item.options[0].label], otherOn: false, otherText: '' }
+}
+
+export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: CardProps) {
+  const items = parseQuestions(prompt.tool_input)
+  const restored = restore as Restored | undefined
+  const [drafts, setDrafts] = useState<(QuestionDraft | null)[]>(() => restored?.drafts ?? items.map(() => null))
+  const [active, setActive] = useState(restored?.active ?? 0)
+  const [cursors, setCursors] = useState<number[]>(() => items.map(() => 0))
+  const input = useRef<HTMLInputElement>(null)
+  const coarse = useCoarsePointer()
 
   const multi = items.length > 1
   const summaryIndex = items.length
   const onSummary = multi && active === summaryIndex
-  const answered = items.map((item, index) => isAnswered(item, drafts[index] ?? EMPTY_DRAFT))
+  const item = onSummary ? undefined : items[active]
+  const effective = items.map((entry, index) => drafts[index] ?? untouched(entry))
+  const values = items.map((entry, index) => draftValues(entry, effective[index] ?? EMPTY_DRAFT))
+  const answered = values.map((value) => value.length > 0)
   const allAnswered = answered.length > 0 && answered.every(Boolean)
+  const touched = items.map((_, index) => drafts[index] !== null && answered[index])
 
-  const submit = () => {
-    if (!allAnswered) {
+  const draft = item ? (effective[active] ?? EMPTY_DRAFT) : EMPTY_DRAFT
+  const freeIndex = item?.options.length ?? 0
+  const selected = !item
+    ? -1
+    : item.multiSelect
+      ? (cursors[active] ?? 0)
+      : draft.otherOn
+        ? freeIndex
+        : item.options.findIndex((option) => draft.picked.includes(option.label))
+
+  const shownActive = useRef(active)
+  useLayoutEffect(() => {
+    if (shownActive.current === active) return
+    shownActive.current = active
+    const body = panel.current?.querySelector<HTMLElement>('.decision-body')
+    if (body) body.scrollTop = 0
+  })
+
+  const update = (next: QuestionDraft) =>
+    setDrafts((current) => current.map((entry, at) => (at === active ? next : entry)))
+  const point = (index: number) =>
+    setCursors((current) => current.map((entry, at) => (at === active ? index : entry)))
+
+  const pick = (index: number) => {
+    if (!item) return
+    point(index)
+    const label = item.options[index]?.label
+    if (label === undefined) return
+    if (!item.multiSelect) {
+      update({ picked: [label], otherOn: false, otherText: draft.otherText })
       return
     }
-    send({ kind: 'question', answers: buildQuestionAnswers(items, drafts) })
+    const has = draft.picked.includes(label)
+    update({ ...draft, picked: has ? draft.picked.filter((entry) => entry !== label) : [...draft.picked, label] })
   }
+  const chooseFree = (focus: boolean) => {
+    if (!item) return
+    point(freeIndex)
+    const on = item.multiSelect ? !draft.otherOn : true
+    update({ picked: item.multiSelect ? draft.picked : [], otherOn: on, otherText: draft.otherText })
+    if (on && focus) requestAnimationFrame(() => input.current?.focus())
+  }
+
   const goTo = (index: number) => {
-    const own = anchor.current?.closest<HTMLElement>('[data-testid="prompt-dock"]') ?? null
+    const own = panel.current
     const holder = document.activeElement
-    if (own !== null && holder instanceof HTMLElement && own.contains(holder)) {
-      own.focus({ preventScroll: true })
-    }
+    if (own && holder instanceof HTMLElement && own.contains(holder)) own.focus({ preventScroll: true })
     setActive(index)
+  }
+  const submit = () => {
+    if (!allAnswered) return
+    onAnswer(
+      { kind: 'question', answers: buildQuestionAnswers(items, effective) },
+      items[0]?.header || items[0]?.question || '質問',
+      { drafts, active } satisfies Restored,
+      panel.current?.querySelector('[data-testid="prompt-submit"]') ?? null,
+    )
   }
   const advance = () => {
     if (multi && active < summaryIndex) {
+      if (!answered[active]) return
+      if (item) update(draft)
       goTo(active + 1)
       return
     }
     submit()
   }
-  const handleKey = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement) || target.closest('input, textarea, [contenteditable]')) return
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || sending) return
-    if (event.key === 'Enter') {
-      if (event.repeat) {
-        event.preventDefault()
-        return
-      }
-      if (target !== event.currentTarget && !target.matches('[aria-checked="true"]')) return
-      event.preventDefault()
-      if (onSummary ? allAnswered : answered[active]) {
-        event.currentTarget.focus({ preventScroll: true })
-        advance()
-      }
-      return
-    }
-    if (!/^[1-9]$/.test(event.key) || event.repeat) return
-    const choice = event.currentTarget.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${event.key}"]`)
-    if (!choice) return
-    event.preventDefault()
-    choice.focus()
-    choice.click()
+
+  const move = (step: number) => {
+    if (!item) return
+    const next = Math.min(freeIndex, Math.max(0, (selected < 0 ? 0 : selected) + step))
+    if (item.multiSelect) point(next)
+    else if (next === freeIndex) chooseFree(false)
+    else pick(next)
   }
 
-  const update = (index: number, draft: QuestionDraft) =>
-    setDrafts((current) => current.map((entry, at) => (at === index ? draft : entry)))
+  const onKey = (key: DockKey): boolean => {
+    if (items.length === 0 || key === 'esc') return false
+    if (key === 'left' || key === 'right') {
+      if (!multi) return false
+      goTo(Math.min(summaryIndex, Math.max(0, active + (key === 'left' ? -1 : 1))))
+      return true
+    }
+    if (key === 'enter') {
+      if (item && draft.otherOn && draft.otherText.trim() === '' && !answered[active]) input.current?.focus()
+      else advance()
+      return true
+    }
+    if (!item) return false
+    if (key === 'up' || key === 'down') {
+      move(key === 'up' ? -1 : 1)
+      return true
+    }
+    const index = key === 'space' ? selected : Number(key.slice('digit:'.length)) - 1
+    if (index < 0 || index > freeIndex) return false
+    if (index === freeIndex) chooseFree(key !== 'space' || !draft.otherOn)
+    else pick(index)
+    return true
+  }
+  const panel = useCardKeys(prompt, locked, onKey)
 
-  const title = multi ? `質問が ${items.length} つあります` : (items[0]?.header || items[0]?.question || '質問')
-
+  const next = multi && !onSummary
   const unanswered = items
-    .map((item, index) => ({ item, index }))
+    .map((entry, index) => ({ entry, index }))
     .filter(({ index }) => !answered[index])
 
   return (
-    <PromptFrame
-      prompt={prompt}
-      title={title}
-      sending={sending}
-      onKeyDown={handleKey}
-      footer={
-        onSummary ? (
+    <DecisionCard
+      testId="prompt-dock"
+      label={cardLabel(prompt)}
+      icon="question"
+      kind="Claude からの質問"
+      kindDetail={[item?.header, prompt.subagent ? 'サブエージェント' : null].filter(Boolean).join('・') || undefined}
+      title={onSummary ? '答えを確かめて送る' : (item?.question ?? '質問')}
+      sectionProps={sectionProps(prompt, panel)}
+      aside={
+        multi || (prompt.waiting ?? 0) > 0 ? (
           <>
-            {!allAnswered && (
-              <p data-testid="prompt-unanswered" className="text-muted-foreground text-xs">
-                未回答：{unanswered.map(({ item, index }) => tabLabel(item, index)).join('、')}
+            <Waiting prompt={prompt} />
+            {multi && (
+              <div role="tablist" aria-label="質問" className="decision-steps">
+                {items.map((entry, index) => (
+                  <button
+                    key={entry.question}
+                    type="button"
+                    role="tab"
+                    data-testid="prompt-tab"
+                    data-answered={touched[index]}
+                    data-on={active === index}
+                    aria-selected={active === index}
+                    aria-label={`${touched[index] ? '答え済み' : '未回答'}：${tabLabel(entry, index)}`}
+                    title={tabLabel(entry, index)}
+                    onClick={() => goTo(index)}
+                  />
+                ))}
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="prompt-tab-summary"
+                  data-on={onSummary}
+                  aria-selected={onSummary}
+                  aria-label="まとめて送る"
+                  title="まとめて送る"
+                  onClick={() => goTo(summaryIndex)}
+                />
+              </div>
+            )}
+          </>
+        ) : undefined
+      }
+      footer={
+        items.length === 0 ? undefined : (
+          <>
+            {onSummary && !allAnswered && (
+              <p data-testid="prompt-unanswered" className="decision-note">
+                未回答：{unanswered.map(({ entry, index }) => tabLabel(entry, index)).join('、')}
               </p>
             )}
-            <ActionButton
-              tone="accent"
-              testId="prompt-submit"
-              shortcut="Enter"
-              disabled={sending || !allAnswered}
-              onClick={submit}
+            <button
+              type="button"
+              data-testid={next ? 'prompt-next' : 'prompt-submit'}
+              disabled={next ? !answered[active] : !allAnswered}
+              aria-keyshortcuts="Enter"
+              onClick={advance}
+              className="decision-send"
             >
-              まとめて送る
-            </ActionButton>
+              {next ? '次へ' : '送る'}
+              {!coarse && (
+                <span aria-hidden className="decision-kbds">
+                  <kbd className="decision-kbd">Enter</kbd>
+                </span>
+              )}
+            </button>
           </>
-        ) : multi ? (
-          <ActionButton testId="prompt-next" shortcut={answered[active] ? 'Enter' : undefined} disabled={sending} onClick={advance}>
-            次へ
-          </ActionButton>
-        ) : (
-          <ActionButton
-            tone="accent"
-            testId="prompt-submit"
-            shortcut="Enter"
-            disabled={sending || !allAnswered}
-            onClick={submit}
-          >
-            送る
-          </ActionButton>
         )
       }
     >
-      <span ref={anchor} hidden />
+      <Refused refusal={refusal} />
       {items.length === 0 && (
-        <p className="text-muted-foreground text-sm">質問の中身を読み取れませんでした。ターミナルで答えてください。</p>
-      )}
-      {multi && (
-        <div role="tablist" aria-label="質問" className="flex flex-wrap gap-1">
-          {items.map((item, index) => (
-            <button
-              key={item.question}
-              type="button"
-              role="tab"
-              data-testid="prompt-tab"
-              data-answered={answered[index]}
-              aria-selected={active === index}
-              onClick={() => goTo(index)}
-              className="prompt-tab prompt-face focus-visible:ring-ring flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium outline-none focus-visible:ring-2"
-            >
-              <span
-                aria-hidden
-                className="prompt-mark"
-                data-shape="round"
-                data-on={answered[index]}
-              />
-              <span className="sr-only">{answered[index] ? '答え済み：' : '未回答：'}</span>
-              {tabLabel(item, index)}
-            </button>
-          ))}
-          <button
-            type="button"
-            role="tab"
-            data-testid="prompt-tab-summary"
-            aria-selected={onSummary}
-            onClick={() => goTo(summaryIndex)}
-            className="prompt-tab prompt-face focus-visible:ring-ring flex min-h-8 items-center rounded-lg px-2.5 text-xs font-medium outline-none focus-visible:ring-2"
-          >
-            まとめて送る
-          </button>
-        </div>
+        <p className="decision-note">質問の中身を読み取れませんでした。ターミナルで答えてください。</p>
       )}
       {onSummary ? (
-        <ul data-testid="prompt-summary" className="flex flex-col gap-1.5">
-          {items.map((item, index) => {
-            const values = draftValues(item, drafts[index] ?? EMPTY_DRAFT)
-            return (
-              <li key={item.question}>
-                <button
-                  type="button"
-                  onClick={() => goTo(index)}
-                  className="prompt-face focus-visible:ring-ring flex w-full flex-col items-start rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2"
-                >
-                  <span className="text-muted-foreground text-xs break-words">{item.question}</span>
-                  <span className="text-sm font-medium break-words">
-                    {values.length > 0 ? values.join('、') : '未回答'}
-                  </span>
-                </button>
-              </li>
-            )
-          })}
+        <ul data-testid="prompt-summary" className="decision-opts">
+          {items.map((entry, index) => (
+            <li key={entry.question}>
+              <button type="button" onClick={() => goTo(index)} className="decision-summary">
+                <span className="decision-opt-detail">{entry.question}</span>
+                <span className="decision-opt-name">
+                  {values[index].length > 0 ? values[index].map((value) => shownValue(entry, value)).join('、') : '未回答'}
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
       ) : (
-        items[active] && (
-          <QuestionPanel
-            key={active}
-            item={items[active]}
-            draft={drafts[active] ?? EMPTY_DRAFT}
-            disabled={sending}
-            onChange={(draft) => update(active, draft)}
-            onEnter={() => {
-              if (answered[active]) {
-                advance()
-              }
-            }}
-          />
+        item && (
+          <div key={active} className="flex flex-col gap-1.5">
+            <div
+              role={item.multiSelect ? 'group' : 'radiogroup'}
+              aria-label={item.question}
+              className="decision-opts"
+            >
+              {item.options.map((option, index) => {
+                const split = splitName(option.label)
+                return (
+                  <OptionRow
+                    key={option.label}
+                    number={index < 9 ? index + 1 : null}
+                    mark={item.multiSelect ? 'check' : 'number'}
+                    on={selected === index}
+                    checked={item.multiSelect ? draft.picked.includes(option.label) : null}
+                    name={split.name}
+                    detail={[split.note, option.description].filter(Boolean).join('・') || undefined}
+                    recommended={split.recommended}
+                    testId="prompt-choice"
+                    onPick={() => pick(index)}
+                    buttonProps={{
+                      role: item.multiSelect ? 'checkbox' : 'radio',
+                      'aria-checked': draft.picked.includes(option.label),
+                      'aria-keyshortcuts': index < 9 ? String(index + 1) : undefined,
+                    }}
+                  />
+                )
+              })}
+              <OptionRow
+                number={freeIndex < 9 ? freeIndex + 1 : null}
+                mark={item.multiSelect ? 'check' : 'number'}
+                on={selected === freeIndex}
+                checked={item.multiSelect ? draft.otherOn : null}
+                name="自分で書く"
+                testId="prompt-free-toggle"
+                onPick={() => chooseFree(true)}
+                buttonProps={{
+                  role: item.multiSelect ? 'checkbox' : 'radio',
+                  'aria-checked': draft.otherOn,
+                  'aria-keyshortcuts': freeIndex < 9 ? String(freeIndex + 1) : undefined,
+                }}
+              />
+            </div>
+            {draft.otherOn && (
+              <input
+                ref={input}
+                data-testid="prompt-free-input"
+                aria-label="自由入力の答え"
+                value={draft.otherText}
+                placeholder="ここに書いて答える"
+                onChange={(event) => update({ ...draft, otherText: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    panel.current?.focus({ preventScroll: true })
+                    advance()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    panel.current?.focus({ preventScroll: true })
+                  }
+                }}
+                className="decision-input decision-input-line"
+              />
+            )}
+            {item.multiSelect && <p className="decision-note">いくつでも選べます</p>}
+          </div>
         )
       )}
-    </PromptFrame>
+    </DecisionCard>
   )
 }
