@@ -74,26 +74,6 @@ test('フックの受信にあわせて小窓の状態が変わる', async ({ pa
   await expect(back.getByTestId('elapsed')).toHaveAttribute('title', /最終活動/)
 })
 
-test('サブエージェントの稼働中はバッジが出る', async ({ page }) => {
-  await openDashboard(page)
-  const tile = await spawnSession(page)
-  await openSession(page, tile)
-
-  await fireHook(page, 'SubagentStart')
-  await page.goto('/')
-  await expect(
-    page.getByTestId('session-tile').first().getByTestId('subagent-badge'),
-  ).toHaveText('サブエージェント 1')
-
-  // 開き直したときは端末が作り直されるので、描画が終わるまで待ってから打ち込む
-  await openSession(page, page.getByTestId('session-tile').first())
-  await fireHook(page, 'SubagentStop')
-  await page.goto('/')
-  await expect(
-    page.getByTestId('session-tile').first().getByTestId('subagent-badge'),
-  ).toHaveCount(0)
-})
-
 test('カードの操作は、マウスを乗せたときに4つ出る', async ({ page }) => {
   /*
     **「復旧」の板は電源ボタンへ置き換わり、ゴミ箱と編集が並んだ**（細かい修正 要件11・12）。

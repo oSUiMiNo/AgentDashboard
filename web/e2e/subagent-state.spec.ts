@@ -180,7 +180,7 @@ for (const { 幅, 高さ } of [
   { 幅: 1280, 高さ: 800 },
   { 幅: 390, 高さ: 844 },
 ]) {
-  test(`長い会話の最初に起こした相手も、一覧に正しい状態で出て、中身が読める（${幅}px）`, async ({ page }) => {
+  test(`長い会話の最初に起こした相手も、一覧に正しい状態で出て、中身が読め、カードの札の数も合う（${幅}px）`, async ({ page }) => {
     test.setTimeout(240_000)
     mkdirSync(撮影先, { recursive: true })
     await openDashboard(page)
@@ -199,6 +199,11 @@ for (const { 幅, 高さ } of [
     await expect(page.getByTestId('transcript-tree').first().getByText('最後の行です')).toBeVisible(届くまで)
     const 入口 = page.getByTestId('subagent-toggle')
     await expect(入口).toContainText('2', 届くまで)
+    await page.goto('/')
+    const 札 = page.getByTestId('session-tile').first().getByTestId('subagent-badge')
+    await expect(札).toHaveText('サブエージェント 2', 届くまで)
+    await openSession(page, page.getByTestId('session-tile').first())
+    await showTranscript(page)
 
     await 入口.click()
     await expect(page.getByTestId('subagent-picker').getByTestId('subagent-entry')).toHaveCount(6, 届くまで)
@@ -227,5 +232,8 @@ for (const { 幅, 高さ } of [
     await expect(行(page, 'まだ動いている相手').getByTestId('subagent-state')).toContainText('完了', 届くまで)
     await expect(行(page, '入れ子で動いている相手').getByTestId('subagent-state')).toContainText('完了', 届くまで)
     await expect(入口).not.toContainText(/\d/)
+    await page.goto('/')
+    await expect(page.getByTestId('session-tile').first()).toBeVisible()
+    await expect(札).toHaveCount(0)
   })
 }
