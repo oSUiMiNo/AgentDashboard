@@ -172,6 +172,13 @@ describe('包みを剥がす', () => {
   })
 
   // 断り書きと同じ理由で、**ここで元へ戻すと生のタグが画面に出る**
+  it('コマンドの結果に混ざった、端末の太字や色の指定を落とす', () => {
+    const esc = String.fromCharCode(27)
+    expect(
+      formatMachineBody(`<local-command-stdout>Installed in ${esc}[1mVS Code${esc}[22m, ${esc}[38;5;12mok${esc}[0m</local-command-stdout>`),
+    ).toBe('Installed in VS Code, ok')
+  })
+
   it('出力が空でも、生のタグへは戻らない', () => {
     expect(formatMachineBody('<local-command-stdout></local-command-stdout>')).toBe('')
   })

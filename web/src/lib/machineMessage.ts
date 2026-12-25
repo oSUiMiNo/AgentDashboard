@@ -455,6 +455,8 @@ function formatLocalCommandCaveat(text: string): string {
   return tidy(dropTag(text, 'local-command-caveat'))
 }
 
+const TERMINAL_STYLE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'gu')
+
 /**
  * ローカルコマンドの実行結果。
  *
@@ -472,5 +474,5 @@ function formatLocalCommandCaveat(text: string): string {
  */
 function formatLocalCommandStdout(text: string): string {
   const body = inner(text, 'local-command-stdout')
-  return body === null ? text : tidy(body)
+  return body === null ? text : tidy(body.replace(TERMINAL_STYLE, ''))
 }
