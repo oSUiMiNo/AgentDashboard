@@ -1,0 +1,40 @@
+❯ table.md の『- りんご 3』を、Edit ツールで『- りんご 4』に変えて
+
+● Update(table.md)
+  ⎿  Rejected update to table.md
+      1  合計を出す表
+      2
+      3 -- りんご 3
+      3 +- りんご 4
+      4  - みかん 6（追加分を含む）
+
+❯ Write ツールで list.md に、果物の名前を5行（1行に1つ）書いて
+
+● Write(list.md)
+  ⎿  Rejected write to list.md
+      1 りんご
+      2 みかん
+      3 ぶどう
+      4 もも
+      5 なし
+
+❯ WebFetch ツールで https://example.com/ を読んで、題だけ教えて
+
+● Fetch(https://example.com/)
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Fetch                                                                             ctrl+x r to report unwanted prompt
+ Claude wants to fetch content from example.com
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ url: https://example.com/
+ prompt: このページの題（title・見出し）だけを答えてください。
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to allow Claude to fetch this content?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for example.com
+   3. No, and tell Claude what to do differently
+
+ enter to confirm · esc to cancel
+

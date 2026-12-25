@@ -892,11 +892,6 @@ impl EventSink for ReportingSink {
     fn revive_answered(&self, answer: session_host_core::events::ReviveAnswered) {
         let _ = self.reports.send(Report::ReviveAnswer(answer));
     }
-
-    /// 画面が1つも繋がっていなければ、答えを待つ確認は出さない（フックを待たせない）。
-    fn prompt_listener_present(&self) -> bool {
-        self.registry.has_watchers()
-    }
 }
 
 /// 記録層へ繋いだ報告先を作り、運ぶ役を1本立てる。

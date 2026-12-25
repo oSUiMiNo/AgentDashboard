@@ -1651,6 +1651,10 @@ mod tests {
             suggestions: vec![],
             permission_mode: None,
             requested_at: 0,
+            agent_type: None,
+            subagent: false,
+            waiting: 0,
+            notice: None,
         };
         let mut goal = Goal::PromptAnswered { card, op };
         // 確認の出現・消滅・別の確認への替わり・接続直後の写しでは決めない

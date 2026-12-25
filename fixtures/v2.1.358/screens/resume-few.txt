@@ -1,0 +1,16 @@
+  Resume session
+
+  ⌕ type to search
+    project
+
+  ❯ /effort
+    15 minutes ago · master · 5.5KB
+
+    メモの整理
+    31 minutes ago · master · 1.3MB
+
+    表の書き出し
+    39 minutes ago · master · 1.1MB
+
+  space to preview · enter to resume · ctrl+a to show all projects · ctrl+b to only show current branch · ctrl+r to
+  rename · ctrl+e to archive · esc to close

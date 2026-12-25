@@ -4,7 +4,7 @@
 //! サーバ（ローカルモード）を立て、擬似 claude のカードに**権限確認のフックを直接 POST** し、
 //! 画面の席（WebSocket）から答えて、**フックへ返る本文**を確かめる。確かめたいのは次の継ぎ目。
 //!
-//! - 画面が繋がっていなければ、確認は出さず待たずに 204（ターミナルのダイアログが残る）
+//! - 画面が繋がっていなくても確認を持ち、後から CLI や画面で答えられる
 //! - 画面に確認が出る（`Prompt`）・記録に載る（REST の一覧にも出る）
 //! - 答えがフックの返事の本文になる・確認が消える
 //! - 他の確認の答え（古い要求 ID・種類違い）が断られる
@@ -42,7 +42,6 @@ async fn カードを起こす(server: &TestServer, target: &client::Target) -> 
 
 struct 応答 {
     status: u16,
-    body: String,
 }
 
 async fn フックを撃つ(server: &TestServer, token: &str, event: &str, body: &str) -> 応答 {
@@ -58,14 +57,15 @@ async fn フックを撃つ(server: &TestServer, token: &str, event: &str, body:
         .expect("応答が返ること")
         .expect("読めること");
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let head = text
+        .split_once("\r\n\r\n")
+        .map_or(text.as_str(), |(head, _)| head);
     応答 {
         status: head
             .split_whitespace()
             .nth(1)
             .and_then(|code| code.parse().ok())
             .expect("状態行"),
-        body: body.to_string(),
     }
 }
 
@@ -115,23 +115,57 @@ fn 質問の入力() -> String {
 }
 
 #[tokio::test]
-async fn 画面が1つも繋がっていなければ待たずに204を返す() {
+async fn 画面が1つも繋がっていなくても確認を持ち後から答えられる() {
     let server = TestServer::start().await;
     let target = target_of(&server);
     let (card, token) = カードを起こす(&server, &target).await;
 
-    let 応答 = tokio::time::timeout(
-        Duration::from_secs(5),
-        フックを撃つ(&server, &token, "PermissionRequest", &質問の入力()),
+    let 撃つ = {
+        let (addr, token) = (server.addr, token.clone());
+        tokio::spawn(async move {
+            let mut stream = TcpStream::connect(addr).await.expect("繋がること");
+            let body = 質問の入力();
+            let 文 = format!(
+                "POST /hook/{token}/PermissionRequest HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(文.as_bytes()).await.expect("送れること");
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).await.expect("読めること");
+            String::from_utf8_lossy(&raw).into_owned()
+        })
+    };
+
+    let prefix = &card.to_string()[..8];
+    let prompt = tokio::time::timeout(待ち, async {
+        loop {
+            let (prompt, _) = client::prompt_show(&target, prefix)
+                .await
+                .expect("読めること");
+            if let Some(prompt) = prompt {
+                return prompt;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("見ている画面が無くても確認を持つこと");
+    client::answer_prompt(
+        &target,
+        prefix,
+        Some(&prompt.request_id),
+        &AnswerSpec {
+            choose: vec!["好きな果物は？=りんご".to_string()],
+            ..Default::default()
+        },
     )
     .await
-    .expect("待たされないこと");
-    assert_eq!(応答.status, 204);
-    assert!(応答.body.is_empty());
-    let (prompt, _) = client::prompt_show(&target, &card.to_string()[..8])
+    .expect("答えられること");
+    let 受け取った = tokio::time::timeout(待ち, 撃つ)
         .await
-        .expect("読めること");
-    assert!(prompt.is_none(), "誰も見ていないところへ確認を出さない");
+        .expect("フックが返ること")
+        .expect("終わること");
+    assert!(受け取った.starts_with("HTTP/1.1 200"), "{受け取った}");
 }
 
 #[tokio::test]
@@ -283,7 +317,7 @@ async fn プランの承認と権限の拒否がフックへ返る() {
                 message: Some("消さないで".to_string()),
                 ..Default::default()
             },
-            json!({"behavior": "deny", "message": "消さないで"}),
+            json!({"behavior": "deny", "message": "The user doesn't want to proceed with this tool use. The user rejected it themselves; this was not an automatic block. The user said: 消さないで"}),
         ),
     ] {
         let 撃つ = {

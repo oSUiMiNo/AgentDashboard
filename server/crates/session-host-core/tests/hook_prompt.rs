@@ -11,8 +11,6 @@ mod common;
 use protocol::{PendingPrompt, PromptAnswer, PromptKind, ws::ServerMessage};
 use serde_json::{Value, json};
 use session_host_core::{
-    config::SessionHostConfig,
-    events::{EventSink, KillAnswered, LocalEventBus, ReviveAnswered, TranscriptReport},
     hooks,
     session::{Session, SessionManager},
 };
@@ -309,7 +307,11 @@ async fn 要求idが違う答えは断られ確認も受け口も動かない() 
     let 応答 = 待っている.await.expect("終わること");
     let 本文: Value = serde_json::from_str(応答.body.trim()).expect("JSON");
     assert_eq!(本文["hookSpecificOutput"]["decision"]["behavior"], "deny");
-    assert_eq!(本文["hookSpecificOutput"]["decision"]["message"], "だめ");
+    let 伝える文 = 本文["hookSpecificOutput"]["decision"]["message"]
+        .as_str()
+        .expect("文があること");
+    assert!(伝える文.contains("The user rejected it themselves"));
+    assert!(伝える文.ends_with("だめ"));
 }
 
 async fn 結果を待つ(
@@ -512,13 +514,35 @@ async fn ターミナルで拒否して画面にダイアログが無ければ�
 }
 
 #[tokio::test]
+async fn ターンの終わりで確認を消したら権限確認待ちを画面に任せて下ろす() {
+    for event in ["Stop", "StopFailure"] {
+        let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+        let (待っている, _prompt) =
+            権限確認待ちにして確認を出す(&manager, &session, &口).await;
+        送って待つ(口.addr, 要求の文(session.token(), event, "{}")).await;
+        待っている.await.expect("終わること");
+        for _ in 0..4 {
+            manager.sweep_once();
+        }
+        assert_ne!(
+            session.status(),
+            protocol::SessionStatus::WaitingPermission,
+            "★{event}：確認もダイアログも無いのに権限確認待ちが残っている"
+        );
+    }
+}
+
+#[tokio::test]
 async fn フックが切れてもダイアログが画面に残っていれば権限確認待ちは下ろさない() {
     let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
     session
         .send_instruction("ask")
         .await
         .expect("擬似 claude へ命令を送れること");
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    掃きながら待つ(&manager, "ダイアログが描かれない", || {
+        session.meta().screen_relay.is_some()
+    })
+    .await;
     通知で待たせてからフックを切る(&manager, &session, &口).await;
 
     for _ in 0..4 {
@@ -579,9 +603,7 @@ async fn 確認を出して便を送る(
 #[tokio::test]
 async fn 同じカードの次のフックが届いたら確認を消す() {
     let 同じ = 呼び出しの便("", None, true);
-    let 別 = 呼び出しの便("", None, false);
     for (event, body) in [
-        ("PreToolUse", 別.as_str()),
         ("PostToolUse", 同じ.as_str()),
         ("Stop", "{}"),
         ("UserPromptSubmit", "{}"),
@@ -654,15 +676,16 @@ async fn 別の動き手の道具のフックでは確認は消えない() {
 }
 
 #[tokio::test]
-async fn 同じ動き手の別の呼び出しの道具の前フックなら確認は消える() {
+async fn 同じ動き手の別の呼び出しの道具の前フックでは確認は消えない() {
     for agent in [None, Some("sub-1")] {
         let body = 呼び出しの便("PreToolUse", agent, false);
         let (_manager, session, _口, _watcher, 待っている) =
             確認を出して便を送る("PreToolUse", &body, agent).await;
         assert!(
-            session.meta().pending_prompt.is_none(),
-            "{agent:?}：拒否されてモデルが次の道具へ進んだ"
+            session.meta().pending_prompt.is_some(),
+            "{agent:?}：許可待ちの道具と許可の要らない道具は並んで走る"
         );
+        assert!(!待っている.is_finished(), "受け口はまだ答えを待っている");
         待っている.abort();
     }
 }
@@ -679,6 +702,30 @@ async fn 同じ動き手の同じ呼び出しの道具の後フックなら確�
         );
         待っている.abort();
     }
+}
+
+#[tokio::test]
+async fn 親の終わりや次の入力では作業役の確認は消えない() {
+    for event in ["Stop", "StopFailure", "UserPromptSubmit"] {
+        let (_manager, session, _口, _watcher, 待っている) =
+            確認を出して便を送る(event, "{}", Some("sub-1")).await;
+        assert!(session.meta().pending_prompt.is_some(), "{event}");
+        assert!(!待っている.is_finished(), "{event}");
+        待っている.abort();
+    }
+}
+
+#[tokio::test]
+async fn 作業役の終わりはその作業役の確認を消す() {
+    let body = json!({"agent_id": "sub-1", "agent_type": "general-purpose"}).to_string();
+    let (_manager, session, _口, _watcher, 待っている) =
+        確認を出して便を送る("SubagentStop", &body, Some("sub-1")).await;
+    assert!(session.meta().pending_prompt.is_none());
+    let 応答 = tokio::time::timeout(待ち, 待っている)
+        .await
+        .expect("返ること")
+        .expect("終わること");
+    assert_eq!(応答.status, 204);
 }
 
 #[tokio::test]
@@ -722,104 +769,181 @@ async fn 合言葉が違うなら確認は出ない() {
     assert!(session.meta().pending_prompt.is_none());
 }
 
-#[tokio::test]
-async fn 同時に2つ目が来たら1つ目を消してから出す() {
-    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+struct 並んだ確認 {
+    prompt: PendingPrompt,
+    stream: TcpStream,
+}
+
+async fn 握ったまま確認を出す(
+    manager: &Arc<SessionManager>,
+    session: &Arc<Session>,
+    口: &受け口,
+    body: &str,
+    件数: u32,
+) -> 並んだ確認 {
     let mut 便 = manager.subscribe_events();
-    let addr = 口.addr;
-    let token = session.token().to_string();
-    let first = {
-        let 文 = 要求の文(&token, "PermissionRequest", &権限の入力());
-        tokio::spawn(async move { 送って待つ(addr, 文).await })
-    };
-    let a = 次の便(&mut 便, "1つ目の出現", |p| p.is_some())
+    let mut stream = TcpStream::connect(口.addr).await.expect("繋がること");
+    stream
+        .write_all(要求の文(session.token(), "PermissionRequest", body).as_bytes())
         .await
-        .expect("出現");
+        .expect("送れること");
+    let head = 次の便(&mut 便, "列の変化", |p| {
+        p.as_ref().is_some_and(|p| p.waiting == 件数 - 1)
+    })
+    .await
+    .expect("出現");
+    並んだ確認 {
+        prompt: head,
+        stream,
+    }
+}
 
-    let second_input =
-        json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}).to_string();
-    let second = {
-        let 文 = 要求の文(&token, "PermissionRequest", &second_input);
-        tokio::spawn(async move { 送って待つ(addr, 文).await })
-    };
-    次の便(&mut 便, "1つ目の消滅", |p| p.is_none()).await;
-    let b = 次の便(&mut 便, "2つ目の出現", |p| p.is_some())
+async fn 返事(mut stream: TcpStream) -> 応答 {
+    let mut raw = Vec::new();
+    tokio::time::timeout(待ち, stream.read_to_end(&mut raw))
         .await
-        .expect("出現");
-    assert_ne!(a.request_id, b.request_id);
-    assert_eq!(b.kind, PromptKind::Plan);
+        .expect("応答が返ること")
+        .expect("読めること");
+    応答を読む(&raw)
+}
 
-    let 最初の応答 = tokio::time::timeout(待ち, first)
-        .await
-        .expect("1つ目が返ること")
-        .expect("終わること");
-    assert_eq!(最初の応答.status, 204, "追い出された確認は本文なし");
+fn 命令の入力(command: &str) -> String {
+    json!({"tool_name": "Bash", "tool_input": {"command": command}}).to_string()
+}
 
-    assert!(
-        manager
-            .answer_prompt(
-                session.card_id,
-                &a.request_id,
-                &PromptAnswer::Allow { suggestion: None }
-            )
-            .is_err(),
-        "追い出された確認には答えられない"
+#[tokio::test]
+async fn 同時に来た確認は順に並び先頭に答えると次が出る() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let a = 握ったまま確認を出す(&manager, &session, &口, &権限の入力(), 1).await;
+    let plan = json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}).to_string();
+    let b = 握ったまま確認を出す(&manager, &session, &口, &plan, 2).await;
+    assert_eq!(
+        b.prompt.request_id, a.prompt.request_id,
+        "先頭は先に来た確認のまま"
     );
+    let 通知 = json!({"notification_type": "permission_prompt"}).to_string();
+    送って待つ(口.addr, 要求の文(session.token(), "Notification", &通知)).await;
+
     manager
         .answer_prompt(
             session.card_id,
-            &b.request_id,
+            &a.prompt.request_id,
+            &PromptAnswer::Allow { suggestion: None },
+        )
+        .expect("答えられること");
+    assert_eq!(返事(a.stream).await.status, 200);
+    let next = session.meta().pending_prompt.expect("次が出る");
+    assert_eq!(next.kind, PromptKind::Plan);
+    assert_eq!(next.waiting, 0);
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "次の確認があるうちは権限確認待ちのまま"
+    );
+    送って待つ(
+        口.addr,
+        要求の文(session.token(), "PostToolUse", &命令の入力("pwd")),
+    )
+    .await;
+    assert_eq!(
+        session.status(),
+        protocol::SessionStatus::WaitingPermission,
+        "並んで走った道具の後フックで作業中へ戻さない"
+    );
+
+    manager
+        .answer_prompt(
+            session.card_id,
+            &next.request_id,
             &PromptAnswer::PlanApprove {
                 mode: protocol::PlanApproveMode::Auto,
             },
         )
-        .expect("2つ目には答えられる");
-    let 応答 = second.await.expect("終わること");
-    let 本文: Value = serde_json::from_str(応答.body.trim()).expect("JSON");
+        .expect("2つ目にも答えられる");
+    let 本文: Value = serde_json::from_str(返事(b.stream).await.body.trim()).expect("JSON");
     assert_eq!(
         本文["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["mode"],
         "auto"
     );
-}
-
-struct 見る人がいない(LocalEventBus);
-
-impl EventSink for 見る人がいない {
-    fn emit(&self, event: ServerMessage) {
-        self.0.emit(event)
-    }
-    fn subscribe(&self) -> broadcast::Receiver<ServerMessage> {
-        self.0.subscribe()
-    }
-    fn report_transcript(&self, _: TranscriptReport) {}
-    fn reset_transcript(&self, _: protocol::CardId) {}
-    fn kill_answered(&self, _: KillAnswered) {}
-    fn revive_answered(&self, _: ReviveAnswered) {}
-    fn prompt_listener_present(&self) -> bool {
-        false
-    }
+    assert!(session.meta().pending_prompt.is_none());
+    assert_eq!(session.status(), protocol::SessionStatus::Working);
 }
 
 #[tokio::test]
-async fn 答える先の画面が無いときは待たずに204を返し確認も出さない() {
-    let manager = common::build_manager_with(
-        Arc::new(SessionHostConfig::default()),
-        common::fake_claude().to_string_lossy().into_owned(),
-        Arc::new(見る人がいない(LocalEventBus::new())),
-    );
-    let (session, _watcher) = common::start_session(&manager).await;
-    let 口 = 受け口を立てる(&manager, Duration::from_secs(30)).await;
-    let 応答 = tokio::time::timeout(
-        Duration::from_secs(5),
-        送って待つ(
-            口.addr,
-            要求の文(session.token(), "PermissionRequest", &権限の入力()),
-        ),
-    )
+async fn 並んだ真ん中のフックが切れても先頭は動かず件数だけが減る() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let a = 握ったまま確認を出す(&manager, &session, &口, &命令の入力("a"), 1).await;
+    let b = 握ったまま確認を出す(&manager, &session, &口, &命令の入力("b"), 2).await;
+    let c = 握ったまま確認を出す(&manager, &session, &口, &命令の入力("c"), 3).await;
+
+    let mut 便 = manager.subscribe_events();
+    drop(b.stream);
+    let head = 次の便(&mut 便, "件数の減少", |p| {
+        p.as_ref().is_some_and(|p| p.waiting == 1)
+    })
     .await
-    .expect("待たされないこと");
-    assert_eq!(応答.status, 204);
-    assert!(session.meta().pending_prompt.is_none());
+    .expect("先頭は残る");
+    assert_eq!(head.request_id, a.prompt.request_id);
+    drop(a.stream);
+    let head = 次の便(&mut 便, "次の先頭", |p| {
+        p.as_ref().is_some_and(|p| p.waiting == 0)
+    })
+    .await
+    .expect("3つ目が出る");
+    assert_eq!(head.tool_input["command"], "c");
+    drop(c.stream);
+}
+
+#[tokio::test]
+async fn 同じ答えがもう一度届いたら渡せたと返す() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let a = 握ったまま確認を出す(&manager, &session, &口, &権限の入力(), 1).await;
+    let mut 便 = manager.subscribe_events();
+    let answer = PromptAnswer::Allow { suggestion: None };
+    for _ in 0..2 {
+        let 印 = protocol::ws::OpId::new();
+        manager
+            .answer_prompt_op(session.card_id, &a.prompt.request_id, &answer, Some(印))
+            .expect("受け付けること");
+        let (ok, message) = 結果を待つ(&mut 便, 印).await;
+        assert!(ok, "{message}");
+    }
+    manager
+        .answer_prompt(session.card_id, &a.prompt.request_id, &answer)
+        .expect("印の無い送り直しも成功");
+    assert_eq!(返事(a.stream).await.status, 200);
+}
+
+#[tokio::test]
+async fn 答える画面が無くても確認を持ち後からつないだ画面が答えられる() {
+    let manager = common::manager();
+    let (session, watcher) = common::start_session(&manager).await;
+    drop(watcher);
+    let 口 = 受け口を立てる(&manager, Duration::from_secs(30)).await;
+    let mut stream = TcpStream::connect(口.addr).await.expect("繋がること");
+    stream
+        .write_all(要求の文(session.token(), "PermissionRequest", &権限の入力()).as_bytes())
+        .await
+        .expect("送れること");
+    let request_id = tokio::time::timeout(待ち, async {
+        loop {
+            if let Some(prompt) = session.meta().pending_prompt {
+                return prompt.request_id;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("確認を持つこと");
+    let _later = manager.subscribe_events();
+    manager
+        .answer_prompt(
+            session.card_id,
+            &request_id,
+            &PromptAnswer::Allow { suggestion: None },
+        )
+        .expect("後からつないだ画面が答えられる");
+    assert_eq!(返事(stream).await.status, 200);
 }
 
 fn hook_postを流す(args: &[&str], url: &str, stdin: &str) -> std::process::Output {
@@ -886,7 +1010,7 @@ async fn hook_post_reply_はターミナルで済んだ確認では何も書か�
     let 入力 = 権限の入力();
     let 子 = tokio::task::spawn_blocking(move || hook_postを流す(&["--reply"], &url, &入力));
     次の便(&mut 便, "確認の出現", |p| p.is_some()).await;
-    送って待つ(口.addr, 要求の文(session.token(), "PostToolUse", "{}")).await;
+    送って待つ(口.addr, 要求の文(session.token(), "Stop", "{}")).await;
     let 出力 = 子.await.expect("終わること");
     assert!(出力.status.success());
     assert!(出力.stdout.is_empty(), "{:?}", 出力.stdout);
@@ -924,4 +1048,79 @@ async fn hook_postは_reply_が無ければ200の本文が返っても何も書�
         "従来の呼び方は標準出力に何も書かない（Claude へ注入されてしまう）: {:?}",
         String::from_utf8_lossy(&出力.stdout)
     );
+}
+
+fn 窓を描く指示(command: &str) -> String {
+    let rule = "─".repeat(80);
+    let dashed = "╌".repeat(80);
+    format!(
+        "tree {rule}| Bash command|   一覧|{dashed}| {command}|{dashed}|| │ 理由の行。|| ⚠ Claude Code will automatically block this request in 1:30, to avoid holding| Do you want to proceed?| ❯ 1. Yes|   2. No"
+    )
+}
+
+async fn 掃きながら待つ(manager: &Arc<SessionManager>, what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(待ち, async {
+        while !done() {
+            manager.sweep_once();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+#[tokio::test]
+async fn 端末の窓が消えて作業中なら表示を下ろし窓が戻れば表示も戻す() {
+    let (manager, session, 口, _watcher) = 準備(Duration::from_secs(30)).await;
+    let a = 握ったまま確認を出す(&manager, &session, &口, &権限の入力(), 1).await;
+    let 通知 = json!({"notification_type": "permission_prompt"}).to_string();
+    送って待つ(口.addr, 要求の文(session.token(), "Notification", &通知)).await;
+
+    session
+        .send_instruction(&窓を描く指示("ls"))
+        .await
+        .expect("描けること");
+    掃きながら待つ(&manager, "理由が足されない", || {
+        session
+            .meta()
+            .pending_prompt
+            .and_then(|p| p.notice)
+            .is_some()
+    })
+    .await;
+    let notice = session
+        .meta()
+        .pending_prompt
+        .and_then(|p| p.notice)
+        .expect("notice");
+    assert_eq!(notice.reason, ["理由の行。"]);
+    assert!(notice.auto_deny_at.is_some());
+    assert_eq!(session.status(), protocol::SessionStatus::WaitingPermission);
+
+    let 作業中 = format!("tree {}|✽ Ebbing… (3s)", "|".repeat(20));
+    session.send_instruction(&作業中).await.expect("描けること");
+    掃きながら待つ(&manager, "表示が下りない", || {
+        session.meta().pending_prompt.is_none()
+    })
+    .await;
+    assert_eq!(session.status(), protocol::SessionStatus::Working);
+    assert!(session.meta().pending_prompt.is_none());
+
+    session
+        .send_instruction(&窓を描く指示("ls"))
+        .await
+        .expect("描けること");
+    掃きながら待つ(&manager, "表示が戻らない", || {
+        session.meta().pending_prompt.is_some()
+    })
+    .await;
+    assert_eq!(session.status(), protocol::SessionStatus::WaitingPermission);
+    manager
+        .answer_prompt(
+            session.card_id,
+            &a.prompt.request_id,
+            &PromptAnswer::Allow { suggestion: None },
+        )
+        .expect("受け口は残っている");
+    assert_eq!(返事(a.stream).await.status, 200);
 }

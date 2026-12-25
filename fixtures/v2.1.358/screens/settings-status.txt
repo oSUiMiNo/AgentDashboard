@@ -1,0 +1,27 @@
+  Settings  Status   Config   Usage   Stats
+
+  Version:                    2.1.358
+  Session name:               /rename to add a name
+  Session ID:                 00000000-0000-4000-8000-000000000000
+  Session kind:               interactive
+  Peer address:               uds:/tmp/cc-socks/12345.sock
+  cwd:                        /home/user/project
+  Login method:               Claude Ultra account
+  Organization:               Example Organization
+  Email:                      user@example.com
+  Cloud sessions:             GitHub connected
+  Anthropic base URL:         http://127.0.0.1:8080
+
+  Model:                      opus[1m] (claude-opus-5-6)
+  MCP servers:                5 connected, 6 need auth, 4 failed · /mcp
+  Setting sources:            User settings, Shared project settings, Command line arguments
+  Managed settings (remote):  not fetched — not available with a custom ANTHROPIC_BASE_URL
+  Organization policy:        not fetched with a custom ANTHROPIC_BASE_URL
+  Auto mode server:           Disabled
+
+  System diagnostics
+  ⚠ plugin:supabase:supabase needs sign-in · /mcp
+  ⚠ plugin:slack:slack needs sign-in · /mcp
+  ⚠ plugin:context7:context7 needs sign-in · /mcp
+
+  ←/→ to switch · esc to close

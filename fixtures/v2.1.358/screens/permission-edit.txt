@@ -1,0 +1,40 @@
+  Read 1 file (ctrl+o to expand)
+
+● Update(table.md)
+  ⎿  Added 1 line, removed 1 line
+      1  合計を出す表
+      2
+      3  - りんご 3
+      4 -- みかん 5
+      4 +- みかん 6（追加分を含む）
+
+● table.md を読んでから、- みかん 5 を - みかん 6（追加分を含む）
+  に変えました。確認の止まりは出ず、編集は完了しています。
+
+  対象は /home/user/project/table.md の4行目です。
+
+✻ Baked for 3s · done 10:56 AM
+
+❯ table.md の『- りんご 3』を、Edit ツールで『- りんご 4』に変えて
+
+● Update(table.md)
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ table.md
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1  合計を出す表
+ 2
+ 3 -- りんご 3
+ 3 +- りんご 4
+ 4  - みかん 6（追加分を含む）
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to table.md?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+

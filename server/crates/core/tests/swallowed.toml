@@ -490,10 +490,10 @@ reason = "受け手が既に消えていることだけが失敗の原因。消�
 
 [[entry]]
 path = "server/crates/session-host-core/src/session/prompt.rs"
-fn = "open"
+fn = "close_all"
 expr = '''held.reply.send(Reply::Gone)'''
 class = "send"
-reason = "追い出す前の確認の受け手が既に消えているだけの失敗。追い出したこと自体は呼び元が記録する"
+reason = "受け手が既に消えていることだけが失敗の原因。列から外すことは成功していて、外した理由は呼び元（close_prompt）が記録する"
 
 [[entry]]
 path = "server/crates/session-host-core/src/session/pty.rs"

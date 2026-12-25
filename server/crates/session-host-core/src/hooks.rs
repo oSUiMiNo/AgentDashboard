@@ -18,7 +18,11 @@
 //!   ダッシュボードが 4xx を返してログを汚すようなことにはしない
 
 use crate::{
-    session::{SessionManager, prompt::Reply},
+    session::{
+        SessionManager,
+        hooks_settings::REPLY_HOOK_TIMEOUT_SECS,
+        prompt::{self, Reply},
+    },
     state::{HookEvent, HookInput},
 };
 use axum::{
@@ -40,16 +44,30 @@ use std::{sync::Arc, time::Duration};
 #[derive(Clone)]
 pub struct HookState {
     pub manager: Arc<SessionManager>,
-    /// 権限確認のフック（[`HookEvent::replies`]）の応答を待つ上限。
-    ///
-    /// Claude Code 側の `timeout`（600秒）と `hook-post --reply` の待ち（595秒）より短くして、
-    /// **こちらが先に「答えなし」で返す**。超えても自動で許可にも拒否にもならず、
-    /// ターミナルのダイアログが残る（実測）。
+    /// 権限確認のフック（[`HookEvent::replies`]）の応答を待つ上限の天井。確認ごとの上限
+    /// （[`prompt_wait`]）がこれより長ければ、こちらで切る。
     pub prompt_wait: Duration,
 }
 
-/// [`HookState::prompt_wait`] の既定。
-pub const PROMPT_WAIT: Duration = Duration::from_secs(590);
+/// 確認を待つ上限。Claude Code 側の `timeout`（[`REPLY_HOOK_TIMEOUT_SECS`]）と
+/// `hook-post --reply` の待ちより短くして、**こちらが先に「答えなし」で返す**。超えても
+/// 自動で許可にも拒否にもならず、ターミナルのダイアログが残る（実測）。
+pub const PROMPT_WAIT: Duration = Duration::from_secs(REPLY_HOOK_TIMEOUT_SECS - 10);
+
+/// 端末の窓に自動拒否の時計が出るモードの、作業役の確認を待つ上限。
+pub const UNATTENDED_PROMPT_WAIT: Duration = Duration::from_secs(590);
+
+/// この確認を待つ上限。
+///
+/// 作業役の確認は、こちらがフックを握っている間は端末の時計が進まない（実測）。権限を省く
+/// モードの作業役を [`PROMPT_WAIT`] まで握ると放置された自走が止まるので、早めに手を離して
+/// 端末の窓とその時計に任せる。
+pub fn prompt_wait(subagent: bool, permission_mode: Option<&str>) -> Duration {
+    match permission_mode {
+        Some("bypassPermissions" | "auto" | "dontAsk") if subagent => UNATTENDED_PROMPT_WAIT,
+        _ => PROMPT_WAIT,
+    }
+}
 
 /// フックと `statusLine` の受信口をまとめたルータ。
 ///
@@ -102,7 +120,7 @@ pub fn serve(listener: tokio::net::TcpListener, manager: Arc<SessionManager>) {
 ///
 /// 観測のフックは即 204 を返す。**答えを返すフック（[`HookEvent::replies`]）だけは**、
 /// 画面からの答えを待って、答えの JSON を 200 の本文で返す（操作の強化 設計§2-5）。
-/// 答える先が無い・待ちの上限・切断のときは本文なしの 204 で、ターミナルのダイアログが
+/// 確認として読めない入力・待ちの上限・切断のときは本文なしの 204 で、ターミナルのダイアログが
 /// そのまま残る。
 pub async fn receive(
     State(state): State<HookState>,
@@ -134,7 +152,12 @@ pub async fn receive(
     let Some(waiter) = state.manager.open_prompt(&session, &payload) else {
         return StatusCode::NO_CONTENT.into_response();
     };
-    match waiter.wait(state.prompt_wait).await {
+    let limit = prompt_wait(
+        prompt::agent_of(&payload).is_some(),
+        payload.get("permission_mode").and_then(Value::as_str),
+    )
+    .min(state.prompt_wait);
+    match waiter.wait(limit).await {
         Reply::Body(text) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "application/json")],
@@ -949,5 +972,38 @@ mod tests {
         );
         assert!(read_rate_limits(&費用のみ).is_none());
         assert!(read_cost(&費用のみ).is_some());
+    }
+}
+
+#[cfg(test)]
+mod prompt_wait_tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    #[test]
+    fn 権限を省くモードの作業役の確認だけを短く待つ() {
+        let table = [
+            (false, None, PROMPT_WAIT),
+            (false, Some("default"), PROMPT_WAIT),
+            (false, Some("acceptEdits"), PROMPT_WAIT),
+            (false, Some("plan"), PROMPT_WAIT),
+            (false, Some("bypassPermissions"), PROMPT_WAIT),
+            (false, Some("auto"), PROMPT_WAIT),
+            (false, Some("dontAsk"), PROMPT_WAIT),
+            (true, None, PROMPT_WAIT),
+            (true, Some("default"), PROMPT_WAIT),
+            (true, Some("acceptEdits"), PROMPT_WAIT),
+            (true, Some("plan"), PROMPT_WAIT),
+            (true, Some("bypassPermissions"), UNATTENDED_PROMPT_WAIT),
+            (true, Some("auto"), UNATTENDED_PROMPT_WAIT),
+            (true, Some("dontAsk"), UNATTENDED_PROMPT_WAIT),
+        ];
+        for (subagent, mode, expected) in table {
+            assert_eq!(prompt_wait(subagent, mode), expected, "{subagent} {mode:?}");
+        }
+        assert_eq!(UNATTENDED_PROMPT_WAIT.as_secs(), 590);
+        assert_eq!(PROMPT_WAIT.as_secs(), 86_390);
+        assert_eq!(REPLY_HOOK_TIMEOUT_SECS, 86_400);
     }
 }

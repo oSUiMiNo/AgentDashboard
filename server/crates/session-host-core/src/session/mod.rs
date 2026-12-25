@@ -28,6 +28,7 @@ pub mod lifecycle;
 pub mod model;
 pub mod permission;
 pub mod prompt;
+pub mod prompt_window;
 pub mod pty;
 pub mod relay;
 pub mod rewind;
@@ -1338,7 +1339,7 @@ pub struct Session {
     /// ここに持って見比べる。
     waiting_tree: Mutex<Option<String>>,
     asking: asking::AskingCell,
-    /// いま答えを待っている確認（操作の強化 設計§2）。**同時に1つだけ。**
+    /// 答えを待っている確認の列（操作の強化 設計§2）。画面に出すのは先頭の1件。
     prompt: prompt::PromptCell,
     /// 確認の控え（[`SessionMeta::pending_prompt`]）と配信を、**1つずつ順に**行うための鍵。
     ///
@@ -2925,10 +2926,11 @@ impl Session {
                 });
             }
         }
+        let held = self.asking.owns() || self.prompt.has_shown();
         let mut meta = self.meta.lock().expect("ロックが壊れていない");
         let before = meta.status;
         let now = now_ms();
-        let changed = state::apply_owned(&mut meta, input, now, self.asking.owns());
+        let changed = state::apply_owned(&mut meta, input, now, held);
         self.asking.after_hook(input);
         self.log_notification(input, before, meta.status);
 
@@ -5764,10 +5766,10 @@ impl SessionManager {
                 session.clear_end_report(other);
             }
         }
-        // **答えを待つ確認は、同じカードの次のフックが届いた時点で終わっている。**
-        // ターミナルで答えられた（道具が動いた・ターンが終わった・次の入力が来た）ことは、
-        // このフックの到着でしか分からない（操作の強化 設計§2-4）
-        if let Some(request_id) = session
+        // **持ち主の終わりや同じ呼び出しの道具が動いたことを告げるフックが届いたら、
+        // その確認は終わっている。** ターミナルで答えられたことは、このフックか画面でしか
+        // 分からない（操作の強化 設計§2-4）
+        for request_id in session
             .prompt
             .request_ended_by_hook(input.event, &input.payload)
         {
@@ -5820,25 +5822,17 @@ impl SessionManager {
         self.publish(session, changed);
     }
 
-    /// 権限確認のフックが届いたので、**答えを待つ確認**を出して、返事を待つ口を渡す
+    /// 権限確認のフックが届いたので、**答えを待つ確認**を列へ足して、返事を待つ口を渡す
     /// （操作の強化 設計§2）。
     ///
-    /// 答える先が無いとき（画面が1つも繋がっていない・確認として読めない入力）は
-    /// `None`——受け口は待たずに本文なしで返し、ターミナルのダイアログがそのまま残る。
-    ///
-    /// 同じカードに前の確認があれば、**先に消す**（確認は直列。設計§2-6）。
+    /// 確認として読めない入力は `None`——受け口は待たずに本文なしで返し、ターミナルの
+    /// ダイアログがそのまま残る。画面が繋がっていなくても待つ（後から繋いだ画面や
+    /// CLI が答えられる）。
     pub fn open_prompt(
         self: &Arc<Self>,
         session: &Arc<Session>,
         payload: &serde_json::Value,
     ) -> Option<prompt::PromptWaiter> {
-        if !self.events.prompt_listener_present() {
-            tracing::info!(
-                card_id = %session.card_id,
-                "答える先の画面が無いので、確認は待たずに返します（ターミナルのダイアログが残ります）"
-            );
-            return None;
-        }
         let Some(pending) = prompt::pending_from_payload(payload) else {
             tracing::warn!(
                 card_id = %session.card_id,
@@ -5847,28 +5841,17 @@ impl SessionManager {
             return None;
         };
         let request_id = pending.request_id.clone();
-        // **前の確認は、新しいのを出す前に消す**（設計§2-6）。確認は直列なので、前のはもう
-        // ターミナルで答えられているか、フックが切れている。画面に2つ出さない
-        self.close_prompt(session, None, prompt::PromptEnd::Superseded);
-        let (receiver, displaced) = session
+        let receiver = session
             .prompt
             .open(pending.clone(), prompt::agent_of(payload));
-        if let Some(displaced) = displaced {
-            tracing::info!(
-                card_id = %session.card_id,
-                request_id = %displaced.request_id,
-                kind = displaced.kind.as_str(),
-                tool = %displaced.tool_name,
-                reason = prompt::PromptEnd::Superseded.as_str(),
-                "確認が消えました（同時に出た別の確認に置き換わりました）"
-            );
-        }
         tracing::info!(
             card_id = %session.card_id,
             %request_id,
             kind = pending.kind.as_str(),
             tool = %pending.tool_name,
             suggestions = pending.suggestions.len(),
+            subagent = pending.subagent,
+            queued = session.prompt.len(),
             "確認が出ました（答えを待ちます）"
         );
         session.sync_prompt_meta(self.events.as_ref());
@@ -5933,32 +5916,42 @@ impl SessionManager {
 
     /// 答えを待つ確認を消す。**消したときだけ `true`**（無ければ何も配らない）。
     ///
-    /// `request_id` を渡すと、**いまの確認がそれと同じときだけ**消す。待ちの上限や切断が、
-    /// 後から来た別の確認を消さないため。
+    /// `request_id` を渡すと列の中のその1件だけを、渡さなければ全部を消す。
     pub fn close_prompt(
         &self,
         session: &Session,
         request_id: Option<&str>,
         reason: prompt::PromptEnd,
     ) -> bool {
-        let Some(closed) = session.prompt.close(request_id) else {
-            return false;
+        let closed = match request_id {
+            Some(request_id) => session.prompt.close(request_id).into_iter().collect(),
+            None => session.prompt.close_all(),
         };
-        tracing::info!(
-            card_id = %session.card_id,
-            request_id = %closed.request_id,
-            kind = closed.kind.as_str(),
-            tool = %closed.tool_name,
-            reason = reason.as_str(),
-            "確認が消えました"
-        );
+        if closed.is_empty() {
+            return false;
+        }
+        for prompt in &closed {
+            tracing::info!(
+                card_id = %session.card_id,
+                request_id = %prompt.request_id,
+                kind = prompt.kind.as_str(),
+                tool = %prompt.tool_name,
+                reason = reason.as_str(),
+                limit_secs = reason.limit_secs(),
+                "確認が消えました"
+            );
+        }
         session.sync_prompt_meta(self.events.as_ref());
-        if matches!(reason, prompt::PromptEnd::HookClosed)
+        if matches!(
+            reason,
+            prompt::PromptEnd::HookClosed | prompt::PromptEnd::Hook("Stop" | "StopFailure")
+        ) && !session.prompt.has_shown()
             && session.hand_permission_wait_to_screen()
         {
             tracing::info!(
                 card_id = %session.card_id,
-                "確認のフックが切れたので、権限確認待ちを下ろすかを画面のダイアログで決めます"
+                reason = reason.as_str(),
+                "確認が画面の答えなしに終わったので、権限確認待ちを下ろすかを画面のダイアログで決めます"
             );
         }
         true
@@ -6023,7 +6016,24 @@ impl SessionManager {
             .prompt
             .answer(request_id, |pending| prompt::build_reply(pending, answer))
         {
-            Ok(taken) => taken,
+            Ok(prompt::Answered::Now(taken)) => taken,
+            Ok(prompt::Answered::Again) => {
+                tracing::info!(
+                    %card_id,
+                    %request_id,
+                    answer = answer.as_str(),
+                    "もう受け取った答えがもう一度届きました"
+                );
+                if op.is_some() {
+                    self.events.emit(ServerMessage::PromptResult {
+                        card_id,
+                        op,
+                        ok: true,
+                        message: String::new(),
+                    });
+                }
+                return Ok(());
+            }
             Err(reason) => {
                 tracing::warn!(
                     %card_id,
@@ -6058,7 +6068,9 @@ impl SessionManager {
             });
         }
         session.sync_prompt_meta(self.events.as_ref());
-        if session.release_permission_wait_after_answer(answer, now_ms()) {
+        if !session.prompt.has_shown()
+            && session.release_permission_wait_after_answer(answer, now_ms())
+        {
             self.broadcast_meta(&session);
         }
         Ok(())

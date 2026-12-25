@@ -1,40 +1,48 @@
 //! 構造化ビューから答える確認（操作の強化 設計§2）。
 //!
 //! 権限確認のフック（`PermissionRequest`）の受け口が応答を待っている間だけ存在する
-//! 「いま答えを待っている確認」を、カードごとに**同時に1つだけ**持つ。
+//! 「答えを待っている確認」を、カードごとに**届いた順の列**で持ち、先頭を画面に出す。
 //!
 //! | 部品 | 役目 |
 //! |---|---|
-//! | [`PromptCell`] | 確認1件と、待っている受け口へ返す口（`oneshot`）を1つのロックで持つ |
+//! | [`PromptCell`] | 確認の列と、それぞれの受け口へ返す口（`oneshot`）を1つのロックで持つ |
 //! | [`build_reply`] | 画面の答え（[`PromptAnswer`]）を、フックが返す JSON に直す（純粋関数） |
 //! | [`PendingPrompt`] の組み立て | フックの入力（`tool_name`・`tool_input`・`permission_suggestions`）から作る |
 //!
 //! **許可・拒否は必ず要求 ID（`request_id`）で行う。** 画面の文字が合ったことを根拠に
 //! しない（設計§5）。古い画面の答えが別の確認に当たらないよう、合わなければ断る。
 
-use super::{Session, SessionManager, now_ms};
+use super::{
+    Session, SessionManager, activity, now_ms,
+    prompt_window::{self, PromptWindow},
+};
 use crate::state::HookEvent;
-use protocol::{PendingPrompt, PlanApproveMode, PromptAnswer, PromptKind, QuestionAnswer};
+use protocol::{
+    PendingPrompt, PlanApproveMode, PromptAnswer, PromptKind, QuestionAnswer, SessionStatus,
+    Timestamp, ws::ServerMessage,
+};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::oneshot;
+
+const ANSWERED_KEPT: usize = 16;
+const WINDOW_GONE_MS: i64 = 1_500;
 
 /// 確認が消えた理由。**記録（ログ）に出す綴りでもある。**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptEnd {
     /// 画面から答えが届いた
     Answered,
-    /// 同じカードに次の確認が来た（確認は直列なので、前のはもう終わっている）
-    Superseded,
-    /// 同じカードの別のフックが届いた（ターミナルで答えられた・次の道具・ターンの終わり）
+    /// 持ち主の終わりや、同じ呼び出しの道具が動いたことを告げるフックが届いた
     Hook(&'static str),
     /// フックのプロセスが切れた（ターミナルで「No」と答えた・フックが落ちた）
     HookClosed,
-    /// 待ちの上限に達した
-    Timeout,
+    /// 待ちの上限に達した（中身は使った上限）
+    Timeout(Duration),
     /// セッションが終わった
     SessionEnded,
 }
@@ -43,11 +51,17 @@ impl PromptEnd {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Answered => "answered",
-            Self::Superseded => "superseded",
             Self::Hook(event) => event,
             Self::HookClosed => "hook_closed",
-            Self::Timeout => "timeout",
+            Self::Timeout(_) => "timeout",
             Self::SessionEnded => "session_ended",
+        }
+    }
+
+    pub fn limit_secs(self) -> Option<u64> {
+        match self {
+            Self::Timeout(limit) => Some(limit.as_secs()),
+            _ => None,
         }
     }
 }
@@ -65,6 +79,20 @@ struct Held {
     prompt: PendingPrompt,
     agent_id: Option<String>,
     reply: oneshot::Sender<Reply>,
+    window: WindowSight,
+}
+
+#[derive(Default)]
+struct WindowSight {
+    seen: bool,
+    missing_since: Option<Timestamp>,
+    hidden: bool,
+}
+
+#[derive(Default)]
+struct Queue {
+    held: VecDeque<Held>,
+    answered: VecDeque<String>,
 }
 
 pub fn agent_of(payload: &Value) -> Option<String> {
@@ -78,7 +106,12 @@ pub fn agent_of(payload: &Value) -> Option<String> {
 fn same_call(prompt: &PendingPrompt, payload: &Value) -> bool {
     let name = payload.get("tool_name").and_then(Value::as_str);
     let input = payload.get("tool_input").unwrap_or(&Value::Null);
-    name == Some(prompt.tool_name.as_str()) && *input == prompt.tool_input
+    name == Some(prompt.tool_name.as_str())
+        && match prompt.kind {
+            PromptKind::Question => input.get("questions") == prompt.tool_input.get("questions"),
+            PromptKind::Plan => true,
+            PromptKind::Permission => *input == prompt.tool_input,
+        }
 }
 
 pub fn hook_ends_prompt(
@@ -89,107 +122,305 @@ pub fn hook_ends_prompt(
 ) -> bool {
     let same_actor = agent_of(payload).as_deref() == prompt_agent;
     match event {
-        HookEvent::Stop
-        | HookEvent::StopFailure
-        | HookEvent::UserPromptSubmit
-        | HookEvent::SessionEnd => true,
+        HookEvent::SessionEnd => true,
+        HookEvent::Stop | HookEvent::StopFailure | HookEvent::UserPromptSubmit => {
+            prompt_agent.is_none()
+        }
+        HookEvent::SubagentStop => prompt_agent.is_some() && same_actor,
         HookEvent::PostToolUse => same_actor && same_call(prompt, payload),
-        HookEvent::PreToolUse => same_actor && !same_call(prompt, payload),
         _ => false,
     }
 }
 
-/// カードごとの、いま答えを待っている確認。
+/// 答えを渡した結果。
+#[derive(Debug)]
+pub enum Answered {
+    /// いま受け口へ渡して、列から外した確認
+    Now(Box<PendingPrompt>),
+    /// もう答えた確認への二度目の答え（つなぎ直しの送り直し）
+    Again,
+}
+
+/// 窓を見た結果、画面の出し方が変わったもの。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WindowVerdict {
+    /// 窓が消えたので表示を下ろした確認
+    pub hidden: Vec<String>,
+    /// 窓がまた見えたので表示を戻した確認
+    pub restored: Vec<String>,
+    /// 理由か残り時間が足された
+    pub noticed: bool,
+}
+
+impl WindowVerdict {
+    fn changed(&self) -> bool {
+        !self.hidden.is_empty() || !self.restored.is_empty() || self.noticed
+    }
+}
+
+/// カードごとの、答えを待っている確認の列。
 ///
 /// 確認の中身（[`PendingPrompt`]）と返す口を**同じロックで**持つので、「確認はあるのに
 /// 返す先が無い」「返す先はあるのに確認が消えている」形が作れない。
 #[derive(Default)]
 pub struct PromptCell {
-    held: Mutex<Option<Held>>,
+    queue: Mutex<Queue>,
+    screen: Mutex<Option<(u64, Option<PromptWindow>, bool)>>,
 }
 
 impl PromptCell {
-    /// 新しい確認を置く。**前の確認があれば、先に消す**（確認は直列。設計§2-6）。
-    ///
-    /// 戻り値は（返事を待つ口, 追い出した前の確認）。
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue.lock().expect("ロックが壊れていない")
+    }
+
+    /// 新しい確認を列の後ろへ置き、返事を待つ口を返す。
     pub fn open(
         &self,
         prompt: PendingPrompt,
         agent_id: Option<String>,
-    ) -> (oneshot::Receiver<Reply>, Option<PendingPrompt>) {
+    ) -> oneshot::Receiver<Reply> {
         let (reply, receiver) = oneshot::channel();
-        let previous = self
-            .held
-            .lock()
-            .expect("ロックが壊れていない")
-            .replace(Held {
-                prompt,
-                agent_id,
-                reply,
-            });
-        let displaced = previous.map(|held| {
-            let _ = held.reply.send(Reply::Gone);
-            held.prompt
+        self.lock().held.push_back(Held {
+            prompt,
+            agent_id,
+            reply,
+            window: WindowSight::default(),
         });
-        (receiver, displaced)
+        receiver
     }
 
-    /// いまの確認の写し。
+    /// 画面に出す確認（表示を下ろしていないものの先頭）の写し。`waiting` は後ろの件数。
     pub fn current(&self) -> Option<PendingPrompt> {
-        self.held
-            .lock()
-            .expect("ロックが壊れていない")
-            .as_ref()
-            .map(|held| held.prompt.clone())
+        let queue = self.lock();
+        let mut shown = queue.held.iter().filter(|held| !held.window.hidden);
+        let mut head = shown.next()?.prompt.clone();
+        head.waiting = u32::try_from(shown.count()).unwrap_or(u32::MAX);
+        Some(head)
     }
 
-    pub fn request_ended_by_hook(&self, event: HookEvent, payload: &Value) -> Option<String> {
-        let held = self.held.lock().expect("ロックが壊れていない");
-        let held = held.as_ref()?;
-        hook_ends_prompt(event, payload, &held.prompt, held.agent_id.as_deref())
-            .then(|| held.prompt.request_id.clone())
+    pub fn has_shown(&self) -> bool {
+        self.lock().held.iter().any(|held| !held.window.hidden)
     }
 
-    /// 確認を取り出して、待っている受け口へ「返せる答えは無い」と答える。
-    ///
-    /// `request_id` を渡したときは、**いまの確認がそれと一致するときだけ**取り出す
-    /// （待ちの上限や切断が、後から来た別の確認を消さないため）。
-    pub fn close(&self, request_id: Option<&str>) -> Option<PendingPrompt> {
-        let mut held = self.held.lock().expect("ロックが壊れていない");
-        if let Some(wanted) = request_id
-            && held
-                .as_ref()
-                .is_none_or(|held| held.prompt.request_id != wanted)
-        {
-            return None;
-        }
-        let taken = held.take()?;
+    pub fn len(&self) -> usize {
+        self.lock().held.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().held.is_empty()
+    }
+
+    /// このフックで終わる確認の要求 ID。道具の後フックは呼び出し1つぶんなので1件だけ。
+    pub fn request_ended_by_hook(&self, event: HookEvent, payload: &Value) -> Vec<String> {
+        let limit = if event == HookEvent::PostToolUse {
+            1
+        } else {
+            usize::MAX
+        };
+        self.lock()
+            .held
+            .iter()
+            .filter(|held| hook_ends_prompt(event, payload, &held.prompt, held.agent_id.as_deref()))
+            .take(limit)
+            .map(|held| held.prompt.request_id.clone())
+            .collect()
+    }
+
+    /// 要求 ID の確認を列から外して、待っている受け口へ「返せる答えは無い」と答える。
+    pub fn close(&self, request_id: &str) -> Option<PendingPrompt> {
+        let taken = {
+            let mut queue = self.lock();
+            let at = queue
+                .held
+                .iter()
+                .position(|held| held.prompt.request_id == request_id)?;
+            queue.held.remove(at)?
+        };
         let _ = taken.reply.send(Reply::Gone);
         Some(taken.prompt)
     }
 
-    /// 答えを返して、確認を取り出す。**要求 ID が合わなければ何も動かさず `Err`。**
+    /// 列の全部を外して、それぞれの受け口へ「返せる答えは無い」と答える。
+    pub fn close_all(&self) -> Vec<PendingPrompt> {
+        let taken: Vec<Held> = self.lock().held.drain(..).collect();
+        taken
+            .into_iter()
+            .map(|held| {
+                let _ = held.reply.send(Reply::Gone);
+                held.prompt
+            })
+            .collect()
+    }
+
+    /// 答えを返して、確認を列から外す。**要求 ID が合わなければ何も動かさず `Err`。**
     ///
-    /// `make` には、いまの確認を渡す。答えがその確認に合わない（種類違い・範囲外）ときは
+    /// `make` には、その確認を渡す。答えがその確認に合わない（種類違い・範囲外）ときは
     /// `Err` を返してよい——**そのときも確認は残す**（画面はもう一度答えられる）。
     pub fn answer(
         &self,
         request_id: &str,
         make: impl FnOnce(&PendingPrompt) -> Result<String, String>,
-    ) -> Result<PendingPrompt, String> {
-        let mut held = self.held.lock().expect("ロックが壊れていない");
-        let Some(current) = held.as_ref() else {
-            return Err(NO_PENDING.to_string());
+    ) -> Result<Answered, String> {
+        let mut queue = self.lock();
+        let Some(at) = queue
+            .held
+            .iter()
+            .position(|held| held.prompt.request_id == request_id)
+        else {
+            if queue.answered.iter().any(|id| id == request_id) {
+                return Ok(Answered::Again);
+            }
+            return Err(if queue.held.is_empty() {
+                NO_PENDING.to_string()
+            } else {
+                STALE_PROMPT.to_string()
+            });
         };
-        if current.prompt.request_id != request_id {
-            return Err(STALE_PROMPT.to_string());
-        }
-        let body = make(&current.prompt)?;
-        let taken = held.take().expect("直前に在ることを確かめた");
+        let body = make(&queue.held[at].prompt)?;
+        let taken = queue.held.remove(at).expect("直前に在ることを確かめた");
         if taken.reply.send(Reply::Body(body)).is_err() {
             return Err(HOOK_GONE.to_string());
         }
-        Ok(taken.prompt)
+        queue.answered.push_back(taken.prompt.request_id.clone());
+        if queue.answered.len() > ANSWERED_KEPT {
+            queue.answered.pop_front();
+        }
+        Ok(Answered::Now(Box::new(taken.prompt)))
+    }
+
+    /// 端末の窓と突き合わせる相手（親の会話の、窓と照らせる道具の確認）があるか。
+    pub fn wants_window(&self) -> bool {
+        self.lock().held.iter().any(|held| {
+            held.agent_id.is_none() && prompt_window::binds_tool(&held.prompt.tool_name)
+        })
+    }
+
+    /// 窓を1回見た結果を当てる。窓は、中身が合う確認の先頭1件にだけ結び付ける。
+    ///
+    /// 一度見た窓が [`WINDOW_GONE_MS`] 続けて無く、作業中の印か、ほかの確認の窓が出ていたら、
+    /// その確認の**表示だけ**を下ろす。受け口は残すので、後から答えも届くし、窓がまた見えれば表示を戻す。
+    pub fn observe_window(
+        &self,
+        window: Option<&PromptWindow>,
+        running: bool,
+        now: Timestamp,
+    ) -> WindowVerdict {
+        let mut verdict = WindowVerdict::default();
+        let mut queue = self.lock();
+        let bound = window.and_then(|window| {
+            queue
+                .held
+                .iter()
+                .position(|held| held.agent_id.is_none() && window.matches(&held.prompt))
+        });
+        for (at, held) in queue.held.iter_mut().enumerate() {
+            if Some(at) == bound {
+                held.window.seen = true;
+                held.window.missing_since = None;
+                if held.window.hidden {
+                    held.window.hidden = false;
+                    verdict.restored.push(held.prompt.request_id.clone());
+                }
+                if let Some(window) = window {
+                    verdict.noticed |= window.fill(&mut held.prompt.notice, now);
+                }
+                continue;
+            }
+            if !held.window.seen || held.window.hidden {
+                continue;
+            }
+            let since = *held.window.missing_since.get_or_insert(now);
+            if (running || bound.is_some()) && now.saturating_sub(since) >= WINDOW_GONE_MS {
+                held.window.hidden = true;
+                verdict.hidden.push(held.prompt.request_id.clone());
+            }
+        }
+        verdict
+    }
+}
+
+impl Session {
+    /// 端末の窓を見て、親の会話の確認に理由と残り時間を足し、端末で答えられた表示を下ろす。
+    ///
+    /// 突き合わせる確認が無ければ画面を描かない。描き直すのは端末が動いたときだけ。
+    pub(super) fn watch_prompt_window(&self, now: Timestamp) {
+        if !self.prompt.wants_window() {
+            return;
+        }
+        let verdict = {
+            let mark = self.scrollback_mark();
+            let mut screen = self.prompt.screen.lock().expect("ロックが壊れていない");
+            let stale = screen.as_ref().is_none_or(|(read, _, _)| *read != mark);
+            if stale {
+                let (window, running) = self.read_prompt_window();
+                *screen = Some((mark, window, running));
+            }
+            let (_, window, running) = screen.as_ref().expect("直前に読んだ");
+            self.prompt.observe_window(window.as_ref(), *running, now)
+        };
+        if !verdict.changed() {
+            return;
+        }
+        for request_id in &verdict.hidden {
+            tracing::info!(
+                card_id = %self.card_id,
+                %request_id,
+                reason = "screen_answered",
+                "端末の確認の窓が消えたので、確認の表示を下ろしました（受け口は残します）"
+            );
+        }
+        for request_id in &verdict.restored {
+            tracing::info!(
+                card_id = %self.card_id,
+                %request_id,
+                "端末の確認の窓がまた見えたので、確認の表示を戻しました"
+            );
+        }
+        self.sync_prompt_meta(self.events.as_ref());
+        let shown = self.prompt.has_shown();
+        let moved = {
+            let mut meta = self.meta.lock().expect("ロックが壊れていない");
+            let next = match meta.status {
+                SessionStatus::WaitingPermission if !shown && !verdict.hidden.is_empty() => {
+                    Some(SessionStatus::Working)
+                }
+                SessionStatus::Working if !verdict.restored.is_empty() => {
+                    Some(SessionStatus::WaitingPermission)
+                }
+                _ => None,
+            };
+            if let Some(next) = next {
+                meta.status = next;
+                meta.last_activity_at = now;
+            }
+            next.is_some()
+        };
+        if moved {
+            let (status, subagent_active, last_activity_at) = self.status_snapshot();
+            self.events.emit(ServerMessage::Status {
+                card_id: self.card_id,
+                status,
+                subagent_active,
+                last_activity_at,
+                op: None,
+            });
+        }
+    }
+
+    fn read_prompt_window(&self) -> (Option<PromptWindow>, bool) {
+        let (cols, rows) = *self.terminal_size.lock().expect("ロックが壊れていない");
+        let payload = self.ring.lock().expect("ロックが壊れていない").snapshot();
+        let parser = activity::render_parser(&payload, cols, rows);
+        let lines: Vec<String> = parser
+            .screen()
+            .rows(0, cols.max(1))
+            .map(|line| line.trim_end().to_string())
+            .collect();
+        let running = lines.iter().any(|line| activity::is_running_line(line));
+        (
+            prompt_window::read_window(&lines, usize::from(cols.max(1))),
+            running,
+        )
     }
 }
 
@@ -246,7 +477,7 @@ impl PromptWaiter {
                 self.guard.manager.close_prompt(
                     &self.guard.session,
                     Some(&self.guard.request_id),
-                    PromptEnd::Timeout,
+                    PromptEnd::Timeout(limit),
                 );
                 Reply::Gone
             }
@@ -293,6 +524,16 @@ pub fn pending_from_payload(payload: &Value) -> Option<PendingPrompt> {
             .and_then(Value::as_str)
             .map(str::to_string),
         requested_at: now_ms(),
+        agent_type: agent_of(payload).and_then(|_| {
+            payload
+                .get("agent_type")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+        }),
+        subagent: agent_of(payload).is_some(),
+        waiting: 0,
+        notice: None,
     })
 }
 
@@ -396,6 +637,23 @@ fn question_answers(
     Ok(map)
 }
 
+/// 拒否したのが利用者だと Claude に伝える文。
+///
+/// 文を付けないと、Claude Code は「Permission denied by hook」とだけ伝え、Claude は
+/// 「フックに止められた」と読む（2.1.358 で実測）。言い回しは、端末で拒否したときの文に合わせる。
+fn denial_text(reason: Option<&str>, subagent: bool) -> String {
+    let rejected = "The user doesn't want to proceed with this tool use. The user rejected it themselves; this was not an automatic block.";
+    match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+        Some(reason) => format!("{rejected} The user said: {reason}"),
+        None if subagent => format!(
+            "{rejected} Do not retry it. Try a different approach, or report to your caller that the user rejected it."
+        ),
+        None => format!(
+            "{rejected} STOP what you are doing and wait for the user to tell you how to proceed."
+        ),
+    }
+}
+
 /// 画面の答えを、フックが標準出力へ返す JSON（文字列）に直す。
 ///
 /// | 確認の種類 | 受け付ける答え | 返す形 |
@@ -404,7 +662,7 @@ fn question_answers(
 /// | 権限 | `allow` | `allow`（`suggestion` があれば `updatedPermissions`） |
 /// | プラン | `plan_approve` | `allow`＋`updatedInput`（元の入力）＋`updatedPermissions`（`setMode`） |
 /// | プラン | `plan_revise` | `deny`＋`message` |
-/// | どれでも | `deny` | `deny`（`message`・`interrupt`） |
+/// | どれでも | `deny` | `deny`＋`message`（利用者が断ったことと理由。[`denial_text`]）・`interrupt` |
 ///
 /// **種類に合わない答えは `Err`**（古い画面や作り間違いで、質問を「許可」しないため）。
 pub fn build_reply(prompt: &PendingPrompt, answer: &PromptAnswer) -> Result<String, String> {
@@ -453,10 +711,10 @@ pub fn build_reply(prompt: &PendingPrompt, answer: &PromptAnswer) -> Result<Stri
             json!({ "behavior": "deny", "message": message })
         }
         (_, PromptAnswer::Deny { message, interrupt }) => {
-            let mut decision = json!({ "behavior": "deny" });
-            if let Some(message) = message.as_ref().filter(|message| !message.is_empty()) {
-                decision["message"] = json!(message);
-            }
+            let mut decision = json!({
+                "behavior": "deny",
+                "message": denial_text(message.as_deref(), prompt.subagent),
+            });
             if *interrupt {
                 decision["interrupt"] = json!(true);
             }
@@ -610,49 +868,40 @@ mod tests {
     }
 
     #[test]
-    fn 拒否は理由と中断を付けたときだけ付ける() {
+    fn 拒否は利用者が断ったことと理由を伝える() {
+        let deny = |prompt: &PendingPrompt, message: Option<&str>, interrupt: bool| {
+            決定(
+                &build_reply(
+                    prompt,
+                    &PromptAnswer::Deny {
+                        message: message.map(str::to_string),
+                        interrupt,
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let text = |decision: &Value| decision["message"].as_str().unwrap().to_string();
         let prompt = 権限();
-        let bare = 決定(
-            &build_reply(
-                &prompt,
-                &PromptAnswer::Deny {
-                    message: None,
-                    interrupt: false,
-                },
-            )
-            .unwrap(),
-        );
-        assert_eq!(bare, json!({"behavior": "deny"}));
 
-        let full = 決定(
-            &build_reply(
-                &prompt,
-                &PromptAnswer::Deny {
-                    message: Some("やめて".to_string()),
-                    interrupt: true,
-                },
-            )
-            .unwrap(),
-        );
-        assert_eq!(
-            full,
-            json!({"behavior": "deny", "message": "やめて", "interrupt": true})
-        );
+        for bare in [deny(&prompt, None, false), deny(&prompt, Some(" "), false)] {
+            assert_eq!(bare["behavior"], "deny");
+            assert!(
+                text(&bare).starts_with("The user doesn't want to proceed with this tool use.")
+            );
+            assert!(text(&bare).contains("wait for the user"));
+            assert_eq!(bare.get("interrupt"), None);
+        }
 
-        let empty_message = 決定(
-            &build_reply(
-                &prompt,
-                &PromptAnswer::Deny {
-                    message: Some(String::new()),
-                    interrupt: false,
-                },
-            )
-            .unwrap(),
-        );
-        assert_eq!(
-            empty_message,
-            json!({"behavior": "deny"}),
-            "空の理由は付けない"
+        let full = deny(&prompt, Some("やめて"), true);
+        assert!(text(&full).ends_with("The user said: やめて"));
+        assert_eq!(full["interrupt"], true);
+
+        let mut helper = 権限();
+        helper.subagent = true;
+        assert!(
+            text(&deny(&helper, None, false)).contains("report to your caller"),
+            "作業役は利用者を待てないので、親へ返させる"
         );
     }
 
@@ -844,16 +1093,11 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 権限();
         let request_id = prompt.request_id.clone();
-        let (mut receiver, displaced) = cell.open(prompt, None);
-        assert!(displaced.is_none());
+        let mut receiver = cell.open(prompt, None);
         assert!(receiver.try_recv().is_err(), "答えるまでは何も来ない");
 
-        let taken = cell
-            .answer(&request_id, |prompt| {
-                build_reply(prompt, &PromptAnswer::Allow { suggestion: None })
-            })
-            .expect("答えられること");
-        assert_eq!(taken.request_id, request_id);
+        let taken = 許可する(&cell, &request_id);
+        assert!(matches!(taken, Answered::Now(ref p) if p.request_id == request_id));
         match receiver.try_recv().expect("返事が来ていること") {
             Reply::Body(text) => assert_eq!(決定(&text)["behavior"], "allow"),
             Reply::Gone => panic!("本文が来るはず"),
@@ -861,11 +1105,18 @@ mod tests {
         assert!(cell.current().is_none(), "答えたら確認は消える");
     }
 
+    fn 許可する(cell: &PromptCell, request_id: &str) -> Answered {
+        cell.answer(request_id, |prompt| {
+            build_reply(prompt, &PromptAnswer::Allow { suggestion: None })
+        })
+        .expect("答えられること")
+    }
+
     #[test]
     fn 要求idが違えば答えを捨てて確認は残す() {
         let cell = PromptCell::default();
         let prompt = 権限();
-        let (mut receiver, _) = cell.open(prompt.clone(), None);
+        let mut receiver = cell.open(prompt.clone(), None);
         let err = cell
             .answer("古いid", |_| Ok("{}".to_string()))
             .expect_err("断られること");
@@ -879,7 +1130,7 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 権限();
         let id = prompt.request_id.clone();
-        let (receiver, _) = cell.open(prompt, None);
+        let receiver = cell.open(prompt, None);
         drop(receiver);
         let err = cell
             .answer(&id, |_| Ok("{}".to_string()))
@@ -902,7 +1153,7 @@ mod tests {
         let cell = PromptCell::default();
         let prompt = 質問();
         let id = prompt.request_id.clone();
-        let (mut receiver, _) = cell.open(prompt, None);
+        let mut receiver = cell.open(prompt, None);
         assert!(
             cell.answer(&id, |prompt| build_reply(
                 prompt,
@@ -915,30 +1166,282 @@ mod tests {
     }
 
     #[test]
-    fn 次の確認は前の確認を追い出して受け口へ返せる答えは無いと伝える() {
+    fn 同じ持ち主でも別の持ち主でも届いた順に並び先頭と残りの件数を出す() {
         let cell = PromptCell::default();
-        let first = 権限();
-        let (mut first_receiver, _) = cell.open(first.clone(), None);
-        let second = プラン();
-        let (_second_receiver, displaced) = cell.open(second.clone(), None);
-        assert_eq!(displaced, Some(first));
-        assert!(matches!(
-            first_receiver.try_recv().expect("前の受け口へ伝わる"),
-            Reply::Gone
-        ));
-        assert_eq!(cell.current(), Some(second));
+        let prompts = [権限(), プラン(), 質問()];
+        let mut receivers: Vec<_> = prompts
+            .iter()
+            .enumerate()
+            .map(|(at, prompt)| cell.open(prompt.clone(), (at == 1).then(|| "sub".to_string())))
+            .collect();
+        let head = cell.current().expect("先頭");
+        assert_eq!(head.request_id, prompts[0].request_id);
+        assert_eq!(head.waiting, 2);
+        for receiver in &mut receivers {
+            assert!(receiver.try_recv().is_err(), "誰も追い出されない");
+        }
+        assert!(cell.close(&prompts[1].request_id).is_some(), "真ん中を外す");
+        assert!(matches!(receivers[1].try_recv(), Ok(Reply::Gone)));
+        let head = cell.current().expect("先頭");
+        assert_eq!(head.request_id, prompts[0].request_id, "先頭は動かない");
+        assert_eq!(head.waiting, 1);
+        許可する(&cell, &prompts[0].request_id);
+        let head = cell.current().expect("次が出る");
+        assert_eq!(head.request_id, prompts[2].request_id);
+        assert_eq!(head.waiting, 0);
     }
 
     #[test]
-    fn 閉じるときは要求idが合うときだけ取り出す() {
+    fn 列の途中の確認にも答えられる() {
+        let cell = PromptCell::default();
+        let first = 権限();
+        let second = 権限();
+        let mut a = cell.open(first.clone(), None);
+        let mut b = cell.open(second.clone(), Some("sub".to_string()));
+        許可する(&cell, &second.request_id);
+        assert!(matches!(b.try_recv(), Ok(Reply::Body(_))));
+        assert!(a.try_recv().is_err());
+        assert_eq!(cell.current().map(|p| p.request_id), Some(first.request_id));
+    }
+
+    #[test]
+    fn 同じ答えがもう一度届いたら成功と分かり覚えるのは直近の16件() {
+        let cell = PromptCell::default();
+        let ids: Vec<String> = (0..17)
+            .map(|_| {
+                let prompt = 権限();
+                let id = prompt.request_id.clone();
+                let receiver = cell.open(prompt, None);
+                許可する(&cell, &id);
+                drop(receiver);
+                id
+            })
+            .collect();
+        assert!(matches!(
+            cell.answer(&ids[16], |_| Err("呼ばれない".to_string())),
+            Ok(Answered::Again)
+        ));
+        assert!(matches!(
+            cell.answer(&ids[1], |_| Err("呼ばれない".to_string())),
+            Ok(Answered::Again)
+        ));
+        assert_eq!(
+            cell.answer(&ids[0], |_| Ok("{}".to_string())).unwrap_err(),
+            NO_PENDING
+        );
+    }
+
+    #[test]
+    fn 閉じるときは要求idが合う1件だけを取り出し全部閉じれば空になる() {
         let cell = PromptCell::default();
         let prompt = 権限();
         let id = prompt.request_id.clone();
-        let (mut receiver, _) = cell.open(prompt, None);
-        assert!(cell.close(Some("別のid")).is_none(), "別の確認は消さない");
+        let mut receiver = cell.open(prompt, None);
+        assert!(cell.close("別のid").is_none(), "別の確認は消さない");
         assert!(cell.current().is_some());
-        assert_eq!(cell.close(Some(&id)).map(|p| p.request_id), Some(id));
+        assert_eq!(cell.close(&id).map(|p| p.request_id), Some(id));
         assert!(matches!(receiver.try_recv().unwrap(), Reply::Gone));
-        assert!(cell.close(None).is_none(), "空のときは何も無い");
+        let mut a = cell.open(権限(), None);
+        let mut b = cell.open(権限(), Some("sub".to_string()));
+        assert_eq!(cell.close_all().len(), 2);
+        assert!(matches!(a.try_recv(), Ok(Reply::Gone)));
+        assert!(matches!(b.try_recv(), Ok(Reply::Gone)));
+        assert!(cell.is_empty());
+    }
+
+    #[test]
+    fn 終わりの合図は持ち主ごとに効き道具の前フックでは終わらない() {
+        let cell = PromptCell::default();
+        let parent = 権限();
+        let child = 権限();
+        let _a = cell.open(parent.clone(), None);
+        let _b = cell.open(child.clone(), Some("sub-1".to_string()));
+        let both = vec![parent.request_id.clone(), child.request_id.clone()];
+        let ended = |event, payload: Value| cell.request_ended_by_hook(event, &payload);
+        for event in [
+            HookEvent::Stop,
+            HookEvent::StopFailure,
+            HookEvent::UserPromptSubmit,
+        ] {
+            assert_eq!(
+                ended(event, json!({})),
+                std::slice::from_ref(&parent.request_id)
+            );
+        }
+        assert_eq!(ended(HookEvent::SessionEnd, json!({})), both);
+        assert_eq!(
+            ended(HookEvent::SubagentStop, json!({"agent_id": "sub-1"})),
+            std::slice::from_ref(&child.request_id)
+        );
+        assert!(ended(HookEvent::SubagentStop, json!({"agent_id": "sub-2"})).is_empty());
+        assert!(ended(HookEvent::SubagentStop, json!({})).is_empty());
+        let other = json!({"tool_name": "Read", "tool_input": {"file_path": "/a"}});
+        assert!(ended(HookEvent::PreToolUse, other).is_empty());
+        let same = json!({"tool_name": parent.tool_name, "tool_input": parent.tool_input});
+        assert!(ended(HookEvent::PreToolUse, same.clone()).is_empty());
+        assert_eq!(
+            ended(HookEvent::PostToolUse, same),
+            std::slice::from_ref(&parent.request_id)
+        );
+    }
+
+    #[test]
+    fn 同じ呼び出しが2件並んでいても道具の後フックは1件だけ外す() {
+        let cell = PromptCell::default();
+        let first = 権限();
+        let second = 権限();
+        let _a = cell.open(first.clone(), None);
+        let _b = cell.open(second, None);
+        let same = json!({"tool_name": first.tool_name, "tool_input": first.tool_input});
+        assert_eq!(
+            cell.request_ended_by_hook(HookEvent::PostToolUse, &same),
+            [first.request_id]
+        );
+    }
+
+    #[test]
+    fn 端末で答えた質問と計画は答えの足された後フックでも終わる() {
+        let question = 質問();
+        let mut answered = question.tool_input.clone();
+        answered["answers"] = json!({"色は？": "赤"});
+        assert!(hook_ends_prompt(
+            HookEvent::PostToolUse,
+            &json!({"tool_name": "AskUserQuestion", "tool_input": answered}),
+            &question,
+            None
+        ));
+        assert!(!hook_ends_prompt(
+            HookEvent::PostToolUse,
+            &json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": []}}),
+            &question,
+            None
+        ));
+        assert!(hook_ends_prompt(
+            HookEvent::PostToolUse,
+            &json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "直した"}}),
+            &プラン(),
+            None
+        ));
+    }
+
+    fn 窓(command: &str) -> PromptWindow {
+        let rule = "─".repeat(40);
+        let dashed = "╌".repeat(40);
+        let screen = format!(
+            "{rule}\n Bash command\n 説明\n{dashed}\n {command}\n{dashed}\n\n │ 理由。\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No"
+        );
+        let lines: Vec<String> = screen.lines().map(str::to_string).collect();
+        prompt_window::read_window(&lines, 40).expect("窓")
+    }
+
+    #[test]
+    fn 一度見た窓が消えて作業中の印が出たら表示だけを下ろし見えたら戻す() {
+        let cell = PromptCell::default();
+        let prompt = 権限();
+        let id = prompt.request_id.clone();
+        let mut receiver = cell.open(prompt, None);
+        let shown = 窓("ls -la");
+        let gone = |running, now| cell.observe_window(None, running, now);
+
+        assert_eq!(
+            gone(true, 0),
+            WindowVerdict::default(),
+            "見る前の不在は数えない"
+        );
+        assert_eq!(gone(true, 10_000), WindowVerdict::default());
+        assert!(cell.observe_window(Some(&shown), false, 10_000).noticed);
+        assert_eq!(
+            cell.current().and_then(|p| p.notice).map(|n| n.reason),
+            Some(vec!["理由。".to_string()])
+        );
+        assert_eq!(gone(true, 11_000), WindowVerdict::default());
+        assert_eq!(gone(true, 12_499), WindowVerdict::default(), "1.5秒の手前");
+        assert_eq!(
+            gone(false, 20_000),
+            WindowVerdict::default(),
+            "作業中でなければ残す"
+        );
+        assert_eq!(gone(true, 20_000).hidden, std::slice::from_ref(&id));
+        assert!(cell.current().is_none());
+        assert!(!cell.has_shown());
+        assert_eq!(cell.len(), 1, "受け口は残す");
+        assert!(receiver.try_recv().is_err(), "返事は返さない");
+
+        let back = cell.observe_window(Some(&shown), false, 21_000);
+        assert_eq!(back.restored, std::slice::from_ref(&id));
+        assert!(cell.current().is_some());
+
+        gone(true, 30_000);
+        assert_eq!(gone(true, 31_500).hidden, std::slice::from_ref(&id));
+        許可する(&cell, &id);
+        assert!(
+            matches!(receiver.try_recv(), Ok(Reply::Body(_))),
+            "隠した確認にも答えが届く"
+        );
+    }
+
+    #[test]
+    fn 次の確認の窓に替わったら前の確認の表示は作業中の印が無くても下ろす() {
+        let cell = PromptCell::default();
+        let first = 権限();
+        let mut second = 権限();
+        second.request_id = "次".to_string();
+        second.tool_input = json!({ "command": "cat memo.md" });
+        let gone = first.request_id.clone();
+        let _a = cell.open(first, None);
+        let _b = cell.open(second, None);
+
+        cell.observe_window(Some(&窓("ls -la")), false, 0);
+        let next = 窓("cat memo.md");
+        assert!(
+            cell.observe_window(Some(&next), false, 1_000)
+                .hidden
+                .is_empty()
+        );
+        assert_eq!(
+            cell.observe_window(Some(&next), false, 2_500).hidden,
+            std::slice::from_ref(&gone)
+        );
+        assert_eq!(
+            cell.current().map(|prompt| prompt.request_id),
+            Some("次".to_string())
+        );
+    }
+
+    #[test]
+    fn 合わない窓と作業役の確認には何もしない() {
+        let cell = PromptCell::default();
+        let _a = cell.open(権限(), Some("sub".to_string()));
+        assert!(!cell.wants_window());
+        let other = 窓("rm -rf build");
+        let _b = cell.open(権限(), None);
+        assert!(cell.wants_window());
+        assert_eq!(
+            cell.observe_window(Some(&other), true, 0),
+            WindowVerdict::default()
+        );
+        assert!(cell.observe_window(Some(&窓("ls -la")), true, 0).noticed);
+        assert_eq!(
+            cell.current().and_then(|p| p.notice),
+            None,
+            "先頭は作業役の確認"
+        );
+    }
+
+    #[test]
+    fn 作業役の確認には名前と印が付く() {
+        let child = pending_from_payload(&json!({
+            "tool_name": "Bash", "agent_id": "a1", "agent_type": "general-purpose"
+        }))
+        .unwrap();
+        assert!(child.subagent);
+        assert_eq!(child.agent_type.as_deref(), Some("general-purpose"));
+        let named =
+            pending_from_payload(&json!({"tool_name": "Bash", "agent_type": "custom"})).unwrap();
+        assert!(!named.subagent);
+        assert_eq!(
+            named.agent_type, None,
+            "agent_id の無い確認は親の会話のもの"
+        );
     }
 }

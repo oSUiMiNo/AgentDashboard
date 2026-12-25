@@ -230,6 +230,7 @@ fn 中継() -> protocol::ScreenRelay {
         fading: false,
         rev: Some(1),
         styled: None,
+        decides: false,
     }
 }
 

@@ -286,7 +286,8 @@ pub enum ClientMessage {
     /// `key` は `up`・`down`・`left`・`right`・`tab`・`shift+tab`・`enter`・`esc`・`space`・
     /// `backspace`・`delete`・`home`・`end`・`pageup`・`pagedown`・`1`〜`9`・`ctrl+a`〜`ctrl+z`
     /// （`c`・`d`・`g`・`z` は断る）・`text:<1〜64文字。制御文字は断る>`・`pick:<行の文>`・
-    /// `pick@<配った text の何行目か（0始まり）>:<行の文>` のどれか。
+    /// `pick@<配った text の何行目か（0始まり）>:<行の文>`・`decide@<行>:<行の文>`（着いたら
+    /// Enter まで押す）・`toggle@<行>:<行の文>`（着いたら Space まで押す）のどれか。
     RelayKey {
         card_id: CardId,
         key: String,
@@ -1468,6 +1469,10 @@ mod tests {
                     suggestions: vec![serde_json::json!({"type": "addDirectories"})],
                     permission_mode: Some("default".to_string()),
                     requested_at: 1_766_200_000_000,
+                    agent_type: None,
+                    subagent: false,
+                    waiting: 0,
+                    notice: None,
                 }),
             },
             ServerMessage::Prompt {
@@ -1482,6 +1487,7 @@ mod tests {
                     fading: false,
                     rev: None,
                     styled: None,
+                    decides: false,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -1492,6 +1498,7 @@ mod tests {
                     fading: true,
                     rev: None,
                     styled: None,
+                    decides: false,
                 }),
             },
             ServerMessage::ScreenRelay {

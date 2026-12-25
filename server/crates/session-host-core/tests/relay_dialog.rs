@@ -355,6 +355,64 @@ async fn pickは行き先の行まで矢印を送って止まり確定しない_
     assert_eq!(押したキー(&done), ["B", "B", "B", "A", "A", "enter"]);
 }
 
+fn 行番号(relay: &ScreenRelay, label: &str) -> usize {
+    relay
+        .text
+        .lines()
+        .position(|line| line.contains(label))
+        .unwrap_or_else(|| panic!("{label} の行が無い:\n{}", relay.text))
+}
+
+#[tokio::test]
+async fn toggleは項目まで動かして空白を1回_decideは確定を1回だけ送る() {
+    let mut 画面 = 起こす("decide").await;
+    let relay = 画面.開く("/model").await;
+    assert!(relay.decides, "決定まで任せられると知らせる");
+
+    let haiku = 行番号(&relay, "4.  Haiku");
+    画面
+        .押す(&format!("toggle@{haiku}:4.  Haiku"), &relay)
+        .expect("受け付ける");
+    let next = 画面
+        .待つ(|next| 押したキー(next).contains(&"space".to_string()))
+        .await;
+    assert_eq!(押したキー(&next), ["B", "B", "B", "space"]);
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let opus = 行番号(&next, "2.  Opus");
+    画面
+        .押す(&format!("decide@{opus}:2.  Opus"), &next)
+        .expect("受け付ける");
+    let done = 画面
+        .待つ(|next| 押したキー(next).contains(&"enter".to_string()))
+        .await;
+    assert_eq!(カーソル行(&done), "2.  Opus");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let meta = 画面.session.meta().screen_relay.expect("出ている");
+    assert_eq!(
+        押したキー(&meta),
+        ["B", "B", "B", "space", "A", "A", "enter"]
+    );
+}
+
+#[tokio::test]
+async fn decideは項目まで着けなければ何も確定せずに断る() {
+    let mut 画面 = 起こす("decide-stuck").await;
+    let relay = 画面.開く("/model").await;
+    let haiku = 行番号(&relay, "4.  Haiku");
+
+    画面.指示("/stuck").await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    画面
+        .押す(&format!("decide@{haiku}:4.  Haiku"), &relay)
+        .expect("画面を見るまでは分からない");
+    assert_eq!(画面.断りを待つ().await, "その項目まで動かせませんでした");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let meta = 画面.session.meta().screen_relay.expect("出ている");
+    let keys = 押したキー(&meta);
+    assert_eq!(keys, ["B"; 8], "★着かないのに確定した: {keys:?}");
+}
+
 #[tokio::test]
 async fn pickは同じ行が2つ_無い行_動かない画面を断る() {
     let mut 画面 = 起こす("refuse").await;

@@ -41,6 +41,12 @@ const PICK_POLL: Duration = Duration::from_millis(10);
 const PICK_LABEL_LIMIT: usize = 512;
 const TEXT_KEY_LIMIT: usize = 64;
 
+const PLACED: [(&str, Option<RelayThen>); 3] = [
+    ("pick@", None),
+    ("decide@", Some(RelayThen::Enter)),
+    ("toggle@", Some(RelayThen::Space)),
+];
+
 const UP: &[u8] = b"\x1b[A";
 const DOWN: &[u8] = b"\x1b[B";
 
@@ -53,7 +59,23 @@ const KEY_QUEUE_FULL: &str = "押したキーが多すぎるので送りませ�
 #[derive(Debug, PartialEq, Eq)]
 pub enum RelayPress {
     Bytes(Cow<'static, [u8]>),
-    Pick(String, Option<usize>),
+    Pick(String, Option<usize>, Option<RelayThen>),
+}
+
+/// 項目まで動いた後に1回だけ押すキー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayThen {
+    Enter,
+    Space,
+}
+
+impl RelayThen {
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Enter => b"\r",
+            Self::Space => b" ",
+        }
+    }
 }
 
 fn fixed_key_bytes(key: &str) -> Option<&'static [u8]> {
@@ -101,11 +123,13 @@ pub fn parse_relay_key(key: &str) -> Option<RelayPress> {
         return fits.then(|| RelayPress::Bytes(Cow::Owned(text.as_bytes().to_vec())));
     }
     if let Some(row) = key.strip_prefix("pick:") {
-        return parse_pick(row, None);
+        return parse_pick(row, None, None);
     }
-    if let Some(placed) = key.strip_prefix("pick@") {
-        let (line, row) = placed.split_once(':')?;
-        return parse_pick(row, Some(line.parse().ok()?));
+    for (prefix, then) in PLACED {
+        if let Some(placed) = key.strip_prefix(prefix) {
+            let (line, row) = placed.split_once(':')?;
+            return parse_pick(row, Some(line.parse().ok()?), then);
+        }
     }
     if let Some(letter) = key.strip_prefix("ctrl+") {
         return control_byte(letter).map(|byte| RelayPress::Bytes(Cow::Owned(vec![byte])));
@@ -113,17 +137,17 @@ pub fn parse_relay_key(key: &str) -> Option<RelayPress> {
     fixed_key_bytes(key).map(|bytes| RelayPress::Bytes(Cow::Borrowed(bytes)))
 }
 
-fn parse_pick(row: &str, line: Option<usize>) -> Option<RelayPress> {
+fn parse_pick(row: &str, line: Option<usize>, then: Option<RelayThen>) -> Option<RelayPress> {
     let label = row_label(row);
     let fits = !label.is_empty()
         && label.chars().count() <= PICK_LABEL_LIMIT
         && !label.chars().any(char::is_control);
-    fits.then(|| RelayPress::Pick(label.to_string(), line))
+    fits.then(|| RelayPress::Pick(label.to_string(), line, then))
 }
 
 fn key_name(key: &str) -> &str {
-    if key.starts_with("pick@") {
-        return "pick";
+    if let Some((prefix, _)) = PLACED.iter().find(|(prefix, _)| key.starts_with(prefix)) {
+        return prefix.trim_end_matches('@');
     }
     match key.split_once(':') {
         Some((kind @ ("text" | "pick"), _)) => kind,
@@ -262,6 +286,7 @@ fn cursor_state(lines: &[String]) -> Option<CursorState> {
 pub struct ScreenFrame {
     pub detect: String,
     pub rows: Vec<Vec<RelaySpan>>,
+    pub width: usize,
 }
 
 impl From<String> for ScreenFrame {
@@ -275,9 +300,17 @@ impl From<String> for ScreenFrame {
                 }])
             })
             .collect();
+        let width = screen
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && line.chars().all(|ch| ch == '─'))
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
         Self {
             detect: screen,
             rows,
+            width,
         }
     }
 }
@@ -344,6 +377,7 @@ fn is_dialog(screen: &str) -> bool {
 pub fn frame_of(screen: &vt100::Screen) -> ScreenFrame {
     let detect = screen.contents();
     let (height, width) = screen.size();
+    let columns = usize::from(width);
     let height = if is_dialog(&detect) { height } else { 0 };
     let rows = (0..height)
         .map(|row| {
@@ -363,7 +397,11 @@ pub fn frame_of(screen: &vt100::Screen) -> ScreenFrame {
             trim_spans(spans)
         })
         .collect();
-    ScreenFrame { detect, rows }
+    ScreenFrame {
+        detect,
+        rows,
+        width: columns,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -407,12 +445,52 @@ fn is_dialog_rule(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|ch| ch == '▔')
 }
 
-fn dialog_range(lines: &[String]) -> std::ops::Range<usize> {
+fn is_full_rule(line: &str, width: usize) -> bool {
+    let line = line.trim();
+    !line.is_empty() && line.chars().all(|ch| ch == '─') && line.chars().count() + 2 >= width
+}
+
+fn option_number(line: &str) -> Option<u32> {
+    let line = line.trim_start();
+    let line = line.strip_prefix('❯').unwrap_or(line).trim_start();
+    let (number, rest) = line.split_once(". ")?;
+    (!rest.is_empty()).then(|| number.parse().ok()).flatten()
+}
+
+fn is_window_cursor(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with('❯') && (trimmed.len() != line.len() || option_number(line).is_some())
+}
+
+/// 窓の頭の線（画面の幅いっぱいの `─`）の行。カーソルの行（`❯ 番号.` か字下げの `❯`）より
+/// 上の最後の線を採る。カーソルが2番以降の番号の行にあるときは、線との間に1番がある線
+/// まで遡る（無い線は窓の中の区切り。そういう線が1本も無ければ、頭は分からない）。
+pub(super) fn window_head(lines: &[String], width: usize) -> Option<usize> {
+    let cursor = lines.iter().rposition(|line| is_window_cursor(line))?;
+    let rules: Vec<usize> = (0..cursor)
+        .filter(|row| is_full_rule(&lines[*row], width))
+        .collect();
+    let nearest = *rules.last()?;
+    if option_number(&lines[cursor]).is_none_or(|number| number == 1) {
+        return Some(nearest);
+    }
+    rules.iter().rev().copied().find(|rule| {
+        lines[rule + 1..cursor]
+            .iter()
+            .any(|line| option_number(line) == Some(1))
+    })
+}
+
+fn dialog_range(lines: &[String], width: usize) -> std::ops::Range<usize> {
     let end = lines
         .iter()
         .rposition(|line| !line.is_empty())
         .map_or(0, |index| index + 1);
-    let start = match lines[..end].iter().rposition(|line| is_dialog_rule(line)) {
+    let head = lines[..end]
+        .iter()
+        .rposition(|line| is_dialog_rule(line))
+        .or_else(|| window_head(&lines[..end], width));
+    let start = match head {
         Some(rule) if rule + 1 < end => (rule + 1).max(end.saturating_sub(DIALOG_MAX_LINES)),
         _ => end.saturating_sub(rewind::SCREEN_TAIL_LINES),
     };
@@ -424,7 +502,7 @@ pub fn relay_content(frame: &ScreenFrame) -> Option<RelayContent> {
         return None;
     }
     let lines: Vec<String> = frame.rows.iter().map(|spans| span_text(spans)).collect();
-    let range = dialog_range(&lines);
+    let range = dialog_range(&lines, frame.width);
     Some(RelayContent {
         text: lines[range.clone()].join("\n"),
         styled: frame.rows[range].to_vec(),
@@ -600,6 +678,7 @@ impl RelayCell {
             fading: false,
             rev: Some(state.rev),
             styled: Some(content.styled),
+            decides: true,
         };
         state.published = Some(relay.clone());
         Verdict::Changed(Some(relay))
@@ -623,7 +702,7 @@ struct Keys {
 
 enum QueuedKey {
     Bytes(Cow<'static, [u8]>),
-    Pick(PickTarget),
+    Pick(PickTarget, Option<RelayThen>),
 }
 
 #[derive(Clone, Copy)]
@@ -711,6 +790,7 @@ impl Session {
     }
 
     pub(super) fn sync_and_emit_screen_relay(&self, now: Timestamp) {
+        self.watch_prompt_window(now);
         let _order = self.relay_drive.emit.lock().expect("ロックが壊れていない");
         if let Some(relay) = self.sync_screen_relay(now) {
             if relay.is_none() && self.release_asking_with_relay(now) {
@@ -887,8 +967,8 @@ impl Session {
         let lines = self.dialog_lines();
         let queued = match press {
             RelayPress::Bytes(bytes) => QueuedKey::Bytes(bytes),
-            RelayPress::Pick(label, line) => {
-                QueuedKey::Pick(PickTarget::new(&label, &shown.text, line))
+            RelayPress::Pick(label, line, then) => {
+                QueuedKey::Pick(PickTarget::new(&label, &shown.text, line), then)
             }
         };
         let mut keys = self.relay_drive.keys.lock().expect("ロックが壊れていない");
@@ -900,7 +980,7 @@ impl Session {
                     return self.write_relay_bytes(bytes, requested_at, &mut keys);
                 }
                 QueuedKey::Bytes(_) => {}
-                QueuedKey::Pick(target) => {
+                QueuedKey::Pick(target, _) => {
                     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
                     match plan_pick(&lines, target) {
                         PickStep::Duplicated => return Err(PICK_DUPLICATED.to_string()),
@@ -959,8 +1039,12 @@ impl Session {
                 return;
             };
             let sent = match queued {
-                QueuedKey::Bytes(bytes) => self.send_queued_key(&bytes, requested_at, seen).await,
-                QueuedKey::Pick(target) => self.pick_row(&target, requested_at, seen).await,
+                QueuedKey::Bytes(bytes) => {
+                    self.send_queued_key(&bytes, requested_at, seen, None).await
+                }
+                QueuedKey::Pick(target, then) => {
+                    self.pick_row(&target, then, requested_at, seen).await
+                }
             };
             let Err(reason) = sent else {
                 continue;
@@ -984,6 +1068,7 @@ impl Session {
         bytes: &[u8],
         requested_at: Timestamp,
         seen: u64,
+        only_on: Option<&PickTarget>,
     ) -> Result<(), String> {
         loop {
             let ready = self
@@ -998,7 +1083,7 @@ impl Session {
             tokio::time::sleep(KEY_WAIT_STEP).await;
         }
         for _ in 0..SCREEN_RETRIES {
-            if let Some(sent) = self.try_send_relay_key(bytes, requested_at, seen) {
+            if let Some(sent) = self.try_send_relay_key(bytes, requested_at, seen, only_on) {
                 return sent;
             }
             tokio::time::sleep(SCREEN_RETRY_STEP).await;
@@ -1011,6 +1096,7 @@ impl Session {
         bytes: &[u8],
         requested_at: Timestamp,
         seen: u64,
+        only_on: Option<&PickTarget>,
     ) -> Option<Result<(), String>> {
         let _order = self.relay_sync.lock().expect("ロックが壊れていない");
         let gone_after_closing = self.relay.vanished() != seen
@@ -1023,7 +1109,13 @@ impl Session {
         if relay.fading {
             return None;
         }
-        self.dialog_lines()?;
+        let lines = self.dialog_lines()?;
+        if let Some(target) = only_on {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            if plan_pick(&lines, target) != PickStep::Arrived {
+                return Some(Err(PICK_FAILED.to_string()));
+            }
+        }
         let mut keys = self.relay_drive.keys.lock().expect("ロックが壊れていない");
         Some(self.write_relay_bytes(bytes, requested_at, &mut keys))
     }
@@ -1049,6 +1141,7 @@ impl Session {
     async fn pick_row(
         &self,
         target: &PickTarget,
+        then: Option<RelayThen>,
         requested_at: Timestamp,
         seen: u64,
     ) -> Result<(), String> {
@@ -1059,7 +1152,14 @@ impl Session {
             let lines = self.pick_lines(requested_at).await?;
             let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
             let arrow = match plan_pick(&borrowed, target) {
-                PickStep::Arrived => return Ok(()),
+                PickStep::Arrived => {
+                    let Some(then) = then else {
+                        return Ok(());
+                    };
+                    return self
+                        .send_queued_key(then.bytes(), requested_at, seen, Some(target))
+                        .await;
+                }
                 PickStep::Up => UP,
                 PickStep::Down => DOWN,
                 PickStep::Duplicated => return Err(PICK_DUPLICATED.to_string()),
@@ -1072,7 +1172,8 @@ impl Session {
             }
             heading = Some(arrow);
             let before = cursor_state(&lines);
-            self.send_queued_key(arrow, requested_at, seen).await?;
+            self.send_queued_key(arrow, requested_at, seen, None)
+                .await?;
             steps += 1;
             if self.cursor_moved_from(before).await {
                 misses = 0;
@@ -1430,11 +1531,11 @@ mod tests {
         assert!(bytes(&format!("text:{}", "a".repeat(64))).is_some());
         assert_eq!(
             parse_relay_key("pick:  ❯ 2.  Opus  "),
-            Some(RelayPress::Pick("2.  Opus".to_string(), None))
+            Some(RelayPress::Pick("2.  Opus".to_string(), None, None))
         );
         assert_eq!(
             parse_relay_key("pick@12:  ❯ 2.  Opus  "),
-            Some(RelayPress::Pick("2.  Opus".to_string(), Some(12)))
+            Some(RelayPress::Pick("2.  Opus".to_string(), Some(12), None))
         );
         for broken in ["pick@:a", "pick@x:a", "pick@1", "pick@1:", "pick@-1:a"] {
             assert_eq!(parse_relay_key(broken), None, "{broken}");
@@ -1610,6 +1711,104 @@ mod tests {
     const NEW_TASKS: &str =
         include_str!("../../../../../fixtures/v2.1.354/screens/tasks-empty.txt");
     const NEW_THEME: &str = include_str!("../../../../../fixtures/v2.1.354/screens/theme.txt");
+
+    #[test]
+    fn 頭に三角の区切りが無い窓は頭の線の次から最後の行までを写す() {
+        macro_rules! 写し {
+            ($name:literal) => {
+                include_str!(concat!("../../../../../fixtures/v2.1.358/screens/", $name))
+            };
+        }
+        for (screen, head) in [
+            (写し!("permission-bash-safety.txt"), "Bash command"),
+            (写し!("permission-bash-short.txt"), "Bash command"),
+            (写し!("permission-bash-subagent.txt"), "Bash command · from"),
+            (写し!("permission-edit.txt"), "Edit file"),
+            (写し!("permission-write.txt"), "Create file"),
+            (写し!("permission-webfetch.txt"), "Fetch"),
+            (写し!("trust-folder.txt"), "Trust this folder?"),
+            (写し!("bypass-notice.txt"), "WARNING: Claude Code"),
+            (写し!("teach-auto-mode.txt"), "Teach auto mode"),
+        ] {
+            let text = relay_text(screen).unwrap_or_else(|| panic!("{head} の窓が無い"));
+            let first = text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .expect("中身がある");
+            assert!(first.trim_start().starts_with(head), "{head}:\n{text}");
+            assert!(text.contains('❯'), "{text}");
+            assert!(
+                !text
+                    .lines()
+                    .any(|line| !line.is_empty() && line.chars().all(|ch| ch == '─')),
+                "{head}:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn 窓の中の区切り線は頭にしない() {
+        let rule = "─".repeat(60);
+        let screen = |cursor: usize| {
+            let options: Vec<String> = ["赤", "青", "話す"]
+                .iter()
+                .enumerate()
+                .map(|(at, label)| {
+                    let mark = if at == cursor { "❯" } else { " " };
+                    format!("{mark} {}. {label}", at + 1)
+                })
+                .collect();
+            format!(
+                "前の出力\n{rule}\n ☐ 色\n色はどれ？\n{}\n{}\n{rule}\n{}\nEnter to select · Esc to cancel",
+                options[0], options[1], options[2]
+            )
+        };
+        for cursor in 0..3 {
+            let text = relay_text(&screen(cursor)).expect("窓がある");
+            assert!(text.starts_with(" ☐ 色"), "{cursor}:\n{text}");
+        }
+        let headless = screen(2)
+            .split_once(&format!("{rule}\n"))
+            .expect("分ける")
+            .1
+            .to_string();
+        let text = relay_text(&headless).expect("窓がある");
+        assert!(
+            text.contains("1. 赤"),
+            "頭の線が無ければ末尾を写す:\n{text}"
+        );
+    }
+
+    #[test]
+    fn 決定と切り替えのキーは行き先と一緒に読み断りに項目の文を混ぜない() {
+        assert_eq!(
+            parse_relay_key("decide@3:  ❯ 1. Yes "),
+            Some(RelayPress::Pick(
+                "1. Yes".to_string(),
+                Some(3),
+                Some(RelayThen::Enter)
+            ))
+        );
+        assert_eq!(
+            parse_relay_key("toggle@0:[ ] 赤"),
+            Some(RelayPress::Pick(
+                "[ ] 赤".to_string(),
+                Some(0),
+                Some(RelayThen::Space)
+            ))
+        );
+        for broken in [
+            "decide@:x",
+            "decide@1:",
+            "toggle@x:y",
+            "decide:x",
+            "toggle@1",
+        ] {
+            assert_eq!(parse_relay_key(broken), None, "{broken}");
+        }
+        assert_eq!(key_name("decide@3:secret"), "decide");
+        assert_eq!(key_name("toggle@3:secret"), "toggle");
+    }
 
     #[test]
     fn 区切りの行の次から最後の行までがダイアログになる() {

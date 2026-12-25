@@ -23,6 +23,7 @@
 //! HTTP クライアントは `std::net::TcpStream` の最小実装にしている。宛先は必ず
 //! `127.0.0.1` のダッシュボード自身なので、外部クレートを足す理由がない。
 
+use crate::session::hooks_settings::REPLY_HOOK_TIMEOUT_SECS;
 use std::{
     io::{Read as _, Write as _},
     net::{TcpStream, ToSocketAddrs as _},
@@ -34,8 +35,9 @@ use std::{
 /// SessionEnd フックだけは Claude Code 側のタイムアウトが 1.5 秒なので、それより短くする。
 const TIMEOUT: Duration = Duration::from_millis(1000);
 
-/// `--reply` のとき、応答を待つ上限。フックの `timeout`（600秒）より短くする。
-const REPLY_WAIT: Duration = Duration::from_secs(595);
+/// `--reply` のとき、応答を待つ上限。フックの `timeout`（[`REPLY_HOOK_TIMEOUT_SECS`]）より
+/// 短く、受け口の待ちより長くする。
+const REPLY_WAIT: Duration = Duration::from_secs(REPLY_HOOK_TIMEOUT_SECS - 5);
 
 /// stdin のJSONをそのまま POST する。失敗しても黙って戻る。
 ///

@@ -2374,6 +2374,10 @@ mod tests {
                     suggestions: Vec::new(),
                     permission_mode: None,
                     requested_at: 1,
+                    agent_type: None,
+                    subagent: false,
+                    waiting: 0,
+                    notice: None,
                 }),
             },
             ServerMessage::Prompt {
@@ -2388,6 +2392,7 @@ mod tests {
                     fading: false,
                     rev: None,
                     styled: None,
+                    decides: false,
                 }),
             },
             ServerMessage::ScreenRelay {
@@ -2398,6 +2403,7 @@ mod tests {
                     fading: true,
                     rev: None,
                     styled: None,
+                    decides: false,
                 }),
             },
             ServerMessage::ScreenRelay {

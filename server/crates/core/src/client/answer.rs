@@ -369,6 +369,10 @@ mod tests {
             suggestions: vec![],
             permission_mode: None,
             requested_at: 0,
+            agent_type: None,
+            subagent: false,
+            waiting: 0,
+            notice: None,
         }
     }
 
@@ -498,6 +502,10 @@ mod tests {
             suggestions: vec![],
             permission_mode: None,
             requested_at: 0,
+            agent_type: None,
+            subagent: false,
+            waiting: 0,
+            notice: None,
         };
         let text = render_prompt(&question, "c1");
         assert!(text.contains("質問"), "{text}");

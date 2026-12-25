@@ -98,12 +98,13 @@ fn command_line(program: &Path, port: u16, token: &str, event: HookEvent) -> Str
     )
 }
 
-/// 答えを返すフック（[`HookEvent::replies`]）に付ける `timeout`（秒）。
+/// 答えを返すフック（[`HookEvent::replies`]）に付ける `timeout`（秒）。**確認を待つ長さの
+/// 元になる値はこれ1つ**で、`hook-post --reply` の待ちは5秒短く、受け口の待ち
+/// （[`crate::hooks::PROMPT_WAIT`]）は10秒短く作る。
 ///
-/// `hook-post --reply` の待ち（595秒）と受け口の待ち（590秒）より長くする。**超えても
-/// 自動で許可にも拒否にもならず、ターミナルのダイアログが残る**（実測）ので、長さで
-/// 安全が変わることはない。
-pub const REPLY_HOOK_TIMEOUT_SECS: u64 = 600;
+/// **超えても自動で許可にも拒否にもならず、ターミナルのダイアログが残る**（実測）ので、
+/// 長さで安全が変わることはない。
+pub const REPLY_HOOK_TIMEOUT_SECS: u64 = 86_400;
 
 /// ログへ出す用の宛先の形。**合言葉は載せない**（設計§9-3）。
 ///

@@ -900,7 +900,8 @@ pub struct SessionMeta {
     pub effort: Option<String>,
     /// **いま利用者の答えを待っている確認**（選択式の質問・権限確認・プラン承認）。
     ///
-    /// 構造化ビューから答えるための窓口で、**同じカードで同時に1つだけ**持つ。
+    /// 構造化ビューから答えるための窓口。確認が並んで届いたときは列の先頭だけがここに載り、
+    /// 後ろの件数は [`PendingPrompt::waiting`] に入る。
     /// 記録（DB）の列にはしない——フックが応答を待っている間だけ意味があり、落ちた
     /// 瞬間のものが残ると、起こし直した後に答えられない確認が出る。
     ///
@@ -940,6 +941,8 @@ pub struct ScreenRelay {
     pub rev: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub styled: Option<Vec<Vec<RelaySpan>>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decides: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1089,6 +1092,26 @@ pub struct PendingPrompt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
     pub requested_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subagent: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<PromptNotice>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptNotice {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reason: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_deny_at: Option<Timestamp>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// 質問1つぶんの答え。`values` が複数なら、フックへは `", "` で繋いで返す。

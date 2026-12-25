@@ -241,7 +241,7 @@ pub fn apply_owned(
     meta: &mut SessionMeta,
     input: &HookInput,
     now: Timestamp,
-    screen_owned: bool,
+    wait_held: bool,
 ) -> Changed {
     let mut changed = Changed::default();
     // ここへ来る `Ended` は**プロセスが消えたことが確定したもの**だけになった
@@ -322,8 +322,8 @@ pub fn apply_owned(
             // **サブ待ちから出る道は2つだけ**にする——人が指示を打つ
             // （`UserPromptSubmit`）か、**端末のフッタから一覧が消える**
             // （[`sync_subagent_wait`]）か。`SubagentStop` は出口ではない（設計§14 読み替え）。
-            let screen_held = screen_owned && meta.status == SessionStatus::WaitingPermission;
-            if meta.status != SessionStatus::WaitingSubagents && !screen_held {
+            let held = wait_held && meta.status == SessionStatus::WaitingPermission;
+            if meta.status != SessionStatus::WaitingSubagents && !held {
                 set(meta, SessionStatus::Working, &mut changed);
             }
         }

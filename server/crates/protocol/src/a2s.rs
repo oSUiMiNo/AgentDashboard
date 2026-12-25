@@ -1394,6 +1394,10 @@ mod tests {
                     suggestions: Vec::new(),
                     permission_mode: None,
                     requested_at: 1_766_200_000_000,
+                    agent_type: None,
+                    subagent: false,
+                    waiting: 0,
+                    notice: None,
                 }),
             },
             AgentMessage::Prompt {
@@ -1408,6 +1412,7 @@ mod tests {
                     fading: true,
                     rev: None,
                     styled: None,
+                    decides: false,
                 }),
             },
             AgentMessage::ScreenRelay {

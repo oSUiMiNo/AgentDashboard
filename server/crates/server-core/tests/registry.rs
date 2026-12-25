@@ -2413,6 +2413,10 @@ fn 確認() -> protocol::PendingPrompt {
         suggestions: vec![],
         permission_mode: None,
         requested_at: 1,
+        agent_type: None,
+        subagent: false,
+        waiting: 0,
+        notice: None,
     }
 }
 
@@ -2434,6 +2438,7 @@ async fn 読み直しても自分が持つ接続の確認と中継は消えず�
             fading: false,
             rev: None,
             styled: None,
+            decides: false,
         };
         registry
             .apply(
