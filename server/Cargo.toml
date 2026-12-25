@@ -179,6 +179,25 @@ regex = { version = "1", default-features = false, features = ["std"] }
 [profile.dev]
 debug = "line-tables-only"
 
+# 応答の圧縮は、最適化しないと画面のプログラム（約3MB）を縮めるのに1〜2秒かかり、
+# 画面の試験がページを開くだけで時間切れになる
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.async-compression]
+opt-level = 3
+[profile.dev.package.compression-codecs]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
