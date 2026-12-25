@@ -3424,6 +3424,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ディスクが混んで記録の書き込みに何秒もかかるときでも、記録を読む側（一覧・選択画面・設定）は待たずに返る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/db/mod.rs", name = "書き込みがDBを握っている最中でも読む側は待たない" },
+]
+breaks_when = "db/mod.rs の connect で journal_mode を Delete（既定の形）にすると、書き込みの最中の読みが3秒待っても返らず、名指しの試験が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "フックの待ちが上限・接続断・同じカードの次のフックで終わるときは、確認を消して待たずに返す"
 gate        = "unit"
 tests       = [
@@ -3687,6 +3697,16 @@ tests       = [
   { file = "server/crates/transcript-parser/src/session.rs", name = "再開の後の最初の巡回で全員の状態が出る" },
 ]
 breaks_when = "transcript.rs の TranscriptWindow::append で、窓に無い状態つきの行も足す形にすると「窓に無い状態つきの相手の行は足さない」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "前の選択画面で行を押した直後に次の画面へ替わったときも、次の画面で選んだ行が消えず、前の画面の断りも出ない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "前の窓で待っていた返事の時計は、次の窓の選択を消さず、断りも出さない" },
+]
+breaks_when = "RelayPanel.tsx の、画面が替わったときに待ちを捨てる効果（requested_at が替わったら asked・sent・wanted・refused を空にする）を外すと、2回押したのに1回しか送られず、名指しの試験が落ちる"
 verified    = true
 
 [[entry]]

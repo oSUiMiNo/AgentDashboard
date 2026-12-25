@@ -28,7 +28,11 @@ pub mod settings;
 pub mod transcript;
 pub mod web_session_store;
 
-use sea_orm::{ActiveValue::Set, ConnectOptions, Database, DatabaseConnection, EntityTrait};
+use sea_orm::{
+    ActiveValue::Set,
+    ConnectOptions, Database, DatabaseConnection, EntityTrait,
+    sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous},
+};
 use sea_orm_migration::MigratorTrait as _;
 use std::path::Path;
 use uuid::Uuid;
@@ -50,6 +54,15 @@ pub const SERVER_SCOPE_ID: Uuid = Uuid::nil();
 
 /// DB へ繋いでスキーマを揃える。
 ///
+/// # SQLite は、書き込みの最中も読める形（WAL）で開く
+///
+/// 既定の形では、1件の書き込みがディスクへ届くまで**読む側も全員待つ**。ディスクが混むと
+/// 書き込みは数秒かかるので、一覧も選択画面も、その間ずっと止まる（混んだ PC の実機で、
+/// DB を読む返事の8%が1秒を超え、最大5.4秒。DB を使わない返事は同じ時刻に0.004秒）。
+///
+/// 書き込みごとにディスクへ届くのを待つこともやめる（`NORMAL`）。アプリが落ちても失わないが、
+/// **PC の電源が切れたときだけ**、直前の書き込みを失うことがある。
+///
 /// 順序は「繋ぐ → マイグレーション → 既定の行を用意」。この3つが揃って初めて
 /// 「DB が真実」と言える状態になるので、どれか1つでも失敗したら呼び出し側は起動を諦める。
 pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
@@ -59,6 +72,13 @@ pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
     // SQL をそのままログへ出すと、指示の本文や履歴の中身が端末とログファイルへ流れる。
     // 個人の手元とはいえ、既定で出すものではない
     options.sqlx_logging(false);
+    if is_sqlite_file(&url) {
+        options.map_sqlx_sqlite_opts(|sqlite| {
+            sqlite
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal)
+        });
+    }
 
     let db = Database::connect(options)
         .await
@@ -175,6 +195,18 @@ pub fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
+/// ファイルに置いた SQLite か。メモリの上の DB と、読むだけで開くものは除く。
+fn is_sqlite_file(url: &str) -> bool {
+    url.strip_prefix("sqlite:").is_some_and(|rest| {
+        let path = rest.strip_prefix("//").unwrap_or(rest);
+        !path.is_empty()
+            && !path.starts_with(":memory:")
+            && !path.contains("mode=memory")
+            && !path.contains("mode=ro")
+            && !path.contains("immutable=")
+    })
+}
+
 /// SQLite なら置き場所を作り、ファイルが無くても作られるようにする。
 ///
 /// `mode=rwc` を付けないと**存在しないファイルは開けずに失敗する**。初回起動が必ず
@@ -248,6 +280,39 @@ mod tests {
             "sqlite:///tmp/x/dashboard.db?mode=ro"
         );
         let _ = std::fs::remove_dir_all("/tmp/x");
+    }
+
+    /// 読む側が書き込みを待つ形へ戻ると、ディスクが混んだ PC で一覧も選択画面も数秒止まる
+    #[tokio::test]
+    async fn 書き込みがDBを握っている最中でも読む側は待たない() {
+        use sea_orm::ConnectionTrait as _;
+
+        let dir = std::env::temp_dir().join(format!("adash-db-wal-{}", Uuid::new_v4()));
+        let url = format!("sqlite://{}", dir.join("dashboard.db").display());
+        let writer = connect(&url).await.unwrap();
+        let reader = connect(&url).await.unwrap();
+
+        writer.execute_unprepared("BEGIN EXCLUSIVE").await.unwrap();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            entity::accounts::Entity::find().all(&reader),
+        )
+        .await;
+        drop((writer, reader));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            matches!(&read, Ok(Ok(rows)) if rows.len() == 1),
+            "書き込みの最中に読めません：{read:?}"
+        );
+    }
+
+    #[test]
+    fn 書き込みの形を変えるのはファイルに置いたSQLiteだけ() {
+        assert!(is_sqlite_file("sqlite:///tmp/x/dashboard.db?mode=rwc"));
+        assert!(is_sqlite_file("sqlite:dashboard.db"));
+        assert!(!is_sqlite_file("sqlite::memory:"));
+        assert!(!is_sqlite_file("sqlite:///tmp/x/dashboard.db?mode=ro"));
+        assert!(!is_sqlite_file("postgres://user:pass@db/agentdashboard"));
     }
 
     #[test]
