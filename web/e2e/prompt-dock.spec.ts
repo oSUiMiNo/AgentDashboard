@@ -691,11 +691,27 @@ test('次の確認がすぐ出ても、続けて押しただけでは2件目は�
   await page.keyboard.press('Enter')
   await expect.poll(async () => (await captured(page)).sent.length).toBe(1)
   await acceptAnswer(page, cardId)
+  await page.evaluate(() => {
+    const box = window as unknown as { __pressed: number }
+    box.__pressed = 0
+    const press = () => {
+      const allow = document.querySelector<HTMLElement>('[data-request="req-p-2"] [data-testid="prompt-allow"]')
+      if (!allow) return requestAnimationFrame(press)
+      for (const type of ['keydown', 'keyup']) {
+        ;(document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent(type, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }),
+        )
+      }
+      allow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+      allow.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }))
+      allow.click()
+      box.__pressed += 1
+    }
+    press()
+  })
   await deliverPrompt(page, cardId, { ...PERMISSION, request_id: 'req-p-2' })
-  await page.keyboard.press('Enter')
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __pressed: number }).__pressed)).toBe(1)
   const allow = page.getByTestId('prompt-allow')
-  const box = (await allow.boundingBox())!
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(300)
   expect((await captured(page)).sent).toHaveLength(1)
   await page.waitForTimeout(PAST_GUARD_MS * 2)

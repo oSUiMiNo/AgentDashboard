@@ -247,10 +247,10 @@ async function 溢れを確かめる(page: Page, dock: Locator) {
       .map(({ text }) => text)
   })
   expect(outside).toEqual([])
-  for (const target of [dock.locator('.decision-body'), dock.getByTestId('relay-options')]) {
-    if ((await target.count()) === 0) continue
-    expect(await target.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-  }
+  const over = await dock
+    .locator('.decision-body, [data-testid="relay-options"]')
+    .evaluateAll((nodes) => nodes.map((el) => el.scrollWidth - el.clientWidth))
+  expect(Math.max(...over)).toBeLessThanOrEqual(1)
 }
 
 async function 一覧の中にある(dock: Locator) {
@@ -746,20 +746,21 @@ test('ほかの本物の画面：一覧に読めるものは行に、読めな�
   const cardId = await startSession(page)
   await showTranscript(page)
   let 時刻 = 100
-  for (const [name, 行の数] of [
-    ['theme', 8],
-    ['resume', 9],
-    ['select-effort', 0],
-    ['settings-config', 0],
-    ['permissions', 0],
-    ['memory', 0],
-    ['tasks-empty', 0],
-    ['mcp', 0],
+  for (const [name, 行の数, 題] of [
+    ['theme', 8, '見た目のテーマを選ぶ'],
+    ['resume', 9, '再開する会話を選ぶ'],
+    ['select-effort', 0, '考える深さを選ぶ'],
+    ['settings-config', 0, '設定'],
+    ['permissions', 0, '許可のきまり'],
+    ['memory', 0, '覚えておく指示'],
+    ['tasks-empty', 0, '裏で動いている作業'],
+    ['mcp', 0, 'MCP サーバー'],
   ] as const) {
     時刻 += 1
     const relay = { text: 本物の画面(name), requested_at: 時刻, rev: 1 }
     const dock = await 中継を出す(page, cardId, relay)
     await deliver(page, { t: 'screen_relay', card_id: cardId, relay })
+    await expect(dock.getByTestId('relay-title')).toHaveText(題)
     await expect(dock.getByTestId('relay-option')).toHaveCount(行の数)
     await 溢れを確かめる(page, dock)
     await 絵にする(page, `screen-${name}`)
@@ -1009,11 +1010,11 @@ test('PJT 専用画面の横並び：区画ごとに入口と台が出る', asyn
   await expect.poll(async () => (await takeRelayKeys(page)).map((one) => [one.card_id, one.key])).toEqual([[cardId, 'enter']])
 })
 
-test('390px：選択肢に読めない長い行は折り返さず、台の中で横に送って読める', async ({ page }) => {
+test('390px：桁のそろった表は折り返さず、台の中で横に送って読める', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 })
   const cardId = await startSession(page)
   await showTranscript(page)
-  const text = `Status\n\n  cwd: /work/${'a'.repeat(120)}.txt\n\n  Esc to cancel`
+  const text = `Status\n\n  name     file\n  one      /work/${'a'.repeat(120)}.txt\n  two      /work/b.txt\n\n  Esc to cancel`
   const dock = await 中継を出す(page, cardId, { ...RELAY, text })
   const screen = dock.getByTestId('relay-screen')
   await expect(screen).toHaveCSS('white-space', 'pre')
