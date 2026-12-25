@@ -349,7 +349,7 @@ describe('本物の画面で足した読み取り', () => {
   })
 
   it.each([
-    ['clear', 'Esc to clear', '消す'],
+    ['clear', 'Esc to clear', '検索を消す'],
     ['toggle', 'Space to toggle', '切り替える'],
     ['exit', 'Esc to exit', '終わる'],
   ])('案内の %s を日本語にする', (_, footer, label) => {

@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
+import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/DecisionCard/DecisionPair'
+import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
+import { DOCK_GUARD_MS, useBornAt, useDecisionGate, useDockKeys, type DockKey } from '@/lib/dockKeys'
 import { useCoarsePointer } from '@/lib/pointer'
 import {
   SCREEN_RELAY_STATUS_LABEL,
@@ -9,27 +13,35 @@ import {
   type ScreenRelay,
 } from '@/lib/protocol'
 import { ASK_BY_KEY_MS, askedHere, noteAsk } from '@/lib/relayAsk'
-import { arrowsBetween } from '@/lib/relayKeys'
-import { parseRelayScreen, pickOf, spansOfLine, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { arrowsBetween, supportedByOldHost } from '@/lib/relayKeys'
+import { readPermissionDialog, subChoiceOf } from '@/lib/relayPermission'
+import { parseRelayScreen, pickOf, spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
 import { getCardNotices, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { RelayChoices, RelayLevels } from './RelayChoices'
-import { RelayControls } from './RelayControls'
-import { RelayScreenText, type PressableRows } from './RelayScreenText'
+import { RelayAdjust, RelayControls } from './RelayControls'
+import { followed, shownIndex, stepFrom, type LocalMark, type MarkItem } from './relayMark'
+import { RelayPermissionBody } from './RelayPermissionBody'
+import { RelayBlocks, type LineRows } from './RelayRows'
+import { RelayScreenText } from './RelayScreenText'
+import { movementWordsOf, optionWordsOf, permissionHead, RELAY_TITLE, windowHead } from './relayWords'
 import { useClosingHold } from './useClosingHold'
 import { useRelayKeyboard } from './useRelayKeyboard'
 
-export const RELAY_TITLE = 'ターミナルが選択を待っています'
+export { RELAY_TITLE }
 export const STOPPED_TITLE = '巻き戻しを、途中で止めました'
 export const STOPPED_RECORD_LABEL = '止めた時点の画面'
 export const STOPPED_RECORD_NOTE =
   '止めた時点の記録です。ここからは操作できません。いまの状態はターミナルで見てください'
-export const RELAY_FOCUS_HINT = 'クリックすると、キーボードで選べます'
 export const RELAY_PICK_UNCONFIRMED = '動かせたか確かめられませんでした'
+export const RELAY_SENT = '選んだ内容を送っています'
+export const RELAY_SENT_SILENT = '端末の返事がまだありません'
 export const PICK_WAIT_MS = 6_000
+export const SYNC_IDLE_MS = 150
+export const SENT_SETTLE_MS = 600
 export const FADING_NOTE_DELAY_MS = 500
 export const DOUBLE_ENTER_MS = 300
-export const FRESH_MS = 400
+export const FRESH_MS = DOCK_GUARD_MS
 export const OWN_CHANGE_MS = 1_000
 export const TOO_FRESH = '画面が出たばかりなので、送りませんでした。中身を見てから、もう一度押してください'
 
@@ -55,23 +67,41 @@ const STEERS = new Set<RelayKeyName>([
 
 const OFFLINE_NOTICE = 'サーバへ繋がっていないので、送れませんでした'
 
-const SHELL =
-  'relay-dock prompt-dock bg-popover relative flex max-h-[min(58dvh,30rem)] max-sm:max-h-[min(64dvh,34rem)] min-w-0 flex-col gap-2 rounded-xl p-3 shadow-[var(--lift-1)]'
-
 function bringIntoView(container: HTMLElement, row: HTMLElement) {
   const box = container.getBoundingClientRect()
   const line = row.getBoundingClientRect()
   const margin = Math.max(0, Math.min(EDGE_FADE, (box.height - line.height) / 2))
-  if (line.top < box.top + margin) {
-    container.scrollTop -= box.top + margin - line.top
-  } else if (line.bottom > box.bottom - margin) {
-    container.scrollTop += line.bottom - (box.bottom - margin)
+  if (container.scrollTop > 0 && line.bottom - box.top + container.scrollTop <= box.height - margin) {
+    container.scrollTop = 0
+    return
   }
+  const now = container.scrollTop
+  const least = now + line.bottom - (box.bottom - margin)
+  const most = now + line.top - (box.top + margin)
+  const wanted = line.top < box.top + margin ? most : line.bottom > box.bottom - margin ? least : now
+  const next = wanted > 0 ? (halfRowAbove(container, row, wanted, least, most) ?? wanted) : wanted
+  if (next !== now) container.scrollTop = next
 }
 
-function useFollowCursor(scroller: React.RefObject<HTMLDivElement | null>, key: string, toEnd: boolean) {
+function halfRowAbove(container: HTMLElement, row: HTMLElement, wanted: number, least: number, most: number) {
+  const top = container.getBoundingClientRect().top - container.scrollTop
+  const middles = [...container.querySelectorAll<HTMLElement>('.decision-opt, .relay-line')]
+    .filter((other) => other.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .map((other) => {
+      const box = other.getBoundingClientRect()
+      return box.top - top + box.height / 2
+    })
+    .filter((middle) => middle >= least && middle <= most)
+  return middles.sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0]
+}
+
+function scrollerOf(content: HTMLElement | null): HTMLElement | null {
+  return content?.parentElement ?? null
+}
+
+function useFollowCursor(content: React.RefObject<HTMLDivElement | null>, key: string, toEnd: boolean) {
   useEffect(() => {
-    const container = scroller.current
+    const container = scrollerOf(content.current)
     if (!container) return
     const follow = () => {
       const row = container.querySelector<HTMLElement>('[data-scroll-target]')
@@ -93,45 +123,20 @@ function useFollowCursor(scroller: React.RefObject<HTMLDivElement | null>, key: 
     observer.observe(container)
     for (const child of container.children) observer.observe(child)
     return () => observer.disconnect()
-  }, [scroller, key, toEnd])
+  }, [content, key, toEnd])
 }
 
-function Header({
-  label,
-  title,
-  aside,
-  onClose,
-}: {
-  label: string
-  title: string
-  aside?: React.ReactNode
-  onClose?: () => void
-}) {
+function CloseButton({ onClose }: { onClose: () => void }) {
   return (
-    <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="prompt-state">{label}</span>
-      <h2 data-testid="relay-title" className="min-w-0 flex-auto text-sm font-semibold break-words">
-        {title}
-      </h2>
-      {aside}
-      {onClose && (
-        <button
-          type="button"
-          data-testid="relay-close"
-          aria-label="閉じる"
-          onClick={onClose}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2"
-        >
-          <CloseGlyph className="size-3.5" />
-        </button>
-      )}
-    </header>
+    <button type="button" data-testid="relay-close" aria-label="閉じる" onClick={onClose} className="relay-close">
+      <CloseGlyph className="size-3.5" />
+    </button>
   )
 }
 
 function Note({ note }: { note?: string }) {
   return note ? (
-    <p data-testid="relay-note" className="text-xs break-words text-amber-300">
+    <p data-testid="relay-note" className="relay-warning">
       {note}
     </p>
   ) : null
@@ -144,7 +149,7 @@ function FadingNote() {
     return () => clearTimeout(timer)
   }, [])
   return late ? (
-    <p data-testid="relay-fading-note" className="text-muted-foreground text-xs break-words">
+    <p data-testid="relay-fading-note" className="decision-note">
       ターミナルの選択が消えたようです。画面が変わるまで、キーは押せません
     </p>
   ) : null
@@ -156,45 +161,40 @@ function activeTab(screen: ParsedRelay, styled: RelaySpan[][] | null | undefined
   const spans = spansOfLine(screen, styled, screen.titleLine)
   if (!spans) return -1
   let from = line.indexOf(screen.title ?? '') + (screen.title?.length ?? 0)
-  return screen.tabs.findIndex((tab) => {
+  const covering = screen.tabs.map((tab) => {
     const at = line.indexOf(tab, from)
     from = at + tab.length
     let column = 0
-    return spans.some((span) => {
+    return spans.find((span) => {
       const covers = at >= column && at < column + span.t.length
       column += span.t.length
-      return covers && (span.v === true || span.bg !== undefined)
+      return covers
     })
   })
+  const painted = covering.findIndex((span) => span?.v === true || span?.bg !== undefined)
+  if (painted >= 0) return painted
+  const bold = covering.filter((span) => span?.b === true)
+  return bold.length === 1 ? covering.indexOf(bold[0]) : -1
 }
 
 function Tabs({
   screen,
-  styled,
-  active,
   target,
   moving,
   disabled,
   onPick,
 }: {
   screen: ParsedRelay
-  styled?: RelaySpan[][] | null
-  active: number
   target: number
   moving: boolean
   disabled: boolean
   onPick?: (index: number, clicks: number) => void
 }) {
-  if (screen.tabs === null || screen.titleLine === null) return null
-  if (active < 0) {
-    return (
-      <RelayScreenText screen={screen} styled={styled} start={screen.titleLine} end={screen.titleLine + 1} />
-    )
-  }
+  if (screen.tabs === null) return null
   return (
-    <ul data-testid="relay-tabs" className="flex shrink-0 flex-wrap gap-1">
+    <ul data-testid="relay-tabs" className="relay-tabs">
       {screen.tabs.map((tab, index) => (
-        <li key={tab} aria-current={index === target ? 'page' : undefined}>
+        <li key={tab} aria-current={index === target && target >= 0 ? 'page' : undefined}>
           {onPick ? (
             <button
               type="button"
@@ -216,40 +216,44 @@ function Tabs({
   )
 }
 
-function Blocks({
-  blocks,
-  screen,
-  styled,
-  rows,
-}: {
-  blocks: RelayBlock[]
-  screen: ParsedRelay
-  styled?: RelaySpan[][] | null
-  rows: PressableRows
-}) {
-  return blocks.map((block, index) =>
-    block.kind === 'prose' ? (
-      <p key={index} data-testid="relay-prose" className="text-muted-foreground text-xs break-words">
-        {block.text}
-      </p>
-    ) : (
-      <RelayScreenText
-        key={index}
-        screen={screen}
-        styled={styled}
-        start={block.start}
-        end={block.end}
-        rows={rows}
-      />
-    ),
+function QuestionSteps({ screen }: { screen: ParsedRelay }) {
+  const strip = screen.lines.find((line) => /^\s*←.*→\s*$/u.test(line))
+  if (!strip) return null
+  const steps = strip
+    .trim()
+    .slice(1, -1)
+    .split(/\s{2,}/u)
+    .map((step) => step.trim())
+    .filter((step) => step !== '')
+  return (
+    <ul data-testid="relay-steps" className="relay-tabs">
+      {steps.map((step) => {
+        const done = step.startsWith('\u2612')
+        const word = step.replace(/^[\u2610\u2612\u2714]\s*/u, '')
+        return (
+          <li key={step}>
+            <span className="relay-tab" data-done={done}>
+              {word === 'Submit' ? '送る' : word}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
-interface Pending {
+interface Asked {
+  kind: 'row' | 'level' | 'tab' | 'toggle'
   index: number
   pick: string
   seq: number
   requestedAt: number
+}
+
+interface Decided {
+  seq: number
+  shape: string
+  stamp: string
 }
 
 export function LivePanel({
@@ -265,54 +269,105 @@ export function LivePanel({
 }) {
   const styled = relay.styled
   const screen = parseRelayScreen(relay.text, styled)
+  const permission = readPermissionDialog(screen)
   const extended = relay.rev !== undefined && relay.rev !== null
+  const atomic = relay.decides === true
   const fading = relay.fading === true
   const coarse = useCoarsePointer()
   const panel = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const entered = useRef(-Infinity)
   const [invited] = useState(() => askedHere(cardId))
   const fresh = useRef(invited ? -Infinity : performance.now())
   const acted = useRef(-Infinity)
+  const bornAt = useBornAt(panel)
+  const [firstBorn] = useState(bornAt)
   const [armed, setArmed] = useState<string | null>(null)
-  const [asked, setAsked] = useState<Pending | null>(null)
+  const [mark, setMark] = useState<LocalMark | null>(null)
+  const [asked, setAsked] = useState<Asked | null>(null)
+  const [wanted, setWanted] = useState<Record<string, boolean>>({})
   const [refused, setRefused] = useState<string | null>(null)
+  const [decided, setDecided] = useState<Decided | null>(null)
+  const [settled, setSettled] = useState(false)
+  const [silent, setSilent] = useState(false)
+  const sent = useRef<number | null>(null)
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const notices = useCardNotices(cardId)
 
-  const pending = asked !== null && asked.requestedAt === relay.requested_at ? asked : null
   const slider = screen.slider
+  const structured = screen.options.length > 0
+  const items: MarkItem[] = structured
+    ? screen.options
+    : screen.pressable.map((at) => ({ pick: pickOf(screen.lines[at]), line: at }))
+  const cursorAt = structured ? screen.cursor : screen.pressable.indexOf(screen.cursorLine)
   const standing = slider
     ? slider.levels[slider.current]
     : screen.cursorLine >= 0
       ? pickOf(screen.lines[screen.cursorLine])
       : null
   const active = activeTab(screen, styled)
-  const place = `${relay.requested_at}:${screen.title}:${active}`
+  const named = screen.title?.replace(/\s*\(\d+ of \d+\)$/u, '') ?? ''
+  const place = `${relay.requested_at}:${named}:${active}`
   const placed = useRef(place)
   const tabbing = active >= 0 && screen.adjust?.label === TAB_SWITCH
-  const twins =
-    pending !== null &&
-    (screen.options.length > 0
-      ? screen.options.filter((option) => option.pick === pending.pick).length > 1
-      : screen.pressable.filter((at) => pickOf(screen.lines[at]) === pending.pick).length > 1)
+  const searching = screen.search && screen.cursor < 0
+
+  const pending = asked !== null && asked.requestedAt === relay.requested_at ? asked : null
+  const twins = pending !== null && items.filter((item) => item.pick === pending.pick).length > 1
   const arrived =
     pending !== null &&
     (pending.pick === `tab:${screen.tabs?.[active]}` ||
-      (standing === pending.pick &&
-        (!twins || pending.index === (screen.options.length > 0 ? screen.cursor : screen.cursorLine))))
+      (standing === pending.pick && (!twins || pending.index === cursorAt)))
   const refusal = pending === null ? undefined : notices.find((notice) => notice.seq > pending.seq)?.message
   const moving = pending !== null && !arrived && refusal === undefined
-  const target = moving ? pending.index : screen.cursor
-  const level = moving ? pending.index : (slider?.current ?? -1)
-  const marked = moving ? pending.index : screen.cursorLine
-  const tabMoving = moving && pending.pick.startsWith('tab:')
+  const level = moving && pending.kind === 'level' ? pending.index : (slider?.current ?? -1)
+  const tabMoving = moving && pending.kind === 'tab'
   const tab = tabMoving ? pending.index : active
 
-  useEffect(() => {
-    if (arrived || refusal !== undefined) {
-      setAsked(null)
-      if (refusal !== undefined) setRefused(refusal)
+  const warned = permission !== null && (permission.reason.length > 0 || permission.autoDenySeconds !== null)
+  const fallback = permission && warned ? screen.options.indexOf(permission.no) : cursorAt
+  const live = mark !== null && mark.place === place && !followed(items, mark, cursorAt) ? mark : null
+  const shown = shownIndex(items, live, fallback)
+  const markedLine = shown >= 0 && items[shown] ? items[shown].line : screen.cursorLine
+  const rowPending = moving && pending.kind === 'row' ? pending.index : -1
+
+  const plain = permission ? null : windowHead(screen)
+  const head = permission ? permissionHead(permission) : plain!
+  const special = plain?.special ?? null
+  const question = plain?.icon === 'question'
+
+  const shape = `${named}|${items.map((item) => item.pick).join('/')}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`
+  const stamp = `${relay.rev}:${relay.requested_at}:${relay.text}`
+  const decidedRefusal = decided === null ? undefined : notices.find((notice) => notice.seq > decided.seq)?.message
+  const collapsed =
+    decided !== null &&
+    decidedRefusal === undefined &&
+    (fading || (decided.shape === shape && !(settled && decided.stamp !== stamp)))
+  useLayoutEffect(() => {
+    panel.current?.querySelector('[data-testid="relay-title"]')?.toggleAttribute('data-user-text', question)
+  }, [question, head.title])
+  const gate = useDecisionGate(
+    cardId,
+    `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`,
+  )
+
+  useLayoutEffect(() => {
+    if (mark !== null && live === null) setMark(null)
+  }, [mark, live])
+
+  useLayoutEffect(() => {
+    if (sent.current !== null && sent.current === cursorAt) sent.current = null
+  }, [cursorAt, stamp])
+
+  useLayoutEffect(() => {
+    if (!arrived && refusal === undefined) return
+    setAsked(null)
+    sent.current = null
+    if (refusal !== undefined) {
+      setRefused(refusal)
+      setWanted({})
+      setMark(null)
     }
   }, [arrived, refusal])
 
@@ -320,111 +375,271 @@ export function LivePanel({
     if (asked === null) return
     const timer = setTimeout(() => {
       setAsked(null)
+      sent.current = null
+      setMark(null)
       setRefused(RELAY_PICK_UNCONFIRMED)
     }, PICK_WAIT_MS)
     return () => clearTimeout(timer)
   }, [asked])
 
-  const searching = screen.search && screen.cursor < 0
+  useEffect(() => {
+    if (Object.keys(wanted).length === 0) return
+    const timer = setTimeout(() => setWanted({}), PICK_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [wanted])
+
+  useEffect(() => {
+    if (decided === null) return
+    setSettled(false)
+    setSilent(false)
+    const settle = setTimeout(() => setSettled(true), SENT_SETTLE_MS)
+    const quiet = setTimeout(() => setSilent(true), PICK_WAIT_MS)
+    return () => {
+      clearTimeout(settle)
+      clearTimeout(quiet)
+    }
+  }, [decided])
+
+  useLayoutEffect(() => {
+    if (decided === null || collapsed) return
+    setDecided(null)
+    if (decidedRefusal !== undefined) setRefused(decidedRefusal)
+  }, [decided, collapsed, decidedRefusal])
+
   const transmit = (key: RelayKeyName) => {
-    const sent = useWsStore.getState().relayKey(cardId, key, relay.requested_at)
-    if (sent) {
+    const done = useWsStore.getState().relayKey(cardId, key, relay.requested_at)
+    if (done) {
       acted.current = performance.now()
       noteAsk(cardId, ASK_BY_KEY_MS)
     }
-    setRefused(sent ? null : OFFLINE_NOTICE)
-    return sent
+    setRefused(done ? null : OFFLINE_NOTICE)
+    return done
   }
   const hold = useClosingHold(panel, input, {
-    rev: relay.rev,
-    requestedAt: relay.requested_at,
     fading,
+    waiting: collapsed,
+    searching,
     coarse,
     send: transmit,
   })
+
+  const latestSeq = () => Math.max(0, ...getCardNotices(cardId).map((notice) => notice.seq))
+  const ask = (kind: Asked['kind'], index: number, label: string, keys: RelayKeyName[]) => {
+    const seq = latestSeq()
+    if (!keys.map(transmit).every(Boolean)) return false
+    setAsked({ kind, index, pick: label, seq, requestedAt: relay.requested_at })
+    return true
+  }
+  const pickKey = (line: number, label: string): RelayKeyName => `pick@${screen.offset + line}:${label}`
+
+  const stopSync = () => {
+    if (syncTimer.current !== null) clearTimeout(syncTimer.current)
+    syncTimer.current = null
+  }
+  const syncTo = (index: number) => {
+    stopSync()
+    const item = items[index]
+    const from = sent.current ?? cursorAt
+    if (!item || cursorAt < 0 || index === from) return
+    const keys = extended ? [pickKey(item.line, item.pick)] : arrowsBetween(from, index)
+    if (ask('row', index, item.pick, keys)) sent.current = index
+  }
+  const syncShown = useRef(() => {})
+  useLayoutEffect(() => {
+    syncShown.current = () => syncTo(shown)
+  })
+  useEffect(() => {
+    if (live === null || live.follow !== null || fading) return
+    syncTimer.current = setTimeout(() => syncShown.current(), SYNC_IDLE_MS)
+    return stopSync
+  }, [live?.pick, live?.line, live?.follow, fading])
+  const flush = () => {
+    if (syncTimer.current !== null) syncShown.current()
+  }
+
+  const markAt = (index: number, follow: LocalMark['follow'] = null) => {
+    const item = items[index]
+    if (!item) return
+    setRefused(null)
+    setMark({ pick: item.pick, line: item.line, place, follow })
+  }
+
   const closes = (key: RelayKeyName) =>
     key === 'enter' ||
-    key === 'esc' ||
+    (key === 'esc' && !screen.actions.some((action) => action.key === 'esc' && action.stays)) ||
+    key.startsWith('decide@') ||
     (key === 'text:s' && !searching && screen.actions.some((action) => action.key === key))
   const press = (key: RelayKeyName) => {
     if (fading) return
-    if (key === 'enter') {
+    if (key === 'enter' || key.startsWith('decide@')) {
       const now = performance.now()
       if (now - entered.current < DOUBLE_ENTER_MS) return
       entered.current = now
     }
+    if (!key.startsWith('decide@') && key !== 'esc') flush()
+    stopSync()
     setAsked(null)
-    if (transmit(key) && extended && closes(key)) hold.start()
+    const closing = closes(key) || (structured && screen.cursor < 0 && !searching && /^[1-9]$/u.test(key))
+    const seq = latestSeq()
+    if (transmit(key) && closing) {
+      if (extended) hold.start()
+      const focused = document.activeElement
+      if (focused !== input.current && panel.current?.contains(focused)) panel.current.focus({ preventScroll: true })
+      setDecided({ seq, shape, stamp })
+    }
   }
-  const strike = (key: RelayKeyName) => {
-    if (!STEERS.has(key) && performance.now() - fresh.current < FRESH_MS) {
-      setRefused(TOO_FRESH)
+
+  const lineAct = (['enter', 'space'] as const).find((key) => screen.actions.some((action) => action.key === key))
+  const toggle = (index: number) => {
+    const option = screen.options[index]
+    if (!extended || !option) {
+      syncTo(index)
       return
     }
-    press(key)
+    const next = !(wanted[option.pick] ?? option.checked === true)
+    stopSync()
+    const done =
+      atomic && cursorAt >= 0
+        ? ask('toggle', index, option.pick, [`toggle@${screen.offset + option.line}:${option.pick}`])
+        : index === (sent.current ?? cursorAt) && rowPending < 0
+          ? transmit('space')
+          : (syncTo(index), false)
+    if (done) {
+      sent.current = index === cursorAt ? null : index
+      setWanted((before) => ({ ...before, [option.pick]: next }))
+    }
   }
-  const pickKey = (line: number, label: string): RelayKeyName => `pick@${screen.offset + line}:${label}`
-  const toggles = screen.checkbox
-  const againLabel = (toggle: boolean) => `もう一度${coarse ? 'タップで' : '押すと'}${toggle ? '切り替え' : '決定'}`
+  const decide = (index: number) => {
+    if (fading) return
+    const item = items[index]
+    if (!item || (screen.checkbox && structured)) {
+      press('enter')
+      return
+    }
+    if (structured && cursorAt < 0) {
+      const option = screen.options[index]
+      if (searching) press('down')
+      else if (option.number !== null && option.number <= 9) press(String(option.number) as RelayKeyName)
+      return
+    }
+    const act = structured ? 'enter' : lineAct
+    if (!act) return
+    if (atomic && cursorAt >= 0) {
+      press(`${act === 'space' ? 'toggle' : 'decide'}@${screen.offset + item.line}:${item.pick}`)
+      return
+    }
+    if (index === (sent.current ?? cursorAt) && rowPending < 0) {
+      press(act)
+      return
+    }
+    markAt(index)
+    syncTo(index)
+  }
+
   const here = (label: string) => `${place}:${label}`
   const arm = (label: string, clicks: number) => {
     setArmed(here(label))
     return clicks === 0 || armed === here(label)
   }
-  const decides = (['enter', 'space'] as const).find((key) => screen.actions.some((action) => action.key === key))
   const pick = (index: number, clicks: number) => {
-    if (fading || clicks > 1 || (moving && pending.index === index)) return
-    const option = screen.options[index]
-    const again = arm(option.pick, clicks)
-    if (!moving && index === screen.cursor) {
-      if (screen.checkbox) {
-        if (extended) press('space')
-      } else if (again) press('enter')
+    const item = items[index]
+    if (fading || clicks > 1 || !item) return
+    const same = index === shown
+    const locked = gate()
+    const again = !locked && arm(item.pick, clicks)
+    if (structured && cursorAt < 0) {
+      markAt(index)
+      const option = screen.options[index]
+      if (searching) {
+        if (!extended) press('down')
+        else ask('row', index, item.pick, ['down', pickKey(item.line, item.pick)])
+      } else if (again && same && option.number !== null && option.number <= 9) {
+        press(String(option.number) as RelayKeyName)
+      }
       return
     }
-    if (screen.cursor < 0 && !(searching && extended)) {
-      if (searching) press('down')
-      else if (again && option.number !== null && option.number <= 9) press(String(option.number) as RelayKeyName)
+    markAt(index)
+    if (locked) return
+    if (screen.checkbox && structured) {
+      toggle(index)
       return
     }
-    ask(
-      index,
-      option.pick,
-      !extended
-        ? arrowsBetween(target, index)
-        : searching
-          ? ['down', pickKey(option.line, option.pick)]
-          : [pickKey(option.line, option.pick)],
-    )
+    if (same && again) decide(index)
   }
-  const ask = (index: number, label: string, keys: RelayKeyName[]) => {
-    const seq = Math.max(0, ...getCardNotices(cardId).map((notice) => notice.seq))
-    if (keys.map(transmit).every(Boolean)) {
-      setAsked({ index, pick: label, seq, requestedAt: relay.requested_at })
-    }
-  }
+  const pressLine = (at: number, clicks: number) => pick(screen.pressable.indexOf(at), clicks)
   const pickLevel = (index: number, clicks: number) => {
     if (fading || clicks > 1 || slider === null || index === level) return
+    flush()
     const keys = arrowsBetween(level, index).map((key): RelayKeyName => (key === 'up' ? 'left' : 'right'))
-    ask(index, slider.levels[index], keys)
-  }
-  const pressLine = (at: number, clicks: number) => {
-    if (fading || clicks > 1 || (moving && pending.index === at)) return
-    const label = pickOf(screen.lines[at])
-    const again = arm(label, clicks)
-    if (!moving && at === screen.cursorLine) {
-      if (decides && again) press(decides)
-      return
-    }
-    ask(at, label, [pickKey(at, label)])
+    ask('level', index, slider.levels[index], keys)
   }
   const pickTab = (index: number, clicks: number) => {
     if (fading || clicks > 1 || index === tab || screen.tabs === null) return
+    flush()
     const keys = arrowsBetween(tab, index).map((key): RelayKeyName => (key === 'up' ? 'left' : 'right'))
-    ask(index, `tab:${screen.tabs[index]}`, keys)
+    ask('tab', index, `tab:${screen.tabs[index]}`, keys)
+  }
+  const move = (direction: 'up' | 'down') => {
+    const more = structured
+      ? { above: screen.moreAbove || screen.search, below: screen.moreBelow }
+      : { above: true, below: true }
+    const step = stepFrom(shown, direction, items.length, more)
+    if (step === null) return
+    if ('index' in step) {
+      markAt(step.index)
+      return
+    }
+    markAt(shown, direction)
+    syncTo(shown)
+    press(direction)
+  }
+  const strike = (key: RelayKeyName) => {
+    if (fading) return
+    const steering = STEERS.has(key)
+    if (collapsed) return
+    if (!steering && performance.now() - fresh.current < FRESH_MS) {
+      setRefused(TOO_FRESH)
+      return
+    }
+    if ((key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)) && gate()) return
+    if ((key === 'up' || key === 'down') && items.length > 0 && cursorAt >= 0) {
+      move(key)
+      return
+    }
+    if ((key === 'left' || key === 'right') && slider) {
+      const next = level + (key === 'left' ? -1 : 1)
+      if (next >= 0 && next < slider.levels.length) {
+        pickLevel(next, 1)
+        return
+      }
+    }
+    if ((key === 'left' || key === 'right') && tabbing && screen.tabs) {
+      const next = tab + (key === 'left' ? -1 : 1)
+      if (next >= 0 && next < screen.tabs.length) {
+        pickTab(next, 1)
+        return
+      }
+    }
+    if (key === 'enter' && shown >= 0 && (structured || lineAct === 'enter')) {
+      decide(shown)
+      return
+    }
+    if (key === 'space' && screen.checkbox && structured && extended && shown >= 0) {
+      toggle(shown)
+      return
+    }
+    const digit = /^(?:text:)?([1-9])$/u.exec(key)
+    if (digit && structured && cursorAt >= 0 && !searching) {
+      const index = screen.options.findIndex((option) => option.number === Number(digit[1]))
+      if (index >= 0) {
+        markAt(index)
+        return
+      }
+    }
+    press(key)
   }
   const scroll = (pressed: string) => {
-    const container = scroller.current
+    const container = scrollerOf(content.current)
     if (!screen.scrolls || !container || container.scrollHeight <= container.clientHeight) return false
     const page = Math.max(SCROLL_LINE, container.clientHeight - SCROLL_LINE)
     const steps: Record<string, number> = {
@@ -438,14 +653,35 @@ export function LivePanel({
     return true
   }
   const reveal = (direction: 'up' | 'down') => {
-    if (fading || target < 0) return
-    const steps = direction === 'up' ? target + 1 : screen.options.length - target
+    if (fading || shown < 0) return
+    const steps = direction === 'up' ? shown + 1 : screen.options.length - shown
+    markAt(shown, direction)
+    syncTo(shown)
     setAsked(null)
     for (let step = 0; step < steps; step += 1) transmit(direction)
   }
 
+  const onDockKey = (key: DockKey, event: KeyboardEvent) => {
+    if ((key === 'up' || key === 'down') && scroll(event.key)) return true
+    const name = (key.startsWith('digit:') ? key.slice('digit:'.length) : key) as RelayKeyName
+    if (!extended && !supportedByOldHost(name)) return false
+    strike(name)
+    return true
+  }
+  useDockKeys(panel, onDockKey, {
+    enabled: !fading && !collapsed,
+    bornAt: invited && bornAt === firstBorn ? 0 : bornAt,
+    locked: gate,
+    leaveComposerEsc: permission?.agentType != null,
+  })
+
+  const typing =
+    screen.search ||
+    (!structured && slider === null && permission === null) ||
+    screen.options[screen.cursor]?.name.startsWith('Type something') === true
   const { hasKeys, panelProps, inputProps } = useRelayKeyboard(panel, input, {
     coarse,
+    typing: typing || collapsed,
     extended,
     asked: invited,
     onKey: strike,
@@ -454,142 +690,299 @@ export function LivePanel({
     hold,
   })
 
-  const structured = screen.options.length > 0
   useFollowCursor(
-    scroller,
-    `${target}:${screen.lines[screen.cursorLine] ?? relay.text}`,
+    content,
+    `${shown}:${screen.lines[screen.cursorLine] ?? relay.text}`,
     !extended && !structured && screen.offset === 0,
   )
   useEffect(() => {
     if (placed.current === place) return
     placed.current = place
     if (performance.now() - acted.current > OWN_CHANGE_MS) fresh.current = performance.now()
-    if (screen.cursorLine < 0 && scroller.current) scroller.current.scrollTop = 0
+    const container = scrollerOf(content.current)
+    if (screen.cursorLine < 0 && container) container.scrollTop = 0
   }, [place, screen.cursorLine])
-  const rows: PressableRows = {
+
+  const againWords = `もう一度${coarse ? 'タップで' : '押すと'}`
+  const rows: LineRows = {
     lines: new Set(extended ? screen.pressable : []),
-    target: marked,
-    moving,
+    target: markedLine,
+    pending: rowPending >= 0 ? (items[rowPending]?.line ?? -1) : -1,
     disabled: fading,
     onPress: pressLine,
+    onSearch: extended && screen.search && screen.actions.some((action) => action.key === 'text:/') ? () => press('text:/') : null,
     hint:
-      !moving && decides && armed === here(pickOf(screen.lines[screen.cursorLine] ?? ''))
-        ? againLabel(decides === 'space')
+      shown >= 0 && lineAct && armed === here(items[shown]?.pick ?? '')
+        ? `${againWords}${lineAct === 'space' ? '切り替え' : '決定'}`
         : null,
   }
+  const hintOf = (index: number) =>
+    !fading && !screen.checkbox && index === shown && armed === here(screen.options[index].pick)
+      ? `${againWords}決定`
+      : null
 
-  const hintOf = (index: number) => {
-    if (fading || (toggles && !extended)) return null
-    const ready = armed === here(screen.options[index].pick)
-    if (index !== target && !(ready && !moving && screen.cursor < 0)) return null
-    if (toggles) return coarse ? againLabel(true) : 'Space で切り替え'
-    if (ready) return againLabel(false)
-    return coarse ? '選択中' : 'Enter で決定'
+  const enterAction = screen.actions.find((action) => action.key === 'enter')
+  const escAction = screen.actions.find((action) => action.key === 'esc')
+  const paired = permission !== null || structured || enterAction !== undefined
+  const actions = screen.actions.filter(
+    (action) =>
+      (extended || supportedByOldHost(action.key)) && !(paired && (action.key === 'enter' || action.key === 'esc')),
+  )
+
+  const pressPair = (index: number) => () => {
+    if (gate()) return
+    markAt(index)
+    decide(index)
   }
-  const title = screen.title ?? RELAY_TITLE
+  const pair = () => {
+    if (!paired) return null
+    if (permission) {
+      const command = permission.body?.kind === 'code' ? permission.body.text : null
+      const yesAt = screen.options.indexOf(permission.yes)
+      const noAt = screen.options.indexOf(permission.no)
+      const subAt = permission.yesSubs.map((option) => screen.options.indexOf(option))
+      const subs: SubAction[] = permission.yesSubs.map((option, nth) => ({
+        ...subChoiceOf(option, command),
+        ...(permission.kind === 'fetch' && subChoiceOf(option, command).code ? { tail: 'の読み取り' } : {}),
+        testId: 'relay-option',
+        disabled: fading,
+        onDecide: pressPair(subAt[nth]),
+      }))
+      const cursor: DecisionCursor =
+        shown === yesAt ? 'yes' : shown === noAt ? 'no' : subAt.includes(shown) ? { side: 'yes', sub: subAt.indexOf(shown) } : null
+      return (
+        <DecisionPair
+          yes={{ label: '許可', testId: 'relay-option', disabled: fading, onDecide: pressPair(yesAt), subs }}
+          no={{ label: '拒否', testId: 'relay-option', tone: 'deny', disabled: fading, onDecide: pressPair(noAt) }}
+          cursor={cursor}
+        />
+      )
+    }
+    if (special) {
+      const yesAt = screen.options.findIndex((option) => /^Yes\b/u.test(option.name))
+      const noAt = screen.options.findIndex((option) => /^(No|Not now)\b/u.test(option.name))
+      const rest = screen.options.flatMap((option, index) => (index === yesAt || index === noAt ? [] : [{ option, index }]))
+      const subs: SubAction[] = rest.map(({ option, index }) => ({
+        icon: 'check',
+        label: optionWordsOf(option.name, special),
+        testId: 'relay-option',
+        disabled: fading,
+        onDecide: pressPair(index),
+      }))
+      const restAt = rest.map(({ index }) => index)
+      return (
+        <DecisionPair
+          yes={{
+            label: optionWordsOf(screen.options[yesAt].name, special),
+            testId: 'relay-option',
+            disabled: fading,
+            onDecide: pressPair(yesAt),
+          }}
+          no={{
+            label: optionWordsOf(screen.options[noAt].name, special),
+            testId: 'relay-option',
+            tone: 'plain',
+            disabled: fading,
+            onDecide: pressPair(noAt),
+            subs,
+          }}
+          cursor={shown === yesAt ? 'yes' : shown === noAt ? 'no' : restAt.includes(shown) ? { side: 'no', sub: restAt.indexOf(shown) } : null}
+        />
+      )
+    }
+    return (
+      <DecisionPair
+        yes={{
+          label: enterAction?.label ?? '決める',
+          testId: 'relay-decide',
+          disabled: fading,
+          onDecide: () => {
+            if (gate()) return
+            if (shown >= 0 && (structured || lineAct === 'enter')) decide(shown)
+            else press('enter')
+          },
+        }}
+        no={{
+          label: escAction?.label ?? 'やめる',
+          testId: 'relay-cancel',
+          tone: 'plain',
+          disabled: fading,
+          onDecide: () => press('esc'),
+        }}
+        cursor="yes"
+      />
+    )
+  }
+
+  const movement = coarse ? [] : movementWordsOf(screen.movement, items.length > 0, screen.tabs !== null)
+  const checking = screen.checkbox && structured
+  const rest = actions.filter((action) => !(checking && action.key === 'space'))
+  const toggles = rest.filter((action) => action.label.includes('切り替え'))
+  const others = rest.filter((action) => !action.label.includes('切り替え') && !(rows.onSearch && action.key === 'text:/'))
+  const listed = permission === null && special === null && structured
 
   return (
-    <section
-      ref={panel}
-      data-testid="screen-relay"
-      data-fading={fading}
-      data-keys={hasKeys && !coarse}
-      tabIndex={-1}
-      aria-label={SCREEN_RELAY_STATUS_LABEL}
-      className={SHELL}
-      {...panelProps}
+    <DecisionCard
+      testId="screen-relay"
+      label={SCREEN_RELAY_STATUS_LABEL}
+      icon={head.icon}
+      kind={head.kind}
+      kindDetail={head.kindDetail}
+      title={head.title}
+      path={head.path}
+      tone={warned || plain?.warn ? 'warn' : 'plain'}
+      aside={onClose ? <CloseButton onClose={onClose} /> : undefined}
+      sectionProps={{
+        ref: panel,
+        className: 'relay-dock',
+        'data-fading': fading,
+        'data-keys': hasKeys && !coarse,
+        'data-sent': collapsed,
+        ...panelProps,
+      }}
+      footer={
+        <>
+          <textarea
+            ref={input}
+            data-testid="relay-input"
+            aria-label={`${head.title}：ターミナルの選択をキーボードで操作する`}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            rows={1}
+            tabIndex={-1}
+            className="sr-only"
+            {...inputProps}
+          />
+          {collapsed ? (
+            <div className="decision-sent" data-testid="relay-sent" role="status">
+              <span aria-hidden className="decision-sent-mark">
+                <Spinner />
+              </span>
+              <b>{RELAY_SENT}</b>
+              <span className="decision-sent-title" data-poor={silent}>
+                {silent ? RELAY_SENT_SILENT : head.title}
+              </span>
+              {silent && (
+                <button type="button" className="decision-chip" onClick={() => setDecided(null)}>
+                  戻す
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {refused !== null && (
+                <p role="alert" data-testid="relay-refused" className="relay-warning">
+                  {refused}
+                </p>
+              )}
+              {fading && <FadingNote />}
+              {screen.adjust && !tabbing && <RelayAdjust label={screen.adjust.label} disabled={fading} onKey={press} />}
+              <RelayControls
+                testId="relay-toggles"
+                actions={toggles}
+                movement={[]}
+                padded={coarse && !structured && slider === null && permission === null}
+                paired
+                disabled={fading}
+                searching={searching}
+                onKey={press}
+              />
+              {pair()}
+              <RelayControls
+                actions={others}
+                movement={movement}
+                padded={false}
+                paired={paired}
+                disabled={fading}
+                searching={searching}
+                onKey={press}
+              />
+            </>
+          )}
+        </>
+      }
     >
-      <textarea
-        ref={input}
-        data-testid="relay-input"
-        aria-label={`${title}：ターミナルの選択をキーボードで操作する`}
-        autoComplete="off"
-        autoCorrect="off"
-        spellCheck={false}
-        rows={1}
-        tabIndex={-1}
-        className="sr-only"
-        {...inputProps}
-      />
-      <Header
-        label={SCREEN_RELAY_STATUS_LABEL}
-        title={title}
-        onClose={onClose}
-        aside={
-          !coarse && !hasKeys && !fading ? (
-            <span data-testid="relay-focus-hint" className="text-muted-foreground text-xs">
-              {RELAY_FOCUS_HINT}
-            </span>
-          ) : null
-        }
-      />
-      <Tabs
-        screen={screen}
-        styled={styled}
-        active={active}
-        target={tab}
-        moving={tabMoving}
-        disabled={fading}
-        onPick={tabbing ? pickTab : undefined}
-      />
-      <div ref={scroller} data-edge-fade-y="" data-testid="relay-body" className="prompt-body relay-body">
-        <Note note={note} />
-        {screen.history && (
-          <details className="shrink-0">
-            <summary className="text-muted-foreground cursor-pointer text-xs">前の画面の文字</summary>
-            <RelayScreenText screen={screen} styled={styled} start={screen.history.start} end={screen.history.end} />
-          </details>
-        )}
-        <Blocks blocks={screen.before} screen={screen} styled={styled} rows={rows} />
-        {slider && (
-          <RelayLevels
-            slider={slider}
-            label={title}
-            target={level}
-            moving={moving}
-            disabled={fading}
-            onPick={pickLevel}
-          />
-        )}
-        {structured && (
-          <RelayChoices
-            screen={screen}
-            label={title}
-            target={target}
-            moving={moving}
-            disabled={fading}
-            hintOf={hintOf}
-            onPick={pick}
-            onReveal={reveal}
-          />
-        )}
-        <Blocks blocks={screen.after} screen={screen} styled={styled} rows={rows} />
-      </div>
-      <div className="prompt-actions flex flex-col gap-2">
-        {refused !== null && (
-          <p role="alert" data-testid="relay-refused" className="text-xs break-words text-amber-300">
-            {refused}
-          </p>
-        )}
-        {fading && <FadingNote />}
-        <RelayControls
-          screen={screen}
-          extended={extended}
-          coarse={coarse}
-          disabled={fading}
-          searching={searching}
-          tabbed={tabbing}
-          onKey={press}
-        />
-      </div>
-    </section>
+      {collapsed ? null : (
+        <div ref={content} data-testid="relay-body" className="relay-content">
+          <Note note={note} />
+          {permission ? (
+            <RelayPermissionBody permission={permission} />
+          ) : (
+            <>
+              <Tabs
+                screen={screen}
+                target={tab}
+                moving={tabMoving}
+                disabled={fading}
+                onPick={tabbing ? pickTab : undefined}
+              />
+              {question && <QuestionSteps screen={screen} />}
+              {screen.history && !plain?.known && (
+                <details className="shrink-0">
+                  <summary className="decision-note cursor-pointer">前の画面の文字</summary>
+                  <RelayScreenText screen={screen} styled={styled} start={screen.history.start} end={screen.history.end} />
+                </details>
+              )}
+              {plain?.intro ? (
+                <div className="decision-plane relay-intro">
+                  {plain.intro.map((line) => (
+                    <p key={line} data-testid="relay-prose">
+                      {line}
+                    </p>
+                  ))}
+                  {plain.url && <p className="decision-url">{plain.url}</p>}
+                </div>
+              ) : (
+                <RelayBlocks
+                  blocks={
+                    question
+                      ? screen.before.filter((block) => block.kind === 'prose' || !/←.*→/u.test(screen.lines[block.start]))
+                      : screen.before
+                  }
+                  screen={screen}
+                  styled={styled}
+                  rows={rows}
+                />
+              )}
+              {slider && (
+                <RelayLevels
+                  slider={slider}
+                  label={head.title}
+                  target={level}
+                  moving={moving}
+                  disabled={fading}
+                  onPick={pickLevel}
+                />
+              )}
+              {listed && (
+                <RelayChoices
+                  screen={screen}
+                  label={head.title}
+                  target={shown}
+                  pending={rowPending}
+                  checkedOf={(option) => wanted[option.pick] ?? option.checked === true}
+                  disabled={fading}
+                  revealable={!fading && screen.cursor >= 0}
+                  special={special}
+                  hintOf={hintOf}
+                  onPick={pick}
+                  onReveal={reveal}
+                />
+              )}
+              <RelayBlocks blocks={screen.after} screen={screen} styled={styled} rows={rows} />
+            </>
+          )}
+        </div>
+      )}
+    </DecisionCard>
   )
 }
 
 export function RecordPanel({ text, note, onClose }: { text: string; note?: string; onClose: () => void }) {
   const screen = parseRelayScreen(text)
-  const scroller = useRef<HTMLDivElement>(null)
-  useFollowCursor(scroller, text, true)
+  const content = useRef<HTMLDivElement>(null)
+  useFollowCursor(content, text, true)
   const whole = {
     ...screen,
     lines: text.split('\n'),
@@ -597,13 +990,30 @@ export function RecordPanel({ text, note, onClose }: { text: string; note?: stri
     cursorLine: screen.cursorLine < 0 ? -1 : screen.cursorLine + screen.offset,
   }
   return (
-    <section data-testid="screen-relay-stopped" aria-label={STOPPED_RECORD_LABEL} className={SHELL}>
-      <Header label={STOPPED_RECORD_LABEL} title={STOPPED_TITLE} onClose={onClose} />
-      <div ref={scroller} data-edge-fade-y="" className="prompt-body relay-body">
-        <Note note={note} />
-        <RelayScreenText screen={whole} start={0} end={whole.lines.length} dedent={false} />
+    <section data-testid="screen-relay-stopped" aria-label={STOPPED_RECORD_LABEL} className="decision-card relay-dock">
+      <header className="decision-head">
+        <span className="decision-tile" aria-hidden>
+          <Glyph name="list" />
+        </span>
+        <div className="decision-titles">
+          <div className="decision-kind">
+            <b>{STOPPED_RECORD_LABEL}</b>
+          </div>
+          <h2 data-testid="relay-title" className="decision-title">
+            {STOPPED_TITLE}
+          </h2>
+        </div>
+        <div className="decision-aside">
+          <CloseButton onClose={onClose} />
+        </div>
+      </header>
+      <div className="decision-body">
+        <div ref={content} className="relay-content">
+          <Note note={note} />
+          <RelayScreenText screen={whole} start={0} end={whole.lines.length} dedent={false} />
+        </div>
       </div>
-      <p data-testid="relay-record-note" className="text-muted-foreground text-xs break-words">
+      <p data-testid="relay-record-note" className="decision-note">
         {STOPPED_RECORD_NOTE}
       </p>
     </section>

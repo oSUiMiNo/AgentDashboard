@@ -16,6 +16,7 @@ export interface RelayAction {
   key: RelayKeyName
   keyLabel: string
   label: string
+  stays?: true
 }
 
 export interface RelaySlider {
@@ -53,7 +54,9 @@ export interface ParsedRelay {
 const BOUNDARY = /^\s*▔{10,}/u
 const DIALOG_RULE = /^\s*─{40,}\s*$/u
 const SEPARATOR = /^\s*[─╌▔━]{10,}\s*$/u
-const MORE = /^\s*([↑↓])\s+(\d+)\s+more\s*$/u
+const MORE = /^\s*([↑↓])\s+(\d+)\s+more(?:\s+lines?)?\s*$/u
+const HIDDEN_IN_FOOTER = /[↑↓]\s*\d+\s+more(?:\s+lines?)?/gu
+const CHORD = /^ctrl\+[a-z]\s+(?!to\s)/u
 const NUMBERED = /^(\s*)(?:([❯›▶>*│↓↑])\s*)?((?:\d{1,2}[.)．）、:]|\[\d{1,2}\])\s+)(\S.*)$/u
 const CURSOR = /^\s*[❯›▶]\s+\S/u
 const TEXT_START = /^\s*(?:[❯›▶↓↑]\s+)?(?:✔\s+|\[[ ✔x×]\]\s+)?/u
@@ -94,7 +97,7 @@ const ACTION_LABELS: Record<string, string> = {
   'show all worktrees': '全部の作業ツリー',
   rename: '名前を変える',
   archive: 'しまう',
-  clear: '消す',
+  clear: '検索を消す',
   toggle: '切り替える',
   'switch tab': 'タブを切り替え',
   exit: '終わる',
@@ -110,6 +113,8 @@ const ACTION_LABELS: Record<string, string> = {
   filter: '絞り込む',
   scroll: 'スクロール',
 }
+
+const STAYING = new Set(['clear', 'go back', 'back'])
 
 const KEY_LABELS: Record<string, string> = {
   esc: 'Esc',
@@ -392,7 +397,8 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
   const actions: RelayAction[] = []
   const movement: string[] = []
   let adjust: { label: string } | null = null
-  for (const part of footer.split(/\s+·\s+/u)) {
+  for (const part of footer.replace(HIDDEN_IN_FOOTER, '').split(/\s+·\s+/u)) {
+    if (CHORD.test(part.trim().toLowerCase())) continue
     const match = /^(.+?)\s+to\s+(.+)$/iu.exec(part.trim())
     if (!match) {
       if (part.trim() !== '') movement.push(part.trim())
@@ -428,7 +434,8 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
     }
     if (Object.hasOwn(KEY_LABELS, lower)) {
       const shown = lower === 'space' && checkbox ? '選ぶ・外す' : label
-      actions.push({ key: lower as RelayKeyName, keyLabel: KEY_LABELS[lower], label: shown })
+      const stays = lower === 'esc' && STAYING.has(does.toLowerCase())
+      actions.push({ key: lower as RelayKeyName, keyLabel: KEY_LABELS[lower], label: shown, ...(stays && { stays }) })
       continue
     }
     if ([...keys].length === 1) {
@@ -527,10 +534,13 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   const listStart = found ? found.from : options.length > 0 ? options[0].line : end
   let listEnd = found ? found.to : listStart
   if (options.length > 0) {
-    const last = options[options.length - 1].line
+    const { line: last, number, detail } = options[options.length - 1]
     const column = indentOf(lines[last])
+    const described = number === null && detail !== ''
+    const belongs = (at: number) =>
+      indentOf(lines[at]) > column || (described && textColumn(lines[at]) >= textColumn(lines[last]))
     listEnd = last + 1
-    while (listEnd < end && !isGap(range, listEnd) && indentOf(lines[listEnd]) > column) listEnd += 1
+    while (listEnd < end && !isGap(range, listEnd) && belongs(listEnd)) listEnd += 1
   }
 
   const rule = offset > 0 || options.length === 0 || found

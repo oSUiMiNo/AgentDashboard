@@ -1,6 +1,6 @@
 import type { RelayKeyName } from '@/lib/protocol'
-import { supportedByOldHost } from '@/lib/relayKeys'
-import type { ParsedRelay } from '@/lib/relayScreen'
+import type { RelayAction } from '@/lib/relayScreen'
+import { actionWordsOf, adjustWordsOf } from './relayWords'
 
 interface Sender {
   disabled: boolean
@@ -14,12 +14,14 @@ function KeyFace({
   onKey,
   className,
   typing = false,
+  tone,
   children,
 }: Sender & {
   relayKey: RelayKeyName
   name: string
   className: string
   typing?: boolean
+  tone?: 'plain'
   children: React.ReactNode
 }) {
   return (
@@ -28,26 +30,31 @@ function KeyFace({
       data-testid="relay-key"
       data-key={relayKey}
       data-typing={typing ? '' : undefined}
+      data-tone={tone}
       aria-label={name}
       disabled={disabled}
       onClick={() => onKey(relayKey)}
-      className={`prompt-action ${className}`}
+      className={className}
     >
       {children}
     </button>
   )
 }
 
-function Adjust({ label, disabled, onKey }: Sender & { label: string }) {
+export function RelayAdjust({ label, disabled, onKey }: Sender & { label: string }) {
+  const { name: shown, badge } = adjustWordsOf(label)
   const side = (key: 'left' | 'right', glyph: string, word: string) => (
-    <KeyFace relayKey={key} name={`${label}：${word}へ`} disabled={disabled} onKey={onKey} className="relay-step">
+    <KeyFace relayKey={key} name={`${shown}：${word}へ`} disabled={disabled} onKey={onKey} className="relay-step">
       <span aria-hidden>{glyph}</span>
     </KeyFace>
   )
   return (
-    <div data-testid="relay-adjust" className="relay-adjust">
+    <div data-testid="relay-adjust" className="relay-adjust decision-plane">
       {side('left', '←', '左')}
-      <span className="relay-adjust-label">{label}</span>
+      <span className="relay-adjust-label">
+        {shown}
+        {badge && <span className="relay-badge">{badge}</span>}
+      </span>
       {side('right', '→', '右')}
     </div>
   )
@@ -62,50 +69,26 @@ const PAD: readonly { key: RelayKeyName; glyph: string; name: string }[] = [
 ]
 
 export function RelayControls({
-  screen,
-  extended,
-  coarse,
+  actions,
+  movement,
+  padded,
+  paired,
   disabled,
   searching,
-  tabbed,
   onKey,
-}: Sender & { screen: ParsedRelay; extended: boolean; coarse: boolean; searching: boolean; tabbed: boolean }) {
-  const actions = screen.actions.filter((action) => extended || supportedByOldHost(action.key))
-  const padded = coarse && screen.options.length === 0 && screen.slider === null
+  testId = 'relay-actions',
+}: Sender & {
+  testId?: string
+  actions: RelayAction[]
+  movement: string[]
+  padded: boolean
+  paired: boolean
+  searching: boolean
+}) {
+  const close = paired ? undefined : actions.find((action) => action.key === 'esc')
+  const chips = actions.filter((action) => action !== close)
   return (
     <>
-      {screen.adjust && !tabbed && <Adjust label={screen.adjust.label} disabled={disabled} onKey={onKey} />}
-      {!coarse && screen.movement.length > 0 && (
-        <p data-testid="relay-movement" className="text-muted-foreground text-xs">
-          キーボード：{screen.movement.join('、')}
-        </p>
-      )}
-      {actions.length > 0 && (
-        <div data-testid="relay-actions" className="relay-actions">
-          {actions.map((action) => (
-            <KeyFace
-              key={action.key}
-              relayKey={action.key}
-              name={`${action.label}（${action.keyLabel}キー）`}
-              disabled={disabled || (searching && action.key === 'text:s')}
-              onKey={onKey}
-              typing={action.key === 'text:/'}
-              className={
-                action.key.startsWith('ctrl+')
-                  ? 'relay-action relay-minor'
-                  : action.key === 'tab' && screen.slider
-                    ? 'relay-action relay-toggle'
-                    : 'relay-action'
-              }
-            >
-              <span>{action.label}</span>
-              <kbd aria-hidden className="relay-kbd">
-                {action.keyLabel}
-              </kbd>
-            </KeyFace>
-          ))}
-        </div>
-      )}
       {padded && (
         <div data-testid="relay-pad" className="relay-pad">
           {PAD.map((entry) => (
@@ -121,6 +104,50 @@ export function RelayControls({
             </KeyFace>
           ))}
         </div>
+      )}
+      {(chips.length > 0 || movement.length > 0) && (
+        <div data-testid={testId} className="relay-actions">
+          {chips.map((action) => {
+            const { name, state } = actionWordsOf(action.label)
+            return (
+              <KeyFace
+                key={action.key}
+                relayKey={action.key}
+                name={`${name}${state === undefined ? '' : `、${state}`}（${action.keyLabel}キー）`}
+                disabled={disabled || (searching && action.key === 'text:s')}
+                onKey={onKey}
+                typing={action.key === 'text:/'}
+                className="relay-action"
+              >
+                <span>{name}</span>
+                {state && <span className="relay-badge">{state}</span>}
+                <kbd aria-hidden className="decision-kbd">
+                  {action.keyLabel}
+                </kbd>
+              </KeyFace>
+            )
+          })}
+          {movement.length > 0 && (
+            <span data-testid="relay-movement" className="relay-movement">
+              キーボード：{movement.join('、')}
+            </span>
+          )}
+        </div>
+      )}
+      {close && (
+        <KeyFace
+          relayKey={close.key}
+          name={`${close.label}（${close.keyLabel}キー）`}
+          disabled={disabled}
+          onKey={onKey}
+          tone="plain"
+          className="decision-btn"
+        >
+          <span className="decision-btn-label">{close.label}</span>
+          <span aria-hidden className="decision-kbds">
+            <kbd className="decision-kbd">{close.keyLabel}</kbd>
+          </span>
+        </KeyFace>
       )}
     </>
   )

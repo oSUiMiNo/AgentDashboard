@@ -1,8 +1,9 @@
 import { spanStyle } from '@/lib/relayColor'
 import type { RelaySpan } from '@/lib/protocol'
 import { spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
+import { labelOf } from './relayWords'
 
-function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] {
+export function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] {
   let left = columns
   const rest: RelaySpan[] = []
   for (const span of spans) {
@@ -16,29 +17,18 @@ function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] 
   return rest
 }
 
-export interface PressableRows {
-  lines: ReadonlySet<number>
-  target: number
-  moving: boolean
-  disabled: boolean
-  hint: string | null
-  onPress: (at: number, clicks: number) => void
-}
-
 export function RelayScreenText({
   screen,
   styled,
   start,
   end,
   dedent = true,
-  rows: press,
 }: {
   screen: ParsedRelay
   styled?: RelaySpan[][] | null
   start: number
   end: number
   dedent?: boolean
-  rows?: PressableRows
 }) {
   const rows = screen.lines.slice(start, end)
   const indents = rows.filter((row) => row.trim() !== '').map((row) => row.length - row.trimStart().length)
@@ -63,35 +53,118 @@ export function RelayScreenText({
         ) : (
           body
         )
-        const typing = press !== undefined && row.includes('⌕')
-        const pending = press !== undefined && press.moving && press.target === at
         return (
           <span key={at}>
             {index > 0 && '\n'}
-            {typing || press?.lines.has(at) ? (
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid={typing ? 'relay-search' : 'relay-line'}
-                data-typing={typing ? '' : undefined}
-                data-pending={pending}
-                disabled={press!.disabled}
-                onClick={typing ? undefined : (event) => press!.onPress(at, event.detail)}
-                className="relay-line"
-              >
-                {line}
-                {cursor && press!.hint !== null && !typing && (
-                  <span data-testid="relay-line-hint" className="relay-confirm relay-line-hint">
-                    {press!.hint}
-                  </span>
-                )}
-              </button>
-            ) : (
-              line
-            )}
+            {line}
           </span>
         )
       })}
     </pre>
+  )
+}
+
+const PAIR = /^(\s*)([^\s:][^:]{0,40}):(\s{2,})(\S.*)$/u
+
+interface Pair {
+  name: string
+  lines: { at: number; from: number }[]
+  spaced: boolean
+}
+
+export function pairsOf(lines: readonly string[]): { pairs: Pair[]; rest: number } | null {
+  const pairs: Pair[] = []
+  let column = -1
+  let gap = false
+  let rest = 0
+  for (const [at, line] of lines.entries()) {
+    if (line.trim() === '') {
+      gap = pairs.length > 0
+      continue
+    }
+    const found = PAIR.exec(line)
+    const from = found ? line.length - found[4].length : line.length - line.trimStart().length
+    if (column < 0) column = from
+    if (from !== column || (!found && (pairs.length === 0 || gap))) break
+    if (found) pairs.push({ name: found[2], lines: [{ at, from }], spaced: gap })
+    else pairs[pairs.length - 1].lines.push({ at, from })
+    gap = false
+    rest = at + 1
+  }
+  return pairs.length >= 3 ? { pairs, rest } : null
+}
+
+function Spans({ screen, styled, at, from }: { screen: ParsedRelay; styled?: RelaySpan[][] | null; at: number; from: number }) {
+  const spans = spansOfLine(screen, styled, at)
+  if (!spans) return screen.lines[at].slice(from)
+  return dropColumns(spans, from).map((span, index) => (
+    <span key={index} style={spanStyle(span)}>
+      {span.t}
+    </span>
+  ))
+}
+
+export function RelayNotes({
+  screen,
+  styled,
+  start,
+  end,
+}: {
+  screen: ParsedRelay
+  styled?: RelaySpan[][] | null
+  start: number
+  end: number
+}) {
+  const filled = screen.lines.slice(start, end).flatMap((line, index) => (line.trim() === '' ? [] : [start + index]))
+  if (filled.length === 0) return null
+  return (
+    <div data-testid="relay-notes" className="decision-plane relay-notes">
+      {filled.map((at) => (
+        <p key={at}>
+          <Spans screen={screen} styled={styled} at={at} from={screen.lines[at].length - screen.lines[at].trimStart().length} />
+        </p>
+      ))}
+    </div>
+  )
+}
+
+function PairName({ name }: { name: string }) {
+  const { name: shown, badge, note } = labelOf(name)
+  const extra = badge ?? note
+  return (
+    <dt>
+      {shown}
+      {extra && <span className="relay-pair-extra">{extra}</span>}
+    </dt>
+  )
+}
+
+export function RelayPairs({
+  pairs,
+  screen,
+  styled,
+  start,
+}: {
+  pairs: readonly Pair[]
+  screen: ParsedRelay
+  styled?: RelaySpan[][] | null
+  start: number
+}) {
+  return (
+    <dl data-testid="relay-pairs" className="decision-plane decision-kv relay-pairs">
+      {pairs.map((pair) => (
+        <div key={pair.lines[0].at} className="contents" data-spaced={pair.spaced}>
+          <PairName name={pair.name} />
+          <dd>
+            {pair.lines.map(({ at, from }, nth) => (
+              <span key={at}>
+                {nth > 0 && ' '}
+                <Spans screen={screen} styled={styled} at={start + at} from={from} />
+              </span>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }

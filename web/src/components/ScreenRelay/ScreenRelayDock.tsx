@@ -9,8 +9,10 @@ import { LivePanel, RecordPanel } from './RelayPanel'
 
 export {
   PICK_WAIT_MS,
-  RELAY_FOCUS_HINT,
   RELAY_PICK_UNCONFIRMED,
+  RELAY_SENT,
+  RELAY_SENT_SILENT,
+  SYNC_IDLE_MS,
   RELAY_TITLE,
   STOPPED_RECORD_LABEL,
   STOPPED_RECORD_NOTE,
@@ -33,7 +35,7 @@ function NoticeStrip({
     <section
       data-testid={testId}
       data-tone={tone}
-      className="prompt-dock bg-popover flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 shadow-[var(--lift-1)]"
+      className="relay-strip bg-popover flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 shadow-[var(--lift-1)]"
     >
       {tone === 'plain' && <span aria-hidden className="operation-done mt-0.5" />}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">{children}</div>
@@ -101,7 +103,7 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
         <section
           role="status"
           data-testid="rewind-running"
-          className="prompt-dock operation-busy bg-popover text-muted-foreground min-w-0 rounded-xl px-3 py-2 text-sm shadow-[var(--lift-1)]"
+          className="relay-strip operation-busy bg-popover text-muted-foreground min-w-0 rounded-xl px-3 py-2 text-sm shadow-[var(--lift-1)]"
         >
           巻き戻しています…
         </section>

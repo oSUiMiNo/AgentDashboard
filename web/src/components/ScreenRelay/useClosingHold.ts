@@ -4,16 +4,6 @@ import type { RelayKeyName } from '@/lib/protocol'
 import { textKeys } from '@/lib/relayKeys'
 import { composerOf } from './useRelayKeyboard'
 
-export const HOLD_MS = 1500
-export const HOLD_SETTLE_MS = 150
-
-interface Held {
-  text: string
-  rev: number | null | undefined
-  requestedAt: number
-  timer: ReturnType<typeof setTimeout>
-}
-
 export function insertText(field: HTMLTextAreaElement, text: string) {
   const write = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   const from = field.selectionStart
@@ -30,41 +20,38 @@ export function useClosingHold(
   panel: RefObject<HTMLElement | null>,
   input: RefObject<HTMLTextAreaElement | null>,
   {
-    rev,
-    requestedAt,
     fading,
+    waiting,
+    searching,
     coarse,
     send,
   }: {
-    rev: number | null | undefined
-    requestedAt: number
     fading: boolean
+    waiting: boolean
+    searching: boolean
     coarse: boolean
     send: (key: RelayKeyName) => void
   },
 ) {
-  const held = useRef<Held | null>(null)
+  const held = useRef<string | null>(null)
   const composing = useRef(false)
   const taken = useRef(false)
   const gave = useRef(false)
-  const latest = useRef({ send, fading, coarse })
+  const latest = useRef({ fading, coarse })
   useLayoutEffect(() => {
-    latest.current = { send, fading, coarse }
+    latest.current = { fading, coarse }
   })
 
   const release = () => {
-    const current = held.current
+    const text = held.current ?? ''
     held.current = null
-    if (current) clearTimeout(current.timer)
-    return current?.text ?? ''
+    return text
   }
-  const toTerminal = () => {
-    release()
-      .split('\n')
-      .forEach((line, at) => {
-        if (at > 0) latest.current.send('enter')
-        textKeys(line).forEach((key) => latest.current.send(key))
-      })
+  const toTerminal = (text: string) => {
+    text.split('\n').forEach((line, at) => {
+      if (at > 0) send('enter')
+      textKeys(line).forEach(send)
+    })
   }
   const salvage = (field: HTMLTextAreaElement, typing: HTMLTextAreaElement | null) => {
     if (!composing.current || !typing) return
@@ -87,10 +74,13 @@ export function useClosingHold(
 
   useEffect(() => {
     if (fading) {
-      const text = release()
       const field = composerNear(panel)
       if (!field) return
-      if (text !== '') insertText(field, text)
+      const text = held.current ?? ''
+      if (text !== '') {
+        held.current = ''
+        insertText(field, text)
+      }
       if (latest.current.coarse || !panel.current?.contains(document.activeElement)) return
       handing.current()
       return
@@ -102,12 +92,20 @@ export function useClosingHold(
         input.current?.focus({ preventScroll: true })
       }
     }
-    const current = held.current
-    if (current && (current.rev !== rev || current.requestedAt !== requestedAt)) {
-      clearTimeout(current.timer)
-      current.timer = setTimeout(toTerminal, HOLD_SETTLE_MS)
+  }, [fading, panel, input])
+
+  useLayoutEffect(() => {
+    if (waiting || held.current === null) return
+    const text = release()
+    if (searching) {
+      toTerminal(text)
+      return
     }
-  }, [fading, rev, requestedAt, panel, input])
+    const field = composerNear(panel)
+    if (!field) return
+    if (text !== '') insertText(field, text)
+    salvage(field, input.current)
+  })
 
   const salvaging = useRef(salvage)
   useLayoutEffect(() => {
@@ -127,26 +125,28 @@ export function useClosingHold(
 
   return {
     start: () => {
-      const text = release()
-      held.current = { text, rev, requestedAt, timer: setTimeout(toTerminal, HOLD_MS) }
+      held.current ??= ''
     },
     type: (pressed: string) => {
-      const current = held.current
-      if (!current) return false
+      if (held.current === null) return false
       if ([...pressed].length === 1) {
-        current.text += pressed
+        held.current += pressed
         return true
       }
-      if (pressed === 'Backspace' && current.text !== '') {
-        current.text = [...current.text].slice(0, -1).join('')
+      if (pressed === 'Backspace') {
+        held.current = [...held.current].slice(0, -1).join('')
         return true
       }
-      if (pressed === 'Enter' && current.text !== '') {
-        current.text += '\n'
+      if (pressed === 'Enter' && held.current !== '') {
+        held.current += '\n'
         return true
       }
-      if (pressed !== 'Shift') toTerminal()
       return false
+    },
+    write: (text: string) => {
+      if (held.current === null) return false
+      held.current += text
+      return true
     },
     composeStart: () => {
       composing.current = true
@@ -158,8 +158,8 @@ export function useClosingHold(
         taken.current = false
         return true
       }
-      if (held.current) {
-        held.current.text += text
+      if (held.current !== null) {
+        held.current += text
         return true
       }
       if (!latest.current.fading) return false

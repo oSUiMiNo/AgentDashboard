@@ -1,0 +1,259 @@
+import type { DecisionIcon } from '@/components/DecisionCard/DecisionCard'
+import { splitName } from '@/components/DecisionCard/splitName'
+import type { RelayDecision } from '@/lib/relayPermission'
+import type { ParsedRelay } from '@/lib/relayScreen'
+
+export const RELAY_TITLE = 'ターミナルが選択を待っています'
+const KIND = 'ターミナルの選択'
+
+export type Special = 'trust' | 'bypass' | 'teach' | null
+
+export interface WindowHead {
+  icon: DecisionIcon
+  kind: string
+  kindDetail?: string
+  title: string
+  path?: string
+  warn: boolean
+  special: Special
+  known: boolean
+  intro: string[] | null
+  url?: string
+}
+
+const TITLES: [RegExp, string][] = [
+  [/^Select model$/u, 'モデルを選ぶ'],
+  [/^Effort$/u, '考える深さを選ぶ'],
+  [/^Theme$/u, '見た目のテーマを選ぶ'],
+  [/^Resume session\b/u, '再開する会話を選ぶ'],
+  [/^Permissions$/u, '許可のきまり'],
+  [/^MCP servers$/u, 'MCP サーバー'],
+  [/^Memory$/u, '覚えておく指示'],
+  [/^(Settings|Config)$/u, '設定'],
+  [/^Background\b/u, '裏で動いている作業'],
+  [/^Rewind$/u, '巻き戻す地点を選ぶ'],
+  [/^Hooks$/u, 'フックの一覧'],
+]
+
+const OPTIONS: Record<string, string> = {
+  Yes: 'はい',
+  No: 'いいえ',
+  'No, exit': 'やめて終わる',
+  'Yes, I accept': '承知して進む',
+  'Yes, I trust this folder': '信用して進む',
+  'Not now': '今はしない',
+  "Don't show again": '今後は聞かない',
+  '(current)': 'いまの状態',
+  'Type something.': '自分で書く',
+  'Chat about this': 'この件について話す',
+  'Restore code and conversation': '会話とファイルを戻す',
+  'Restore conversation': '会話だけを戻す',
+  'Restore code': 'ファイルだけを戻す',
+  'Summarize from here': 'ここから先を要約する',
+  'Never mind': 'やめる',
+  'Auto (match terminal)': 'Auto（端末に合わせる）',
+}
+
+const TEXTS: Record<string, string> = {
+  'Choose the text style that looks best with your terminal': '端末で読みやすい配色を選びます',
+  'Your pick is the default for new sessions. For other models, use --model.':
+    '選んだモデルは、新しい会話の既定になります。ほかのモデルは --model で指定します',
+  'The default effort for this model': 'このモデルの既定の深さです',
+  "Claude Code won't ask to use these tools. Rules off in auto mode are hidden.":
+    'ここにある道具は、確かめずに使います。自動モードで効かないきまりは出していません',
+  "Claude Code won't ask before using allowed tools.": 'ここにある道具は、確かめずに使います',
+  'Claude Code will always ask for confirmation before using these tools.': 'ここにある道具は、使う前に毎回聞きます',
+  'Claude Code will always reject requests to use denied tools.': 'ここにある道具は、いつも断ります',
+  'This menu is read-only. To add or change a hook, edit settings.json or ask Claude. Learn more':
+    '見るだけの画面です。足す・変えるときは、settings.json を直すか Claude に頼みます',
+  'for every project on this computer that has no setting of its own': 'この PC の、自分の設定を持たない PJT の全部に効きます',
+  'before tool execution': '道具を使う前',
+  'after tool execution': '道具を使った後',
+  'when notifications are sent': '通知を出すとき',
+  'when the user submits a prompt': '指示を送ったとき',
+  'when a new session is started': '会話が始まったとき',
+  'Select any you wish to enable.': '使う物を選んでください',
+  'MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP documentation.':
+    'MCP サーバーは、コードを実行したり、この PC の中身に触れたりします。道具を使うたびに許可を聞きます',
+  'Restore the code and/or conversation to the point before…': '選んだ発言より前の状態に戻します',
+  'No tasks currently running': '動いている作業はありません',
+  'Add a new rule…': 'きまりを足す…',
+  'Open auto-memory folder': '自動メモリのフォルダを開く',
+  'type to search': '打って探す',
+  'Search settings…': '打って設定を探す',
+  'needs sign-in': 'サインインが要る',
+  'agent-only': 'エージェント専用',
+  'No code changes': 'コードの変更なし',
+  'Code changes unknown': 'コードの変更は不明',
+  'Plugin MCPs (/plugin to manage)': 'プラグインの MCP、/plugin で管理',
+  '\u26A0 No code restore': '\u26A0 コードは戻せません',
+  'Agent MCPs': 'エージェントの MCP',
+}
+
+const PATTERNS: [RegExp, string][] = [
+  [/\s*\(ctrl\+[a-z] to [^)]*\)/giu, ''],
+  [/^Syntax theme:\s*/u, '配色：'],
+  [/\b(\d+) seconds? ago\b/u, '$1秒前'],
+  [/\b(\d+) minutes? ago\b/u, '$1分前'],
+  [/\b(\d+) hours? ago\b/u, '$1時間前'],
+  [/\b(\d+) days? ago\b/u, '$1日前'],
+  [/\b(\d+) weeks? ago\b/u, '$1週間前'],
+  [/\b(\d+) months? ago\b/u, '$1か月前'],
+  [/^Learn more:\s*/u, 'くわしく：'],
+  [/^(\d+) files? changed\b/u, '$1ファイル'],
+  [/\+(\d+) -(\d+)\b/u, '+$1 −$2'],
+  [/^User MCPs(?: \((.+)\))?$/u, '自分の MCP　$1'],
+  [/^Saved in (\S+)$/u, '$1 に保存'],
+  [/^Checked in at (\S+)$/u, '$1 に保存'],
+  [/^(\d+) hooks? on (\d+) events?$/u, 'フック $1個、きっかけ $2種類'],
+  [/^(\d+) servers$/u, '$1個'],
+  [/^(\d+) tools$/u, '道具 $1個'],
+  [/^Earlier in this session \((\d+)\)$/u, 'この会話の前の作業 $1件'],
+]
+
+export function wordsOf(text: string): string {
+  if (Object.hasOwn(TEXTS, text)) return TEXTS[text]
+  return PATTERNS.reduce((said, [pattern, to]) => said.replace(pattern, to), text)
+}
+
+export function optionWordsOf(name: string, special: Special): string {
+  if (special === 'teach' && name === 'Yes') return '教える'
+  return Object.hasOwn(OPTIONS, name) ? OPTIONS[name] : wordsOf(name)
+}
+
+export interface Label {
+  name: string
+  note?: string
+  badge?: string
+}
+
+export function labelOf(text: string): Label {
+  const tail = /\s*›$/u.exec(text)?.[0] ?? ''
+  const split = splitName(text.slice(0, text.length - tail.length))
+  const standard = split.note !== undefined && /^(?:default|既定)$/iu.test(split.note)
+  const badge = split.recommended ? 'おすすめ' : standard ? '既定' : undefined
+  return {
+    name: split.name + tail,
+    ...(split.note === undefined || standard ? {} : { note: split.note }),
+    ...(badge === undefined ? {} : { badge }),
+  }
+}
+
+export function adjustWordsOf(label: string): Label {
+  const effort = /(\w+) effort( \(default\))?/iu.exec(label)
+  if (!effort) return { name: label }
+  return { name: `考える深さ：${effort[1]}`, ...(effort[2] ? { badge: '既定' } : {}) }
+}
+
+export function movementWordsOf(movement: string[], listed: boolean, tabbed: boolean): string[] {
+  return movement.filter(
+    (line) => !(listed && /^[↑↓]+\s*で移動$/u.test(line)) && !(tabbed && line.includes('タブを切り替え')),
+  )
+}
+
+const ACTIONS: Record<string, string> = { 書き足す: '一言そえて答える' }
+
+export function actionWordsOf(label: string): { name: string; state?: string } {
+  if (Object.hasOwn(ACTIONS, label)) return { name: ACTIONS[label] }
+  const switched = /^(.+?) を切り替える（いま (on|off)）$/u.exec(label)
+  return switched ? { name: switched[1], state: `いま${switched[2] === 'on' ? 'オン' : 'オフ'}` } : { name: label }
+}
+
+function says(screen: ParsedRelay, pattern: RegExp): boolean {
+  return screen.lines.some((line) => pattern.test(line))
+}
+
+function specialOf(screen: ParsedRelay): Special {
+  const yes = screen.options.some((option) => /^Yes\b/u.test(option.name))
+  const no = screen.options.some((option) => /^(No|Not now)\b/u.test(option.name))
+  if (!yes || !no) return null
+  if (says(screen, /Teach auto mode about your environment/u)) return 'teach'
+  if (says(screen, /Bypass Permissions mode/u)) return 'bypass'
+  if (says(screen, /Trust this folder|Do you trust the files|Quick safety check|Files here can run code/u)) return 'trust'
+  return null
+}
+
+export function windowHead(screen: ParsedRelay): WindowHead {
+  const base = { icon: 'list' as const, kind: KIND, warn: false, special: null, known: true, intro: null }
+  const special = specialOf(screen)
+  if (special === 'trust') {
+    return {
+      ...base,
+      special,
+      warn: true,
+      title: 'このフォルダを信用しますか？',
+      path: screen.lines.map((line) => line.trim()).find((line) => /^(\/|~\/)\S*$/u.test(line)),
+      intro: [
+        '自分で作った物か、信用できる出どころのフォルダか確かめてください。',
+        '信用すると、Claude Code はここのファイルを読み、書き換え、実行できます。',
+      ],
+    }
+  }
+  if (special === 'bypass') {
+    return {
+      ...base,
+      special,
+      warn: true,
+      title: '許可の確認をしないモードで起動します',
+      intro: [
+        '危ない命令も、確かめずに実行します。ネットを絞った使い捨ての環境だけで使ってください。',
+        '起きたことの責任は、承知して進んだ人が負います。',
+      ],
+      url: screen.lines.map((line) => line.trim()).find((line) => /^https?:\/\/\S+$/u.test(line)),
+    }
+  }
+  if (special === 'teach') {
+    return {
+      ...base,
+      special,
+      title: '自動モードに、この環境を教えますか？',
+      intro: ['環境を知ると、自動モードがうまく働きます。1分ほどかかります。'],
+    }
+  }
+  const title = screen.title
+  const servers = /^(\d+) new MCP servers? found/u.exec(title ?? '')
+  if (servers) return { ...base, icon: 'plug', title: `新しい MCP サーバーが${servers[1]}個あります` }
+  if (screen.options.some((option) => /^(Type something\.|Chat about this)$/u.test(option.name))) {
+    return { ...base, icon: 'question', kind: 'Claude からの質問', title: title ?? RELAY_TITLE }
+  }
+  if (title === null || !/^[\p{L}\p{N}"'「『（(]/u.test(title)) return { ...base, known: false, title: RELAY_TITLE }
+  const known = TITLES.find(([pattern]) => pattern.test(title))
+  if (!known) return { ...base, known: false, title }
+  const count = /\((\d+) of (\d+)\)$/u.exec(title)
+  return { ...base, title: known[1], kindDetail: count ? `${count[1]} / ${count[2]}` : title }
+}
+
+export interface PermissionHead {
+  icon: DecisionIcon
+  kind: string
+  kindDetail?: string
+  title: string
+  path?: string
+}
+
+export function permissionHead(permission: RelayDecision): PermissionHead {
+  const { tool, heading, body, agentType } = permission
+  const by = agentType === null ? undefined : agentType === 'general-purpose' ? 'サブエージェント' : `サブエージェント ${agentType}`
+  const head = (icon: DecisionIcon, kind: string, title: string, path?: string): PermissionHead => ({
+    icon,
+    kind,
+    title,
+    ...(by === undefined ? {} : { kindDetail: by }),
+    ...(path === undefined ? {} : { path }),
+  })
+  if (permission.kind === 'command') {
+    const first = body?.kind === 'code' ? body.text.split('\n')[0].split(/\s+/u)[0] : ''
+    return head('command', 'コマンドの実行', heading ?? (first ? `「${first}」を実行する` : 'コマンドを実行してよいですか'))
+  }
+  if (permission.kind === 'edit' || permission.kind === 'write') {
+    const kind = permission.kind === 'edit' ? 'ファイルの書き換え' : 'ファイルの書き込み'
+    const name = heading?.split('/').at(-1)
+    return head('file', kind, name || 'ファイルを書き換えてよいですか', heading?.includes('/') ? heading : undefined)
+  }
+  if (permission.kind === 'fetch') return head('web', 'ウェブページの読み取り', heading ?? 'ウェブページを読んでよいですか')
+  if (tool === null) return head('command', '許可の確認', 'コマンドを実行してよいですか')
+  if (/^Read\b/u.test(tool)) return head('file', 'ファイルの読み取り', heading ?? 'ファイルを読んでよいですか')
+  if (/^Web ?Search/u.test(tool)) return head('search', 'ウェブ検索', heading ?? 'ウェブを検索してよいですか')
+  if (/MCP/u.test(tool)) return head('plug', '拡張の道具', heading ?? '拡張の道具を使ってよいですか')
+  return head('tool', '道具の実行', heading ?? '道具を使ってよいですか')
+}

@@ -31,6 +31,7 @@ export function useRelayKeyboard(
   input: RefObject<HTMLTextAreaElement | null>,
   {
     coarse,
+    typing,
     extended,
     asked,
     onKey,
@@ -41,6 +42,7 @@ export function useRelayKeyboard(
     rev: number | null | undefined
     hold: ReturnType<typeof useClosingHold>
     coarse: boolean
+    typing: boolean
     extended: boolean
     asked: boolean
     onKey: (key: RelayKeyName) => void
@@ -52,14 +54,25 @@ export function useRelayKeyboard(
   useEffect(() => {
     touch.current = coarse
   }, [coarse])
+  const onPanel = useRef(coarse || !typing)
+  useEffect(() => {
+    onPanel.current = coarse || !typing
+  }, [coarse, typing])
   const opened = useRef(asked)
   const paced = useRef<{ at: number; rev: number | null | undefined } | null>(null)
-  const receiver = () => (coarse ? panel.current : input.current)
+  const receiver = () => (coarse || !typing ? panel.current : input.current)
+  useEffect(() => {
+    if (coarse) return
+    const [from, to] = typing ? [panel, input] : [input, panel]
+    if (document.activeElement === from.current) to.current?.focus({ preventScroll: true })
+  }, [coarse, typing, panel, input])
 
   useLayoutEffect(() => {
     const element = panel.current
     if (!element) return
-    if (canTakeFocus(element, opened.current)) (touch.current ? element : input.current)?.focus({ preventScroll: true })
+    if (canTakeFocus(element, opened.current)) {
+      ;(onPanel.current ? element : input.current)?.focus({ preventScroll: true })
+    }
     return () => {
       if (touch.current || !element.contains(document.activeElement)) return
       const view = element.closest(VIEW) ?? document
@@ -128,7 +141,7 @@ export function useRelayKeyboard(
       onInput: (event: FormEvent<HTMLTextAreaElement>) => {
         if ((event.nativeEvent as InputEvent).isComposing) return
         const typed = event.currentTarget.value
-        if (typed !== '' && !hold.type(typed)) sendText(typed)
+        if (typed !== '' && !hold.write(typed)) sendText(typed)
         event.currentTarget.value = ''
       },
     },

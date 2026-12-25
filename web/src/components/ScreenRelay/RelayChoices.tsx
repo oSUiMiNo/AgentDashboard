@@ -1,4 +1,6 @@
+import { OptionRow } from '@/components/DecisionCard/OptionRow'
 import type { ParsedRelay, RelayOption, RelaySlider } from '@/lib/relayScreen'
+import { labelOf, optionWordsOf, wordsOf, type Label, type Special } from './relayWords'
 
 function More({
   label,
@@ -22,8 +24,11 @@ export function RelayChoices({
   screen,
   label,
   target,
-  moving,
+  pending,
+  checkedOf,
   disabled,
+  revealable,
+  special,
   hintOf,
   onPick,
   onReveal,
@@ -31,59 +36,62 @@ export function RelayChoices({
   screen: ParsedRelay
   label: string
   target: number
-  moving: boolean
+  pending: number
+  checkedOf: (option: RelayOption) => boolean
   disabled: boolean
+  revealable: boolean
+  special: Special
   hintOf: (index: number) => string | null
   onPick: (index: number, clicks: number) => void
   onReveal: (direction: 'up' | 'down') => void
 }) {
-  const numbered = screen.options.some((option) => option.number !== null)
-  const revealable = !disabled && screen.cursor >= 0
+  const utterances = /^(Rewind$|Resume session\b)/u.test(screen.title ?? '')
   const row = (option: RelayOption, index: number) => {
     const at = index === target
-    const pending = at && moving
-    const marked = screen.checkbox ? option.checked === true : at
-    const hint = pending ? null : hintOf(index)
+    const marked = screen.checkbox ? checkedOf(option) : at
+    const hint = hintOf(index)
+    const bare = !screen.checkbox && option.number === null
+    const said = utterances && option.number === null && option.name !== '(current)'
+    const words: Label = said ? { name: optionWordsOf(option.name, special) } : labelOf(optionWordsOf(option.name, special))
+    const detail = [words.note, option.detail === '' ? undefined : wordsOf(option.detail)].filter(Boolean).join('・')
     return (
-      <button
+      <OptionRow
         key={`${option.number ?? index}:${option.name}`}
-        type="button"
-        role={screen.checkbox ? 'checkbox' : 'radio'}
-        aria-checked={marked}
-        aria-current={at ? 'true' : undefined}
-        data-testid="relay-option"
-        data-on={at}
-        data-pending={pending}
-        data-scroll-target={at ? '' : undefined}
-        data-numbered={numbered}
+        number={option.number}
+        mark={screen.checkbox ? 'check' : 'number'}
+        on={at}
+        checked={screen.checkbox ? marked : null}
         disabled={disabled}
-        onClick={(event) => onPick(index, event.detail)}
-        className="prompt-face relay-row"
-      >
-        <span
-          aria-hidden
-          className="prompt-mark relay-mark"
-          data-shape={screen.checkbox ? 'square' : 'round'}
-          data-on={marked}
-        />
-        {numbered && <span className="relay-number">{option.number}</span>}
-        <span className="relay-row-text">
-          <span className="relay-name">
-            {option.name}
+        testId="relay-option"
+        onPick={(event) => onPick(index, event.detail)}
+        recommended={words.badge === 'おすすめ'}
+        buttonProps={{
+          className: bare ? 'relay-bare' : undefined,
+          'data-user-text': said ? '' : undefined,
+          role: screen.checkbox ? 'checkbox' : 'radio',
+          'aria-checked': marked,
+          'aria-current': at ? 'true' : undefined,
+          'data-pending': index === pending,
+          'data-scroll-target': at ? '' : undefined,
+        }}
+        name={
+          <>
+            <span className="relay-name">{words.name}</span>
+            {words.badge === '既定' && <span className="relay-badge">既定</span>}
             {option.current && (
-              <span data-testid="relay-current" className="relay-current">
-                いまの値
+              <span data-testid="relay-current" className="decision-now">
+                ✓ いまの値
               </span>
             )}
-          </span>
-          {option.detail !== '' && <span className="text-muted-foreground relay-detail">{option.detail}</span>}
-        </span>
-        {hint !== null && (
-          <span data-testid="relay-confirm-hint" className="relay-confirm">
-            {hint}
-          </span>
-        )}
-      </button>
+            {hint !== null && (
+              <span data-testid="relay-confirm-hint" className="relay-confirm">
+                {hint}
+              </span>
+            )}
+          </>
+        }
+        detail={detail === '' ? undefined : detail}
+      />
     )
   }
   return (
@@ -91,7 +99,7 @@ export function RelayChoices({
       role={screen.checkbox ? 'group' : 'radiogroup'}
       aria-label={label}
       data-testid="relay-options"
-      className="prompt-choices flex shrink-0 flex-col gap-1"
+      className="decision-opts"
     >
       {screen.moreAbove && (
         <More
@@ -129,15 +137,16 @@ export function RelayLevels({
   disabled: boolean
   onPick: (index: number, clicks: number) => void
 }) {
+  const end = (word: string) => (word === 'Faster' ? '速い' : word === 'Smarter' ? '賢い' : word)
   return (
-    <div className="flex shrink-0 flex-col gap-1">
+    <div className="decision-plane relay-slider">
       {slider.ends && (
-        <div data-testid="relay-ends" className="text-muted-foreground flex justify-between text-xs">
-          <span>{slider.ends[0]}</span>
-          <span>{slider.ends[1]}</span>
+        <div data-testid="relay-ends" className="relay-ends">
+          <span>{end(slider.ends[0])}</span>
+          <span>{end(slider.ends[1])}</span>
         </div>
       )}
-      <div role="radiogroup" aria-label={label} className="prompt-choices relay-levels">
+      <div role="radiogroup" aria-label={label} className="relay-levels">
         {slider.levels.map((level, index) => (
           <button
             key={level}
@@ -149,10 +158,9 @@ export function RelayLevels({
             data-pending={moving && index === target}
             disabled={disabled}
             onClick={(event) => onPick(index, event.detail)}
-            className="prompt-face relay-level"
+            className="relay-level"
           >
-            <span aria-hidden className="prompt-mark" data-shape="round" data-on={index === target} />
-            <span>{level}</span>
+            {level}
           </button>
         ))}
       </div>

@@ -24,13 +24,16 @@ import {
   resetRewindViews,
 } from '@/stores/rewind'
 import { useWsStore } from '@/stores/ws'
+import { resetDockKeys } from '@/lib/dockKeys'
 import { forgetAsks, noteCommand } from '@/lib/relayAsk'
 import { pickOf } from '@/lib/relayScreen'
 import {
   OUTCOME_AUTO_CLOSE_MS,
   PICK_WAIT_MS,
-  RELAY_FOCUS_HINT,
   RELAY_PICK_UNCONFIRMED,
+  RELAY_SENT,
+  RELAY_SENT_SILENT,
+  SYNC_IDLE_MS,
   ScreenRelayDock,
 } from './ScreenRelayDock'
 
@@ -98,6 +101,7 @@ function deliver(result: RewindOutcome) {
 let keys: ReturnType<typeof vi.fn<(cardId: string, key: string, requestedAt: number) => boolean>>
 
 beforeEach(() => {
+  resetDockKeys()
   act(() => applySessionSnapshot([baseMeta()]))
   keys = vi.fn(() => true)
   useWsStore.setState({ relayKey: keys })
@@ -132,8 +136,14 @@ async function show(next: ScreenRelay) {
 }
 
 function press(key: string, extra: Partial<KeyboardEventInit> & { keyCode?: number } = {}) {
-  return fireEvent.keyDown(screen.getByTestId('relay-input'), { key, ...extra })
+  const target = screen.getByTestId('relay-input')
+  const passed = fireEvent.keyDown(target, { key, ...extra })
+  fireEvent.keyUp(target, { key, ...extra })
+  return passed
 }
+
+const sentBecomes = (expected: string[]) => waitFor(() => expect(sent()).toEqual(expected))
+const PLAIN = { ...model, text: '  Output\n\n  esc to close' }
 
 describe('画面の中継の台', () => {
   it('中継が無いときは何も描かず、消える向きの便で消える', async () => {
@@ -145,43 +155,197 @@ describe('画面の中継の台', () => {
     await waitFor(() => expect(screen.queryByTestId('screen-relay')).toBeNull())
   })
 
-  it('/model は題・説明・選択肢・残りの件数・調整・操作に組み立て、端末の文字は貼らない', async () => {
+  it('/model は日本語の見出し・説明・選択肢・残りの件数・調整・決める段に組み立て、端末の文字は貼らない', async () => {
     const panel = await show(model)
-    expect(within(panel).getByTestId('relay-title')).toHaveTextContent('Select model')
-    expect(within(panel).getByTestId('relay-prose')).toHaveTextContent('Your pick is the default')
+    expect(within(panel).getByTestId('relay-title')).toHaveTextContent('モデルを選ぶ')
+    expect(within(panel).getByTestId('decision-kind-detail')).toHaveTextContent('Select model')
+    expect(within(panel).getByTestId('relay-prose')).toHaveTextContent('選んだモデルは、新しい会話の既定になります')
     expect(rows()).toHaveLength(10)
     expect(row('Haiku')).toHaveAttribute('aria-checked', 'true')
     expect(within(row('Haiku')).getByTestId('relay-current')).toHaveTextContent('いまの値')
-    expect(within(row('Haiku')).getByTestId('relay-confirm-hint')).toHaveTextContent('Enter で決定')
+    expect(within(panel).queryByTestId('relay-confirm-hint')).toBeNull()
+    expect(within(panel).getByTestId('relay-decide')).toBeInTheDocument()
+    expect(within(panel).getByTestId('relay-cancel')).toBeInTheDocument()
     expect(screen.getByTestId('relay-more-below')).toHaveTextContent('下にあと4件')
-    expect(screen.getByTestId('relay-adjust')).toHaveTextContent('Medium effort (default)')
-    expect([...panel.querySelectorAll('[data-testid="relay-actions"] [data-key]')].map((one) => (one as HTMLElement).dataset.key)).toEqual(['enter', 'text:s', 'esc'])
+    expect(screen.getByTestId('relay-adjust')).toHaveTextContent('考える深さ：Medium既定')
+    expect([...panel.querySelectorAll('[data-testid="relay-actions"] [data-key]')].map((one) => (one as HTMLElement).dataset.key)).toEqual(['text:s'])
     expect(keyButton('text:s')).toHaveTextContent('この会話だけで使う')
     expect(within(panel).queryByTestId('relay-screen')).toBeNull()
     expect(panel).not.toHaveTextContent('Claude Code v2.1.354')
   })
 
-  it('行を押すと pick を送って印を先に移し、届いたら確かな印になる。選ばれた行をもう一度押すと決定', async () => {
+  it('行を押すと印をすぐ移し、少し待って pick を1回送る。選ばれた行をもう一度押すと決定', async () => {
     await show(model)
     fireEvent.click(row('Sonnet'))
-    expect(sent()).toEqual([placed(MODEL, '4.  Sonnet')])
-    expect(row('Sonnet')).toHaveAttribute('data-pending', 'true')
+    expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
     expect(row('Haiku')).toHaveAttribute('aria-checked', 'false')
+    expect(sent()).toEqual([])
+    await sentBecomes([placed(MODEL, '4.  Sonnet')])
+    expect(row('Sonnet')).toHaveAttribute('data-pending', 'true')
     fireEvent.click(row('Sonnet'))
     expect(sent()).toHaveLength(1)
     const moved = MODEL.replace('    4.  Sonnet ', '  ❯ 4.  Sonnet ').replace('  ❯ 5.  Haiku', '    5.  Haiku')
     act(() => patchSessionRelay(CARD, { ...model, text: moved, rev: 2 }))
     await waitFor(() => expect(row('Sonnet')).toHaveAttribute('data-pending', 'false'))
     expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
-    expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
     fireEvent.click(row('Sonnet'))
     expect(sent().at(-1)).toBe('enter')
   })
 
-  const 二回で決まる = async (before: string, after: string) => {
+  it('サーバが何も返さなくても、矢印と数字は印をすぐ動かし、止まってから pick を1回だけ送る', async () => {
+    await show(model)
+    vi.useFakeTimers()
+    press('ArrowUp')
+    expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
+    press('ArrowUp')
+    expect(row('Fable')).toHaveAttribute('data-on', 'true')
+    press('2')
+    expect(row('Opus')).toHaveAttribute('data-on', 'true')
+    press('ArrowDown')
+    expect(row('Fable')).toHaveAttribute('data-on', 'true')
+    expect(sent()).toEqual([])
+    act(() => vi.advanceTimersByTime(SYNC_IDLE_MS + 10))
+    expect(sent()).toEqual([placed(MODEL, '3.  Fable')])
+  })
+
+  it('探す欄に居る設定の画面でも、矢印を押すと印がすぐ次の行へ動く', async () => {
+    const text = fixture('v2.1.354/screens/settings-config.txt')
+    await show({ ...model, text })
+    vi.useFakeTimers()
+    const marked = () => screen.getAllByTestId('relay-line').find((line) => line.dataset.on === 'true')
+    expect(marked()).toHaveTextContent('Auto-compact')
+    press('ArrowDown')
+    expect(marked()).toHaveTextContent('Auto-compact window')
+    expect(sent()).toEqual([])
+    act(() => vi.advanceTimersByTime(SYNC_IDLE_MS + 10))
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toMatch(/^pick@\d+:Auto-compact window/u)
+  })
+
+  it('押して探す画面では、探す入口は欄1つだけで、押すと / を送る', async () => {
+    await show({ ...model, text: fixture('v2.1.354/screens/permissions.txt') })
+    expect(document.querySelectorAll('[data-key="text:/"]')).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('relay-search'))
+    expect(sent()).toEqual(['text:/'])
+  })
+
+  it('会話が少ない再開の一覧でも、最後の会話の説明を一覧の下に重ねて出さない', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/resume-few.txt') })
+    expect(screen.getAllByTestId('relay-option')).toHaveLength(3)
+    expect(screen.getByTestId('relay-body')).not.toHaveTextContent('minutes ago')
+  })
+
+  it('探す欄は、案内の字・打った字・絞り込みの範囲を取り違えない', async () => {
+    const few = fixture('v2.1.358/screens/resume-few.txt')
+    await show({ ...model, text: few })
+    const field = () => screen.getByTestId('relay-search')
+    expect(field().querySelector('.relay-search-hint')).toHaveTextContent('打って探す')
+    expect(field().querySelector('.relay-search-scope')).toHaveTextContent('project')
+    act(() => patchSessionRelay(CARD, { ...model, text: few.replace('type to search', '表'), rev: 2 }))
+    await waitFor(() => expect(field().querySelector('.relay-search-typed')).toHaveTextContent('表'))
+    expect(field().querySelector('.relay-search-hint')).toBeNull()
+  })
+
+  it.each([
+    ['検索を消す', 'esc to clear'],
+    ['一つ前へ戻る', '↓ to navigate · esc to go back'],
+  ])('窓を閉じない Esc（%s）では、カードをたたまず、続けて打った字も端末へ送る', async (_, footer) => {
+    const lines = fixture('v2.1.354/screens/permissions.txt').trimEnd().split('\n')
+    lines[lines.length - 1] = `  ${footer}`
+    await show({ ...model, text: lines.join('\n') })
+    press('Escape')
+    expect(sent()).toEqual(['esc'])
+    expect(screen.getByTestId('relay-search')).toBeInTheDocument()
+    expect(screen.queryByTestId('relay-sent')).toBeNull()
+  })
+
+  it('設定の Status は、名前と値の表と、折り返す注意の行で出し、横に送らせない', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/settings-status.txt') })
+    expect(screen.getByTestId('relay-pairs').querySelectorAll('dt')).toHaveLength(17)
+    expect(screen.getByTestId('relay-notes').querySelectorAll('p')).toHaveLength(4)
+    expect(screen.queryByTestId('relay-screen')).toBeNull()
+  })
+
+  it('名前と値が並ぶ画面は、値の桁でそろえた端末の字でなく、名前と値の表で出す', async () => {
+    const lines = [
+      '  Settings  Status   Config   Usage',
+      '',
+      '  Version:            2.1.358',
+      '  Setting sources:    User settings,',
+      '                      Command line arguments',
+      '',
+      '  MCP servers:        3 connected, 5 failed',
+      '',
+      '  Esc to cancel',
+    ]
+    const styled = lines.map((line) =>
+      line.includes('connected')
+        ? [{ t: '  MCP servers:        ' }, { t: '3 connected', fg: '2' }, { t: ', ' }, { t: '5 failed', fg: '1' }]
+        : [{ t: line }],
+    )
+    await show({ ...model, text: lines.join('\n'), styled })
+    const pairs = screen.getByTestId('relay-pairs')
+    expect([...pairs.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(['Version', 'Setting sources', 'MCP servers'])
+    expect([...pairs.querySelectorAll('dd')].map((node) => node.textContent)).toEqual([
+      '2.1.358',
+      'User settings, Command line arguments',
+      '3 connected, 5 failed',
+    ])
+    expect(within(pairs).getByText('5 failed')).toHaveAttribute('style')
+    expect(screen.queryByTestId('relay-screen')).toBeNull()
+  })
+
+  it('配り直しが届いても手元の印は残り、その行が消えたら端末の印に従う', async () => {
+    await show(model)
+    press('ArrowUp')
+    act(() => patchSessionRelay(CARD, { ...model, rev: 2 }))
+    expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
+    act(() => patchSessionRelay(CARD, { ...model, text: MODEL.replace(/^.*4\.  Sonnet.*\n/mu, ''), rev: 3 }))
+    await waitFor(() => expect(row('Haiku')).toHaveAttribute('data-on', 'true'))
+  })
+
+  it('決めると decide@ を1回だけ送り、1行にたたむ。同じ窓が選択待ちのまま届き直したら戻す', async () => {
+    await show({ ...model, decides: true })
+    press('ArrowUp')
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('relay-decide'))
+    const line = placed(MODEL, '4.  Sonnet').replace('pick@', 'decide@')
+    expect(sent()).toEqual([line])
+    act(() => vi.advanceTimersByTime(SYNC_IDLE_MS + 10))
+    expect(sent()).toEqual([line])
+    expect(screen.getByTestId('relay-sent')).toHaveTextContent(RELAY_SENT)
+    expect(screen.queryByTestId('relay-option')).toBeNull()
+    act(() => vi.advanceTimersByTime(600))
+    expect(screen.getByTestId('relay-sent')).toBeInTheDocument()
+    act(() => patchSessionRelay(CARD, { ...model, decides: true, rev: 2 }))
+    act(() => vi.advanceTimersByTime(100))
+    expect(screen.queryByTestId('relay-sent')).toBeNull()
+    expect(rows()).toHaveLength(10)
+  })
+
+  it('決めた後に何も届かなければ、返事が無いと出して、押して戻せる', async () => {
+    await show({ ...model, decides: true })
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('relay-decide'))
+    act(() => vi.advanceTimersByTime(PICK_WAIT_MS + 10))
+    const strip = screen.getByTestId('relay-sent')
+    expect(strip).toHaveTextContent(RELAY_SENT_SILENT)
+    fireEvent.click(within(strip).getByRole('button', { name: '戻す' }))
+    expect(rows()).toHaveLength(10)
+  })
+
+  it('信用の窓は日本語の問いと2つの決める段になり、1回押すと決まる', async () => {
+    const panel = await show({ ...model, decides: true, text: fixture('v2.1.358/screens/trust-folder.txt') })
+    expect(within(panel).getByTestId('relay-title')).toHaveTextContent('このフォルダを信用しますか？')
+    expect(rows().map((one) => one.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('信用して進む'), expect.stringContaining('やめて終わる')]))
+    fireEvent.click(rows().find((one) => one.textContent?.includes('信用して進む'))!)
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toMatch(/^decide@\d+:/u)
+  })
+
+  const 二回で決まる = async (after: string) => {
     await show(model)
     const at = () => rows().find((one) => one.getAttribute('data-on') === 'true')!
-    expect(within(at()).getByTestId('relay-confirm-hint')).toHaveTextContent(before)
     fireEvent.click(at(), { detail: 1 })
     expect(sent()).toEqual([])
     expect(within(at()).getByTestId('relay-confirm-hint')).toHaveTextContent(after)
@@ -190,16 +354,16 @@ describe('画面の中継の台', () => {
   }
 
   it('はじめから選ばれている行も、1回押しただけでは決まらない', async () => {
-    await 二回で決まる('Enter で決定', 'もう一度押すと決定')
+    await 二回で決まる('もう一度押すと決定')
   })
 
   it('指の端末でも、はじめから選ばれている行は、1回押しただけでは決まらない', async () => {
     touch.value = true
-    await 二回で決まる('選択中', 'もう一度タップで決定')
+    await 二回で決まる('もう一度タップで決定')
   })
 
   it('カーソルの印が無い番号の画面でも、1回押しただけでは決まらない', async () => {
-    await show({ ...model, text: '  Do you trust this folder?\n    1. Yes\n    2. No' })
+    await show({ ...model, text: '  Which one?\n    1. Alpha\n    2. Beta' })
     fireEvent.click(rows()[1], { detail: 1 })
     expect(sent()).toEqual([])
     expect(within(rows()[1]).getByTestId('relay-confirm-hint')).toHaveTextContent('もう一度押すと決定')
@@ -238,6 +402,7 @@ describe('画面の中継の台', () => {
   it('断られたら印を元へ戻し、理由を1行出す', async () => {
     await show(model)
     fireEvent.click(row('Opus'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
     act(() => setCardError(CARD, 'その項目まで動かせませんでした'))
     await waitFor(() => expect(screen.getByTestId('relay-refused')).toHaveTextContent('その項目まで動かせませんでした'))
     expect(row('Haiku')).toHaveAttribute('data-on', 'true')
@@ -248,14 +413,15 @@ describe('画面の中継の台', () => {
     act(() => setCardError(CARD, '別の失敗'))
     await show(model)
     fireEvent.click(row('Opus'))
+    await waitFor(() => expect(row('Opus')).toHaveAttribute('data-pending', 'true'))
     expect(screen.queryByTestId('relay-refused')).toBeNull()
-    expect(row('Opus')).toHaveAttribute('data-pending', 'true')
   })
 
   it('返事が来なければ、しばらくして印を戻す', async () => {
     await show(model)
     vi.useFakeTimers()
     fireEvent.click(row('Opus'))
+    act(() => vi.advanceTimersByTime(SYNC_IDLE_MS + 10))
     act(() => vi.advanceTimersByTime(PICK_WAIT_MS + 10))
     expect(screen.getByTestId('relay-refused')).toHaveTextContent(RELAY_PICK_UNCONFIRMED)
     expect(row('Haiku')).toHaveAttribute('data-on', 'true')
@@ -265,12 +431,12 @@ describe('画面の中継の台', () => {
     await show({ text: MODEL, requested_at: 7 })
     expect(keyButton('text:s')).toBeNull()
     fireEvent.click(row('Fable'))
-    expect(sent()).toEqual(['up', 'up'])
+    await sentBecomes(['up', 'up'])
     press('s')
     press(' ')
     expect(sent()).toEqual(['up', 'up'])
     press('ArrowDown')
-    expect(sent()).toEqual(['up', 'up', 'down'])
+    await sentBecomes(['up', 'up', 'down'])
   })
 
   it('「下にあと4件」は、見えていない項目までカーソルを送る', async () => {
@@ -334,7 +500,7 @@ describe('画面の中継の台', () => {
   })
 
   const overflow = () => {
-    const body = screen.getByTestId('relay-body')
+    const body = screen.getByTestId('relay-body').parentElement!
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 1000 })
     Object.defineProperty(body, 'clientHeight', { configurable: true, value: 200 })
     return body
@@ -354,7 +520,7 @@ describe('画面の中継の台', () => {
   it('印の付いた行の一覧（mcp）の行を押すと pick を送る', async () => {
     await show({ ...model, text: fixture('v2.1.354/screens/mcp.txt') })
     fireEvent.click(screen.getAllByTestId('relay-line').find((one) => one.textContent?.includes('plugin:sample-a'))!)
-    expect(sent()).toEqual([placed(fixture('v2.1.354/screens/mcp.txt'), 'plugin:sample-a')])
+    await sentBecomes([placed(fixture('v2.1.354/screens/mcp.txt'), 'plugin:sample-a')])
   })
 
   it('指で触る端末でも、行を押せる画面には矢印と数字の段を出さない', async () => {
@@ -378,7 +544,7 @@ describe('画面の中継の台', () => {
     const levels = () => screen.getAllByTestId('relay-level')
     expect(levels().map((one) => one.textContent)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(levels()[1]).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByTestId('relay-ends')).toHaveTextContent('FasterSmarter')
+    expect(screen.getByTestId('relay-ends')).toHaveTextContent('速い賢い')
     expect(screen.queryByTestId('relay-pad')).toBeNull()
     expect(screen.queryByTestId('relay-screen')).toBeNull()
     fireEvent.click(levels()[1])
@@ -389,7 +555,7 @@ describe('画面の中継の台', () => {
     fireEvent.click(levels()[2])
     expect(sent()).toEqual(['right', 'right', 'left'])
     fireEvent.click(keyButton('tab')!)
-    expect(keyButton('tab')).toHaveTextContent('Ultracode を切り替える（いま off）')
+    expect(keyButton('tab')).toHaveTextContent('Ultracodeいまオフ')
     expect(sent().at(-1)).toBe('tab')
   })
 
@@ -399,7 +565,7 @@ describe('画面の中継の台', () => {
     const text = fixture('v2.1.354/screens/settings-config.txt')
     await show({ ...model, text })
     fireEvent.click(textLine('Show tips'))
-    expect(sent()).toEqual([placed(text, 'Show tips')])
+    await sentBecomes([placed(text, 'Show tips')])
     expect(textLine('Show tips')).toHaveAttribute('data-pending', 'true')
   })
 
@@ -419,14 +585,14 @@ describe('画面の中継の台', () => {
     )
     expect(text).toContain('space to toggle')
     await show({ ...model, text })
-    fireEvent.click(textLine('Auto-compact '))
+    fireEvent.click(textLine('Auto-compact'))
     expect(sent()).toEqual(['space'])
   })
 
   it('いまの行の印が2つある画面（/memory）は、サーバが断るので行を押せる形にしない', async () => {
     await show({ ...model, text: fixture('v2.1.354/screens/memory.txt') })
     expect(screen.queryByTestId('relay-line')).toBeNull()
-    expect(screen.getByTestId('relay-screen')).toHaveTextContent('Open auto-memory folder')
+    expect(screen.getByTestId('relay-screen')).toHaveTextContent('自動メモリのフォルダを開く')
   })
 
   it('古い相手の文字の画面は、行を押せない', async () => {
@@ -437,7 +603,7 @@ describe('画面の中継の台', () => {
   it.each([
     ['settings-config', () => screen.getByTestId('relay-search')],
     ['resume', () => screen.getByTestId('relay-search')],
-    ['permissions', () => keyButton('text:/')!],
+    ['permissions', () => screen.getByTestId('relay-search')],
   ])('指の端末でも、%s の検索欄を押すと文字を打つ欄へ焦点が入る', async (name, target) => {
     touch.value = true
     await show({ ...model, text: fixture(`v2.1.354/screens/${name}.txt`) })
@@ -448,32 +614,45 @@ describe('画面の中継の台', () => {
     expect(sent().at(-1)).toBe('text:a')
   })
 
-  it('キーボードは、押した順にそのまま送る。ブラウザの大事なキーは奪わない', async () => {
-    await show(model)
-    for (const key of ['ArrowDown', 'ArrowDown', 'Enter', 'Escape', 'Tab', ' ', 's', '3']) {
+  it('選ぶ物の無い画面では、キーボードは押した順にそのまま送る。ブラウザの大事なキーは奪わない', async () => {
+    await show(PLAIN)
+    for (const key of ['ArrowDown', 'ArrowDown', 'Tab', ' ', 's', '3']) {
       expect(press(key), key).toBe(false)
     }
     press('Tab', { shiftKey: true })
     press('a', { ctrlKey: true })
-    expect(sent()).toEqual(['down', 'down', 'enter', 'esc', 'tab', 'space', 'text:s', 'text:3', 'shift+tab', 'ctrl+a'])
+    expect(press('Enter')).toBe(false)
+    expect(sent()).toEqual(['down', 'down', 'tab', 'space', 'text:s', '3', 'shift+tab', 'ctrl+a', 'enter'])
     keys.mockClear()
     for (const key of ['c', 'r', 't', 'w', 'n', 'd', 'z']) expect(press(key, { ctrlKey: true }), key).toBe(true)
     expect(press('a', { metaKey: true })).toBe(true)
     expect(sent()).toEqual([])
   })
 
-  it('Enter の二度押しは1回だけ送る（次に出た確かめの窓まで決めてしまわない）。間を空ければ送る', async () => {
-    const now = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+  it('決めた後の Enter と Esc は、次の写しが来るまで送らない', async () => {
+    await show(PLAIN)
+    press('Escape')
+    press('Escape')
+    expect(sent()).toEqual(['esc'])
+  })
+
+  it('Enter の二度押しと、入れ替わった直後の Enter は送らない（次に出た確かめの窓まで決めてしまわない）', async () => {
+    let time = 10_000
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
+    vi.spyOn(Date, 'now').mockImplementation(() => time)
     await show(model)
     press('Enter')
-    now.mockReturnValue(10_200)
+    time = 10_200
     act(() => patchSessionRelay(CARD, { ...model, text: model.text.replace('Select model', 'Switch model?'), rev: 2 }))
+    await waitFor(() => expect(screen.getByTestId('relay-title')).toHaveTextContent('Switch model?'))
     press('Enter')
     expect(sent()).toEqual(['enter'])
-    now.mockReturnValue(10_400)
+    time = 10_600
+    press('Enter')
+    expect(sent()).toEqual(['enter'])
+    time = 11_300
     press('Enter')
     expect(sent()).toEqual(['enter', 'enter'])
-    now.mockRestore()
   })
 
   it('変換中は送らず、確定した文字を text: で送る', async () => {
@@ -485,15 +664,14 @@ describe('画面の中継の台', () => {
     expect(sent()).toEqual(['text:検索'])
   })
 
-  it('面を押すと焦点が入り、焦点が無いあいだだけ案内を出す', async () => {
+  it('面を押すと焦点が台へ入る。字を打つ窓は入力欄へ、選ぶだけの窓は台の面へ', async () => {
     const panel = await show(model)
-    screen.getByTestId('relay-input').blur()
-    fireEvent.blur(screen.getByTestId('relay-input'))
-    expect(screen.getByTestId('relay-focus-hint')).toHaveTextContent(RELAY_FOCUS_HINT)
+    ;(document.activeElement as HTMLElement).blur()
     fireEvent.click(within(panel).getByTestId('relay-title'))
-    expect(document.activeElement).toBe(screen.getByTestId('relay-input'))
-    expect(screen.queryByTestId('relay-focus-hint')).toBeNull()
+    expect(document.activeElement).toBe(panel)
     expect(panel).toHaveAttribute('data-keys', 'true')
+    act(() => patchSessionRelay(CARD, { ...PLAIN, rev: 2 }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('relay-input')))
   })
 
   it('消えかけの中継では、行もキーも押せず、何も送らない', async () => {
@@ -511,6 +689,7 @@ describe('画面の中継の台', () => {
     await show({ ...model, text: fixture('v2.1.232/screens/multi-select.txt') })
     expect(rows().map((one) => one.getAttribute('role'))).toEqual(['checkbox', 'checkbox'])
     fireEvent.click(rows()[0])
+    expect(rows()[0]).toHaveAttribute('aria-checked', 'false')
     expect(sent()).toEqual(['space'])
   })
 
@@ -525,18 +704,19 @@ describe('画面の中継の台', () => {
     expect(low.style.color).toBe('var(--relay-ansi-2)')
     expect(low.style.fontWeight).toBe('700')
     fireEvent.click(keyButton('right')!)
-    fireEvent.click(keyButton('enter')!)
+    fireEvent.click(screen.getByTestId('relay-decide'))
     expect(sent()).toEqual(['right', 'enter'])
   })
 
-  it('タブの行は、色から今のタブが分かるときだけタブの部品にする', async () => {
+  it('タブの行はいつもタブの部品にし、色から分かるときだけ今のタブを塗る', async () => {
     const text = '  Settings  Status   Config\n\n  値\n\n  esc to close'
     const styled = [[{ t: '  Settings  Status   ' }, { t: 'Config', v: true }], [{ t: '' }], [{ t: '  値' }], [{ t: '' }], [{ t: '  esc to close' }]]
     await show({ text, styled, requested_at: 1, rev: 1 })
     expect(within(screen.getByTestId('relay-tabs')).getByText('Config').closest('li')).toHaveAttribute('aria-current', 'page')
     act(() => patchSessionRelay(CARD, { text, requested_at: 1 }))
-    await waitFor(() => expect(screen.queryByTestId('relay-tabs')).toBeNull())
-    expect(screen.getAllByTestId('relay-screen')[0].textContent).toContain('Status   Config')
+    await waitFor(() => expect(screen.getByTestId('relay-tabs').querySelector('[aria-current]')).toBeNull())
+    expect(screen.getByTestId('relay-tabs')).toHaveTextContent('StatusConfig')
+    expect(screen.getByTestId('relay-screen').textContent).toBe('値')
   })
 
   it('長い一覧では、選んでいる行を見える所へ運び、カーソルが動くたびに追う', async () => {
@@ -546,15 +726,31 @@ describe('画面の中継の台', () => {
       Array.from({ length: 30 }, (_, index) => `${index === cursor ? ' ❯' : '  '} ${index + 1}. 選択肢`).join('\n')
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.dataset.scrollTarget !== undefined) return rectOf(400, 420)
-      if (this.dataset.testid === 'relay-body') return rectOf(0, 100)
+      if (this.classList.contains('decision-body')) return rectOf(0, 100)
       return rectOf(0, 0)
     })
     await show({ ...model, text: longText(25) })
-    const scroller = screen.getByTestId('relay-body')
+    const scroller = screen.getByTestId('relay-body').parentElement!
     await waitFor(() => expect(scroller.scrollTop).toBe(340))
     scroller.scrollTop = 0
     act(() => patchSessionRelay(CARD, { ...model, text: longText(26) }))
     await waitFor(() => expect(scroller.scrollTop).toBe(340))
+  })
+
+  it('上に隠れる行があるときは、選んでいる行の上の行が半分だけ見える所へ送る', async () => {
+    const rectOf = (top: number, bottom: number) =>
+      ({ top, bottom, left: 0, right: 100, width: 100, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('decision-body')) return rectOf(0, 100)
+      if (!this.classList.contains('decision-opt')) return rectOf(0, 0)
+      const at = [...this.parentElement!.querySelectorAll('.decision-opt')].indexOf(this)
+      const top = at * 40 - this.closest('.decision-body')!.scrollTop
+      return rectOf(top, top + 40)
+    })
+    const text = Array.from({ length: 30 }, (_, index) => `${index === 25 ? ' ❯' : '  '} ${index + 1}. 選択肢`).join('\n')
+    await show({ ...model, text })
+    const scroller = screen.getByTestId('relay-body').parentElement!
+    await waitFor(() => expect(scroller.scrollTop).toBe(980))
   })
 
   it('応答の台の待ちがあるあいだは、中継を出さない（応答の台が優先）', async () => {
@@ -597,64 +793,71 @@ describe('台への焦点', () => {
     render(<Session />)
     screen.getByTestId('composer-input').focus()
     await arrive()
-    expect(document.activeElement).toBe(screen.getByTestId('relay-input'))
+    expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
     await leave()
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('composer-input')))
   })
 
-  it('自分で開いたのではない選択画面は、空の入力欄からも焦点を奪わず、押せば選べると案内する', async () => {
+  it('自分で開いたのではない選択画面は、空の入力欄からも焦点を奪わない', async () => {
     forgetAsks()
     render(<Session />)
     screen.getByTestId('composer-input').focus()
     await arrive()
     expect(document.activeElement).toBe(screen.getByTestId('composer-input'))
-    expect(screen.getByTestId('relay-focus-hint')).toHaveTextContent(RELAY_FOCUS_HINT)
   })
 
   it('自分で開いたのではない選択画面が出た直後は、決めるキーを送らずに理由を出す。矢印は通し、間を空ければ決まる', async () => {
     forgetAsks()
-    const now = vi.spyOn(performance, 'now').mockReturnValue(20_000)
+    let time = 20_000
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
     render(<Session />)
-    await arrive()
-    expect(document.activeElement).toBe(screen.getByTestId('relay-input'))
-    now.mockReturnValue(20_300)
+    act(() => patchSessionRelay(CARD, { ...model, decides: true }))
+    await screen.findByTestId('screen-relay')
+    expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
+    time = 20_300
     press('Enter')
     press('1')
     press('s')
     expect(sent()).toEqual([])
     expect(screen.getByTestId('relay-refused')).toHaveTextContent('画面が出たばかり')
-    press('ArrowDown')
-    now.mockReturnValue(20_450)
+    press('ArrowUp')
+    expect(row('Sonnet')).toHaveAttribute('data-on', 'true')
+    time = 21_000
     press('Enter')
-    expect(sent()).toEqual(['down', 'enter'])
+    expect(sent()).toEqual([placed(MODEL, '4.  Sonnet').replace('pick@', 'decide@')])
   })
 
-  it('開いたまま別の画面へ替わった直後も、決めるキーを送らない。自分のキーで替わった時は送る', async () => {
-    const now = vi.spyOn(performance, 'now').mockReturnValue(30_000)
+  it('開いたまま別の画面へ替わった直後も、決めるキーを送らない。自分のキーで替わった時も、入れ替わりの間は送らない', async () => {
+    let time = 30_000
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
+    vi.spyOn(Date, 'now').mockImplementation(() => time)
     render(<Session />)
     await arrive()
     const other = async (title: string, rev: number) => {
       act(() => patchSessionRelay(CARD, { ...model, text: model.text.replace('Select model', title), rev }))
       await waitFor(() => expect(screen.getByTestId('relay-title')).toHaveTextContent(title))
     }
-    now.mockReturnValue(35_000)
+    time = 35_000
     await other('Delete everything?', 2)
-    now.mockReturnValue(35_200)
+    time = 35_200
     press('Enter')
     expect(sent()).toEqual([])
-    now.mockReturnValue(36_000)
-    press('ArrowDown')
+    time = 36_000
+    press('Tab')
     await other('Next page', 3)
-    now.mockReturnValue(36_200)
+    time = 36_200
     press('Enter')
-    expect(sent()).toEqual(['down', 'enter'])
+    expect(sent()).toEqual(['tab'])
+    time = 37_100
+    press('Enter')
+    expect(sent()).toEqual(['tab', 'enter'])
   })
 
   it('焦点が本文か body にあるときも移す', async () => {
     render(<Session />)
     screen.getByTestId('transcript-tree').focus()
     await arrive()
-    expect(document.activeElement).toBe(screen.getByTestId('relay-input'))
+    expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
   })
 
   it.each(['other-field', 'outside'])('%s に居る人からは奪わず、消えても焦点を動かさない', async (id) => {
@@ -806,10 +1009,14 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     )
     act(() => patchSessionRelay(CARD, next))
     await screen.findByTestId('screen-relay')
-    await waitFor(() => expect(document.activeElement).toBe(input()))
+    await waitFor(() => expect(screen.getByTestId('screen-relay')).toContainElement(document.activeElement as HTMLElement))
   }
   const type = (...pressed: string[]) => {
-    for (const key of pressed) fireEvent.keyDown(document.activeElement!, { key })
+    for (const key of pressed) {
+      const target = document.activeElement!
+      fireEvent.keyDown(target, { key })
+      fireEvent.keyUp(target, { key })
+    }
   }
   const fade = () => act(() => patchSessionRelay(CARD, { ...model, fading: true, rev: 2 }))
 
@@ -832,25 +1039,84 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     },
   )
 
-  it('台が続いていたら、貯めた字を端末へ送る', async () => {
+  const remove = () => act(() => patchSessionRelay(CARD, null))
+  const later = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+
+  it('台が続いていたら、貯めた字は端末へ送らず入力欄へ入れる', async () => {
     await open()
     type('Enter', 'a', 'b', 'Enter')
     act(() => patchSessionRelay(CARD, { ...model, rev: 2 }))
-    await waitFor(() => expect(sent()).toEqual(['enter', 'text:ab', 'enter']))
+    await waitFor(() => expect(composer().value).toBe('ab\n'))
+    expect(screen.queryByTestId('relay-sent')).toBeNull()
+    expect(sent()).toEqual(['enter'])
+  })
+
+  it('何も届かなければ、いつまでも持ち、端末へは送らない', async () => {
+    await open()
+    vi.useFakeTimers()
+    type('Enter', 'a')
+    later(PICK_WAIT_MS + 60_000)
+    expect(screen.getByTestId('relay-sent')).toHaveTextContent(RELAY_SENT_SILENT)
+    type('b')
+    later(60_000)
+    expect(sent()).toEqual(['enter'])
+    expect(composer().value).toBe('')
+    remove()
+    later(50)
+    expect(composer().value).toBe('ab')
+    expect(sent()).toEqual(['enter'])
+  })
+
+  it('返事が無いと出たあと「戻す」で台を戻すと、貯めた字は入力欄へ入る', async () => {
+    await open()
+    vi.useFakeTimers()
+    type('Enter', 'y', '2')
+    later(PICK_WAIT_MS + 100)
+    fireEvent.click(screen.getByRole('button', { name: '戻す' }))
+    expect(composer().value).toBe('y2')
+    expect(screen.queryByTestId('relay-sent')).toBeNull()
+    expect(sent()).toEqual(['enter'])
+  })
+
+  it('1行の間の矢印は何も送らない', async () => {
+    await open()
+    type('Enter', 'a', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'Tab', 'Escape')
+    expect(sent()).toEqual(['enter'])
+    remove()
+    await waitFor(() => expect(composer().value).toBe('a'))
+    expect(sent()).toEqual(['enter'])
+  })
+
+  it('1行の間に貼り付けた字も持ち、台が消えると入力欄へ入る', async () => {
+    await open()
+    type('Enter')
+    fireEvent.input(input(), { target: { value: 'まとめて貼る' } })
+    remove()
+    await waitFor(() => expect(composer().value).toBe('まとめて貼る'))
+    expect(sent()).toEqual(['enter'])
+  })
+
+  it('次の窓が文字を打って探す窓なら、貯めた字は端末へ送る', async () => {
+    await open()
+    type('Enter', 'a', 'b')
+    act(() =>
+      patchSessionRelay(CARD, { text: fixture('v2.1.354/screens/settings-config.txt'), requested_at: 9, rev: 2 }),
+    )
+    await waitFor(() => expect(sent()).toEqual(['enter', 'text:ab']))
     expect(composer().value).toBe('')
   })
 
-  it('何も届かなければ、少し待って端末へ送る', async () => {
+  it('変換の途中で次の窓が出たら、打ちかけの字は入力欄へ1回だけ入る', async () => {
     await open()
-    type('Enter', 'a')
+    type('Enter')
+    const typing = input()
+    fireEvent.compositionStart(typing)
+    typing.value = '変換中の字'
+    act(() => patchSessionRelay(CARD, next))
+    await waitFor(() => expect(composer().value).toBe('変換中の字'))
+    fireEvent.compositionEnd(typing, { data: '変換中の字' })
+    expect(composer().value).toBe('変換中の字')
     expect(sent()).toEqual(['enter'])
-    await waitFor(() => expect(sent()).toEqual(['enter', 'text:a']), { timeout: 2000 })
-  })
-
-  it('貯めている間の矢印は、貯めた字の後に送る', async () => {
-    await open()
-    type('Enter', 'a', 'ArrowDown')
-    expect(sent()).toEqual(['enter', 'text:a', 'down'])
   })
 
   it.each([
@@ -866,6 +1132,111 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     fireEvent.compositionEnd(typing, { data: '次の指示' })
     expect(composer().value).toBe('次の指示')
     expect(sent()).toEqual([])
+  })
+
+  const compose = (word: string) => {
+    fireEvent.compositionStart(input())
+    input().value = word
+    fireEvent.compositionEnd(input(), { data: word })
+  }
+  const next: ScreenRelay = {
+    text: ' Switch model?\n\n ❯ 1. Yes, switch\n   2. No, go back\n\n Enter to confirm · Esc to cancel',
+    requested_at: 8,
+    rev: 2,
+  }
+
+  it.each([
+    ['Enter', () => type('Enter')],
+    ['Escape', () => type('Escape')],
+    ['決めるボタン', () => fireEvent.click(screen.getByTestId('relay-decide'))],
+    ['やめるボタン', () => fireEvent.click(screen.getByTestId('relay-cancel'))],
+  ])('%sで決めて1行にたたまれている間は、打つ欄が焦点を持つ', async (_, decide) => {
+    await open()
+    expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
+    decide()
+    expect(screen.getByTestId('relay-sent')).toBeInTheDocument()
+    expect(document.activeElement).toBe(input())
+    fireEvent.click(screen.getByTestId('relay-sent'))
+    expect(document.activeElement).toBe(input())
+  })
+
+  it.each([
+    ['消えかけになる', () => fade()],
+    ['そのまま取り下げられる', () => act(() => patchSessionRelay(CARD, null))],
+  ])('1行の間に変換を始めて確定し、台が%sと、確定した字が入力欄へ1回だけ入る', async (_, close) => {
+    await open()
+    type('Enter')
+    compose('次の指示')
+    close()
+    await waitFor(() => expect(composer().value).toBe('次の指示'))
+    expect(document.activeElement).toBe(composer())
+    expect(sent()).toHaveLength(1)
+  })
+
+  it.each([
+    ['変換の途中で長く経って', 0, PICK_WAIT_MS + 1000],
+    ['長く経った後に変換を始めて', PICK_WAIT_MS + 1000, 0],
+  ])('%sも、打った字は落ちず、台が消えると入力欄へ入る', async (_, before, during) => {
+    await open()
+    vi.useFakeTimers()
+    type('Enter')
+    later(before)
+    fireEvent.compositionStart(input())
+    input().value = '長い指示'
+    later(during)
+    fireEvent.compositionEnd(input(), { data: '長い指示' })
+    later(60_000)
+    expect(sent()).toHaveLength(1)
+    remove()
+    later(50)
+    expect(screen.queryByTestId('screen-relay')).toBeNull()
+    expect(composer().value).toBe('長い指示')
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('台が消えずに次の窓が出たら、焦点は台の面へ戻り、打ちかけの字は入力欄へ、矢印がそのまま効く', async () => {
+    await open()
+    type('Enter')
+    compose('はい')
+    act(() => patchSessionRelay(CARD, next))
+    await waitFor(() => expect(composer().value).toBe('はい'))
+    expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
+    expect(screen.queryByTestId('relay-sent')).toBeNull()
+    expect(sent()).toEqual(['enter'])
+    type('ArrowDown')
+    expect(rows()[1]).toHaveAttribute('data-on', 'true')
+  })
+
+  it('次の窓が出た後は、何も打っていなければ字を貯めず、次に打った字はすぐ端末へ送る', async () => {
+    await open()
+    type('Enter')
+    act(() => patchSessionRelay(CARD, next))
+    await waitFor(() => expect(screen.queryByTestId('relay-sent')).toBeNull())
+    type('a')
+    expect(sent()).toEqual(['enter', 'text:a'])
+  })
+
+  it('入力欄に居る人が決めても、1行の間に焦点を奪わない', async () => {
+    await open()
+    composer().focus()
+    type('Enter')
+    expect(screen.getByTestId('relay-sent')).toBeInTheDocument()
+    expect(document.activeElement).toBe(composer())
+  })
+
+  it('指の端末では、決めて1行になっても打つ欄へ焦点を移さない', async () => {
+    touch.value = true
+    render(
+      <div data-testid="session-view">
+        <ScreenRelayDock cardId={CARD} />
+        <textarea data-testid="composer-input" />
+      </div>,
+    )
+    act(() => patchSessionRelay(CARD, model))
+    await screen.findByTestId('screen-relay')
+    fireEvent.click(screen.getByTestId('relay-decide'))
+    expect(screen.getByTestId('relay-sent')).toBeInTheDocument()
+    expect(document.activeElement).not.toBe(input())
   })
 
   it('指の端末では、消えかけでも入力欄へ焦点を移さない', async () => {
@@ -888,6 +1259,8 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
     await open()
     const down = (repeat: boolean) => fireEvent.keyDown(input(), { key: 'ArrowDown', repeat })
+    act(() => patchSessionRelay(CARD, { ...PLAIN, rev: 2 }))
+    await waitFor(() => expect(document.activeElement).toBe(input()))
     down(false)
     down(true)
     down(true)
@@ -900,7 +1273,7 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     now.mockReturnValue(1200)
     down(true)
     expect(sent()).toHaveLength(3)
-    act(() => patchSessionRelay(CARD, { ...model, rev: 5 }))
+    act(() => patchSessionRelay(CARD, { ...PLAIN, rev: 5 }))
     await waitFor(() => {
       down(true)
       expect(sent()).toHaveLength(4)
@@ -912,7 +1285,7 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
     const text = '  Resume session\n\n  ❯ 同じ題\n    1 day ago\n\n    同じ題\n    2 days ago\n\n  enter to resume · esc to close'
     await open({ ...model, text })
     fireEvent.click(screen.getAllByTestId('relay-option')[1])
-    expect(sent()).toEqual(['pick@5:同じ題'])
+    await sentBecomes(['pick@5:同じ題'])
     expect(screen.getAllByTestId('relay-option')[1]).toHaveAttribute('data-pending', 'true')
   })
 })
