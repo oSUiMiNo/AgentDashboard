@@ -225,7 +225,8 @@ async function 中継を出す(page: Page, cardId: string, relay: object) {
     expect(dock).toBeVisible({ timeout: 3000 }),
   )
   await dock.evaluate(async (el) => {
-    await Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished))
+    const ending = el.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+    await Promise.allSettled(ending.map((a) => a.finished))
   })
   return dock
 }

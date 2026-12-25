@@ -353,6 +353,13 @@ export function LivePanel({
   )
 
   useLayoutEffect(() => {
+    sent.current = null
+    setAsked(null)
+    setWanted((before) => (Object.keys(before).length === 0 ? before : {}))
+    setRefused(null)
+  }, [relay.requested_at])
+
+  useLayoutEffect(() => {
     if (mark !== null && live === null) setMark(null)
   }, [mark, live])
 

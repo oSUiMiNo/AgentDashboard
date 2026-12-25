@@ -490,6 +490,20 @@ describe('画面の中継の台', () => {
     expect(row('Haiku')).toHaveAttribute('data-on', 'true')
   })
 
+  it('前の窓で待っていた返事の時計は、次の窓の選択を消さず、断りも出さない', async () => {
+    await show(model)
+    vi.useFakeTimers()
+    fireEvent.click(row('Opus'))
+    act(() => vi.advanceTimersByTime(PICK_WAIT_MS - 100))
+    act(() => patchSessionRelay(CARD, { ...model, requested_at: 8 }))
+    act(() => vi.advanceTimersByTime(50))
+    fireEvent.click(row('Opus'))
+    act(() => vi.advanceTimersByTime(SYNC_IDLE_MS + 10))
+    expect(sent()).toEqual([placed(MODEL, '2.  Opus'), placed(MODEL, '2.  Opus')])
+    expect(screen.queryByTestId('relay-refused')).toBeNull()
+    expect(row('Opus')).toHaveAttribute('data-on', 'true')
+  })
+
   it('rev の無い古い相手には、差のぶんの矢印を送り、新しいキーの操作は出さない', async () => {
     await show({ text: MODEL, requested_at: 7 })
     expect(keyButton('text:s')).toBeNull()
