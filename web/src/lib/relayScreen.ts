@@ -73,6 +73,8 @@ const COLUMNS = /\S {2,}\S/u
 const CURSOR_PREFIX = /^\s*(?:[❯›▶]\s+)?/u
 const INDENTED_CURSOR = /^\s+❯/u
 const ENTRY = /^\s*>(?:\s|$)/u
+export const CHECKED = /^\[[✔x×]\]\s+/u
+export const UNCHECKED = /^\[ \]\s+/u
 const ROW_MARK = /^(?:\p{S}|\[(?:[ ✔x×]|[^\]\s][^\]]+)\])\s/u
 
 const ACTION_LABELS: Record<string, string> = {

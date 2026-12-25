@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
 import type { RelaySpan } from '@/lib/protocol'
-import { spansOfLine, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { CHECKED, spansOfLine, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
 import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
 import { labelOf, sourceWordsOf, wordsOf, type Label } from './relayWords'
 
@@ -53,8 +53,6 @@ const SOURCED = /^\[([^\]\s][^\]]+)\]\s+(\S.*)$/u
 const ANY_TOOL = /^\*(?= · |$)/u
 const PLAIN_COMMAND = /(?:^| · )command$/u
 
-const CHECKED = /^\[[✔x×]\]\s+/u
-const UNCHECKED = /^\[ \]\s+/u
 
 function cellsOf(line: string): [Label, Label] {
   const marked = line.replace(CURSOR_MARK, '').trim()

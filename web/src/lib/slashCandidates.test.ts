@@ -925,7 +925,21 @@ describe('遅い回線でも待たせない', () => {
     ),
   }
 
-  it('同時に6本まで読み、返る順がばらばらでも並びは変わらない', async () => {
+  it('形の崩れた返事が届いても、投げずに組み込みの命令だけを出す', async () => {
+    const broken = {
+      listDir: async () => [] as unknown as Awaited<ReturnType<FsPort['listDir']>>,
+      readFile: async () => Promise.reject(new Error('無い')),
+    }
+    const got = await harvestCandidates(broken, '/work/proj')
+    expect(fromDisk(got.candidates)).toEqual([])
+    expect(names(got.candidates)).toContain('rewind')
+    expect(got.unreadable).toBe(1)
+
+    const halfBroken = { ...broken, listDir: async (path?: string) => ({ path: path ?? '/home/tester' }) as never }
+    expect(fromDisk((await harvestCandidates(halfBroken, '/work/proj')).candidates)).toEqual([])
+  })
+
+  it('同時に4本まで読み、返る順がばらばらでも並びは変わらない', async () => {
     const base = fakeFs(tree)
     let now = 0
     let most = 0
@@ -941,7 +955,7 @@ describe('遅い回線でも待たせない', () => {
       listDir: (path) => slow(() => base.listDir(path)),
       readFile: (path) => slow(() => base.readFile(path)),
     })
-    expect(most).toBe(6)
+    expect(most).toBe(4)
     expect(names(fromDisk(candidates))).toEqual(
       Array.from({ length: 40 }, (_, at) => `s${String(at).padStart(2, '0')}`),
     )

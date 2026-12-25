@@ -70,12 +70,13 @@ export interface FsPort {
 }
 
 /**
- * 同時に読むのは6本まで。
+ * 同時に読むのは4本まで。
  *
  * 1つずつ待つと、180件ある PC では「往復 × 180」かかる（1往復0.2秒の回線で約36秒）。
- * ブラウザが1つの相手へ同時に開くのも6本までなので、それより増やしても並ばない。
+ * ブラウザが1つの相手へ同時に開くのは6本までで、使い切ると、会話の読み込みなど
+ * ほかの頼みが後ろへ並ぶので、2本空けておく。
  */
-const AT_ONCE = 6
+const AT_ONCE = 4
 
 function limited(fs: FsPort): FsPort {
   let running = 0
@@ -95,6 +96,11 @@ function limited(fs: FsPort): FsPort {
     listDir: (path) => turn(() => fs.listDir(path)),
     readFile: (path) => turn(() => fs.readFile(path)),
   }
+}
+
+/** フォルダの中身。**形の崩れた返事は、中身が無いものとして扱う**。 */
+function entriesOf(listing: DirListing): DirListing['entries'] {
+  return Array.isArray(listing.entries) ? listing.entries : []
 }
 
 /** 全部を同時に始め、**並びは渡した順のまま**つなぐ。 */
@@ -156,7 +162,7 @@ async function harvestCommands(
   if (listing.truncated) tally.truncated = true
 
   return inOrder(
-    listing.entries.map(async (entry) => {
+    entriesOf(listing).map(async (entry) => {
       if (entry.kind !== 'dir') {
         if (!entry.name.endsWith('.md')) return []
         return readOne(fs, join(root, entry.name), entry.name.slice(0, -3), source, tally)
@@ -171,7 +177,7 @@ async function harvestCommands(
       }
       if (nested.truncated) tally.truncated = true
       return inOrder(
-        nested.entries
+        entriesOf(nested)
           .filter((child) => child.kind !== 'dir' && child.name.endsWith('.md'))
           .map((child) =>
             readOne(
@@ -208,7 +214,7 @@ async function harvestSkills(
   if (listing.truncated) tally.truncated = true
 
   return inOrder(
-    listing.entries
+    entriesOf(listing)
       .filter((entry) => entry.kind === 'dir')
       .map((entry) =>
         readOne(
@@ -384,7 +390,7 @@ async function harvestPluginCommands(
   }
   if (listing.truncated) tally.truncated = true
   return inOrder(
-    listing.entries
+    entriesOf(listing)
       .filter((entry) => entry.kind !== 'dir' && entry.name.endsWith('.md'))
       .map((entry) =>
         readOne(
@@ -416,10 +422,13 @@ export async function harvestCandidates(
   const fs = limited(port)
   const tally: Tally = { hidden: 0, unreadable: 0, truncated: false }
 
-  let home: string
+  let home: unknown
   try {
     home = (await fs.listDir()).path
   } catch {
+    home = undefined
+  }
+  if (typeof home !== 'string') {
     // ホームが引けなければ、ディスクからは1件も数えられない。
     // **それでも組み込みは出す**——全滅させるより、出せるものを出したほうがよい
     return { ...tally, candidates: builtinCandidates(), unreadable: tally.unreadable + 1 }

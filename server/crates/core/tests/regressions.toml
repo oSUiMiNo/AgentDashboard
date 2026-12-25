@@ -3649,7 +3649,7 @@ gate        = "unit"
 tests       = [
   { file = "web/src/components/Composer/Composer.test.tsx", name = "打った瞬間に組み込みの命令が出て、読み込み中だと言い、届いたら入れ替わる" },
   { file = "web/src/components/Composer/Composer.test.tsx", name = "届いて並びが変わっても、選ばれていた命令が選ばれたまま。Enter で別の命令にならない" },
-  { file = "web/src/lib/slashCandidates.test.ts", name = "同時に6本まで読み、返る順がばらばらでも並びは変わらない" },
+  { file = "web/src/lib/slashCandidates.test.ts", name = "同時に4本まで読み、返る順がばらばらでも並びは変わらない" },
   { file = "web/src/lib/slashHarvest.test.ts", name = "同じ PC・同じ PJT の画面が何枚開いても、読みに行くのは1回だけ" },
 ]
 breaks_when = "Composer.tsx の最初の setHarvest（組み込みを先に出す）と付け替えを外し、slashCandidates.ts の AT_ONCE を1、slashHarvest.ts の相乗りを外すと、名指しの4本がすべて落ちる"
