@@ -14,12 +14,11 @@
  */
 
 import { MotionConfig } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   BrowserRouter,
   Link,
   Route,
-  Routes,
   useNavigate,
   useParams,
 } from 'react-router'
@@ -56,6 +55,9 @@ import { clearSelection } from '@/stores/selection'
 import { getSessions, useSessionCard, useSessionSnapshotArrived } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
+import { PjtPages } from '@/components/PjtTabs/PjtPages'
+import { PjtTabStrip, PjtTabsToggle } from '@/components/PjtTabs/PjtTabStrip'
+import { usePjtTabsInset } from '@/components/PjtTabs/useDocked'
 
 const CONNECTION_LABEL: Record<string, string> = {
   connecting: '接続中…',
@@ -135,6 +137,7 @@ function Shell() {
   }, [loadAuth])
 
   const entered = canEnter(auth, authLoading)
+  const tabsInset = usePjtTabsInset()
   useEffect(() => {
     if (!entered) {
       return
@@ -155,24 +158,9 @@ function Shell() {
   return (
     <main
       ref={mainRef}
-      /*
-        **外周と段の間隔**（帯設計§17-2・`DESIGN.md` §39.4）。ここが**いちばん外**なので、
-        内側はここから半分以下に細くしていく。**上だけ更に詰めてある**——利用者の言葉が
-        「**セッションの真上**が広すぎる」だったため。
-
-        **2026-12-02 に、さらに詰めた**（利用者の要望「上部に余白が多い。帯も各ビューも
-        サイドバーも、もっと上に詰められるはず」）。段の間隔を 16 → 8px（`md`）、上を
-        16 → 0px、下を 24 → 12px にした。**内側も同じ比で詰め直す**（`GroupView` は
-        4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
-
-        **左右は別扱い**（利用者の要望「右の余白はゼロにして」「ビューの見える範囲は
-        ぎちぎちに右に伸ばして」「歯車は少しだけ寄せて」）。**左は 24 → 12px、右は
-        2026-12-06 の要望52（「一番右端に少しだけ余白を入れて」）で 0 → 6px**。
-        帯の右端のボタンだけは、端に貼り付かないよう `header` 側でさらに 8px 戻す。
-        **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（18）** が前提にしている
-        （狭い窓のレールの `-mx-3` は `p-3` のまま）。
-      */
-      className="flex h-dvh flex-col gap-1 p-3 pt-0 md:gap-2 md:pt-0 md:pb-3 md:pl-3 md:pr-1.5"
+      className="flex h-dvh min-w-0 flex-col"
+      // PJT タブの列が占めている幅。窓に固定する物（サイドバー・トースト）がずれる
+      style={{ '--pjt-tabs-w': `${entered ? tabsInset : 0}px` } as CSSProperties}
     >
       {/*
         **狭い窓では折り返す**（2026-12-02 のスクロールバー総点検）。
@@ -187,8 +175,9 @@ function Shell() {
         「5個を超えるなら畳む」だが、いまは 5個ちょうどなので、畳まずに2段目へ送る。
       */}
       {/* **右端のボタンは端に貼り付けない**（利用者の要望「歯車は少しだけ寄せて」）。
-          ビューは右の6px手前まで（`main` の `md:pr-1.5`）、帯の操作はさらに 8px 戻す */}
-      <header className="band-float border-border relative z-20 -mx-3 flex min-h-[27.5px] flex-wrap items-center gap-2 border-b px-3 md:mr-0 md:pr-2">
+          ビューは右の6px手前まで（本文の箱の `md:pr-1.5`）、帯の操作はさらに 8px 戻す */}
+      <header className="band-float border-border relative z-20 flex min-h-[27.5px] flex-wrap items-center gap-2 border-b px-3 md:mr-1.5 md:pr-2">
+        {entered && <PjtTabsToggle />}
         <Link to={HOME} className="text-sm font-semibold tracking-tight">
           <h1>AgentDashboard</h1>
         </Link>
@@ -364,6 +353,27 @@ function Shell() {
         )}
       </header>
 
+      {/* 帯の下は、左に PJT タブの列、右に本文（`DESIGN.md` §63）。外周の余白は本文の側が持つ */}
+      <div className="pjt-row relative flex min-h-0 flex-1">
+      {entered && <PjtTabStrip />}
+      {/*
+        **外周と段の間隔**（帯設計§17-2・`DESIGN.md` §39.4）。帯の下の本文の箱が**いちばん外**
+        なので、内側はここから半分以下に細くしていく。**上だけ更に詰めてある**——利用者の言葉が
+        「**セッションの真上**が広すぎる」だったため。
+
+        **2026-12-02 に、さらに詰めた**（利用者の要望「上部に余白が多い。帯も各ビューも
+        サイドバーも、もっと上に詰められるはず」）。段の間隔を 16 → 8px（`md`）、上を
+        16 → 0px、下を 24 → 12px にした。**内側も同じ比で詰め直す**（`GroupView` は
+        4px）——片側だけ詰めると、次に触る人が同じ場所をまた広げる。
+
+        **左右は別扱い**（利用者の要望「右の余白はゼロにして」「ビューの見える範囲は
+        ぎちぎちに右に伸ばして」「歯車は少しだけ寄せて」）。**左は 24 → 12px、右は
+        2026-12-06 の要望52（「一番右端に少しだけ余白を入れて」）で 0 → 6px**。
+        帯の右端のボタンだけは、端に貼り付かないよう `header` 側でさらに 8px 戻す。
+        **左右の合計は `lib/panelWidth.ts` の `PAGE_PADDING_PX`（18）** が前提にしている
+        （狭い窓のレールの `-mx-3` は `px-3` のまま）。
+      */}
+      <div className="pjt-content flex min-h-0 min-w-0 flex-1 flex-col gap-1 px-3 pt-1 pb-3 md:gap-2 md:pt-2 md:pr-1.5">
       <NoticeBands>
         {/*
           構造化ビューだけが壊れている状態を、はっきり見せる（設計§11）。
@@ -428,7 +438,7 @@ function Shell() {
           オブジェクトリテラルと読んで落ちる（2026-09-14 に main を壊した）
         */
         <ScreenRootProvider value={mainRef}>
-          <Routes>
+          <PjtPages>
             <Route path="/" element={<HomePage section="project" />} />
             <Route path={HARNESS} element={<HomePage section="harness" />} />
             <Route path="/p/:host/:projectId" element={<GroupPage />} />
@@ -436,12 +446,13 @@ function Shell() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="*" element={<NotFoundPage />} />
-          </Routes>
+          </PjtPages>
         </ScreenRootProvider>
       ) : (
         <AuthGate />
       )}
-
+      </div>
+      </div>
     </main>
   )
 }
@@ -700,7 +711,8 @@ function SessionPage() {
   return (
     <>
       {追跡 && <ConversationMovedBanner state={追跡} />}
-      <SessionView cardId={session.card_id} />
+      {/* 同じ PJT のタブで別のセッションへ移っても、添付や開いた面を持ち越さない */}
+      <SessionView key={session.card_id} cardId={session.card_id} />
     </>
   )
 }

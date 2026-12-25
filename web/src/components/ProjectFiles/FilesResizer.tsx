@@ -41,6 +41,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { PANEL_GAP_PX, passedThreshold, widthFromDrag, type PanelEdge } from '@/lib/panelWidth'
 import { useCoarsePointer } from '@/lib/pointer'
+import { pjtTabsInset, usePjtTabs } from '@/stores/pjtTabs'
 
 /**
  * 縁の当たり判定の幅（CSS px）。**見た目は 1px の線だが、掴める範囲は見た目より広く取る**
@@ -192,7 +193,13 @@ export function FilesResizer({
         }
         held.moved = true
         // **測るのはここ。** 決めるのは `panelWidth.ts` の純関数（設計§4）
-        onMove(edge, widthFromDrag(edge, held.width, delta, globalThis.innerWidth, taken))
+        onMove(edge, widthFromDrag(
+          edge,
+          held.width,
+          delta,
+          globalThis.innerWidth - pjtTabsInset(usePjtTabs.getState(), globalThis.innerWidth),
+          taken,
+        ))
       }}
       /*
         **契機を1つずつ別の行に書く。** まとめると、1通り壊しただけで全部落ちて、

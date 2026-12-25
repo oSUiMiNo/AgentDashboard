@@ -87,6 +87,7 @@ import { motion } from 'motion/react'
 import type { CSSProperties, RefObject } from 'react'
 import { FolderTree } from '@/components/FolderBrowser/FolderTree'
 import { useOpenIn } from '@/components/OpenIn/useOpenIn'
+import { useMarkSidebarShown } from '@/components/PjtTabs/sidebarShown'
 import { FilesResizer } from '@/components/ProjectFiles/FilesResizer'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph } from '@/components/ui/glyphs'
@@ -162,6 +163,8 @@ export function Sidebar({
   // **サイドバーを開いている間だけ問い合わせる**（畳むと木から消えて止まる）。追加シートの
   // `FolderBrowser` は開く口を持たないので、エクスプローラ・VSCode で開く口はここにしか出ない
   const 開く口 = useOpenIn(host)
+  // PJT タブの列の選んでいる1枚が、つながる先の面の色を知る
+  useMarkSidebarShown()
   return (
     <>
       {/*
@@ -203,7 +206,7 @@ export function Sidebar({
         /* **広い窓では余白を詰める**（利用者の要望 2026-12-02「この3か所、
            余白多すぎ」）。
  */
-        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 shadow-[14px_0_32px_-8px_var(--sidebar)] md:fixed md:top-[calc(27.5px+var(--notice-h,0px))] md:bottom-0 md:left-0 md:w-[var(--files-folder-w,20rem)] md:px-2 md:pt-9 md:pb-2"
+        className="bg-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(85vw,20rem)] min-h-0 flex-col gap-2 p-3 shadow-[14px_0_32px_-8px_var(--sidebar)] md:fixed md:top-[calc(27.5px+var(--notice-h,0px))] md:bottom-0 md:left-[var(--pjt-tabs-w,0px)] md:w-[var(--files-folder-w,20rem)] md:px-2 md:pt-9 md:pb-2"
       >
         <div className="flex items-center gap-2 md:hidden">
           <span className="text-sm font-semibold">ファイル</span>

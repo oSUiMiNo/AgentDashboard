@@ -26,6 +26,7 @@ import '@milkdown/crepe/theme/common/table.css'
 import '@milkdown/crepe/theme/frame-dark.css'
 import { enhanceEditorControls } from './markdown/accessibility'
 import './markdown/editor.css'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 export type MarkdownEditorHandle = {
   flush: () => boolean
@@ -102,7 +103,7 @@ export default function MarkdownBlockEditor(props: Props) {
     focus: () => controller.current?.view.focus(),
   }))
 
-  useEffect(() => {
+  useKeptEffect(() => {
     const root = mountRef.current
     if (!root) return
     let alive = true

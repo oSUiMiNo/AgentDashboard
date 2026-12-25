@@ -274,7 +274,7 @@ export function GroupView({ host, project }: Props) {
           )}
 
           {cards.length === 0 ? (
-            <p className="text-muted-foreground shrink-0 text-sm">
+            <p className="text-muted-foreground shrink-0 px-3 text-sm md:px-0">
               このプロジェクトのセッションはありません
             </p>
           ) : (

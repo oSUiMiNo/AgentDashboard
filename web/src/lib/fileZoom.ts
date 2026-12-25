@@ -118,6 +118,8 @@ export function useFileZoom(): [number, ZoomHandle] {
         setZoom(readZoom())
       }
     }
+    // 裏の PJT タブに居たあいだの変更は、`storage` では届かない
+    setZoom(readZoom())
     globalThis.addEventListener('storage', onStorage)
     return () => globalThis.removeEventListener('storage', onStorage)
   }, [])

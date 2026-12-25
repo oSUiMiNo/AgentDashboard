@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
+import { visibleElements } from '@/lib/pjtTabScope'
+
 export type DockKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'esc' | 'space' | `digit:${number}`
 
 export const DOCK_GUARD_MS = 800
@@ -90,10 +92,14 @@ export function useDecisionGate(slot: string, requestKey: string | null): () => 
 
 export function useBornAt(panel: RefObject<HTMLElement | null>): number {
   const [bornAt, setBornAt] = useState(() => (document.hidden ? Number.POSITIVE_INFINITY : Date.now()))
+  const shownBefore = useRef(false)
   useEffect(() => {
     const restart = () => {
       if (!document.hidden) setBornAt(Date.now())
     }
+    // 裏の PJT タブから戻ると、ここだけがやり直される。見えた瞬間から数え直す
+    if (shownBefore.current) restart()
+    shownBefore.current = true
     document.addEventListener('visibilitychange', restart)
     window.addEventListener('focus', restart)
     let visible: boolean | null = null
@@ -151,7 +157,7 @@ function placeOf(panel: HTMLElement, target: HTMLElement): Place | null {
     return target.closest('input, textarea, select, [contenteditable="true"]') ? null : 'panel'
   }
   if (target === document.body || target === document.documentElement) {
-    return document.querySelectorAll('[data-testid="session-view"]').length <= 1 ? 'body' : null
+    return visibleElements('[data-testid="session-view"]').length <= 1 ? 'body' : null
   }
   if (section && !section.contains(target)) return null
   if (target.matches('[data-testid="composer-input"]')) {
@@ -184,7 +190,7 @@ export function useDockKeys(
       if (event.isComposing || event.keyCode === 229) return
       const key = keyOf(event)
       if (key === null) return
-      if (!(event.target instanceof HTMLElement) || document.querySelector('[role="dialog"]')) return
+      if (!(event.target instanceof HTMLElement) || visibleElements('[role="dialog"]').length > 0) return
       const place = placeOf(element, event.target)
       if (place === null) return
       if (place === 'composer') {

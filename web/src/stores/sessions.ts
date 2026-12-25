@@ -262,12 +262,18 @@ let snapshotArrived = false
 
 const cardListeners = new Map<CardId, Set<() => void>>()
 const structureListeners = new Set<() => void>()
+const changeListeners = new Set<() => void>()
 
 /** rAF でまとめて反映するための待ち行列。順序が意味を持つので配列で持つ。 */
 let pending: Op[] = []
 let scheduled = false
 
 const EMPTY_CARDS: CardId[] = []
+
+/** 箱ごとのカード全部。**一覧の絞り込みを掛けていない** */
+let projectCards = new Map<string, CardId[]>()
+
+const keyOf = (host: string, project: string) => `${host}\u0000${project}`
 
 function notifyCard(cardId: CardId) {
   const set = cardListeners.get(cardId)
@@ -295,7 +301,7 @@ function rebuildGroups() {
   const next: ProjectGrouping[] = []
   const harnessNext: ProjectGrouping[] = []
   const names = new Set<string>()
-  const keyOf = (host: string, project: string) => `${host}\u0000${project}`
+  const everyCard = new Map<string, CardId[]>()
   const at = new Map<string, { list: ProjectGrouping[]; index: number }>()
 
   // ① 追加した枠を先に置く。**カードが0枚でも箱は在る**——これが「セッションの有無に
@@ -322,13 +328,19 @@ function rebuildGroups() {
     if (meta.toml_account !== null) {
       names.add(meta.toml_account)
     }
+    const key = keyOf(meta.agent_id ?? LOCAL_HOST, meta.project)
+    const cards = everyCard.get(key)
+    if (cards === undefined) {
+      everyCard.set(key, [cardId])
+    } else {
+      cards.push(cardId)
+    }
     // 絞り込みが効いているときは、名乗りが一致するカードだけを箱へ入れる。
     // **箱そのものも消す**（空の箱が並ぶと、絞り込んだのに何も減っていないように見える）
     if (accountFilter !== null && meta.toml_account !== accountFilter) {
       continue
     }
     const host = meta.agent_id ?? LOCAL_HOST
-    const key = keyOf(host, meta.project)
     const found = at.get(key)
     if (found !== undefined) {
       found.list[found.index].cards.push(cardId)
@@ -347,6 +359,7 @@ function rebuildGroups() {
   //    付けてある**ので、入れ替えた瞬間に並びが変わることはない。
   groups = next
   harnessGroups = harnessNext
+  projectCards = everyCard
 
   // 絞り込み中は、枠だけの箱を出さない（名乗りで絞ったのに減らないように見える）
   if (accountFilter !== null) {
@@ -592,6 +605,9 @@ function flush() {
   }
   for (const cardId of touched) {
     notifyCard(cardId)
+  }
+  for (const listener of changeListeners) {
+    listener()
   }
 }
 
@@ -971,6 +987,24 @@ export function useCardError(cardId: CardId): string | null {
   )
 }
 
+/**
+ * そのカードに断りが積まれるたびに呼ぶ。返るのは取り下げ。
+ *
+ * **描画を通さない**——裏に回した PJT タブの部品は購読が止まり、断りは5秒で行から
+ * 下りるので、`useCardError` を見ていると裏に居る間の断りに気づけない。
+ */
+export function watchCardNotices(cardId: CardId, onNotice: () => void): () => void {
+  const newest = () => cardNotices.get(cardId)?.at(-1)?.seq ?? 0
+  let seen = newest()
+  return subscribeCard(cardId, () => {
+    const now = newest()
+    if (now > seen) {
+      seen = now
+      onNotice()
+    }
+  })
+}
+
 /** 定位置の行に出す1件（無ければ `undefined`）。 */
 function 行に出すもの(cardId: CardId): Notice | undefined {
   const 溜まり = cardNotices.get(cardId)
@@ -1044,6 +1078,7 @@ export function clearSessions() {
   snapshotArrived = false
   groups = []
   harnessGroups = []
+  projectCards = new Map()
   accounts = []
   accountFilter = null
   pending = []
@@ -1089,6 +1124,12 @@ function subscribeStructure(listener: () => void): () => void {
 
 export function subscribeSessionList(listener: () => void): () => void {
   return subscribeStructure(listener)
+}
+
+/** どのカードの何が変わっても知らせる（PJT タブの状態の判定が全部のカードを見る）。 */
+export function subscribeSessionChanges(listener: () => void): () => void {
+  changeListeners.add(listener)
+  return () => changeListeners.delete(listener)
 }
 
 /**
@@ -1138,6 +1179,11 @@ export function useSessionRelay(cardId: CardId): ScreenRelay | null | undefined 
     },
     () => undefined,
   )
+}
+
+/** 購読せずにいまの控えを読む（押した瞬間の判断用）。 */
+export function getSessionCard(cardId: CardId): SessionMeta | undefined {
+  return metas.get(cardId)
 }
 
 /** カード1枚を購読する。他のカードが変わっても呼び出し側は再描画されない。 */
@@ -1205,14 +1251,12 @@ export function useHarnessGroups(): ProjectGrouping[] {
 
 /** 1つの箱に属するカードIDを購読する。**鍵は（PC, パス）の組**（設計§13）。 */
 export function useProjectCards(host: string, project: string): CardId[] {
-  const pjt = useProjectGroups()
-  const harness = useHarnessGroups()
+  // **一覧の絞り込みは掛けない**——開いている PJT の画面からカードが消えると、
+  // 付けた添付ごと区画が捨てられる。
   // 同じ配列を返し続けないと useSyncExternalStore が無限ループするので、
   // 見つからないときは共有の空配列を返す
-  const found =
-    pjt.find((group) => group.host === host && group.project === project) ??
-    harness.find((group) => group.host === host && group.project === project)
-  return found?.cards ?? EMPTY_CARDS
+  const read = () => projectCards.get(keyOf(host, project)) ?? EMPTY_CARDS
+  return useSyncExternalStore(subscribeStructure, read, read)
 }
 
 /** 手元のカードを引く（購読しない読み取り。テストや一時的な参照用）。 */

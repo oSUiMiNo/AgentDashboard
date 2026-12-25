@@ -39,6 +39,7 @@ import {
   type DirEntry,
 } from '@/lib/hostfs'
 import { isOpenedIn } from '@/lib/openIn'
+import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 
 interface Props {
   host: string
@@ -235,7 +236,7 @@ function useRevealCurrent(
     )
   })
 
-  useLayoutEffect(
+  useKeptLayoutEffect(
     () => () => {
       待ちを外す.current?.()
       待ちを外す.current = null

@@ -1488,14 +1488,14 @@ verified    = true
 
 [[entry]]
 issue       = "クローズ/修正ラッシュ_2026-1206-0342"
-behavior    = "一覧のカードと PJT の枠は、ダブルクリックや素の Enter を押したとき、いまのタブを遷移させず新しいタブで開く"
+behavior    = "一覧のカードと PJT の枠は、ダブルクリックや素の Enter を押したとき、ブラウザの新しいタブを増やさず、アプリの中の PJT タブで開く"
 gate        = "unit"
 tests       = [
-  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "小窓をダブルクリックすると、専用画面を新しいタブで開く（要望68）" },
-  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "素の Enter も、新しいタブで開く（要望68）" },
-  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "余白をダブルクリックすると、プロジェクトの画面を新しいタブで開く（要望68）" },
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "小窓をダブルクリックすると、専用画面をアプリの中の PJT タブで開く" },
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "素の Enter も、アプリの中の PJT タブで開く" },
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "余白をダブルクリックすると、プロジェクトの画面をアプリの中の PJT タブで開く" },
 ]
-breaks_when = "SessionTile.tsx の `onOpen: () => window.open(sessionPath(cardId), '_blank', 'noopener')` を `void 0` にすると、SessionTile の3本が落ちる。ProjectGroup.tsx の同じ行（`window.open(projectPath(host, project), …)`）を `void 0` にすると、ProjectGroup の「余白をダブルクリックすると…」ほか6本が落ちる"
+breaks_when = "SessionTile.tsx の `onOpen: () => openPjtPage(sessionPath(cardId))` を `onOpen: () => {}` にすると、SessionTile の2本が落ちる。ProjectGroup.tsx の `onOpen: () => openPjtPage(projectPath(host, project))` を `onOpen: () => {}` にすると、ProjectGroup の「余白をダブルクリックすると…」が落ちる"
 verified    = true
 
 [[entry]]

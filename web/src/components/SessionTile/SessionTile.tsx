@@ -82,6 +82,7 @@ import { ROAM_ACCENT, ROAM_INK, scheduleRoam } from '@/stores/roam'
 import { useCardError, useCardNotices, useReviving, useSessionCard } from '@/stores/sessions'
 import { agentName, agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
+import { openPjtPage } from '@/stores/pjtTabs'
 
 interface Props {
   cardId: CardId
@@ -286,11 +287,11 @@ export function SessionTile({
     id: cardId,
     // 長押しで選んだら、**そのまま掴めるようにする**（指を離せば選ばれただけ）
     onLongPress: 掴み.arm,
-    // **素の押し（ダブルクリック・触る画面の1打）でも新しいタブで開く**（2026-12-09 の要望68）。
-    // いまのタブを遷移させない。行き先は下の `newTabPath` と同じ組み立てを使う
-    onOpen: () => window.open(sessionPath(cardId), '_blank', 'noopener'),
+    // 素の押し（ダブルクリック・触る画面の1打・Enter）はアプリの中の PJT タブに開く。
+    // 行き先は下の `newTabPath` と同じ組み立てを使う
+    onOpen: () => openPjtPage(sessionPath(cardId)),
     /*
-      **中クリック／Ctrl＋クリック／Ctrl＋Enter で、同じ行き先を新しいタブに開く。**
+      **中クリック／Ctrl＋クリック／Ctrl＋Enter で、同じ行き先をブラウザの新しいタブに開く。**
       組み立ては上と同じ `sessionPath` を使う——ここで別に文字列を組むと、片方だけ
       直したときに「リンクは作れるのに開けない」が起きる（`lib/routes.ts` の冒頭）
     */

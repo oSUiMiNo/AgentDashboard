@@ -4,6 +4,7 @@ import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/
 import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import { DOCK_GUARD_MS, useBornAt, useDecisionGate, useDockKeys, type DockKey } from '@/lib/dockKeys'
+import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 import { useCoarsePointer } from '@/lib/pointer'
 import {
   SCREEN_RELAY_STATUS_LABEL,
@@ -352,7 +353,7 @@ export function LivePanel({
     `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`,
   )
 
-  useLayoutEffect(() => {
+  useKeptLayoutEffect(() => {
     sent.current = null
     setAsked(null)
     setWanted((before) => (Object.keys(before).length === 0 ? before : {}))

@@ -34,6 +34,7 @@ import {
   type FileSearchAdapter,
 } from '@/lib/fileSearch'
 import { findKeyAction } from '@/lib/keys'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /** 打ってから探すまでの待ち（ミリ秒）。**打鍵の追従を止めない程度に短く。** */
 const 待ち = 150
@@ -128,7 +129,7 @@ export function FileFind({
   const inputRef = useRef<HTMLInputElement>(null)
 
   // 開いたときと、もう一度押されたとき。**選び直して打ち直せる状態にする**
-  useEffect(() => {
+  useKeptEffect(() => {
     const 入力 = inputRef.current
     入力?.focus()
     入力?.select()
@@ -218,8 +219,9 @@ export function FileFind({
     return () => globalThis.removeEventListener('message', 受ける)
   }, [箱に頼む, frameRef, 箱へ頼む])
 
-  // 探す。**中身が変わったときも探し直す**
-  useEffect(() => {
+  // 探す。**中身が変わったときも探し直す**。裏のタブから戻っただけでは探し直さない
+  // （見ていた当たりが1件目へ戻る）
+  useKeptEffect(() => {
     if (searchApiRef !== undefined) {
       const adapter = searchApiRef.current
       setAdapterResult({ adapter, total: adapter?.search(探す語) ?? 0 })
@@ -241,7 +243,7 @@ export function FileFind({
     setIndex(0)
   }, [箱に頼む, 打つ層で示す, frameRef, bodyRef, searchRef, searchApiRef, 探す語, 待った本文, contentKey, 箱へ頼む])
 
-  useEffect(() => {
+  useKeptEffect(() => {
     if (adapterで探す && adapterResult.total > 0) adapterResult.adapter?.show(index)
   }, [adapterで探す, adapterResult, index])
 
@@ -255,7 +257,7 @@ export function FileFind({
     **送るのは打つ層だけ。** 色の層は `transform` で追いかけているので、そちらを直接
     動かすと次の送りで上書きされ、**一瞬だけ合ってすぐずれる**。
   */
-  useEffect(() => {
+  useKeptEffect(() => {
     if (!打つ層で示す) {
       return
     }
@@ -265,14 +267,20 @@ export function FileFind({
     on打つ層の印?.(探す語 === '' ? null : { 当たり: 文字の当たり, いま: index })
   }, [打つ層で示す, editorRef, 文字の当たり, index, 探す語, on打つ層の印])
 
-  useEffect(() => () => on打つ層の印?.(null), [on打つ層の印])
+  useKeptEffect(() => () => on打つ層の印?.(null), [on打つ層の印])
 
-  // 印を塗り、いま見ている当たりまで箱を送る。**箱に頼む形では係がやる**
+  // 印を塗り、いま見ている当たりまで箱を送る。**箱に頼む形では係がやる**。
+  // 印は文書に1組なので裏のタブから戻ったら塗り直すが、送り直しはしない
+  const 送った = useRef<{ matches: Range[]; index: number } | null>(null)
   useEffect(() => {
     if (adapterで探す || 箱に頼む || 打つ層で示す) {
       return
     }
     paintMatches(matches, index)
+    if (送った.current?.matches === matches && 送った.current.index === index) {
+      return
+    }
+    送った.current = { matches, index }
     const box = bodyRef.current
     const range = matches[index]
     if (box === null || range === undefined) {
@@ -293,7 +301,7 @@ export function FileFind({
     **箱に頼む形では、印を持っているのは箱の中の係である**——こちら側だけを消すと、
     窓を閉じてもプレビューに印が乗ったままになる。**空の語を1通送って消させる。**
   */
-  useEffect(() => {
+  useKeptEffect(() => {
     if (adapterで探す) return
     const frame = frameRef?.current?.contentWindow
     return () => {

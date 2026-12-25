@@ -18,6 +18,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -95,6 +96,7 @@ import {
 } from '@/stores/sessions'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useProjects } from '@/stores/projects'
+import { watchSessionOnScreen } from '@/stores/seenSessions'
 import { useWsStore } from '@/stores/ws'
 import { useRunningSubagentCount } from '@/stores/transcript'
 import { revealNode } from '@/stores/historyReveal'
@@ -299,6 +301,23 @@ export function SessionView({
     }
   }, [待つ間は幕を外す, 作業中, cardId])
 
+  // 画面に出ている間は「見た」（`stores/seenSessions`）。裏の PJT タブでは effect が
+  // 畳まれるので、数から外れる
+  const 面 = useRef<HTMLElement | null>(null)
+  const 面を控える = useCallback(
+    (element: HTMLElement | null) => {
+      面.current = element
+      rootRef?.(element)
+    },
+    [rootRef],
+  )
+  const 面がある = session !== undefined
+  useEffect(() => {
+    if (面がある && 面.current !== null) {
+      return watchSessionOnScreen(cardId, 面.current)
+    }
+  }, [cardId, 面がある])
+
   if (!session) {
     // 消えた直後の一瞬。単独表示のときは呼び出し側が「見つかりません」を出す
     return null
@@ -403,7 +422,7 @@ export function SessionView({
       data-reorder-kind="section"
       data-reordering={reordering ? 'true' : 'false'}
       data-quiet={quiet === 'lively' ? undefined : quiet}
-      ref={rootRef}
+      ref={面を控える}
       /*
         掴んでいる区画の浮き（縮み・傾き）は `reorder.css` が持つ（設計§15-7）。
         **ここに `scale-`／`rotate-` を置かない**——二重に掛かる。区画は幅 672px で

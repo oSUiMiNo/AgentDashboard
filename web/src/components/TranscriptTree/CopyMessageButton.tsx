@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CopyGlyph } from '@/components/ui/glyphs'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { copyToClipboard } from '@/lib/clipboard'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 type State = 'idle' | 'done' | 'failed'
 
@@ -58,7 +59,7 @@ export function CopyMessageButton({
     }
   }, [state])
 
-  useEffect(
+  useKeptEffect(
     () => () => {
       if (timer.current !== null) {
         window.clearTimeout(timer.current)

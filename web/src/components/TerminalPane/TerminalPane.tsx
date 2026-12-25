@@ -34,6 +34,7 @@ import {
   rowInRange,
   sequenceFor,
   terminalKeyOverride,
+  type TerminalKey,
 } from '@/lib/keys'
 import { isCoarsePointer } from '@/lib/pointer'
 import { copyToClipboard } from '@/lib/clipboard'
@@ -51,6 +52,7 @@ import {
 import { createTouchScroller, DEFAULT_TUNING } from '@/lib/touch'
 import type { CardId } from '@/lib/protocol'
 import { useWsStore } from '@/stores/ws'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 interface Props {
   cardId: CardId
@@ -135,9 +137,13 @@ export function TerminalPane({ cardId }: Props) {
   // 実機からタッチの数字を読むための置き場所（`?touchdebug=1` のときだけ中身が入る）
   const debugRef = useRef<HTMLDivElement>(null)
   const [写せなかった字, set写せなかった字] = useState<string | null>(null)
+  // 裏の PJT タブで手放すもの（[`PjtTabScope`]）。端末の中身と購読は残す
+  const 表裏 = useRef<{ 裏へ: () => void; 表へ: () => void } | null>(null)
 
-  useEffect(() => {
+  useKeptEffect(() => {
     const container = containerRef.current
+    // 裏のタブでは ref が外れるので、要素を控えて書く
+    const 札 = statusRef.current
     if (!container) {
       return
     }
@@ -436,7 +442,7 @@ export function TerminalPane({ cardId }: Props) {
     塞ぐ()
 
     const setRendererLabel = (renderer: 'webgl' | 'dom') => {
-      statusRef.current?.setAttribute('data-renderer', renderer)
+      札?.setAttribute('data-renderer', renderer)
     }
 
     // WebGL は環境によっては使えない（ヘッドレスや古いGPU）。使えなければ既定の
@@ -449,14 +455,7 @@ export function TerminalPane({ cardId }: Props) {
     // 速さと引き換えである。**指で触る端末では選べることのほうが要る**——PC には
     // xterm 自身のマウス選択があるが、指にはそれが無く、代わりが1つも無かった。
     let webgl: WebglAddon | null = null
-    if (isCoarsePointer()) {
-      setRendererLabel('dom')
-      // **解くのはここ1箇所。** レンダラを選ぶのと `user-select` を解くのは
-      // **同じ1つの判断**である（canvas に描くなら解いても選ぶ対象が無い）。
-      // 2箇所に分けて書くと、片方だけ直したときに**塞がったまま DOM で描く**という、
-      // 遅いだけで選べない組み合わせが生まれる
-      container.classList.add('terminal-selectable')
-    } else {
+    const 載せる = () => {
       try {
         const addon = new WebglAddon()
         addon.onContextLoss(() => {
@@ -472,6 +471,41 @@ export function TerminalPane({ cardId }: Props) {
         webgl = null
         setRendererLabel('dom')
       }
+    }
+    const coarse = isCoarsePointer()
+    if (coarse) {
+      setRendererLabel('dom')
+      // **解くのはここ1箇所。** レンダラを選ぶのと `user-select` を解くのは
+      // **同じ1つの判断**である（canvas に描くなら解いても選ぶ対象が無い）。
+      // 2箇所に分けて書くと、片方だけ直したときに**塞がったまま DOM で描く**という、
+      // 遅いだけで選べない組み合わせが生まれる
+      container.classList.add('terminal-selectable')
+    } else {
+      載せる()
+    }
+
+    // 裏の端末は行数を名乗らず、WebGL の枠も持たない（ブラウザは16個ほどで古い物から捨てる）
+    let 持っていた = false
+    // キーの受け口はカードに1つ。同じカードの別の画面の端末が持って行くので、戻ったら取り直す
+    let 受け口を取り直す = () => {}
+    表裏.current = {
+      裏へ: () => {
+        持っていた = activePane === self
+        if (持っていた) activePane = null
+        isActive = false
+        if (webgl !== null) {
+          webgl.dispose()
+          webgl = null
+          setRendererLabel('dom')
+        }
+      },
+      表へ: () => {
+        if (disposed) return
+        受け口を取り直す()
+        if (持っていた) switchTo()
+        持っていた = false
+        if (!coarse && webgl === null) 載せる()
+      },
     }
 
     // --- フロー制御 -------------------------------------------------------
@@ -496,7 +530,7 @@ export function TerminalPane({ cardId }: Props) {
     let snapshots = 0
 
     const updateFlowIndicator = () => {
-      const status = statusRef.current
+      const status = 札
       if (!status) {
         return
       }
@@ -649,13 +683,19 @@ export function TerminalPane({ cardId }: Props) {
     // **第2引数の `false` が要点。** 型定義が「エスケープシーケンスには false を」と
     // 名指ししているのに加え、`true` にすると xterm が下端へ飛ばす——選択肢を読む
     // ために遡っていた位置が、キーを送るたびに消える
-    const unregisterKeys = registerTerminal(cardId, (key) => {
+    const 送る = (key: TerminalKey) => {
       term.input(sequenceFor(key, term.modes.applicationCursorKeysMode), false)
-    })
+    }
+    const unregisterKeys = registerTerminal(cardId, 送る)
 
     // 3つ目の車線。**キーボードを開く手**を外へ出す（設計§12）。押すボタンは
     // 入力欄の帯に居る兄弟なので、直接は触れない
     const unregisterKeyboard = registerKeyboard(cardId, 開く)
+    受け口を取り直す = () => {
+      registerProbe(cardId, 測る)
+      registerTerminal(cardId, 送る)
+      registerKeyboard(cardId, 開く)
+    }
 
     // --- タッチで遡る（設計§3・§4・§7）---------------------------------
     //
@@ -1145,9 +1185,16 @@ export function TerminalPane({ cardId }: Props) {
       unprobe()
       unsubscribe()
       webgl?.dispose()
+      webgl = null
+      表裏.current = null
       term.dispose()
       delete (container as TerminalContainer).__terminal
     }
+  }, [cardId])
+
+  useEffect(() => {
+    表裏.current?.表へ()
+    return () => 表裏.current?.裏へ()
   }, [cardId])
 
   return (

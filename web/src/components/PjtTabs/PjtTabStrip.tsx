@@ -1,0 +1,261 @@
+/**
+ * 画面の左端の PJT タブの列（`DESIGN.md` §63）。帯の下に置く。
+ *
+ * 広い窓では本文の左に並べ、狭い窓では帯のボタンで本文の上に被せる。
+ */
+
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
+
+import { GridGlyph } from '@/components/ui/glyphs'
+import { projectDisplayName } from '@/lib/path'
+import { cardIdFromPath, HARNESS, HOME, projectPath } from '@/lib/routes'
+import { useReorder } from '@/lib/useReorder'
+import {
+  keyOf,
+  openPjtPage,
+  PJT_TABS_WIDTH,
+  seenPaths,
+  tabKey,
+  usePjtTabs,
+  type PjtTab,
+} from '@/stores/pjtTabs'
+import { useProjects } from '@/stores/projects'
+import { getSessionCard, hasSessionSnapshotArrived } from '@/stores/sessions'
+import { useSettingsStore } from '@/stores/settings'
+
+import { pcLabel } from './pcLabel'
+import { PjtTabFinder } from './PjtTabFinder'
+import { PjtTabRow } from './PjtTabRow'
+import { useSidebarShown } from './sidebarShown'
+import { useActivePjt } from './useActivePjt'
+import { useDocked } from './useDocked'
+
+export { PjtTabsToggle } from './PjtTabsToggle'
+
+export function PjtTabStrip() {
+  const hidden = usePjtTabs((state) => state.hidden)
+  const drawer = usePjtTabs((state) => state.drawer)
+  const docked = useDocked()
+  const { pathname } = useLocation()
+
+  // 行き先を選んだら、被さっている列は役目を終える
+  useEffect(() => {
+    usePjtTabs.getState().setDrawer(false)
+  }, [pathname, docked])
+
+  if (docked) return hidden ? null : <Column overlay={false} />
+  return drawer ? <Drawer /> : null
+}
+
+function Drawer() {
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      // 開いている小さな面（＋の窓・確かめ）が先に受けた Esc は数えない
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      usePjtTabs.getState().setDrawer(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  return (
+    <>
+      <div
+        aria-hidden
+        className="pjt-veil"
+        data-testid="pjt-tabs-veil"
+        onClick={() => usePjtTabs.getState().setDrawer(false)}
+      />
+      <Column overlay />
+    </>
+  )
+}
+
+/** そのタブを開き直す先。この画面で最後に居た場所。カードがもう無ければ、PJT の画面へ。 */
+function pathOf(tab: PjtTab): string {
+  const path = seenPaths.get(keyOf(tab)) ?? tab.path
+  const card = cardIdFromPath(path)
+  const gone = card !== undefined && hasSessionSnapshotArrived() && !getSessionCard(card)
+  return gone ? projectPath(tab.host, tab.project) : path
+}
+
+const HOME_ROW = 'home'
+
+function Column({ overlay }: { overlay: boolean }) {
+  const tabs = usePjtTabs((state) => state.tabs)
+  const width = usePjtTabs((state) => state.width)
+  const projects = useProjects()
+  const agents = useSettingsStore((state) => state.settings.agents)
+  const activeKey = useActivePjt()?.key ?? null
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const sidebar = useSidebarShown()
+  const list = useRef<HTMLUListElement>(null)
+  const [focused, setFocused] = useState<string | null>(null)
+  const atHome = pathname === HOME || pathname === HARNESS
+
+  const reorder = useReorder<string>({
+    ids: tabs.map(keyOf),
+    onCommit: (keys) => usePjtTabs.getState().reorder(keys),
+    scroller: { axis: 'y', get: () => list.current },
+  })
+  const byKey = new Map(tabs.map((tab) => [keyOf(tab), tab]))
+
+  // Tab キーで入る行は1つ：焦点のある行、無ければ選んでいる行
+  const has = (key: string | null) => key !== null && (byKey.has(key) || key === HOME_ROW)
+  const stop =
+    [focused, activeKey, atHome ? HOME_ROW : null].find(has) ??
+    (tabs.length > 0 ? keyOf(tabs[0]) : HOME_ROW)
+
+  // 選んでいる行が変わった時だけ見せる。閉じるたびに走らせると、送った位置が飛ぶ
+  const revealed = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const row = list.current?.querySelector('[data-selected]')
+    if (!row || revealed.current === activeKey) return
+    revealed.current = activeKey
+    row.scrollIntoView?.({ block: 'nearest' })
+  }, [activeKey, tabs.length])
+
+  const select = (tab: PjtTab) => {
+    usePjtTabs.getState().setDrawer(false)
+    if (keyOf(tab) !== activeKey) openPjtPage(pathOf(tab))
+  }
+
+  const close = (key: string) => {
+    if (key === activeKey) {
+      const at = tabs.findIndex((tab) => keyOf(tab) === key)
+      const neighbor = tabs[at + 1] ?? tabs[at - 1]
+      if (neighbor === undefined) navigate(HOME)
+      else openPjtPage(pathOf(neighbor))
+    }
+    usePjtTabs.getState().close(key)
+  }
+
+  const pick = (host: string, project: string) => {
+    usePjtTabs.getState().setDrawer(false)
+    const tab = byKey.get(tabKey(host, project))
+    if (tab === undefined) openPjtPage(projectPath(host, project))
+    else if (keyOf(tab) !== activeKey) openPjtPage(pathOf(tab))
+  }
+
+  const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    const row = (event.target as Element).closest<HTMLElement>('[data-pjt-row]')
+    if (step === 0 || row === null) return
+    event.preventDefault()
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-pjt-row]')]
+    rows[rows.indexOf(row) + step]?.focus()
+  }
+
+  return (
+    <nav
+      aria-label="PJT タブ"
+      data-testid="pjt-tabs"
+      data-overlay={overlay || undefined}
+      // 選んでいる1枚は、右隣の面の色へつながる
+      data-next={sidebar ? 'raised' : undefined}
+      className="pjt-col"
+      style={{ '--pjt-col-w': `${width}px` } as CSSProperties}
+      onKeyDown={moveFocus}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
+      }}
+    >
+      <Link
+        to={HOME}
+        className="pjt-home"
+        data-testid="pjt-tabs-home"
+        data-pjt-row=""
+        tabIndex={stop === HOME_ROW ? 0 : -1}
+        aria-current={atHome ? 'page' : undefined}
+        onFocus={() => setFocused(HOME_ROW)}
+        onClick={() => usePjtTabs.getState().setDrawer(false)}
+      >
+        <GridGlyph className="size-3.5 shrink-0" />
+        一覧
+      </Link>
+      <ul ref={list} data-edge-fade-y="" className="pjt-list">
+        {reorder.order.map((key) => {
+          const tab = byKey.get(key)
+          if (tab === undefined) return null
+          return (
+            <PjtTabRow
+              key={key}
+              tabKey={key}
+              host={tab.host}
+              project={tab.project}
+              name={projectDisplayName(tab.project, projects)}
+              pc={pcLabel(tab.host, tab.project, projects, agents)}
+              selected={key === activeKey}
+              tabStop={key === stop}
+              reordering={reorder.reordering}
+              dragging={reorder.dragging === key}
+              itemRef={reorder.itemRef(key)}
+              grip={reorder.bind(key)}
+              path={() => pathOf(tab)}
+              onSelect={() => select(tab)}
+              onClose={() => close(key)}
+              onFocus={() => setFocused(key)}
+            />
+          )
+        })}
+      </ul>
+      <PjtTabFinder onPick={pick} />
+      {!overlay && <Resizer width={width} />}
+    </nav>
+  )
+}
+
+/** 列の右の縁。引っぱって幅を変える（矢印キーでも）。離した時点で覚える。 */
+function Resizer({ width }: { width: number }) {
+  const held = useRef<{ x: number; width: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
+
+  const end = () => {
+    if (held.current === null) return
+    held.current = null
+    setDragging(false)
+    document.body.style.userSelect = ''
+    usePjtTabs.getState().setWidth(usePjtTabs.getState().width)
+  }
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="PJT タブの列の幅"
+      aria-valuenow={width}
+      aria-valuemin={PJT_TABS_WIDTH.min}
+      aria-valuemax={PJT_TABS_WIDTH.max}
+      tabIndex={0}
+      data-testid="pjt-tabs-resizer"
+      data-dragging={dragging || undefined}
+      className="pjt-resizer"
+      onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+        held.current = { x: event.clientX, width }
+        setDragging(true)
+        document.body.style.userSelect = 'none'
+      }}
+      onPointerMove={(event) => {
+        const start = held.current
+        if (start !== null) {
+          usePjtTabs.getState().previewWidth(start.width + event.clientX - start.x)
+        }
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
+      onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+        const step = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0
+        if (step === 0) return
+        event.preventDefault()
+        usePjtTabs.getState().setWidth(width + step)
+      }}
+    />
+  )
+}

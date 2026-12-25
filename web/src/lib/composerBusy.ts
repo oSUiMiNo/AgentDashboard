@@ -17,7 +17,7 @@
  *
  * 手本の `lib/terminalBridge.ts` は `Map<CardId, …>` で引くが、あちらは**カード単位の
  * 読み手が3つある**（`useSelecting` ／ `sendTerminalKey` ／ `hasWatcher`）ためである。
- * こちらの読み手は [`anyComposerBusy`] **1つだけ**で、しかも問いは「1つでもあるか」。
+ * こちらの読み手の問いは「1つでもあるか」と「その PJT タブ・画面にいくつあるか」だけ。
  * `cardId` を受け取っても**どこからも読まれない値**になるので、取らない。
  *
  * **札を鍵にすると、本人確認が要らなくなる。** `terminalBridge` の `registerTerminal` は
@@ -40,23 +40,42 @@
  */
 
 /**
- * 抱えている入力欄の札。
+ * 抱えている入力欄の札と、それがどの画面に在るか（PJT タブの外は `undefined`）。
+ * 画面の名前は「タブの名前＋改行＋パス」。
  *
- * 中身に意味は無く、**登録ごとに別物であること**だけが要る（上の「札を鍵にする」）。
+ * 鍵の中身に意味は無く、**登録ごとに別物であること**だけが要る（上の「札を鍵にする」）。
  */
-const 抱えている = new Set<object>()
+const 抱えている = new Map<object, string | undefined>()
 
 /**
  * 抱えていることを申告する。**返るのは取り下げ。**
  *
  * `useEffect` の `return` にそのまま置ける形にしてある。
  */
-export function markComposerBusy(): () => void {
+export function markComposerBusy(screenKey?: string): () => void {
   const 札 = {}
-  抱えている.add(札)
+  抱えている.set(札, screenKey)
   return () => {
     抱えている.delete(札)
   }
+}
+
+function countBusy(mine: (screen: string) => boolean): number {
+  let 数 = 0
+  for (const 画面 of 抱えている.values()) {
+    if (画面 !== undefined && mine(画面)) 数 += 1
+  }
+  return 数
+}
+
+/** その画面で抱えている札の数。**裏の画面を捨てる判断に使う。** */
+export function composerBusyOn(screenKey: string): number {
+  return countBusy((画面) => 画面 === screenKey)
+}
+
+/** その PJT タブの全部の画面で抱えている札の数。**タブを閉じる判断に使う。** */
+export function composerBusyIn(tabKey: string): number {
+  return countBusy((画面) => 画面 === tabKey || 画面.startsWith(`${tabKey}\n`))
 }
 
 /** 1つでも抱えていれば真。**判定する側はこれだけ見る。** */
@@ -72,7 +91,7 @@ export function anyComposerBusy(): boolean {
  * 描くので、横スクロールの外にある入力欄が読み直しを止めていても、利用者には見えない。
  * 「なぜ止まっているのか」と「いくつ片付ければよいか」に、この1つで答えられる。
  *
- * **どのカードが抱えているかは出さない。** 鍵を `Map<object, CardId>` へ変える工事に
+ * **どのカードが抱えているかは出さない。** 鍵の持ち物を `CardId` にする工事に
  * 対して、**バナーは画面の最上段・カードは横スクロールのレールの中**なので、名前が
  * 分かっても飛べない。名指しは別イシューへ切り出す。
  */

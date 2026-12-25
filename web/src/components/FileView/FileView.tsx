@@ -83,6 +83,7 @@ import { dropEdit, hasEdit, putEdit, readEditDetails, WRITE_DEBOUNCE_MS, type Fi
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import { 既定のモード, type FileMode } from '@/lib/fileMode'
+import { useKeptEffect, useKeptLayoutEffect } from '@/lib/pjtTabScope'
 
 /**
  * **これより大きい Markdown は、整形を既定にしない**（`表示できるテキストの上限を3MBへ上げる`
@@ -336,7 +337,7 @@ export function FileView({
   const markdownSearchRef = useRef<HTMLElement | null>(null)
   const markdownSearchApiRef = useRef<FileSearchAdapter | null>(null)
   const markdownImages = useRef(new Map<string, Promise<string>>())
-  useEffect(() => {
+  useKeptEffect(() => {
     const images = markdownImages.current
     return () => {
       for (const image of images.values()) void image.then((url) => { if (url.startsWith('blob:')) URL.revokeObjectURL(url) })
@@ -433,7 +434,9 @@ export function FileView({
     }
   }, [現在の文書か])
 
-  useLayoutEffect(() => {
+  // **裏のタブに回しても読み直さない**——読み直すと、見せ方・探す窓・送った位置・
+  // 打つ層の元に戻す履歴が消える
+  useKeptLayoutEffect(() => {
     const 対象: FileEditSession = {
       key: JSON.stringify([account, host, path]), host, path, account,
       generation: ++次の世代.current, active: true, revision: 0,

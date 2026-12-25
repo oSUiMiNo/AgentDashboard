@@ -35,6 +35,12 @@ import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
 
+const openPjtPage = vi.hoisted(() => vi.fn())
+vi.mock('@/stores/pjtTabs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/pjtTabs')>()),
+  openPjtPage,
+}))
+
 /**
  * 小窓の表示（テスト計画フェーズ5「小窓」）。
  *
@@ -49,6 +55,7 @@ const NOW = 1_700_000_000_000
 const CARD = '11111111-2222-3333-4444-555555555555'
 
 beforeEach(() => {
+  openPjtPage.mockReset()
   clearSessions()
   // **選択はテストをまたいで残る**（画面の一時的な状態なので、店じまいはこちらの仕事）
   clearSelection()
@@ -279,14 +286,13 @@ describe('SessionTile', () => {
     expect(screen.queryByTestId('hook-warning')).not.toBeInTheDocument()
   })
 
-  it('小窓をダブルクリックすると、専用画面を新しいタブで開く（要望68）', async () => {
-    // PC はシングルで「選ぶ」、ダブルで「開く」（§4-1）。**開き先は新しいタブ**に
-    // 変わった（2026-12-09 の要望68）——いまのタブを遷移させない
+  it('小窓をダブルクリックすると、専用画面をアプリの中の PJT タブで開く', async () => {
+    // PC はシングルで「選ぶ」、ダブルで「開く」（§4-1）
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
     await userEvent.dblClick(screen.getByTestId('session-tile'))
-    expect(open).toHaveBeenCalledWith(`/s/${CARD}`, '_blank', 'noopener')
-    expect(screen.queryByText('専用画面')).toBeNull()
+    expect(openPjtPage).toHaveBeenCalledWith(`/s/${CARD}`)
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('小窓をシングルクリックすると、開かずに選ばれる', async () => {
@@ -300,7 +306,6 @@ describe('SessionTile', () => {
     // **ブラウザは `dblclick` の前に `click` を2回発火する**ので、シングルが
     // 「選ぶ」なら2回で打ち消し合って元へ戻る。**開いたうえに選ばれたまま**に
     // ならないことを、開いた先で見る（小窓そのものは外れている）
-    vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
     await userEvent.dblClick(screen.getByTestId('session-tile'))
     expect(getSelection().ids).toEqual([])
@@ -1000,14 +1005,13 @@ describe('SessionTile の復旧', () => {
 
   it('小窓はいままでどおりキーボードで到達でき、Enter で開く', async () => {
     // 器を `div` に変えていないことの担保（設計§9-1）
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(stale())
 
     await userEvent.tab()
     expect(screen.getByTestId('session-tile')).toHaveFocus()
 
     await userEvent.keyboard('{Enter}')
-    expect(open.mock.calls[0]?.[0]).toBe(`/s/${CARD}`)
+    expect(openPjtPage).toHaveBeenCalledWith(`/s/${CARD}`)
   })
 
   it('小窓は Space で選ぶだけで、開かない', async () => {
@@ -1667,6 +1671,7 @@ describe('SessionTile の中クリック', () => {
     中クリック(screen.getByTestId('session-tile'))
 
     expect(open).toHaveBeenCalledWith(`/s/${CARD}`, '_blank', 'noopener')
+    expect(openPjtPage).not.toHaveBeenCalled()
   })
 
   it('Ctrl＋左クリックでも、同じ行き先を新しいタブに開く', () => {
@@ -1750,14 +1755,14 @@ describe('SessionTile の中クリック', () => {
     expect(screen.queryByText('専用画面')).toBeNull()
   })
 
-  it('素の Enter も、新しいタブで開く（要望68）', () => {
+  it('素の Enter も、アプリの中の PJT タブで開く', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     renderTile(meta())
 
     fireEvent.click(screen.getByTestId('session-tile'), { detail: 0 })
 
-    expect(open.mock.calls[0]?.[0]).toBe(`/s/${CARD}`)
-    expect(open.mock.calls[0]?.[1]).toBe('_blank')
+    expect(openPjtPage).toHaveBeenCalledWith(`/s/${CARD}`)
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('**中クリックしても、いまのタブは遷移しない**', () => {

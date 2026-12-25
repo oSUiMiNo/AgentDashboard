@@ -1,0 +1,403 @@
+/**
+ * PJT タブの列（`DESIGN.md` §63）：押す・閉じる・探して足す・出し入れする。
+ * 裏のタブの中身が残るかは `PjtPages.test.tsx`。
+ */
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter, Route, useLocation, useNavigate, useParams } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { Composer } from '@/components/Composer/Composer'
+import { Sidebar } from '@/components/ProjectFiles/Sidebar'
+import type { CardId, ProjectKind, SessionMeta } from '@/lib/protocol'
+import {
+  PJT_TABS_DOCK_QUERY,
+  PJT_TABS_KEY,
+  readPjtTabs,
+  seenPaths,
+  usePjtTabs,
+} from '@/stores/pjtTabs'
+import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
+import { resetSeenSessions } from '@/stores/seenSessions'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
+import { useWsStore } from '@/stores/ws'
+import { sessionMeta } from '@/test/sessionMeta'
+
+import { PjtPages } from './PjtPages'
+import { PjtTabStrip, PjtTabsToggle } from './PjtTabStrip'
+
+let go: ReturnType<typeof useNavigate>
+let at = ''
+let wide = true
+
+function Spy() {
+  go = useNavigate()
+  at = useLocation().pathname
+  return null
+}
+
+function Page() {
+  const { projectId = '' } = useParams()
+  return (
+    <div data-testid={`page-${projectId}`}>
+      <Composer
+        cardId={`card-${projectId}` as CardId}
+        status={{ kind: 'waiting_input' }}
+        host="local"
+      />
+    </div>
+  )
+}
+
+const 置く = () =>
+  render(
+    <MemoryRouter>
+      <Spy />
+      <PjtTabsToggle />
+      <PjtTabStrip />
+      <PjtPages>
+        <Route path="/" element={<p>中身</p>} />
+        <Route path="/p/:host/:projectId" element={<Page />} />
+      </PjtPages>
+    </MemoryRouter>,
+  )
+
+const 開く = (path: string) => act(async () => void go(path))
+const 三つ開く = async () => {
+  置く()
+  for (const name of ['alpha', 'beta', 'gamma']) await 開く(`/p/local/${name}`)
+}
+const 行 = (name: string) => screen.getByRole('button', { name })
+const タブ = () => screen.queryAllByTestId('pjt-tab').map((one) => one.dataset.pjtKey?.split('\n')[1])
+const タブの = (name: string) =>
+  screen.getAllByTestId('pjt-tab').find((one) => one.dataset.pjtKey === `local\n${name}`)!
+const 押す = (element: Element, init?: MouseEventInit) =>
+  act(async () => void fireEvent.click(element, init))
+const 閉じる = (name: string) => 押す(行(`${name} のタブを閉じる`))
+const 添付する = (name: string) =>
+  act(async () => {
+    fireEvent.change(within(screen.getByTestId(`page-${name}`)).getByTestId('composer-file'), {
+      target: { files: [new File([new Uint8Array(8)], 'a.png', { type: 'image/png' })] },
+    })
+  })
+
+const 登録 = (...paths: (string | [string, ProjectKind])[]) =>
+  act(() =>
+    applyProjectSnapshot(
+      paths.map((one, position) => {
+        const [path, kind] = typeof one === 'string' ? [one, 'project' as const] : one
+        return { id: path, host: 'local', path, kind, position, created_at: 0 }
+      }),
+    ),
+  )
+
+beforeEach(() => {
+  clearSessions()
+  clearProjects()
+  localStorage.clear()
+  // 最初の並びは作り済みにする（作る所は `pjtTabs.test.ts` と `PjtPages.test.tsx`）
+  localStorage.setItem(PJT_TABS_KEY, JSON.stringify({ seeded: true }))
+  resetSeenSessions()
+  seenPaths.clear()
+  usePjtTabs.setState({ ...readPjtTabs(), drawer: false })
+  useWsStore.setState({ sendInput: vi.fn(() => true) } as never)
+  wide = true
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === PJT_TABS_DOCK_QUERY && wide,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }))
+  vi.stubGlobal('URL', {
+    ...URL,
+    createObjectURL: vi.fn(() => 'blob:preview'),
+    revokeObjectURL: vi.fn(),
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('列の中身', () => {
+  it('タブが1枚も無くても「一覧」と「＋」が出て、一覧に居る間は「一覧」が選ばれている', async () => {
+    置く()
+    expect(screen.getByTestId('pjt-tabs-add')).toBeInTheDocument()
+    expect(screen.getByTestId('pjt-tabs-home')).toHaveAttribute('aria-current', 'page')
+    await 開く('/p/local/alpha')
+    expect(screen.getByTestId('pjt-tabs-home')).not.toHaveAttribute('aria-current')
+    expect(タブの('alpha')).toHaveAttribute('data-selected')
+  })
+
+  it('タブを押すとその PJT へ移る', async () => {
+    await 三つ開く()
+    await 押す(行('alpha'))
+    expect(at).toBe('/p/local/alpha')
+    expect(タブの('alpha')).toHaveAttribute('data-selected')
+    expect(タブ()).toEqual(['alpha', 'beta', 'gamma'])
+  })
+
+  it('Ctrl を添えて押すと、移らずにブラウザの新しいタブで開く', async () => {
+    const open = vi.fn()
+    vi.stubGlobal('open', open)
+    await 三つ開く()
+    await 押す(行('alpha'), { ctrlKey: true })
+    expect(open).toHaveBeenCalledWith('/p/local/alpha', '_blank', 'noopener')
+    expect(at).toBe('/p/local/gamma')
+  })
+
+  it('同じ名前の PJT の番号は、名前とは別に置く（ぼかしで消えない）', async () => {
+    登録('/a/note', '/b/note')
+    置く()
+    await 開く(`/p/local/${encodeURIComponent('/a/note')}`)
+    const tab = タブの('/a/note')
+    expect(tab.querySelector('.pjt-name')).toHaveTextContent(/^note$/)
+    expect(tab.querySelector('.pjt-number')).toHaveTextContent(/^\(1\)$/)
+  })
+
+  it('同じパスの PJT が別の PC にもある時だけ、PC の名前を添える', async () => {
+    act(() =>
+      applyProjectSnapshot(
+        ['pc-1', 'pc-2'].map((host, position) => ({
+          id: host, host, path: '/dev/app', kind: 'project' as const, position, created_at: 0,
+        })),
+      ),
+    )
+    置く()
+    await 開く(`/p/pc-1/${encodeURIComponent('/dev/app')}`)
+    expect(screen.getByTestId('pjt-tab')).toHaveTextContent('pc-1')
+    act(() => clearProjects())
+    expect(screen.getByTestId('pjt-tab')).not.toHaveTextContent('pc-1')
+  })
+
+  it('裏の PJT の状態を、色の印と言葉で出す', async () => {
+    await 三つ開く()
+    const meta = (project: string, more: Partial<SessionMeta> = {}) =>
+      sessionMeta(`card-${project}`, { project, ...more })
+    act(() =>
+      applySessionSnapshot([
+        meta('alpha', { status: { kind: 'waiting_permission' } }),
+        meta('beta'),
+      ]),
+    )
+    expect(タブの('alpha')).toHaveAttribute('data-state', 'ask')
+    expect(タブの('alpha')).toHaveTextContent('確認待ち')
+    expect(タブの('beta')).toHaveAttribute('data-state', 'running')
+    expect(within(タブの('beta')).getByText('動いている')).toBeInTheDocument()
+    expect(タブの('gamma')).not.toHaveAttribute('data-state')
+  })
+
+  it('焦点のある間は ↑↓ で隣の行へ移り、Tab キーで入る行は1つ', async () => {
+    await 三つ開く()
+    const rows = () => [...screen.getByTestId('pjt-tabs').querySelectorAll('[data-pjt-row]')]
+    const stops = () => rows().filter((row) => row.getAttribute('tabindex') === '0')
+    expect(stops()).toEqual([行('gamma')])
+    act(() => 行('gamma').focus())
+    fireEvent.keyDown(行('gamma'), { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(行('beta'))
+    expect(stops()).toEqual([行('beta')])
+    fireEvent.keyDown(行('beta'), { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(行('gamma'))
+  })
+
+  it('指の長押しのあと離しても移らない。短く叩けば移る', async () => {
+    await 三つ開く()
+    vi.useFakeTimers()
+    const 指 = { pointerType: 'touch', pointerId: 1, clientX: 0, clientY: 0, button: 0 }
+    fireEvent.pointerDown(行('alpha'), 指)
+    act(() => vi.advanceTimersByTime(500))
+    expect(タブの('alpha')).toHaveAttribute('data-dragging')
+    fireEvent.pointerUp(行('alpha'), 指)
+    fireEvent.click(行('alpha'))
+    expect(at).toBe('/p/local/gamma')
+
+    fireEvent.pointerDown(行('alpha'), 指)
+    fireEvent.pointerUp(行('alpha'), 指)
+    await act(async () => void fireEvent.click(行('alpha')))
+    expect(at).toBe('/p/local/alpha')
+  })
+
+  it('サイドバーが出ている間は、選んでいる1枚がその面の色へつながる', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<never>(() => {})))
+    const nothing = () => {}
+    const 画面 = (open: boolean) => (
+      <MemoryRouter>
+        <PjtTabStrip />
+        {open && (
+          <Sidebar
+            host="local"
+            project="/dev/alpha"
+            loadExpanded={() => []}
+            onExpandedChange={nothing}
+            width={320}
+            dragging={false}
+            onPickFile={nothing}
+            onClose={nothing}
+            onGrab={nothing}
+            onMove={nothing}
+            onDrop={nothing}
+          />
+        )}
+      </MemoryRouter>
+    )
+    const view = render(画面(true))
+    expect(screen.getByTestId('pjt-tabs')).toHaveAttribute('data-next', 'raised')
+    view.rerender(画面(false))
+    expect(screen.getByTestId('pjt-tabs')).not.toHaveAttribute('data-next')
+  })
+
+  it('矢印キーで幅を変える', () => {
+    置く()
+    fireEvent.keyDown(screen.getByTestId('pjt-tabs-resizer'), { key: 'ArrowRight' })
+    expect(readPjtTabs().width).toBe(216)
+  })
+})
+
+describe('閉じる', () => {
+  it('今のタブを閉じると下の隣へ、下が無ければ上へ、最後の1つなら一覧へ移る', async () => {
+    await 三つ開く()
+    await 押す(行('beta'))
+    await 閉じる('beta')
+    expect(at).toBe('/p/local/gamma')
+    await 閉じる('gamma')
+    expect(at).toBe('/p/local/alpha')
+    await 閉じる('alpha')
+    expect(at).toBe('/')
+    expect(タブ()).toEqual([])
+    expect(screen.queryByTestId('pjt-tab-close-ask')).toBeNull()
+  })
+
+  it('中ボタンでも閉じる。裏のタブを閉じても、今の画面は動かない', async () => {
+    await 三つ開く()
+    await act(async () => {
+      fireEvent(行('alpha'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    })
+    expect(タブ()).toEqual(['beta', 'gamma'])
+    expect(at).toBe('/p/local/gamma')
+  })
+
+  it('裏のタブを閉じても、列の送った位置を選んでいる行へ戻さない', async () => {
+    const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    await 三つ開く()
+    expect(reveal).toHaveBeenCalled()
+    reveal.mockClear()
+    await 閉じる('alpha')
+    expect(reveal).not.toHaveBeenCalled()
+    await 押す(行('beta'))
+    expect(reveal).toHaveBeenCalledTimes(1)
+    reveal.mockRestore()
+  })
+
+  it('添付を抱えたタブは、失うことを確かめてから閉じる', async () => {
+    置く()
+    await 開く('/p/local/alpha')
+    await 添付する('alpha')
+    await 開く('/p/local/beta')
+
+    await 閉じる('alpha')
+    expect(screen.getByTestId('pjt-tab-close-ask')).toHaveTextContent('添付')
+    await 押す(screen.getByTestId('pjt-tab-close-cancel'))
+    expect(タブ()).toEqual(['alpha', 'beta'])
+
+    await 閉じる('alpha')
+    await 押す(screen.getByTestId('pjt-tab-close-confirm'))
+    expect(タブ()).toEqual(['beta'])
+    expect(at).toBe('/p/local/beta')
+  })
+})
+
+describe('＋ の窓', () => {
+  const 開ける = async () => {
+    await 押す(screen.getByTestId('pjt-tabs-add'))
+    return screen.getByTestId('pjt-tabs-finder-input')
+  }
+  const 候補 = () => screen.queryAllByTestId('pjt-tabs-finder-item').map((one) => one.textContent)
+
+  it('空の時は、まだタブに無い PJT を一覧の並び（PJT、次にハーネス）で出す', async () => {
+    登録(['/h/.claude', 'harness'], '/dev/alpha', '/dev/beta', '/dev/Gamma')
+    置く()
+    await 開く(`/p/local/${encodeURIComponent('/dev/beta')}`)
+    await 開ける()
+    expect(候補()).toEqual(['alpha', 'Gamma', '.claude'])
+  })
+
+  it('打つと開いている物も出て、大文字小文字を分けない。無ければそう言う', async () => {
+    登録('/dev/alpha', '/dev/Gamma')
+    置く()
+    await 開く(`/p/local/${encodeURIComponent('/dev/alpha')}`)
+    const input = await 開ける()
+    fireEvent.change(input, { target: { value: 'A' } })
+    expect(候補()).toEqual(['alpha開いている', 'Gamma'])
+    fireEvent.change(input, { target: { value: 'gamma' } })
+    expect(候補()).toEqual(['Gamma'])
+    fireEvent.change(input, { target: { value: 'zzz' } })
+    expect(候補()).toEqual([])
+    expect(screen.getByTestId('pjt-tabs-finder')).toHaveTextContent('見つかりません')
+  })
+
+  it('空の時に、どの PJT も開いてあれば、そう言う', async () => {
+    登録('/dev/alpha')
+    置く()
+    await 開く(`/p/local/${encodeURIComponent('/dev/alpha')}`)
+    await 開ける()
+    expect(候補()).toEqual([])
+    expect(screen.getByTestId('pjt-tabs-finder')).toHaveTextContent('全部開いています')
+  })
+
+  it('↑↓ と Enter で選ぶ。無いタブは足し、有るタブはそこへ移る', async () => {
+    登録('/dev/alpha', '/dev/beta', '/dev/gamma')
+    置く()
+    let input = await 開ける()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await act(async () => void fireEvent.keyDown(input, { key: 'Enter' }))
+    expect(at).toBe(`/p/local/${encodeURIComponent('/dev/beta')}`)
+    expect(screen.queryByTestId('pjt-tabs-finder')).toBeNull()
+
+    await 開く(`/p/local/${encodeURIComponent('/dev/alpha')}`)
+    input = await 開ける()
+    fireEvent.change(input, { target: { value: 'beta' } })
+    await act(async () => void fireEvent.keyDown(input, { key: 'Enter' }))
+    expect(at).toBe(`/p/local/${encodeURIComponent('/dev/beta')}`)
+    expect(タブ()).toEqual(['/dev/beta', '/dev/alpha'])
+  })
+})
+
+describe('出し入れ', () => {
+  const 切替 = () => screen.getByTestId('pjt-tabs-toggle')
+
+  it('広い窓では隠して覚え、もう一度押すと戻る', async () => {
+    置く()
+    await 押す(切替())
+    expect(screen.queryByTestId('pjt-tabs')).toBeNull()
+    expect(readPjtTabs().hidden).toBe(true)
+    await 押す(切替())
+    expect(screen.getByTestId('pjt-tabs')).toBeInTheDocument()
+    expect(readPjtTabs().hidden).toBe(false)
+  })
+
+  it('狭い窓では被せて出し、幕・Esc・行き先を選ぶことで閉じる。覚えた形は変えない', async () => {
+    wide = false
+    置く()
+    await 開く('/p/local/alpha')
+    const 出す = async () => {
+      expect(screen.queryByTestId('pjt-tabs')).toBeNull()
+      await 押す(切替())
+      expect(screen.getByTestId('pjt-tabs')).toHaveAttribute('data-overlay')
+      expect(screen.queryByTestId('pjt-tabs-resizer')).toBeNull()
+    }
+
+    await 出す()
+    await 押す(screen.getByTestId('pjt-tabs-veil'))
+    await 出す()
+    await act(async () => void fireEvent.keyDown(window, { key: 'Escape' }))
+    await 出す()
+    await 押す(行('alpha'))
+    await 出す()
+    await 押す(screen.getByTestId('pjt-tabs-home'))
+    expect(at).toBe('/')
+    await 出す()
+    await 押す(切替())
+    expect(screen.queryByTestId('pjt-tabs')).toBeNull()
+    expect(readPjtTabs().hidden).toBe(false)
+  })
+})

@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { Activity, type ReactNode } from 'react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +22,7 @@ import {
   setCardError,
 } from '@/stores/sessions'
 import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
+import { isSessionOnScreen } from '@/stores/seenSessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -1915,5 +1916,32 @@ describe('「i」の吹き出し（修正ラッシュ_2026-1206-0342 要望29）
     expect(吹き出し).toHaveTextContent('$64.77')
     expect(吹き出し).not.toHaveTextContent('41')
     expect(screen.queryByTestId('rate-limit-windows')).toBeNull()
+  })
+})
+
+describe('画面に出ているセッション（PJT タブの「見た」の元）', () => {
+  it('出ている間だけ数え、裏の PJT タブへ回ると外れる', async () => {
+    applySessionSnapshot([meta()])
+    const 描く = (mode: 'visible' | 'hidden') => (
+      <MemoryRouter>
+        <Activity mode={mode}>
+          <SessionView cardId={CARD} />
+        </Activity>
+      </MemoryRouter>
+    )
+    const view = render(描く('visible'))
+    await act(async () => {})
+    expect(isSessionOnScreen(CARD)).toBe(true)
+
+    view.rerender(描く('hidden'))
+    await act(async () => {})
+    expect(isSessionOnScreen(CARD)).toBe(false)
+
+    view.rerender(描く('visible'))
+    await act(async () => {})
+    expect(isSessionOnScreen(CARD)).toBe(true)
+
+    view.unmount()
+    expect(isSessionOnScreen(CARD)).toBe(false)
   })
 })

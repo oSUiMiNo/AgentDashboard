@@ -45,7 +45,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: var(--toast-offset) 0 0 var(--toast-offset);
+  padding: var(--toast-offset) 0 0 calc(var(--toast-offset) + var(--pjt-tabs-w, 0px));
   /* **層は下の操作を食わない。** 触れるのは個々のトーストだけ（設計§8-2） */
   pointer-events: none;
 }

@@ -24,6 +24,7 @@ import { ContextMenu as Primitive } from 'radix-ui'
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { usePortalContainer } from '@/lib/pjtTabScope'
 
 export const ContextMenu = Primitive.Root
 
@@ -37,7 +38,7 @@ export function ContextMenuContent({
   ...props
 }: React.ComponentProps<typeof Primitive.Content>) {
   return (
-    <Primitive.Portal>
+    <Primitive.Portal container={usePortalContainer()}>
       <Primitive.Content
         className={cn(
           'bg-popover text-popover-foreground z-50 min-w-40 overflow-hidden rounded-md border p-1 shadow-md',

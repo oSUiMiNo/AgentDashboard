@@ -188,6 +188,7 @@ export function FileTabs({
   useEffect(() => {
     if (unsaved === undefined) return
     const 聞く = () => 書きかけが変わった((n) => n + 1)
+    聞く()
     globalThis.addEventListener(EDITS_CHANGED, 聞く)
     globalThis.addEventListener('storage', 聞く)
     return () => {

@@ -3,6 +3,7 @@ import type { RefObject } from 'react'
 import type { RelayKeyName } from '@/lib/protocol'
 import { textKeys } from '@/lib/relayKeys'
 import { composerOf } from './useRelayKeyboard'
+import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 
 export function insertText(field: HTMLTextAreaElement, text: string) {
   const write = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
@@ -125,7 +126,8 @@ export function useClosingHold(
     if (silent && !composing.current) showing.current()
   }, [silent])
 
-  useLayoutEffect(() => {
+  // 裏のタブに回しただけで、控えた字を入力欄へ吐き出さない
+  useKeptLayoutEffect(() => {
     const element = panel.current
     const typing = input.current
     const field = element ? composerOf(element) : null

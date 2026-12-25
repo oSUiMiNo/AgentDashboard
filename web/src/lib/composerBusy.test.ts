@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   anyComposerBusy,
   composerBusyCount,
+  composerBusyIn,
   markComposerBusy,
 } from './composerBusy'
 
@@ -91,5 +92,14 @@ describe('複数の入力欄', () => {
     申告する()
 
     expect(composerBusyCount()).toBe(2)
+  })
+})
+
+describe('どの PJT タブが抱えているか', () => {
+  it('そのタブの札だけを数え、タブの外は全体の数にだけ入る', () => {
+    控え.push(markComposerBusy('a'), markComposerBusy('a'), markComposerBusy('b'))
+    申告する()
+    expect([composerBusyIn('a'), composerBusyIn('b'), composerBusyIn('c')]).toEqual([2, 1, 0])
+    expect(composerBusyCount()).toBe(4)
   })
 })

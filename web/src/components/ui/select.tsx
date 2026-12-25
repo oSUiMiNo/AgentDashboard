@@ -35,6 +35,7 @@ import { Select as Primitive } from 'radix-ui'
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { usePortalContainer } from '@/lib/pjtTabScope'
 
 export const Select = Primitive.Root
 
@@ -98,7 +99,7 @@ export function SelectContent({
   ...props
 }: React.ComponentProps<typeof Primitive.Content>) {
   return (
-    <Primitive.Portal>
+    <Primitive.Portal container={usePortalContainer()}>
       <Primitive.Content
         position="popper"
         sideOffset={4}

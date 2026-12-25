@@ -180,6 +180,8 @@ export function useDraft(
   account: string | null,
 ): [string, (text: string) => void] {
   const [text, setText] = useState(() => readDraft(cardId, account))
+  /** 離れた時点の覚えの中身。**開いたときは読み直さない**（下の「読んだ相手」と同じ理由） */
+  const 離れた時 = useRef<{ 相手: string; text: string } | null>(null)
   /** まだ書き出していない値。`null` は「書くものが無い」 */
   const pending = useRef<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -212,14 +214,24 @@ export function useDraft(
   }, [cardId, account])
 
   useEffect(() => {
+    // 裏の画面から戻ったとき、ほかの入力欄が書き換えた下書きへ追いつく
+    // （古い文のまま打つと、新しい下書きを上書きする）
+    const 相手 = `${cardId}::${account ?? ''}`
+    if (離れた時.current?.相手 === 相手) {
+      const いま = readDraft(cardId, account)
+      if (離れた時.current.text !== いま) {
+        setText(いま)
+      }
+    }
     const onLeave = () => flush()
     globalThis.addEventListener('pagehide', onLeave)
     return () => {
       globalThis.removeEventListener('pagehide', onLeave)
       // 消えるときも書き切る。画面を移っただけで失われないため
       flush()
+      離れた時.current = { 相手, text: readDraft(cardId, account) }
     }
-  }, [flush])
+  }, [flush, cardId, account])
 
   const update = useCallback(
     (next: string) => {

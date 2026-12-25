@@ -18,8 +18,10 @@ import {
   foldEpoch,
   getNode,
   getRows,
+  mountSubagentView,
   resetTranscript,
   setFoldPhaseForTests,
+  subagentViewId,
   toggleActivity,
   toggleBody,
   toggleDiff,
@@ -1813,5 +1815,22 @@ describe('作業の記録の畳み', () => {
       expect(folds()).toHaveLength(2)
       expect(foldOf(1).depth).toBe(1)
     })
+  })
+})
+
+describe('同じ子の会話を2つの画面が開いているとき', () => {
+  it('片方が閉じても行は残り、両方閉じたら捨てる', () => {
+    appendNodes(CARD, [
+      node('agent', null, tool('ok')),
+      node('said', 'agent', { kind: 'assistant_text', text: '子の返事' }),
+    ])
+    const viewId = subagentViewId(CARD, 'agent')
+    const first = mountSubagentView(CARD, 'agent')
+    const second = mountSubagentView(CARD, 'agent')
+    expect(getRows(viewId)).not.toHaveLength(0)
+    first()
+    expect(getRows(viewId)).not.toHaveLength(0)
+    second()
+    expect(getRows(viewId)).toHaveLength(0)
   })
 })

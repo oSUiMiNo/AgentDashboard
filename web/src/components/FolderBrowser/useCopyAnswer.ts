@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { copyToClipboard } from '@/lib/clipboard'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /**
  * コピーの答えを畳むまで（ミリ秒）。
@@ -65,7 +66,7 @@ export function useCopyAnswer() {
 
   // 畳んだ・離れたときに必ず落とす。**ここが無いと、消えたはずの画面へ向けて
   // タイマーが発火する**
-  useEffect(() => 止める, [止める])
+  useKeptEffect(() => 止める, [止める])
 
   /**
    * **`await` を1つも挟まずに [`copyToClipboard`] を呼ぶ**（設計§3）。ここに

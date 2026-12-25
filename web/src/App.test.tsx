@@ -3,6 +3,10 @@ import App, { 読み直すまでの間 } from './App'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useAuthStore } from '@/stores/auth'
 import { useWsStore } from '@/stores/ws'
+import { openPjtPage } from '@/stores/pjtTabs'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
+import { useSettingsStore } from '@/stores/settings'
+import { sessionMeta } from '@/test/sessionMeta'
 import { clearAppNotices, pushSelfhealNotice } from '@/stores/appNotices'
 
 /**
@@ -531,5 +535,66 @@ describe('帯の押しボタンは3つとも同じ大きさ', () => {
       const 全部 = `${器.className} ${器.parentElement?.className ?? ''}`
       expect(全部).toContain('size-6')
     }
+  })
+})
+
+describe('セッションからセッションへ移る', () => {
+  // 画面を移る試験なので、本物の `location` が要る（上の差し替えは URL が動かない）
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    // 設定は空配列だと形が違って落ちるので、読めなかったことにして既定のままにする
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/settings'
+          ? new Response('', { status: 404 })
+          : new Response(url === '/api/me' ? OPEN_MODE : '[]'),
+      ),
+    )
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: vi.fn(() => 'blob:preview'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+    clearSessions()
+    localStorage.clear()
+    // 前のテストが読んだ中身が空の設定を引き継がない
+    useSettingsStore.setState(useSettingsStore.getInitialState(), true)
+  })
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it('前のセッションの添付とメモの面を、次のセッションへ持ち越さない', async () => {
+    render(<App />)
+    await screen.findByTestId('global-memo-toggle')
+    act(() =>
+      applySessionSnapshot(
+        ['one', 'two'].map((card) =>
+          sessionMeta(card, { claude_session_id: card, status: { kind: 'waiting_input' } }),
+        ),
+      ),
+    )
+
+    await act(async () => openPjtPage('/s/one'))
+    const file = await screen.findByTestId('composer-file')
+    await act(async () => {
+      fireEvent.change(file, {
+        target: { files: [new File([new Uint8Array(8)], 'a.png', { type: 'image/png' })] },
+      })
+    })
+    await act(async () => void fireEvent.click(screen.getByTestId('memo-toggle')))
+    expect(screen.getByTestId('composer-attachment-remove')).toBeInTheDocument()
+    expect(screen.getByTestId('memo-pane')).toBeInTheDocument()
+
+    await act(async () => openPjtPage('/s/two'))
+    expect(window.location.pathname).toBe('/s/two')
+    // 前の画面は添付を抱えているので、隠して残る。見えている側には何も無い
+    expect(screen.getByTestId('composer-attachment-remove')).not.toBeVisible()
+    expect(screen.getByTestId('memo-pane')).not.toBeVisible()
+
+    await act(async () => openPjtPage('/s/one'))
+    expect(screen.getByTestId('composer-attachment-remove')).toBeVisible()
   })
 })

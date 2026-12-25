@@ -55,6 +55,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { splitMemos, useMemos } from '@/stores/memos'
 import { useWsStore } from '@/stores/ws'
 import { MemoEditor } from './MemoEditor'
+import { useKeptEffect, usePjtScreenKey } from '@/lib/pjtTabScope'
 
 /**
  * 掃く先。**全体メモは `null`（サーバの記録）、セッションメモはその PC。**
@@ -268,11 +269,12 @@ export function MemoPane({
    * だから**数える**。0 になって初めて下ろす。
    */
   const 札 = useRef<{ 数: number; 下ろす: (() => void) | null }>({ 数: 0, 下ろす: null })
+  const 画面の名 = usePjtScreenKey()
   const 抱える = useCallback((抱えている: boolean) => {
     const いま = 札.current
     if (抱えている) {
       いま.数 += 1
-      いま.下ろす ??= markComposerBusy()
+      いま.下ろす ??= markComposerBusy(画面の名)
       return
     }
     // **0 より下へ行かせない。** 面ごと消えるときの後始末が、抱えていない状態で
@@ -282,9 +284,9 @@ export function MemoPane({
       いま.下ろす?.()
       いま.下ろす = null
     }
-  }, [])
+  }, [画面の名])
   // 面ごと消えるときに札を残さない。**残すと、以後どの版切替も止まる**
-  useEffect(() => () => 抱える(false), [抱える])
+  useKeptEffect(() => () => 抱える(false), [抱える])
 
   /*
     **直している1件は、サーバが何を配ってきても下段に留める**（設計§7-7）。

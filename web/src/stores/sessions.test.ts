@@ -362,6 +362,22 @@ describe('起こし直しの印と候補', () => {
     expect(getReviveTargets()).toEqual([A])
   })
 
+  it('一覧の絞り込みは、開いている PJT の画面のカードを減らさない', () => {
+    // 画面からカードが消えると、付けた添付ごと区画が捨てられる
+    applySessionSnapshot([
+      stale(A, { toml_account: 'しごと' }),
+      stale(B, { toml_account: 'あそび' }),
+    ])
+    const { project } = getSession(B)!
+    const cards = renderHook(() => useProjectCards('local', project))
+    const before = cards.result.current
+    expect(before).toContain(B)
+    act(() => setAccountFilter('しごと'))
+    expect(cards.result.current).toEqual(before)
+    clearSessions()
+    expect(renderHook(() => useProjectCards('local', project)).result.current).toEqual([])
+  })
+
   it('後始末で印も断りも候補も畳まれる', () => {
     // ストアはモジュール単位で生き残るので、残すと次のテストへ漏れる
     applySessionSnapshot([stale(A)])

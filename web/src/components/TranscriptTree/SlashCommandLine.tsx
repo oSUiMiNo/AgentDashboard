@@ -14,9 +14,10 @@
  * 思い出すことになる**——読んでいる流れの中に置くほうが、読む相手に近い。
  */
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { REHYPE_PLUGINS, REMARK_PLUGINS } from '@/lib/markdown'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 import {
   type CommandFile,
   FRONT_MATTER_FOLD_LINES,
@@ -88,7 +89,8 @@ function SlashCommandCard({
   const [file, setFile] = useState<CommandFile | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  // 裏の PJT タブから戻るたびに読み直すと、中身が一度消えて読んでいた位置がずれる
+  useKeptEffect(() => {
     let alive = true
     setFile(null)
     setError(null)

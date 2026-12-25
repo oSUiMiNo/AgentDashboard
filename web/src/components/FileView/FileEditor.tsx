@@ -37,6 +37,7 @@ import type { TokenNode } from 'react-diff-view'
 import { WRITE_DEBOUNCE_MS } from '@/lib/drafts'
 import { 字下げする, 字下げを戻す } from '@/lib/fileIndent'
 import { tokenizeFile } from '@/lib/highlight'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /**
  * 色付けを諦める大きさ。
@@ -220,7 +221,7 @@ export function FileEditor({
     return 片
   }, [印, value])
 
-  useEffect(() => {
+  useKeptEffect(() => {
     const 打つ = 打つ層.current
     const いま = 印の層.current?.querySelector<HTMLElement>('mark[data-current]')
     if (!打つ || !いま) return

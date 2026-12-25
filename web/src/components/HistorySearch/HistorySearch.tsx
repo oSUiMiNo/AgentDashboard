@@ -56,6 +56,7 @@ import { findKeyAction } from '@/lib/keys'
 import type { CardId, NodeId } from '@/lib/protocol'
 import { revealNode } from '@/stores/historyReveal'
 import { getNode, getNodes, useNodesVersion } from '@/stores/transcript'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 const DEBOUNCE_MS = 150
 
@@ -226,7 +227,7 @@ function HistorySearchBar({
     return () => clearTimeout(id)
   }, [query])
 
-  useEffect(() => {
+  useKeptEffect(() => {
     inputRef.current?.focus()
     inputRef.current?.select()
   }, [focusSignal])
@@ -272,7 +273,8 @@ function HistorySearchBar({
     [cardId, owner],
   )
 
-  useEffect(() => {
+  // 裏のタブから戻っただけでは、当たりへ跳び直さない
+  useKeptEffect(() => {
     if (normalizeQuery(term) === '') {
       setCurrentId(null)
       return

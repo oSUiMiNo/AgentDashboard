@@ -42,6 +42,7 @@ import { PJTを消す, useProjectSessionCount, 枠のセッション } from '@/l
 import { sectionText } from '@/lib/sectionText'
 import { useWsStore } from '@/stores/ws'
 import { RemoveConfirm } from './RemoveConfirm'
+import { openPjtPage } from '@/stores/pjtTabs'
 
 interface Props {
   /** `agent_id` かローカルを表す `'local'` */
@@ -119,12 +120,12 @@ export function ProjectGroup({
     id: projectId ?? '',
     // 長押しで選んだら、**そのまま掴めるようにする**
     onLongPress: 掴み.arm,
-    // **素の押しでも新しいタブで開く**（2026-12-09 の要望68）
-    onOpen: () => window.open(projectPath(host, project), '_blank', 'noopener'),
+    // 素の押しはアプリの中の PJT タブに開く（ブラウザの新しいタブは中クリックと Ctrl／⌘ だけ）
+    onOpen: () => openPjtPage(projectPath(host, project)),
     // **コメントだけでは実装にならない。** 空文字の ID でも選べてしまっていた
     selectable: projectId !== undefined,
     /*
-      **中クリック／Ctrl＋クリック／Ctrl＋Enter で、同じ行き先を新しいタブに開く。**
+      **中クリック／Ctrl＋クリック／Ctrl＋Enter で、同じ行き先をブラウザの新しいタブに開く。**
 
       **枠はリンクにできない**——`<section>` の中にカード・＋・× という押せるものが
       入っており、押せるものを入れ子にしたリンクは支援技術から中身が消える。だから

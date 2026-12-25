@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Terminal as TerminalClass } from '@xterm/xterm'
+import { Activity } from 'react'
 import type { IBufferLine, Terminal } from '@xterm/xterm'
 import { TERMINAL_GRID, TERMINAL_OPTIONS, TerminalPane } from './TerminalPane'
 import { KIND_PTY_OUTPUT, KIND_PTY_SNAPSHOT } from '@/lib/frame'
+import { PjtTabScopeProvider } from '@/lib/pjtTabScope'
 import { hasKeyboard, openKeyboard } from '@/lib/terminalBridge'
 import { useWsStore } from '@/stores/ws'
 import { getCardNotices } from '@/stores/sessions'
@@ -1955,5 +1957,31 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     await 書き終わり()
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith('いま写した字')
+  })
+})
+
+describe('同じカードの端末が、裏に残した画面と表の画面の両方に在るとき', () => {
+  it('表の端末が消えて裏の端末へ戻ると、キーの受け口を取り直す', async () => {
+    // `PjtPages` と同じく、1つの入れ物を描画中に書き換える
+    const scope = { hidden: false, portal: null }
+    const 描く = (mode: 'visible' | 'hidden', 二枚目: boolean) => {
+      scope.hidden = mode === 'hidden'
+      return (
+        <>
+          <PjtTabScopeProvider value={scope}>
+            <Activity mode={mode}>
+              <TerminalPane cardId={CARD} />
+            </Activity>
+          </PjtTabScopeProvider>
+          {二枚目 && <TerminalPane cardId={CARD} />}
+        </>
+      )
+    }
+    const view = render(描く('visible', false))
+    view.rerender(描く('hidden', true))
+    view.rerender(描く('visible', false))
+    await waitFor(() => expect(hasKeyboard(CARD)).toBe(true))
+    view.unmount()
+    expect(hasKeyboard(CARD)).toBe(false)
   })
 })

@@ -67,7 +67,7 @@
  * 再掲すると同じ文が上下に2つ並ぶ。
  */
 
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ImagePreview } from '@/components/ImagePreview'
 import { Button } from '@/components/ui/button'
 import { PlusGlyph, SendGlyph } from '@/components/ui/glyphs'
@@ -116,7 +116,7 @@ import { useAuthStore } from '@/stores/auth'
 import {
   clearCardNotices,
   pushCardNotice,
-  useCardError,
+  watchCardNotices,
   useSessionCard,
 } from '@/stores/sessions'
 import { humanPromptTexts, watchUserMessage } from '@/stores/transcript'
@@ -124,6 +124,7 @@ import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
 import { keepInSight, MAX_VISIBLE, SlashMenu } from './SlashMenu'
 import { useAtCompletion } from './useAtCompletion'
+import { useKeptEffect, usePjtHiddenCheck, usePjtScreenKey } from '@/lib/pjtTabScope'
 
 /**
  * 送ったものを控えておく長さ（ミリ秒）。
@@ -205,7 +206,6 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const [trouble, setTrouble] = useState<{ id: string; text: string }[]>([])
   // 送ったものの控え。**断られたら戻す**（設計§7-2）
   const 控え中 = useRef<控え | null>(null)
-  const cardError = useCardError(cardId)
   const ended = isEnded(status)
   // 打てるものの一覧。**集めるのは1回だけ**——打鍵のたびにディスクを舐めると、
   // この機械では106件ぶんの読み取りが毎回走る
@@ -248,7 +248,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   /**
    * 控えを画面へ戻す。
    *
-   * **引き金は2つある**——断り（`cardError`）が届いたときと、送った直後に `↑` が
+   * **引き金は2つある**——断りが届いたときと、送った直後に `↑` が
    * 押されたとき（取り消し 設計§5）。**戻す中身は同じ**なので、片方だけ直る形を
    * 作らないよう1本に寄せてある。
    *
@@ -340,11 +340,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     return true
   }
 
-  const 手元の操作 = useRef({ Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる })
-  手元の操作.current = { Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる }
-  useEffect(
+  const 手元の操作 = useRef({ 控えを戻す, Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる })
+  手元の操作.current = { 控えを戻す, Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる }
+  const 裏か = usePjtHiddenCheck()
+  useKeptEffect(
     () =>
       registerComposer(cardId, {
+        parked: 裏か,
         restoreOnEsc: () => 手元の操作.current.Escで戻す(),
         appendQueued: (texts) => 手元の操作.current.待ちの本文を入れる(texts),
         restoreRewound: (restored) => 手元の操作.current.巻き戻した本文を入れる(restored),
@@ -368,16 +370,14 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
 
   // 断りが届いたら、送ったものを戻す（設計§7-2）。**文言は出さない**——
   // `SessionView` が `card-error` として既に出しているので、再掲すると2つ並ぶ
-  useEffect(() => {
-    if (cardError === null) {
-      return
-    }
-    控えを戻す()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 断りが届いた瞬間だけ動かす
-  }, [cardError])
+  // **送った直後に別の PJT タブへ移っていても戻す**ので、描画ではなく断りの側から聞く
+  useKeptEffect(
+    () => watchCardNotices(cardId, () => void 手元の操作.current.控えを戻す()),
+    [cardId],
+  )
 
   // 畳まれるときも控えを捨てる。**残すと `blob:` がブラウザの中に溜まる**
-  useEffect(() => 控えを捨てる, [])
+  useKeptEffect(() => 控えを捨てる, [])
 
   // 置いたままの添付も、畳まれるときに捨てる。
   //
@@ -389,7 +389,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // `attachments` を置くと、付け外しのたびに後始末が走って捨ててはいけないものまで捨てる
   const 置いたまま = useRef<Attachment[]>([])
   置いたまま.current = attachments
-  useEffect(
+  useKeptEffect(
     () => () => {
       for (const one of 置いたまま.current) {
         releasePreview(one)
@@ -413,7 +413,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // 接続が既に切れており、控えが待っている断り（`ServerMessage::Error`）は届かない。
   // 数えると「送信直後の20秒はどのタブも読み直さない」という、誰も得しない停止になる。
   const 抱えている = attachments.length > 0
-  useEffect(() => (抱えている ? markComposerBusy() : undefined), [抱えている])
+  // **裏のタブに回しても札は下ろさない**（`useEffect` だと下りて、版の切り替えで添付ごと
+  // 読み直される）。裏で添付が増減しても追える
+  const 画面の名 = usePjtScreenKey()
+  useInsertionEffect(() => (抱えている ? markComposerBusy(画面の名) : undefined), [抱えている, 画面の名])
 
   // 打てるものを、その PC のディスクから数え上げる（設計§2）。
   //
@@ -422,7 +425,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // 何枚も舐めるので体感に出る。
   //
   // **終わったセッションでは集めない。** 打てないので一覧も要らない。
-  useEffect(() => {
+  useKeptEffect(() => {
     if (ended) {
       return
     }
@@ -598,9 +601,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       }
     }
 
-    // **前の断りを消してから送る。** 残したままだと、同じ文言の断りが2回続いたときに
-    // `useCardError` の値が変わらず、React から「届いた」ことが見えない
-    // （`useSyncExternalStore` が `Object.is` で弾く）
+    // **前の断りを消してから送る。** 残したままだと、いま送ったぶんが断られたように見える
     //
     // **消すのは送信の断りだけ。** 種別を省くと全部消えるので、復旧の失敗や端末が
     // 開けない断り（どちらも消えない側・設計§7-3）が、指示を1つ送っただけで

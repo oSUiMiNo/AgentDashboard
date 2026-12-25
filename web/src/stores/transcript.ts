@@ -1946,6 +1946,9 @@ export function ownerCardOf(id: CardId): CardId {
 
 const NO_ROWS: readonly TreeNode[] = []
 
+/** 同じ子の会話を開いている画面の数。0になるまで行を捨てない */
+const subagentViewHolders = new Map<string, number>()
+
 export function mountSubagentView(
   cardId: CardId,
   nodeId: NodeId,
@@ -2008,9 +2011,16 @@ export function mountSubagentView(
     }
   }
   const stop = subscribe(cardId, sync)
+  subagentViewHolders.set(viewId, (subagentViewHolders.get(viewId) ?? 0) + 1)
   sync()
   return () => {
     stop()
+    const left = (subagentViewHolders.get(viewId) ?? 1) - 1
+    if (left > 0) {
+      subagentViewHolders.set(viewId, left)
+      return
+    }
+    subagentViewHolders.delete(viewId)
     resetTranscript(viewId)
   }
 }

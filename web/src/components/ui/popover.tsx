@@ -11,6 +11,7 @@ import { Popover as Primitive } from 'radix-ui'
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { usePortalContainer } from '@/lib/pjtTabScope'
 
 export const Popover = Primitive.Root
 
@@ -28,7 +29,7 @@ export function PopoverContent({
   ...props
 }: React.ComponentProps<typeof Primitive.Content>) {
   return (
-    <Primitive.Portal>
+    <Primitive.Portal container={usePortalContainer()}>
       <Primitive.Content
         align={align}
         sideOffset={sideOffset}

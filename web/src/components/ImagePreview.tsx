@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph } from '@/components/ui/glyphs'
+import { usePortalContainer } from '@/lib/pjtTabScope'
 
 /**
  * 添付した画像を大きく見る窓。**入力欄と履歴で同じものを使う**
@@ -23,6 +24,7 @@ export function ImagePreview({
   testId?: string
 }) {
   const [答え, set答え] = useState<string | null>(null)
+  const 出し先 = usePortalContainer()
 
   const コピーできる =
     typeof navigator !== 'undefined' &&
@@ -45,6 +47,7 @@ export function ImagePreview({
     }
   }
 
+  // 裏に回した PJT タブの窓が、ほかのタブの上に残らないようにする
   // **画面の一番上へ出す**（レビュー第1回）。履歴の行は仮想化で `transform` を持ち、
   // 送る箱は `overflow` で切るので、行の中に置くと `position: fixed` が行を基準に
   // なり、窓が細い帯に化ける
@@ -115,6 +118,6 @@ export function ImagePreview({
         <img src={src} alt={name} className="min-h-0 flex-1 rounded object-contain" />
       </div>
     </>,
-    document.body,
+    出し先 ?? document.body,
   )
 }

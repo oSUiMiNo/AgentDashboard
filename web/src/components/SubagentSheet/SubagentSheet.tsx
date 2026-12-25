@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { HistorySearch } from '@/components/HistorySearch/HistorySearch'
 import { Button } from '@/components/ui/button'
 import { ChevronGlyph, SubagentGlyph } from '@/components/ui/glyphs'
@@ -25,6 +25,7 @@ import {
   useSubagents,
   useTranscriptBirth,
 } from '@/stores/transcript'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 const NO_ROWS: readonly TreeNode[] = []
 
@@ -189,7 +190,7 @@ function useSubagentDetail(cardId: CardId, nodeId: NodeId | null) {
   const wanted = nodeId !== null && (decided?.scope === scope ? decided.fetch : needed)
   const key = wanted ? `${scope}:${attempt}` : null
 
-  useEffect(() => {
+  useKeptEffect(() => {
     if (key === null || nodeId === null) {
       return
     }
@@ -235,12 +236,12 @@ function SubagentContent({
   areaRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
 }) {
-  useEffect(() => mountSubagentView(cardId, nodeId, prompt, fetched), [cardId, nodeId, prompt, fetched])
+  useKeptEffect(() => mountSubagentView(cardId, nodeId, prompt, fetched), [cardId, nodeId, prompt, fetched])
   const viewId = subagentViewId(cardId, nodeId)
   const [jump, setJump] = useState<TranscriptJump | null>(null)
   const [barHeight, setBarHeight] = useState(0)
 
-  useEffect(() => {
+  useKeptEffect(() => {
     const content = contentRef.current
     const tree = content?.querySelector<HTMLElement>('[data-testid="transcript-tree"]')
     const held = document.activeElement

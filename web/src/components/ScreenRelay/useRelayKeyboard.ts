@@ -3,6 +3,7 @@ import type { CompositionEvent, FocusEvent, FormEvent, KeyboardEvent, MouseEvent
 import type { RelayKeyName } from '@/lib/protocol'
 import { relayKeyOf, textKeys } from '@/lib/relayKeys'
 import type { useClosingHold } from './useClosingHold'
+import { visibleElements } from '@/lib/pjtTabScope'
 
 const VIEW = '[data-testid="session-view"]'
 const COMPOSER = '[data-testid="composer-input"]'
@@ -17,9 +18,9 @@ export function canTakeFocus(panel: HTMLElement, asked: boolean): boolean {
   const view = panel.closest(VIEW)
   const composer = composerOf(panel)
   if (composer && composer.value !== '') return false
-  if (document.querySelector('[role="dialog"]')) return false
+  if (visibleElements('[role="dialog"]').length > 0) return false
   const active = document.activeElement
-  if (active === null || active === document.body) return document.querySelectorAll(VIEW).length <= 1
+  if (active === null || active === document.body) return visibleElements(VIEW).length <= 1
   if (active === composer) return asked
   if (view && !view.contains(active)) return false
   if (active.matches('input, textarea, select, [contenteditable], [role="textbox"]')) return false

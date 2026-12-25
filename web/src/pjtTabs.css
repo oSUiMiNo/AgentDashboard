@@ -1,0 +1,353 @@
+/* PJT タブの列（`DESIGN.md` §63） */
+
+.pjt-col {
+  /* 色は状態の表（`STATUS_TONES`）と同じ値 */
+  --pjt-amber: #f5a623;
+  --pjt-coral: #ff5a5f;
+  /* 選んでいる1枚が右端でつながる先 */
+  --pjt-next: var(--background);
+  --pjt-face: color-mix(in srgb, var(--accent-solid) 26%, var(--background));
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--pjt-col-w);
+  min-height: 0;
+  padding: 6px 0 8px 6px;
+  background: var(--deep);
+  font-size: 13px;
+  user-select: none;
+}
+.pjt-col[data-next='raised'] {
+  --pjt-next: var(--raised);
+}
+
+.pjt-home,
+.pjt-tab {
+  flex: none;
+  height: 30px;
+  margin-right: 6px;
+  border-radius: 8px;
+}
+
+.pjt-home {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--muted-foreground);
+}
+.pjt-home:hover {
+  background: var(--band);
+  color: var(--foreground);
+}
+.pjt-home[aria-current='page'] {
+  background: color-mix(in srgb, var(--accent-solid) 20%, var(--background));
+  color: var(--foreground);
+}
+
+.pjt-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 8px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.pjt-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-block: 1px solid transparent;
+  background-clip: padding-box;
+  color: oklch(0.8 0.008 286);
+  transition: background-color 0.12s;
+}
+.pjt-tab:hover {
+  background-color: var(--band);
+  color: var(--foreground);
+}
+
+.pjt-tab-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-left: 10px;
+  border-radius: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pjt-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pjt-name:has(+ .pjt-number, + .pjt-pc) {
+  flex: 0 1 auto;
+}
+.pjt-number {
+  flex: none;
+  margin-left: 4px;
+}
+.pjt-pc {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pjt-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 4px 0 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.pjt-ring {
+  width: 11px;
+  height: 11px;
+  border: 2px solid color-mix(in srgb, var(--accent-solid) 28%, transparent);
+  border-top-color: var(--accent-solid);
+  border-radius: 50%;
+  animation: pjt-spin 1.1s linear infinite;
+}
+@keyframes pjt-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.pjt-tab[data-quiet] .pjt-ring {
+  animation: none;
+}
+
+/* ✕ の場所は常に空けておく（出し入れで名前の幅が動かない） */
+.pjt-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  cursor: pointer;
+}
+.pjt-close:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.pjt-tab:hover .pjt-close,
+.pjt-tab:focus-within .pjt-close,
+.pjt-tab[data-selected] .pjt-close,
+.pjt-close[data-state='open'] {
+  opacity: 1;
+}
+
+.pjt-tab[data-state='new'] {
+  background-color: color-mix(in srgb, var(--pjt-amber) 9%, var(--deep));
+  color: var(--foreground);
+}
+.pjt-tab[data-state='new'] .pjt-mark {
+  color: #fbc56b;
+}
+.pjt-tab[data-state='ask'] {
+  background-color: color-mix(in srgb, var(--pjt-amber) 22%, var(--deep));
+  color: #fff;
+}
+.pjt-tab[data-state='ask'] .pjt-mark {
+  color: #ffd48a;
+}
+.pjt-tab[data-state='error'] {
+  background-color: color-mix(in srgb, var(--pjt-coral) 26%, var(--deep));
+  color: #fff;
+}
+.pjt-tab[data-state='error'] .pjt-mark {
+  color: #ffb3b5;
+}
+
+/* 選んでいる1枚は、右へ開いて隣の面へ溶ける。上下の逆向きの角丸でつなぐ */
+.pjt-tab[data-selected] {
+  margin-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(90deg, var(--pjt-face) 35%, var(--pjt-next));
+  color: var(--foreground);
+  font-weight: 550;
+}
+.pjt-tab[data-selected]::before,
+.pjt-tab[data-selected]::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  background: radial-gradient(circle at 0 0, transparent 7.5px, var(--pjt-next) 8px);
+  pointer-events: none;
+}
+.pjt-tab[data-selected]::before {
+  top: -8px;
+}
+.pjt-tab[data-selected]::after {
+  bottom: -8px;
+  transform: scaleY(-1);
+}
+.pjt-tab[data-selected] .pjt-close {
+  margin-right: 8px;
+}
+/* 掴んでいる行は、下が透けないようにする。上の角丸は連れて行かない */
+.pjt-tab[data-dragging='true']:not([data-selected], [data-state]) {
+  background-color: var(--secondary);
+}
+.pjt-tab[data-dragging='true'] {
+  box-shadow: var(--lift-2);
+}
+.pjt-tab[data-dragging='true']::before,
+.pjt-tab[data-dragging='true']::after {
+  display: none;
+}
+
+.pjt-home:focus-visible,
+.pjt-tab-main:focus-visible,
+.pjt-close:focus-visible,
+.pjt-add:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: -2px;
+}
+
+.pjt-add {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  margin: auto 6px 0 0;
+  border-radius: 8px;
+  background: var(--band);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.pjt-add:hover,
+.pjt-add[aria-expanded='true'] {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+/* 幅を変える縁。開いたサイドバー（z-40）より手前で掴める */
+.pjt-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 45;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pjt-resizer:hover,
+.pjt-resizer:focus-visible,
+.pjt-resizer[data-dragging] {
+  background: linear-gradient(
+    90deg,
+    transparent 3px,
+    var(--accent-solid) 3px,
+    var(--accent-solid) 5px,
+    transparent 5px
+  );
+  outline: none;
+}
+
+/* ───────── 狭い窓：帯の下に被せる ───────── */
+
+.pjt-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  background: oklch(0.08 0 0 / 0.45);
+}
+/* 被せている間、本文の中の手前の面を幕より上へ出さない */
+.pjt-row:has(> .pjt-veil) > .pjt-content {
+  isolation: isolate;
+}
+.pjt-col[data-overlay] {
+  --pjt-next: var(--deep);
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 42;
+  box-shadow: 18px 0 44px -6px var(--lift-ink);
+  animation: pjt-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes pjt-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+.pjt-col[data-overlay] .pjt-tab[data-selected] {
+  margin-right: 6px;
+  border-radius: 8px;
+  background: var(--pjt-face);
+}
+.pjt-col[data-overlay] .pjt-tab[data-selected]::before,
+.pjt-col[data-overlay] .pjt-tab[data-selected]::after {
+  display: none;
+}
+.pjt-col[data-overlay] .pjt-tab[data-selected] .pjt-close {
+  margin-right: 2px;
+}
+
+/* ───────── 指で触る画面 ───────── */
+
+@media (pointer: coarse) {
+  .pjt-col {
+    font-size: 14.5px;
+  }
+  .pjt-col[data-overlay] {
+    width: min(82vw, 300px);
+  }
+  .pjt-home,
+  .pjt-tab {
+    height: 44px;
+  }
+  .pjt-add {
+    height: 46px;
+  }
+  .pjt-mark {
+    padding-right: 0;
+    font-size: 12.5px;
+  }
+  .pjt-close,
+  .pjt-tab[data-selected] .pjt-close,
+  .pjt-col[data-overlay] .pjt-tab[data-selected] .pjt-close {
+    width: 44px;
+    height: 44px;
+    margin-right: 0;
+    opacity: 1;
+  }
+  /* 長押しで掴むので、OS の選択とメニューを出さない */
+  .pjt-tab {
+    -webkit-touch-callout: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pjt-ring,
+  .pjt-col[data-overlay] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .pjt-tab[data-selected],
+  .pjt-home[aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

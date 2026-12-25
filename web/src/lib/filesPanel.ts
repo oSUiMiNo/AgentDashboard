@@ -22,6 +22,7 @@ import {
   sidebarTaken,
   type PanelEdge,
 } from '@/lib/panelWidth'
+import { pjtTabsInset, usePjtTabs } from '@/stores/pjtTabs'
 
 const PANEL_KEY = 'agentdashboard.project-files-open'
 
@@ -47,6 +48,8 @@ export function useFilesPanel(): [boolean, () => void] {
   const [open, setOpen] = useState(read)
 
   useEffect(() => {
+    // 裏の PJT タブに居たあいだの切り替えは、`storage` では届かない
+    setOpen(read())
     const onStorage = (event: StorageEvent) => {
       if (event.key === PANEL_KEY) {
         setOpen(event.newValue === '1')
@@ -245,25 +248,30 @@ export function usePanelWidths(
       // 読む口の1箇所に集めておく
       setWanted(readWidths())
     }
+    // 裏の PJT タブに居たあいだの変更は、`storage` では届かない
+    setWanted(readWidths())
     globalThis.addEventListener('storage', onStorage)
     return () => globalThis.removeEventListener('storage', onStorage)
   }, [])
 
   useEffect(() => {
     const onResize = () => set画面幅(globalThis.innerWidth)
+    onResize()
     globalThis.addEventListener('resize', onResize)
     return () => globalThis.removeEventListener('resize', onResize)
   }, [])
 
   const sidebarOpen = session?.sidebarOpen
+  // PJT タブの列が左端で使っているぶんは、面に配れない
+  const 列の幅 = usePjtTabs((state) => pjtTabsInset(state, 画面幅))
   const widths = useMemo(
     () =>
       いま当てる幅(
         wanted,
-        画面幅,
+        画面幅 - 列の幅,
         sidebarOpen === undefined ? undefined : { sidebarOpen },
       ),
-    [wanted, 画面幅, sidebarOpen],
+    [wanted, 画面幅, 列の幅, sidebarOpen],
   )
 
   const onGrab = useCallback(() => {

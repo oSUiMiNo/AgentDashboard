@@ -44,6 +44,7 @@ import { ChevronGlyph } from '@/components/ui/glyphs'
 import { useFoldReveal } from './useFoldReveal'
 import { TranscriptRow } from './TranscriptRow'
 import { showsWorking, TranscriptWorking, WORKING_FOOTER_PX } from './TranscriptWorking'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /**
  * 行の見込み高さ。実測（`measureElement`）が入るまでの当たり。
@@ -149,8 +150,9 @@ export function TranscriptTree({
   const working = showsWorking(sessionStatus) && rows.length > 0
   const footer = working ? WORKING_FOOTER_PX : 0
 
-  // 開いている間だけ購読する。閉じたカードの履歴を受け取り続けない
-  useEffect(
+  // 開いている間だけ購読する。閉じたカードの履歴を受け取り続けない。
+  // **裏のタブでは続ける**——やめると履歴が捨てられ、開いていた行や位置が戻らない
+  useKeptEffect(
     () => (isSubagentView(cardId) ? undefined : subscribeTranscript(cardId)),
     [cardId, subscribeTranscript],
   )
@@ -236,7 +238,7 @@ export function TranscriptTree({
   /** 落ち着くまでのあいだ、毎フレーム書き戻す先。`null` なら動かさない */
   const 戻す先 = useRef<number | null>(null)
   const 末尾を見届ける = useRef<(() => void) | null>(null)
-  useEffect(() => () => 末尾を見届ける.current?.(), [])
+  useKeptEffect(() => () => 末尾を見届ける.current?.(), [])
   const onToggleBody = useCallback(
     (target: NodeRow) => {
       位置をそろえる()
@@ -259,7 +261,7 @@ export function TranscriptTree({
   )
 
   // カードを切り替えたら控えは捨てる。別の会話の位置へ戻ってはいけない
-  useEffect(() => {
+  useKeptEffect(() => {
     const 箱 = 控え.current
     return () => {
       箱.clear()
@@ -299,13 +301,29 @@ export function TranscriptTree({
     スクロールのたびに描き直すと、数万行の仮想化には重い。
   */
   const [続きがある, set続きがある] = useState(false)
+  const 末尾に居る = useRef(true)
   const 末尾かを見る = useCallback(() => {
     const box = scrollRef.current
     if (!box) {
       return
     }
-    set続きがある(box.scrollHeight - box.clientHeight - box.scrollTop > END_THRESHOLD)
+    const 続き = box.scrollHeight - box.clientHeight - box.scrollTop > END_THRESHOLD
+    if (box.clientHeight > 0) {
+      末尾に居る.current = !続き
+    }
+    set続きがある(続き)
   }, [])
+  // 裏の PJT タブでは仮想化が送る箱を手放し、その間に増えた行を追わない。
+  // 末尾に居たまま移ったなら、戻った時に新しい末尾へ寄せる
+  const 一度隠れた = useRef(false)
+  useLayoutEffect(() => {
+    if (一度隠れた.current && 末尾に居る.current) {
+      virtualizer.scrollToEnd({ behavior: 'auto' })
+    }
+    return () => {
+      一度隠れた.current = true
+    }
+  }, [virtualizer])
   const resetManual = useCallback(() => { 控え.current.clear(); 戻す先.current = null }, [])
   const { layer, quiet } = useFoldReveal({
     cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,

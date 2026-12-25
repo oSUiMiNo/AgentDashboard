@@ -16,10 +16,11 @@
  * 持つ。共有しているのは `PowerGlyph` だけである。
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { PowerGlyph } from '@/components/ui/glyphs'
 import type { ReviveState } from '@/lib/protocol'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /**
  * 押したあと、これだけのあいだ**次の押下を捨てる**（帯設計§15-1）。
@@ -65,7 +66,7 @@ export function PowerButton({
 }) {
   const [待つ, set待つ] = useState(false)
   const 時計 = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(
+  useKeptEffect(
     () => () => {
       if (時計.current !== null) {
         clearTimeout(時計.current)

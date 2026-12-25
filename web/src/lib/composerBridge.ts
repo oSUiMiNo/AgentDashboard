@@ -1,6 +1,8 @@
 import type { CardId } from '@/lib/protocol'
 
 export interface ComposerHandle {
+  /** 裏の画面に残してある入力欄か（`lib/pjtTabScope`） */
+  parked?: () => boolean
   restoreOnEsc: () => boolean
   appendQueued: (texts: readonly string[]) => void
   restoreRewound: (text: string) => boolean
@@ -69,6 +71,11 @@ export function registerComposer(
   }
 }
 
+/** 同じカードの入力欄は、表の画面と裏に残した画面の両方に在りうる。表を先に */
+function shownFirst(set: Set<ComposerHandle>): ComposerHandle[] {
+  return [...set].sort((a, b) => Number(a.parked?.() ?? false) - Number(b.parked?.() ?? false))
+}
+
 export function requestEscRestore(cardId: CardId): boolean {
   let restored = false
   for (const handle of handles.get(cardId) ?? []) {
@@ -89,8 +96,7 @@ export function requestQueueFill(
   if (rest.length === 0) {
     return true
   }
-  const first = set.values().next().value
-  first?.appendQueued(rest)
+  shownFirst(set)[0]?.appendQueued(rest)
   return true
 }
 
@@ -104,7 +110,7 @@ export function requestRewoundTextRestore(
   if (!set || set.size === 0) {
     return 'no_composer'
   }
-  for (const handle of set) {
+  for (const handle of shownFirst(set)) {
     if (handle.restoreRewound(text)) {
       return 'restored'
     }

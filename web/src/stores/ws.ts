@@ -285,9 +285,13 @@ interface WsState {
  */
 let socket: WebSocket | null = null
 
-/** 開いているターミナルの台帳。カードID → 受け取り口と端末の大きさ。 */
+/**
+ * 開いているターミナルの台帳。カードID → 受け取り口と端末の大きさ。
+ *
+ * 受け取り口は複数。同じカードの端末が、表の画面と裏に残した画面の両方に在りうる。
+ */
 interface TerminalEntry {
-  listener: TerminalListener
+  listeners: Set<TerminalListener>
   cols: number
   rows: number
 }
@@ -295,6 +299,8 @@ const terminals = new Map<CardId, TerminalEntry>()
 
 /** 開いている履歴の台帳。 */
 const transcripts = new Set<CardId>()
+/** カードごとの、履歴を開いている画面の数。0になるまで購読をやめない */
+const transcriptHolders = new Map<CardId, number>()
 interface TranscriptFeed {
   epoch?: number
   legacy: boolean
@@ -723,6 +729,7 @@ export const useWsStore = create<WsState>((set) => ({
     terminals.clear()
     for (const card of transcripts) resetTranscript(card)
     transcripts.clear()
+    transcriptHolders.clear()
     feeds.clear()
     alive.clear()
     断られた.clear()
@@ -837,9 +844,15 @@ export const useWsStore = create<WsState>((set) => ({
   },
 
   subscribeTerminal: (cardId, cols, rows, listener) => {
-    terminals.set(cardId, { listener, cols, rows })
+    const listeners = terminals.get(cardId)?.listeners ?? new Set<TerminalListener>()
+    listeners.add(listener)
+    terminals.set(cardId, { listeners, cols, rows })
+    // 2つ目でも送る。サーバが全画面から送り直すので、どの端末も同じ画面になる
     send({ t: 'sub_pty', card_id: cardId, cols, rows })
     return () => {
+      const held = terminals.get(cardId)
+      held?.listeners.delete(listener)
+      if (held !== undefined && held.listeners.size > 0) return
       terminals.delete(cardId)
       send({ t: 'unsub_pty', card_id: cardId })
     }
@@ -848,10 +861,20 @@ export const useWsStore = create<WsState>((set) => ({
   // 履歴はターミナルと違い、受け取り口を渡さない。届いたノードは transcript ストアが
   // 直接受け取る（画面はそちらを購読する）
   subscribeTranscript: (cardId) => {
-    transcripts.add(cardId)
-    awaitTranscript(cardId)
-    send({ t: 'sub_transcript', card_id: cardId })
+    const holders = transcripts.has(cardId) ? (transcriptHolders.get(cardId) ?? 0) : 0
+    transcriptHolders.set(cardId, holders + 1)
+    if (holders === 0) {
+      transcripts.add(cardId)
+      awaitTranscript(cardId)
+      send({ t: 'sub_transcript', card_id: cardId })
+    }
     return () => {
+      const left = (transcriptHolders.get(cardId) ?? 1) - 1
+      if (left > 0) {
+        transcriptHolders.set(cardId, left)
+        return
+      }
+      transcriptHolders.delete(cardId)
       transcripts.delete(cardId)
       if (feeds.get(cardId)?.epoch !== undefined) resetTranscript(cardId)
       feeds.delete(cardId)
@@ -1058,5 +1081,7 @@ function handleBinary(buffer: ArrayBuffer) {
   // 届いたことが別の問いだからである。**今回の再発はまさにその取り違えで起きた**
   // ——出し直しは送られていたのに、届いた先で断られていた。
   断られた.delete(frame.cardId)
-  terminals.get(frame.cardId)?.listener(frame.kind, frame.payload)
+  for (const listener of terminals.get(frame.cardId)?.listeners ?? []) {
+    listener(frame.kind, frame.payload)
+  }
 }

@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { ArrowUpGlyph, ChevronGlyph } from '@/components/ui/glyphs'
+import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 
 const VIEWER_SURFACE = '[data-viewer-surface], [data-testid="transcript-tree"]'
 
@@ -50,7 +51,7 @@ export function ViewerFrame({
   latest.current = { active, onStep, onBack, onDismiss }
   const backTo = backName === undefined ? 'メインの会話' : `「${backName}」`
 
-  useLayoutEffect(() => {
+  useKeptLayoutEffect(() => {
     const root = rootRef.current
     if (!root || !latest.current.active) {
       return

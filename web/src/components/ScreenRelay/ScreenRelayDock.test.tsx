@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as bridge from '@/lib/composerBridge'
 import {
@@ -26,6 +27,7 @@ import {
 import { useWsStore } from '@/stores/ws'
 import { resetDockKeys } from '@/lib/dockKeys'
 import { forgetAsks, noteCommand } from '@/lib/relayAsk'
+import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 import { pickOf } from '@/lib/relayScreen'
 import {
   OUTCOME_AUTO_CLOSE_MS,
@@ -470,6 +472,30 @@ describe('画面の中継の台', () => {
     await waitFor(() => expect(screen.getByTestId('relay-refused')).toHaveTextContent('その項目まで動かせませんでした'))
     expect(row('Haiku')).toHaveAttribute('data-on', 'true')
     expect(row('Opus')).toHaveAttribute('data-on', 'false')
+  })
+
+  it('裏の PJT タブへ回して戻っても、断られた理由は消えない', async () => {
+    act(() => patchSessionRelay(CARD, model))
+    const scope: PjtTabScope = { hidden: false, portal: null }
+    const page = (mode: 'visible' | 'hidden') => {
+      scope.hidden = mode === 'hidden'
+      return (
+        <PjtTabScopeProvider value={scope}>
+          <Activity mode={mode}>
+            <ScreenRelayDock cardId={CARD} />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(page('visible'))
+    await screen.findByTestId('screen-relay')
+    fireEvent.click(row('Opus'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    act(() => setCardError(CARD, 'その項目まで動かせませんでした'))
+    await screen.findByTestId('relay-refused')
+    view.rerender(page('hidden'))
+    view.rerender(page('visible'))
+    expect(screen.getByTestId('relay-refused')).toHaveTextContent('その項目まで動かせませんでした')
   })
 
   it('前から出ている断りは、押した行の断りにしない', async () => {

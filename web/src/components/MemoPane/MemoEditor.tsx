@@ -47,6 +47,7 @@ import { メモの見た目を借りる } from './blockNoteStyles'
 import { isComposerSubmit } from '@/lib/keys'
 import type { MemoBody } from '@/lib/memoBody'
 import { 貼るときのブロック } from '@/lib/memoImage'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 
 /**
  * 貼った絵が**入る場所**の横幅（px）。測れなければ `undefined`。
@@ -149,6 +150,22 @@ export function MemoEditor({
   */
   useLayoutEffect(() => メモの見た目を借りる(), [])
 
+  // 裏の PJT タブから戻ると BlockNote は編集面を作り直し、戻された焦点が置く先頭の
+  // キャレットを取り込む。焦点が来た瞬間に、覚えている位置を書き戻す
+  const 一度隠れた = useRef(false)
+  useLayoutEffect(() => {
+    const view = editor.prosemirrorView
+    if (一度隠れた.current && view) {
+      const 戻す = () => view.focus()
+      view.dom.addEventListener('focus', 戻す, { once: true })
+      // 焦点は同じ確定の中で戻される。後から押した位置は書き換えない
+      queueMicrotask(() => view.dom.removeEventListener('focus', 戻す))
+    }
+    return () => {
+      一度隠れた.current = true
+    }
+  }, [editor])
+
   /** 開いた時点の中身。**戻すのは1度だけ**なので参照で持つ（毎回の再描画で走らせない） */
   const initialRef = useRef(initial)
 
@@ -198,7 +215,8 @@ export function MemoEditor({
     名前から非同期に見えるが待たなくてよい（【実測 0.1.137 時点】型が `Block[]` を
     返しており `then` が無い）。**待つ形で書くと `tsc` が落ちる。**
   */
-  useEffect(() => {
+  // **1回だけ**。裏のタブから戻るたびに走ると、打ち足した字が開いた時点の中身へ戻る
+  useKeptEffect(() => {
     const 戻す字 = initialRef.current.markdown
     if (initialRef.current.blocks.length > 0 || 戻す字.trim() === '') {
       return

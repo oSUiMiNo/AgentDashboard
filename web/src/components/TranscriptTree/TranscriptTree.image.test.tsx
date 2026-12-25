@@ -13,11 +13,13 @@
  * 載っているのは置き場所だけで、絵は生ファイルの口から取り返す（設計§10-3）。
  * だから `readBlob` を差し替えて、**取りに行ったか**と**渡した先**を見る。
  */
+import { Activity } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, TreeNode } from '@/lib/protocol'
 import { TranscriptTree } from './TranscriptTree'
 import * as hostfs from '@/lib/hostfs'
+import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
@@ -76,6 +78,35 @@ describe('画像の行', () => {
     expect(img.getAttribute('src')).toBe('blob:picture')
     expect(img.getAttribute('src')).not.toContain('/api/hosts/')
     expect(readBlob).toHaveBeenCalledWith(expect.any(String), PATH)
+  })
+
+  it('裏の PJT タブから戻っても、読み直さず絵を出したままにする', async () => {
+    const readBlob = vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+    appendNodes(CARD, [画像ノード()])
+    const scope: PjtTabScope = { hidden: false, portal: null }
+    const page = (hidden: boolean) => {
+      scope.hidden = hidden
+      return (
+        <PjtTabScopeProvider value={scope}>
+          <Activity mode={hidden ? 'hidden' : 'visible'}>
+            <TranscriptTree cardId={CARD} />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(page(false))
+    await screen.findByRole('img')
+    view.rerender(page(true))
+    view.rerender(page(false))
+    expect(screen.getByRole('img').getAttribute('src')).toBe('blob:picture')
+    expect(readBlob).toHaveBeenCalledTimes(1)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    view.unmount()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:picture')
   })
 
   it('畳んでも絵が出る（本文を持つ種別として扱う）', async () => {

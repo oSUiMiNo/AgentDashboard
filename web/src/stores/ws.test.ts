@@ -332,6 +332,29 @@ describe('WebSocket ストア', () => {
     ).toEqual([])
   })
 
+  it('同じカードを2つの画面が開いていたら、両方が閉じるまで購読をやめない', async () => {
+    await useWsStore.getState().connect()
+    latest().accept()
+    const count = (t: string) => latest().requests().filter((one) => one.t === t).length
+
+    const store = useWsStore.getState()
+    const 閉じる = [
+      store.subscribeTranscript(CARD),
+      store.subscribeTranscript(CARD),
+      store.subscribeTerminal(CARD, 80, 24, () => {}),
+      store.subscribeTerminal(CARD, 80, 24, () => {}),
+    ]
+    // 履歴は1回だけ引く。端末は2つ目にも全画面が要るので出し直す
+    expect([count('sub_transcript'), count('sub_pty')]).toEqual([1, 2])
+
+    閉じる[0]()
+    閉じる[2]()
+    expect([count('unsub_transcript'), count('unsub_pty')]).toEqual([0, 0])
+    閉じる[1]()
+    閉じる[3]()
+    expect([count('unsub_transcript'), count('unsub_pty')]).toEqual([1, 1])
+  })
+
   it('画面から外した購読は出し直さない', async () => {
     await useWsStore.getState().connect()
     latest().accept()

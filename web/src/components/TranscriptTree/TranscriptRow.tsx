@@ -39,13 +39,14 @@
  */
 
 import { ImagePreview } from '@/components/ImagePreview'
-import { createContext, memo, useContext, useEffect, useState } from 'react'
+import { createContext, memo, useContext, useState } from 'react'
 import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
 import type { CardId, Node, TreeNode } from '@/lib/protocol'
 import { HostFsError, readBlob } from '@/lib/hostfs'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
 import { diffForTool } from '@/lib/diff'
@@ -651,7 +652,8 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
   const [拡大, set拡大] = useState(false)
   const path = node.path
 
-  useEffect(() => {
+  // 裏の PJT タブから戻るたびに読み直すと、絵が一度消えて読んでいた位置がずれる
+  useKeptEffect(() => {
     if (path === null) {
       return
     }

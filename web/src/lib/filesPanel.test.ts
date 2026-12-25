@@ -5,6 +5,7 @@ import {
   usePanelWidths,
   writeWidths,
 } from './filesPanel'
+import { usePjtTabs } from '@/stores/pjtTabs'
 
 /**
  * ファイルのパネルの開閉と幅（テスト計画フェーズ2「幅を覚える」）。
@@ -36,6 +37,8 @@ function 別タブが書いた(key: string) {
 
 beforeEach(() => {
   globalThis.localStorage.clear()
+  // PJT タブの列は隠しておく。列のぶんは下の専用の組で見る
+  usePjtTabs.setState({ hidden: true })
   // 広い画面。**画面比の上限が絶対値に届かない側**にしておくと、既定がそのまま出る
   画面幅を(1920)
 })
@@ -312,5 +315,21 @@ describe('セッションの面を潰さない幅（サイドバーが押しの�
     })
     expect(result.current[0].file).toBe(672)
     expect(readWidths().file).toBe(672)
+  })
+})
+
+describe('PJT タブの列が左端で使うぶん', () => {
+  it('列があると中身の列が縮み、覚えた幅は変わらず、列を隠すと戻る', () => {
+    writeWidths({ folder: 320, file: 640 })
+    画面幅を(1280)
+    usePjtTabs.setState({ hidden: false })
+    const { result } = renderHook(() => usePanelWidths())
+    expect(result.current[0].file).toBe(540)
+
+    act(() => result.current[1].onDrop())
+    expect(globalThis.localStorage.getItem(WIDTH_KEY)).toBe('{"folder":320,"file":640}')
+
+    act(() => usePjtTabs.getState().setHidden(true))
+    expect(result.current[0].file).toBe(640)
   })
 })

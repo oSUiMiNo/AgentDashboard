@@ -788,3 +788,45 @@ export function RewindGlyph({ className }: { className?: string }) {
     </svg>
   )
 }
+
+/**
+ * PJT タブの列を出し入れする印（`DESIGN.md` §63）。縦に並ぶ見出しと、選んでいる1枚の太い線。
+ * **サイドバーの印（縦線入りの枠）と同じ形にしない**——開くものが違う。
+ */
+export function PjtTabsGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="4" width="13" height="4.5" rx="1.4" />
+      <rect x="3" y="15.5" width="13" height="4.5" rx="1.4" />
+      {/* 選んでいる1枚。ほかの2枚より太くする */}
+      <path d="M3 12h18" strokeWidth={4} />
+    </svg>
+  )
+}
+
+/** PJT タブの列の「一覧」の印。4つの枠。 */
+export function GridGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
+    </svg>
+  )
+}

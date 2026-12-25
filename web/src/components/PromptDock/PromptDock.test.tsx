@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { PromptDock } from './PromptDock'
@@ -860,6 +861,34 @@ describe('キー', () => {
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
+    press('Enter')
+    expect(answerPrompt).not.toHaveBeenCalled()
+    later(800)
+    press('Enter')
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('裏の PJT タブから戻ってきたら 800ms を数え直す。裏に残った画面と小窓は、キーを止めない', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    const page = (mode: 'visible' | 'hidden') => (
+      <>
+        <div data-pjt-tab="other" style={{ display: 'none' }}>
+          <section data-testid="session-view" />
+          <div role="dialog" />
+        </div>
+        <Activity mode={mode}>
+          <section data-testid="session-view">
+            <PromptDock cardId={CARD} />
+          </section>
+        </Activity>
+      </>
+    )
+    const view = render(page('visible'))
+    await screen.findByTestId('prompt-dock')
+    later(5_000)
+    view.rerender(page('hidden'))
+    later(5_000)
+    view.rerender(page('visible'))
     press('Enter')
     expect(answerPrompt).not.toHaveBeenCalled()
     later(800)
