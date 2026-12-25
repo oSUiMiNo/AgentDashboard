@@ -28,6 +28,11 @@ export function 一時の置き場(前置き: string): string {
   return 置き場
 }
 
+/** 裏の PJT タブの中身は DOM に残る（`display: none`）ので、引くのは見えている方だけ。 */
+export function 見えている(scope: Page | Locator, testId: string): Locator {
+  return scope.getByTestId(testId).filter({ visible: true })
+}
+
 export const shotPath = (name: string) => path.join(os.homedir(), '.cache/AgentDashboard-work', name)
 
 /** ゴールデンフィクスチャの置き場所（リポジトリ直下の `fixtures/`）。 */
@@ -44,9 +49,10 @@ export const FIXTURES = path.resolve(
  */
 export async function terminalText(page: Page): Promise<string> {
   return page.evaluate(() => {
-    const container = document.querySelector('[data-testid="terminal"]') as
+    const all = [...document.querySelectorAll('[data-testid="terminal"]')]
+    const container = (all.find((one) => one.checkVisibility()) ?? all[0]) as
       | (HTMLDivElement & { __terminal?: Terminal })
-      | null
+      | undefined
     const term = container?.__terminal
     if (!term) {
       return ''
@@ -69,9 +75,10 @@ export async function terminalText(page: Page): Promise<string> {
  */
 export async function 絵文字のセル(page: Page, 文字: string) {
   return page.evaluate((target) => {
-    const container = document.querySelector('[data-testid="terminal"]') as
+    const all = [...document.querySelectorAll('[data-testid="terminal"]')]
+    const container = (all.find((one) => one.checkVisibility()) ?? all[0]) as
       | (HTMLDivElement & { __terminal?: Terminal })
-      | null
+      | undefined
     const term = container?.__terminal
     if (!term) {
       return []
@@ -115,9 +122,10 @@ export async function 絵文字のセル(page: Page, 文字: string) {
  */
 export async function terminalScroll(page: Page) {
   return page.evaluate(() => {
-    const container = document.querySelector('[data-testid="terminal"]') as
+    const all = [...document.querySelectorAll('[data-testid="terminal"]')]
+    const container = (all.find((one) => one.checkVisibility()) ?? all[0]) as
       | (HTMLDivElement & { __terminal?: Terminal })
-      | null
+      | undefined
     const buffer = container?.__terminal?.buffer.active
     return {
       viewportY: buffer?.viewportY ?? -1,
@@ -130,9 +138,10 @@ export async function terminalScroll(page: Page) {
 /** 端末を下端まで戻す（測り直しの前に位置を揃える用）。 */
 export async function scrollTerminalToBottom(page: Page) {
   await page.evaluate(() => {
-    const container = document.querySelector('[data-testid="terminal"]') as
+    const all = [...document.querySelectorAll('[data-testid="terminal"]')]
+    const container = (all.find((one) => one.checkVisibility()) ?? all[0]) as
       | (HTMLDivElement & { __terminal?: Terminal })
-      | null
+      | undefined
     container?.__terminal?.scrollToBottom()
   })
 }
@@ -404,38 +413,7 @@ export async function expectTerminalToContain(page: Page, marker: string) {
 }
 
 /** 一覧画面を開き、接続が確立するまで待つ。 */
-/**
- * **新しいタブを、テストの都合で「同じタブの遷移」にする**（2026-12-09 の要望68）。
- *
- * 一覧のカードと PJT の枠は、素のダブルクリック・タップで**新しいタブに開く**。
- * 画面の行き先を確かめるだけのテストは、そのままだと元のタブが動かず落ちる。
- * ここで `window.open` を `location.assign` に差し替え、**行き先を同じタブで確かめる**。
- * 新しいタブそのものの振る舞いは `dashboard.spec.ts` の専用の1本が見張る
- * （あちらはこの差し替えを通さない別の文脈で開く）。
- */
-export async function 新しいタブを同じタブにする(page: Page) {
-  await page.addInitScript(() => {
-    window.open = ((url?: string | URL) => {
-      if (url !== undefined) {
-        location.assign(String(url))
-      }
-      return null
-    }) as typeof window.open
-  })
-}
-
-export async function openDashboard(
-  page: Page,
-  options: { 新しいタブを残す?: boolean } = {},
-) {
-  /*
-    **本物の新しいタブを見る試験では、差し替えを外す**（2026-12-11・レビューで指摘）。
-    差し替えたまま `context.waitForEvent('page')` を待つと、**試験が自分で待っている
-    イベントを自分で消す**ことになり、`newtab.spec.ts` の5本が時間切れまで止まる。
-  */
-  if (options.新しいタブを残す !== true) {
-    await 新しいタブを同じタブにする(page)
-  }
+export async function openDashboard(page: Page) {
   await page.goto('/')
   await expect(page).toHaveTitle('AgentDashboard')
   await signInIfAsked(page)
@@ -668,7 +646,7 @@ export async function フォルダを展開した状態にする(panel: Locator,
 export async function openSession(page: Page, tile: Locator) {
   // **開くのはダブルクリック**（並べ替え設計§4-1）。シングルは「選ぶ」になった
   await tile.dblclick()
-  await expect(page.getByTestId('session-view')).toBeVisible()
+  await expect(見えている(page, 'session-view')).toBeVisible()
   await showTerminal(page)
   await expectTerminalToContain(page, '[fake-claude] ready')
 }
@@ -683,7 +661,7 @@ export async function openSession(page: Page, tile: Locator) {
  * トグルが並ぶ**ので、そのときは区画で絞る。
  */
 export async function setTerminalView(scope: Page | Locator, on: boolean) {
-  const toggle = scope.getByTestId('terminal-toggle')
+  const toggle = 見えている(scope, 'terminal-toggle')
   if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
     await toggle.click()
   }
@@ -693,13 +671,13 @@ export async function setTerminalView(scope: Page | Locator, on: boolean) {
 /** ターミナルで見る状態にする。 */
 export async function showTerminal(page: Page) {
   await setTerminalView(page, true)
-  await expect(page.getByTestId('session-view')).toHaveAttribute('data-view', 'terminal')
+  await expect(見えている(page, 'session-view')).toHaveAttribute('data-view', 'terminal')
 }
 
 /** 構造化ビューで見る状態にする。 */
 export async function showTranscript(page: Page) {
   await setTerminalView(page, false)
-  await expect(page.getByTestId('session-view')).toHaveAttribute('data-view', 'transcript')
+  await expect(見えている(page, 'session-view')).toHaveAttribute('data-view', 'transcript')
 }
 
 /**
@@ -709,7 +687,7 @@ export async function showTranscript(page: Page) {
  * 割り当てているので、素の Enter で送ろうとすると改行が入るだけで先へ進まない。
  */
 export async function typeLine(page: Page, line: string) {
-  await page.getByTestId('terminal').click()
+  await 見えている(page, 'terminal').click()
   await page.keyboard.type(line)
   await page.keyboard.press('Control+Enter')
 }

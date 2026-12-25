@@ -319,20 +319,18 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   await expect(deepLink).toHaveAttribute('title', deep)
 })
 
-test('一覧のカードのダブルクリックは、いまのタブを遷移させずに新しいタブで開く（2026-12-09 の要望68）', async ({
+test('一覧のカードのダブルクリックは、アプリの中のタブで開き、ブラウザのタブは増えない', async ({
   page,
 }) => {
-  // **`openDashboard` を通さない**（あれは `window.open` を `location.assign` へ
-  // 差し替える。行き先を確かめる他のテストのためのもので、ここでは本物の新しいタブを見る）
-  await page.goto('/')
-  await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open')
+  await openDashboard(page)
   const tile = await spawnSession(page)
-  const 前 = page.url()
-  const [新しいタブ] = await Promise.all([page.context().waitForEvent('page'), tile.dblclick()])
-  await 新しいタブ.waitForLoadState()
-  expect(新しいタブ.url()).toContain('/s/')
-  expect(page.url(), 'いまのタブは動かない').toBe(前)
-  await 新しいタブ.close()
+  const 前の枚数 = page.context().pages().length
+
+  await tile.dblclick()
+  await expect(page).toHaveURL(/\/s\/[0-9a-f-]{36}$/)
+  await expect(page.getByTestId('session-view')).toBeVisible()
+  await expect(page.locator('[data-testid="pjt-tab"][data-selected]')).toHaveCount(1)
+  expect(page.context().pages().length, 'ブラウザのタブは増えない').toBe(前の枚数)
 })
 
 test('アプリの帯は 27.5px で、塗らずに下の縁の線と、浮いた字で出来ている（2026-12-06 の要望45）', async ({ page }) => {
@@ -385,7 +383,8 @@ test('地の余白は左12・右6で、帯のボタンだけ 8px 戻す（2026-1
   await page.setViewportSize({ width: 1000, height: 780 })
   await openDashboard(page)
 
-  const 地 = page.locator('main').first()
+  // 余白を持つのは本文の箱（`main` は PJT タブの列も抱える）
+  const 地 = page.locator('main .pjt-content')
   const [左, 右] = await 地.evaluate((el) => {
     const s = getComputedStyle(el)
     return [s.paddingLeft, s.paddingRight]

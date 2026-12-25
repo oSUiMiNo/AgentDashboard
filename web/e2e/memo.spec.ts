@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
-import { addProject, archiveAll, holdTouch, openDashboard, openSession, spawnSession } from './helpers'
+import { addProject, archiveAll, holdTouch, openDashboard, openSession, spawnSession, 見えている } from './helpers'
 
 /**
  * 自分用のメモ（メモ設計§6〜§9。テスト計画フェーズ5）。
@@ -643,7 +643,8 @@ test('カードの印は乗ると出て、押すとメモが読める', async ({
   await expect(群).toHaveCSS('opacity', '1')
 
   await shell.getByTestId('memo-tile').click()
-  const 読む面 = page.getByTestId('memo-pane')
+  // 裏の PJT タブで開いたままのメモの面が DOM に残るので、見えている方を引く
+  const 読む面 = 見えている(page, 'memo-pane')
   await expect(読む面).toBeVisible()
   await expect(読む面.getByTestId('memo-body')).toHaveText('カードから読む', { timeout: 30_000 })
   // **一覧から開く面は読むだけ**（要件7）

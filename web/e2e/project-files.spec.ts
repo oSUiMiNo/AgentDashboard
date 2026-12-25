@@ -1573,15 +1573,32 @@ test("縁を右へ引き切っても、セッションの面が押せる大き�
 test("広い窓では、サイドバーを開いても中身の列の上限は今までどおり", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 780 });
+  // 左の PJT タブの列（200px）を足した窓。列を除く 1280px の 50% が上限になる
+  await page.setViewportSize({ width: 1480, height: 780 });
   await セッション専用画面でファイルを開く(page);
 
   await 縁を引く(page, "file", 2000);
 
   expect(
     Math.round(await 幅(page.getByTestId("file-column"))),
-    "窓の 50%（640px）で止まること",
+    "列を除いた幅の 50%（640px）で止まること",
   ).toBe(640);
+});
+
+test("PJT タブの列が出ている 1280px の窓でも、引き切ってセッションの面が 240px を割らない", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 780 });
+  await セッション専用画面でファイルを開く(page);
+  await expect(page.getByTestId("pjt-tabs")).toBeVisible();
+
+  await 縁を引く(page, "file", 2000);
+
+  expect(await セッションの面の幅(page)).toBeGreaterThanOrEqual(236);
+  // 1280 − 列 200 − 余白 18 − サイドバー 320 − 隙間 16 − セッション 240
+  expect(
+    Math.round(await 幅(page.getByTestId("file-column"))),
+  ).toBeLessThanOrEqual(486);
 });
 
 test("下限より狭くも、上限より広くもできない", async ({ page }) => {
