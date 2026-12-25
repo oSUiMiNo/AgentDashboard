@@ -912,3 +912,38 @@ describe('増やしていない（設計§20-2・§20-9）', () => {
     expect(コード).not.toMatch(/\bdocument\b/)
   })
 })
+
+describe('遅い回線でも待たせない', () => {
+  const tree = {
+    '/home/tester': [],
+    '/home/tester/.claude/skills': Array.from({ length: 40 }, (_, at) => `s${String(at).padStart(2, '0')}/`),
+    ...Object.fromEntries(
+      Array.from({ length: 40 }, (_, at) => [
+        `/home/tester/.claude/skills/s${String(at).padStart(2, '0')}/SKILL.md`,
+        `説明${at}`,
+      ]),
+    ),
+  }
+
+  it('同時に6本まで読み、返る順がばらばらでも並びは変わらない', async () => {
+    const base = fakeFs(tree)
+    let now = 0
+    let most = 0
+    let turn = 0
+    const slow = async <T,>(work: () => Promise<T>) => {
+      now += 1
+      most = Math.max(most, now)
+      await new Promise((go) => setTimeout(go, (turn = (turn + 7) % 11)))
+      now -= 1
+      return work()
+    }
+    const { candidates } = await harvestCandidates({
+      listDir: (path) => slow(() => base.listDir(path)),
+      readFile: (path) => slow(() => base.readFile(path)),
+    })
+    expect(most).toBe(6)
+    expect(names(fromDisk(candidates))).toEqual(
+      Array.from({ length: 40 }, (_, at) => `s${String(at).padStart(2, '0')}`),
+    )
+  })
+})

@@ -85,7 +85,7 @@ import type { AtCandidate } from '@/lib/atCandidates'
 import { markComposerRestored, registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
-import { listDir, readWholeFile, uploadAttachment } from '@/lib/hostfs'
+import { uploadAttachment } from '@/lib/hostfs'
 import {
   appendQueuedToDraft,
   READ_HOLD_MS,
@@ -104,12 +104,13 @@ import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { 控えを持つ長さ } from '@/lib/sendRestoreWindow'
 import {
-  harvestCandidates,
+  builtinHarvest,
   matchCandidates,
   slashQueryAt,
   type CandidateHarvest,
   type SlashCandidate,
 } from '@/lib/slashCandidates'
+import { collectCandidates, keptHarvest } from '@/lib/slashHarvest'
 import { sendTerminalKey } from '@/lib/terminalBridge'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -121,7 +122,7 @@ import {
 import { humanPromptTexts, watchUserMessage } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
-import { MAX_VISIBLE, SlashMenu } from './SlashMenu'
+import { keepInSight, MAX_VISIBLE, SlashMenu } from './SlashMenu'
 import { useAtCompletion } from './useAtCompletion'
 
 /**
@@ -216,6 +217,8 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // Esc で閉じたか。**打ち直せばまた開く**——閉じたまま戻らないと、打ち間違いを
   // 直すたびに一覧を諦めることになる
   const [dismissed, setDismissed] = useState(false)
+  const [付け替え, set付け替え] = useState<string | null>(null)
+  const 選ばれている名前 = useRef<string | null>(null)
   // いま入力欄のどこに居るか。**一覧を出すかは、先頭ではなくここで決まる**——
   // 文の途中に打った `/` でも名前を思い出せるように（2026-09-08）
   const [caret, setCaret] = useState(0)
@@ -424,17 +427,22 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return
     }
     let 生きている = true
+    // **集め終わるのを待たせない。** 前に集めたもの、無ければ組み込みだけを先に出す。
+    // 回線が遅いと、集め終わるまでに何十秒もかかりうる
+    setHarvest(keptHarvest(host, project) ?? builtinHarvest())
+    const 入れ替える = (got: CandidateHarvest) => {
+      // **選ばれている行を、入れ替わりで別の命令にしない。** 同じ名前の行へ付け替える
+      set付け替え(選ばれている名前.current)
+      setSelected(null)
+      setHarvest(got)
+    }
     void (async () => {
-      const fs = {
-        listDir: (path?: string) => listDir(host, path),
-        readFile: (path: string) => readWholeFile(host, path),
-      }
       try {
-        const got = await harvestCandidates(fs, project)
+        const got = await collectCandidates(host, project)
         if (!生きている) {
           return
         }
-        setHarvest(got)
+        入れ替える(got)
         // **集め終わりに1行だけ**（設計§11）。1件ごとには出さない——
         // 打鍵のたびに三桁の行が積まれる。
         //
@@ -476,7 +484,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // 渡すのは**入力欄の全文ではなく語のほう**——全文だと、文の途中の `/` が
   // `filterCandidates` の「`/` で始まるか」に落ちる
   const 当たり = matchCandidates(harvest?.candidates ?? [], 問い合わせ?.token ?? '')
-  const 候補 = 当たり.candidates
+  const 候補 = 付け替え === null ? 当たり.candidates : keepInSight(当たり.candidates, 付け替え)
   // あいまいな一致で拾えたか（設計§20-5・§20-6）。**確定キーの扱いと、添える一言が
   // これで変わる**——当たりを緩めた結果、今日0件だった入力が1件以上になるので、
   // 放っておくと**本文の途中の `/なにか` で Enter が改行でなくなる**
@@ -489,12 +497,19 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const at = useAtCompletion({ text, caret, host, cwd: project, disabled: ended })
 
   // いま実際に選ばれている番号。**厳密なら先頭、あいまいなら「なし」から始まる**
+  const 付け替え先 = 付け替え === null ? -1 : 候補.findIndex((candidate) => candidate.name === 付け替え)
   const 選んでいる番号 =
-    selected === null
-      ? あいまい
-        ? null
-        : 0
-      : Math.min(selected, Math.max(0, 候補.length - 1))
+    selected !== null
+      ? Math.min(selected, Math.max(0, 候補.length - 1))
+      : 付け替え先 >= 0
+        ? 付け替え先
+        : あいまい
+          ? null
+          : 0
+  useLayoutEffect(() => {
+    選ばれている名前.current =
+      候補が出ている && 選んでいる番号 !== null ? (候補[選んでいる番号]?.name ?? null) : null
+  })
 
   /** 選んでいるものを入力欄へ入れる。**`setText` を通す**ので書きかけが追随する */
   const 確定する = (candidate: SlashCandidate) => {
@@ -684,6 +699,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           collected={harvest?.candidates.length ?? 0}
           unreadable={harvest?.unreadable ?? 0}
           truncated={harvest?.truncated ?? false}
+          collecting={harvest?.collecting ?? false}
           text={問い合わせ?.token ?? text}
           onPick={確定する}
           onHover={setSelected}
@@ -833,6 +849,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
             // 打ち直したら、選び直しも一覧の開き直しもする。**閉じたまま戻らないと、
             // 打ち間違いを直すたびに一覧を諦めることになる**
             setSelected(null)
+            set付け替え(null)
             setDismissed(false)
             履歴の巡り.current = null
           }}

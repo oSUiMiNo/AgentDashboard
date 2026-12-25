@@ -52,7 +52,12 @@ export interface CandidateHarvest {
   unreadable: number
   /** 上限で打ち切られたフォルダがあったか。**隠さない**（設計§5） */
   truncated: boolean
+  /** まだ PC から集めている途中か（組み込みだけを先に出している） */
+  collecting?: boolean
 }
+
+/** 数えるほう。候補は返り値で運び、順を呼ぶ側が決める。 */
+type Tally = Omit<CandidateHarvest, 'candidates' | 'collecting'>
 
 /** ディスクを読む口。**引数で受け取るので、ここは `hostfs` を import しない**。 */
 export interface FsPort {
@@ -62,6 +67,39 @@ export interface FsPort {
    * 本番では `readWholeFile` を渡す（先頭の窓だけが返る大きいものは、読めなかった扱い）
    */
   readFile: (path: string) => Promise<FileContent>
+}
+
+/**
+ * 同時に読むのは6本まで。
+ *
+ * 1つずつ待つと、180件ある PC では「往復 × 180」かかる（1往復0.2秒の回線で約36秒）。
+ * ブラウザが1つの相手へ同時に開くのも6本までなので、それより増やしても並ばない。
+ */
+const AT_ONCE = 6
+
+function limited(fs: FsPort): FsPort {
+  let running = 0
+  const waiting: (() => void)[] = []
+  const turn = async <T,>(work: () => Promise<T>): Promise<T> => {
+    if (running >= AT_ONCE) await new Promise<void>((go) => waiting.push(go))
+    else running += 1
+    try {
+      return await work()
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else running -= 1
+    }
+  }
+  return {
+    listDir: (path) => turn(() => fs.listDir(path)),
+    readFile: (path) => turn(() => fs.readFile(path)),
+  }
+}
+
+/** 全部を同時に始め、**並びは渡した順のまま**つなぐ。 */
+async function inOrder(parts: Promise<SlashCandidate[]>[]): Promise<SlashCandidate[]> {
+  return (await Promise.all(parts)).flat()
 }
 
 const join = (root: string, tail: string) => `${root.replace(/\/+$/, '')}/${tail}`
@@ -106,43 +144,47 @@ async function harvestCommands(
   fs: FsPort,
   root: string,
   source: CandidateSource,
-  out: CandidateHarvest,
-): Promise<void> {
+  tally: Tally,
+): Promise<SlashCandidate[]> {
   let listing: DirListing
   try {
     listing = await fs.listDir(root)
   } catch {
     // **フォルダが無いのは異常ではない。** コマンドを1つも置いていない機械が普通にある
-    return
+    return []
   }
-  if (listing.truncated) out.truncated = true
+  if (listing.truncated) tally.truncated = true
 
-  for (const entry of listing.entries) {
-    if (entry.kind === 'dir') {
+  return inOrder(
+    listing.entries.map(async (entry) => {
+      if (entry.kind !== 'dir') {
+        if (!entry.name.endsWith('.md')) return []
+        return readOne(fs, join(root, entry.name), entry.name.slice(0, -3), source, tally)
+      }
       // 入れ子。**1段だけ潜る**
       let nested: DirListing
       try {
         nested = await fs.listDir(join(root, entry.name))
       } catch {
-        out.unreadable += 1
-        continue
+        tally.unreadable += 1
+        return []
       }
-      if (nested.truncated) out.truncated = true
-      for (const child of nested.entries) {
-        if (child.kind === 'dir' || !child.name.endsWith('.md')) continue
-        await pushFile(
-          fs,
-          join(join(root, entry.name), child.name),
-          `${entry.name}:${child.name.slice(0, -3)}`,
-          source,
-          out,
-        )
-      }
-      continue
-    }
-    if (!entry.name.endsWith('.md')) continue
-    await pushFile(fs, join(root, entry.name), entry.name.slice(0, -3), source, out)
-  }
+      if (nested.truncated) tally.truncated = true
+      return inOrder(
+        nested.entries
+          .filter((child) => child.kind !== 'dir' && child.name.endsWith('.md'))
+          .map((child) =>
+            readOne(
+              fs,
+              join(join(root, entry.name), child.name),
+              `${entry.name}:${child.name.slice(0, -3)}`,
+              source,
+              tally,
+            ),
+          ),
+      )
+    }),
+  )
 }
 
 /**
@@ -154,31 +196,34 @@ async function harvestSkills(
   fs: FsPort,
   root: string,
   source: CandidateSource,
-  out: CandidateHarvest,
+  tally: Tally,
   prefix = '',
-): Promise<void> {
+): Promise<SlashCandidate[]> {
   let listing: DirListing
   try {
     listing = await fs.listDir(root)
   } catch {
-    return
+    return []
   }
-  if (listing.truncated) out.truncated = true
+  if (listing.truncated) tally.truncated = true
 
-  for (const entry of listing.entries) {
-    if (entry.kind !== 'dir') continue
-    await pushFile(
-      fs,
-      join(join(root, entry.name), 'SKILL.md'),
-      prefix === '' ? entry.name : `${prefix}:${entry.name}`,
-      source,
-      out,
-    )
-  }
+  return inOrder(
+    listing.entries
+      .filter((entry) => entry.kind === 'dir')
+      .map((entry) =>
+        readOne(
+          fs,
+          join(join(root, entry.name), 'SKILL.md'),
+          prefix === '' ? entry.name : `${prefix}:${entry.name}`,
+          source,
+          tally,
+        ),
+      ),
+  )
 }
 
 /**
- * 1つ読んで候補へ積む。
+ * 1つ読んで候補にする。打てないもの・読めないものは空で返す。
  *
  * **読めなかったら、その1件だけ落として続ける**（設計§4）。1つ読めないだけで
  * 一覧を丸ごと諦めない。
@@ -187,34 +232,29 @@ async function harvestSkills(
  * には `SKILL.md` がそもそも無いので、そこを「読めなかった」と数えると、
  * **正常な機械で毎回「N 件読めませんでした」と出る**ことになる。
  */
-async function pushFile(
+async function readOne(
   fs: FsPort,
   path: string,
   name: string,
   source: CandidateSource,
-  out: CandidateHarvest,
+  tally: Tally,
   nameFromFrontMatter = false,
   optional = false,
-): Promise<void> {
+): Promise<SlashCandidate[]> {
   let file: FileContent
   try {
     file = await fs.readFile(path)
   } catch {
-    if (!optional) out.unreadable += 1
-    return
+    if (!optional) tally.unreadable += 1
+    return []
   }
   if (!isUserInvocable(file.text)) {
-    out.hidden += 1
-    return
+    tally.hidden += 1
+    return []
   }
   // **プラグインのルート直下スキルだけ、`name` が正**（設計§3。フォルダ名が版になるため）
   const resolved = nameFromFrontMatter ? (frontValue(file.text, 'name') ?? name) : name
-  out.candidates.push({
-    name: resolved,
-    description: descriptionOf(file.text),
-    source,
-    path,
-  })
+  return [{ name: resolved, description: descriptionOf(file.text), source, path }]
 }
 
 /**
@@ -232,8 +272,8 @@ async function pushFile(
 async function harvestPlugins(
   fs: FsPort,
   home: string,
-  out: CandidateHarvest,
-): Promise<void> {
+  tally: Tally,
+): Promise<SlashCandidate[]> {
   let enabled: Record<string, unknown>
   let installed: Record<string, unknown>
   try {
@@ -242,62 +282,77 @@ async function harvestPlugins(
       .enabledPlugins ?? {}
   } catch {
     // **索引が無いのは異常ではない。** プラグインを1つも入れていない機械がある
-    return
+    return []
   }
   try {
     const index = await fs.readFile(join(home, '.claude/plugins/installed_plugins.json'))
     installed = (JSON.parse(index.text) as { plugins?: Record<string, unknown> }).plugins ?? {}
   } catch {
-    out.unreadable += 1
-    return
+    tally.unreadable += 1
+    return []
   }
 
-  for (const [key, on] of Object.entries(enabled)) {
-    // **`true` のものだけ拾う**（設計§2-2）
-    if (on !== true) continue
-    // **値はエントリの配列**（実物で確認・2026-09-07）。先頭を採る
-    const entries = installed[key]
-    const first = Array.isArray(entries) ? entries[0] : entries
-    const installPath =
-      first !== null && typeof first === 'object'
-        ? (first as { installPath?: unknown }).installPath
-        : undefined
-    if (typeof installPath !== 'string' || installPath === '') continue
+  return inOrder(
+    Object.entries(enabled).map(async ([key, on]) => {
+      // **`true` のものだけ拾う**（設計§2-2）
+      if (on !== true) return []
+      // **値はエントリの配列**（実物で確認・2026-09-07）。先頭を採る
+      const entries = installed[key]
+      const first = Array.isArray(entries) ? entries[0] : entries
+      const installPath =
+        first !== null && typeof first === 'object'
+          ? (first as { installPath?: unknown }).installPath
+          : undefined
+      if (typeof installPath !== 'string' || installPath === '') return []
+      return harvestPlugin(fs, key, installPath, tally)
+    }),
+  )
+}
 
-    let manifest: { name?: unknown; skills?: unknown; commands?: unknown }
-    try {
-      const raw = await fs.readFile(join(installPath, '.claude-plugin/plugin.json'))
-      manifest = JSON.parse(raw.text) as typeof manifest
-    } catch {
-      // **索引1枚で全滅させない**（承認済みの判断）。この1件だけ落として続ける
-      out.unreadable += 1
-      continue
-    }
-    const pluginName = typeof manifest.name === 'string' ? manifest.name : key.split('@')[0]
-    if (pluginName === undefined || pluginName === '') continue
-
-    // **`skills` は「追加」**（設計§2-2）。既定の `skills/` は常に見たうえで、
-    // 書いてあるぶんを足す。**`commands` は「置換」**なので、書いてあれば既定を見ない
-    const declared = asDirList(manifest.skills)
-    const skillDirs = new Set<string>(['skills', ...declared])
-    let found = out.candidates.length
-    for (const dir of skillDirs) {
-      await harvestSkills(fs, join(installPath, dir), 'plugin', out, pluginName)
-    }
-    found = out.candidates.length - found
-
-    // **ルート直下の `SKILL.md` は唯一の例外**（設計§3）。`skills/` も `skills`
-    // フィールドも無いプラグインは単一スキルとして自動ロードされ、**フォルダ名が
-    // 版の文字列になるので、打つ名前はフロントマターの `name` が正**である。
-    if (found === 0 && declared.length === 0) {
-      await pushFile(fs, join(installPath, 'SKILL.md'), pluginName, 'plugin', out, true, true)
-    }
-
-    const commandDirs = asDirList(manifest.commands)
-    for (const dir of commandDirs.length > 0 ? commandDirs : ['commands']) {
-      await harvestPluginCommands(fs, join(installPath, dir), pluginName, out)
-    }
+/** プラグイン1つぶん。 */
+async function harvestPlugin(
+  fs: FsPort,
+  key: string,
+  installPath: string,
+  tally: Tally,
+): Promise<SlashCandidate[]> {
+  let manifest: { name?: unknown; skills?: unknown; commands?: unknown }
+  try {
+    const raw = await fs.readFile(join(installPath, '.claude-plugin/plugin.json'))
+    manifest = JSON.parse(raw.text) as typeof manifest
+  } catch {
+    // **索引1枚で全滅させない**（承認済みの判断）。この1件だけ落として続ける
+    tally.unreadable += 1
+    return []
   }
+  const pluginName = typeof manifest.name === 'string' ? manifest.name : key.split('@')[0]
+  if (pluginName === undefined || pluginName === '') return []
+
+  // **`skills` は「追加」**（設計§2-2）。既定の `skills/` は常に見たうえで、
+  // 書いてあるぶんを足す。**`commands` は「置換」**なので、書いてあれば既定を見ない
+  const declared = asDirList(manifest.skills)
+  const commandDirs = asDirList(manifest.commands)
+  const [skills, commands] = await Promise.all([
+    inOrder(
+      [...new Set(['skills', ...declared])].map((dir) =>
+        harvestSkills(fs, join(installPath, dir), 'plugin', tally, pluginName),
+      ),
+    ),
+    inOrder(
+      (commandDirs.length > 0 ? commandDirs : ['commands']).map((dir) =>
+        harvestPluginCommands(fs, join(installPath, dir), pluginName, tally),
+      ),
+    ),
+  ])
+
+  // **ルート直下の `SKILL.md` は唯一の例外**（設計§3）。`skills/` も `skills`
+  // フィールドも無いプラグインは単一スキルとして自動ロードされ、**フォルダ名が
+  // 版の文字列になるので、打つ名前はフロントマターの `name` が正**である。
+  const root =
+    skills.length === 0 && declared.length === 0
+      ? await readOne(fs, join(installPath, 'SKILL.md'), pluginName, 'plugin', tally, true, true)
+      : []
+  return [...skills, ...root, ...commands]
 }
 
 /** `"./skills/"` も `["./a", "./b"]` も受ける。**片方が無いことを異常にしない**。 */
@@ -319,25 +374,28 @@ async function harvestPluginCommands(
   fs: FsPort,
   root: string,
   pluginName: string,
-  out: CandidateHarvest,
-): Promise<void> {
+  tally: Tally,
+): Promise<SlashCandidate[]> {
   let listing: DirListing
   try {
     listing = await fs.listDir(root)
   } catch {
-    return
+    return []
   }
-  if (listing.truncated) out.truncated = true
-  for (const entry of listing.entries) {
-    if (entry.kind === 'dir' || !entry.name.endsWith('.md')) continue
-    await pushFile(
-      fs,
-      join(root, entry.name),
-      `${pluginName}:${entry.name.slice(0, -3)}`,
-      'plugin',
-      out,
-    )
-  }
+  if (listing.truncated) tally.truncated = true
+  return inOrder(
+    listing.entries
+      .filter((entry) => entry.kind !== 'dir' && entry.name.endsWith('.md'))
+      .map((entry) =>
+        readOne(
+          fs,
+          join(root, entry.name),
+          `${pluginName}:${entry.name.slice(0, -3)}`,
+          'plugin',
+          tally,
+        ),
+      ),
+  )
 }
 
 /**
@@ -352,15 +410,11 @@ async function harvestPluginCommands(
  * `commandCandidates` の順と同じで、**別の順にすると画面が嘘をつく**。
  */
 export async function harvestCandidates(
-  fs: FsPort,
+  port: FsPort,
   project?: string,
 ): Promise<CandidateHarvest> {
-  const out: CandidateHarvest = {
-    candidates: [],
-    hidden: 0,
-    unreadable: 0,
-    truncated: false,
-  }
+  const fs = limited(port)
+  const tally: Tally = { hidden: 0, unreadable: 0, truncated: false }
 
   let home: string
   try {
@@ -368,21 +422,34 @@ export async function harvestCandidates(
   } catch {
     // ホームが引けなければ、ディスクからは1件も数えられない。
     // **それでも組み込みは出す**——全滅させるより、出せるものを出したほうがよい
-    return { ...out, candidates: builtinCandidates(), unreadable: out.unreadable + 1 }
+    return { ...tally, candidates: builtinCandidates(), unreadable: tally.unreadable + 1 }
   }
 
-  if (project !== undefined && project !== '') {
-    await harvestCommands(fs, join(project, '.claude/commands'), 'project-command', out)
-  }
-  await harvestCommands(fs, join(home, '.claude/commands'), 'user-command', out)
-  if (project !== undefined && project !== '') {
-    await harvestSkills(fs, join(project, '.claude/skills'), 'project-skill', out)
-  }
-  await harvestSkills(fs, join(home, '.claude/skills'), 'user-skill', out)
-  await harvestPlugins(fs, home, out)
-  out.candidates.push(...builtinCandidates())
+  const inProject = project !== undefined && project !== ''
+  const found = await inOrder([
+    ...(inProject
+      ? [harvestCommands(fs, join(project, '.claude/commands'), 'project-command', tally)]
+      : []),
+    harvestCommands(fs, join(home, '.claude/commands'), 'user-command', tally),
+    ...(inProject
+      ? [harvestSkills(fs, join(project, '.claude/skills'), 'project-skill', tally)]
+      : []),
+    harvestSkills(fs, join(home, '.claude/skills'), 'user-skill', tally),
+    harvestPlugins(fs, home, tally),
+  ])
 
-  return { ...out, candidates: dedupe(out.candidates) }
+  return { ...tally, candidates: dedupe([...found, ...builtinCandidates()]) }
+}
+
+/** 集め終わる前に出しておくもの。**組み込みは PC に聞かなくても分かる**。 */
+export function builtinHarvest(): CandidateHarvest {
+  return {
+    candidates: builtinCandidates(),
+    hidden: 0,
+    unreadable: 0,
+    truncated: false,
+    collecting: true,
+  }
 }
 
 function builtinCandidates(): SlashCandidate[] {

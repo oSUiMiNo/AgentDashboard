@@ -76,12 +76,21 @@ interface Props {
   unreadable: number
   /** 上限で打ち切られたフォルダがあったか */
   truncated: boolean
+  /** まだ PC から集めている途中か。組み込みだけを先に出している */
+  collecting?: boolean
   /** 打たれている文字（0件のときに何に当たらなかったのかを言うため） */
   text: string
   /** 行が押されたとき */
   onPick: (candidate: SlashCandidate) => void
   /** マウスが行に載ったとき（選択を追随させる） */
   onHover: (index: number) => void
+}
+
+/** 選ばれている行が見える行数の外へ出るなら、先頭へ出す。**見ていたものを消さない**。 */
+export function keepInSight(candidates: SlashCandidate[], name: string): SlashCandidate[] {
+  const at = candidates.findIndex((candidate) => candidate.name === name)
+  if (at < MAX_VISIBLE) return candidates
+  return [candidates[at], ...candidates.slice(0, at), ...candidates.slice(at + 1)]
 }
 
 export function SlashMenu({
@@ -91,6 +100,7 @@ export function SlashMenu({
   collected,
   unreadable,
   truncated,
+  collecting = false,
   text,
   onPick,
   onHover,
@@ -207,7 +217,9 @@ export function SlashMenu({
         >
           {読めなかったを主文にする
             ? `この PC のコマンドを読めませんでした（${unreadable} 件）。そのまま送れます`
-            : `${text.split(/\s/, 1)[0]} に当たるものはありません。そのまま送れます`}
+            : collecting
+              ? `${text.split(/\s/, 1)[0]} を探しています。そのまま送れます`
+              : `${text.split(/\s/, 1)[0]} に当たるものはありません。そのまま送れます`}
         </p>
       )}
 
@@ -216,7 +228,17 @@ export function SlashMenu({
         ぶん・打ち切られたぶんは、それぞれ別の理由なので別に言う
       */}
       <div className="text-muted-foreground shrink-0 border-t px-2 py-1 text-[0.65rem] leading-tight">
-        {溢れ > 0 && <p data-testid="slash-menu-more">ほか {溢れ} 件あります</p>}
+        {(溢れ > 0 || collecting) && (
+          <p data-testid="slash-menu-more">
+            {溢れ > 0 && `ほか ${溢れ} 件あります`}
+            {溢れ > 0 && collecting && '。'}
+            {collecting && (
+              <span data-testid="slash-menu-collecting" role="status">
+                自分のコマンドとスキルを読み込んでいます…
+              </span>
+            )}
+          </p>
+        )}
         {truncated && (
           <p data-testid="slash-menu-truncated">
             多すぎるフォルダがあり、途中で打ち切っています

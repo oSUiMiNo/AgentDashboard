@@ -8,6 +8,7 @@ import * as hostfs from '@/lib/hostfs'
 import type { DirEntry } from '@/lib/hostfs'
 import type { CardId, NodeId, SessionMeta, TreeNode } from '@/lib/protocol'
 import * as slashCandidates from '@/lib/slashCandidates'
+import { forgetHarvests } from '@/lib/slashHarvest'
 import * as terminalBridge from '@/lib/terminalBridge'
 import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
@@ -90,6 +91,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  forgetHarvests()
   cleanup()
   clearSessions()
   clearAllTranscripts()

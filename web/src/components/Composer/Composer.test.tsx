@@ -30,6 +30,7 @@ import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import type { NodeId, TreeNode } from '@/lib/protocol'
 import * as sessions from '@/stores/sessions'
 import * as slashCandidates from '@/lib/slashCandidates'
+import { forgetHarvests } from '@/lib/slashHarvest'
 import { clearSessions, setCardError } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 
@@ -59,6 +60,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  forgetHarvests()
   resetComposerRestoredMarks()
   clearSessions()
   clearAllTranscripts()
@@ -1024,7 +1026,10 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
 
   /** 一覧が出るまで待つ。集めるのは非同期なので、置いた直後には無い */
   async function 一覧が出るまで() {
-    await waitFor(() => expect(screen.getByTestId('slash-menu')).toBeTruthy())
+    await waitFor(() => {
+      expect(screen.getByTestId('slash-menu')).toBeTruthy()
+      expect(screen.queryByTestId('slash-menu-collecting')).toBeNull()
+    })
   }
 
   const 入力欄 = () => screen.getByTestId('composer-input')
@@ -1139,6 +1144,7 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
 
     it('↓ で1つ下を選んでから決める', async () => {
       置く()
+      await act(async () => {})
       fireEvent.change(入力欄(), { target: { value: '/' } })
       await 一覧が出るまで()
       fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
@@ -1268,6 +1274,65 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
       await waitFor(() =>
         expect(screen.queryByTestId('slash-menu')).not.toBeInTheDocument(),
       )
+    })
+  })
+
+  describe('集め終わるのを待たせない', () => {
+    const 後で集まる = () => {
+      let 届ける = (_: string[]) => {}
+      vi.spyOn(slashCandidates, 'harvestCandidates').mockReturnValue(
+        new Promise((resolve) => {
+          届ける = (names) =>
+            resolve({
+              candidates: names.map((name) => ({ name, description: '', source: 'user-command' as const })),
+              hidden: 0,
+              unreadable: 0,
+              truncated: false,
+            })
+        }),
+      )
+      return async (names: string[]) => act(async () => 届ける(names))
+    }
+    const 行 = () => screen.queryAllByRole('option').map((one) => one.getAttribute('data-value'))
+    const 選択 = () => document.querySelector('[role="option"][data-selected="true"]')?.getAttribute('data-value') ?? null
+
+    it('打った瞬間に組み込みの命令が出て、読み込み中だと言い、届いたら入れ替わる', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/rew' } })
+      expect(行()).toEqual(['rewind'])
+      expect(screen.getByTestId('slash-menu-collecting')).toBeInTheDocument()
+      await 届ける(['rewrite', 'rewind'])
+      expect(行()).toEqual(['rewrite', 'rewind'])
+      expect(screen.queryByTestId('slash-menu-collecting')).toBeNull()
+    })
+
+    it('届いて並びが変わっても、選ばれていた命令が選ばれたまま。Enter で別の命令にならない', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/rew' } })
+      expect(選択()).toBe('rewind')
+      await 届ける(['rewrite', 'rewind'])
+      expect(選択()).toBe('rewind')
+    })
+
+    it('選ばれていた命令が8行の外へ押し出されるなら、先頭へ出して選んだままにする', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/rew' } })
+      await 届ける([...Array.from({ length: 12 }, (_, at) => `rew${at}`), 'rewind'])
+      expect(行()).toHaveLength(8)
+      expect(行()[0]).toBe('rewind')
+      expect(選択()).toBe('rewind')
+    })
+
+    it('当たるものがまだ無いときは、「無い」ではなく「探しています」と言う', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/存在しない' } })
+      expect(screen.getByTestId('slash-menu-empty')).toHaveTextContent('探しています')
+      await 届ける([])
+      expect(screen.getByTestId('slash-menu-empty')).toHaveTextContent('当たるものはありません')
     })
   })
 
@@ -1408,6 +1473,7 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
       it('厳密な一致の1回目の ↓ は、今日どおり2つ目を選ぶ', async () => {
         // 先頭が既に選ばれて見えているので、**そこから1つ下**でなければならない
         置く()
+        await act(async () => {})
         fireEvent.change(入力欄(), { target: { value: '/' } })
         await 一覧が出るまで()
         fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
