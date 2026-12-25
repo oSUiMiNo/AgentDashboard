@@ -43,6 +43,8 @@ tokio = { version = "1", features = ["full"] }
 # axum 0.8 系。WebSocket の Message が Bytes ペイロードを持つ世代であることが
 # 設計§4 のゼロコピー配信の前提（scripts/cargo tree で確認する）。
 axum = { version = "0.8", features = ["ws"] }
+# 応答の圧縮（サーバ側だけ。PC 側へ持ち込まないことは dependencies.rs が見る）
+tower-http = { version = "0.7", features = ["compression-gzip", "compression-br"] }
 # axum の WebSocket を送信側・受信側へ分割し、送信をタスク1つに集約するために使う
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # サーバ側と PC 側の境界（`server_core::agent::SessionHost`）を `Arc<dyn _>` で持つために使う。

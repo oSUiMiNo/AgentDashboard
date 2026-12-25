@@ -17,6 +17,7 @@ pub mod branch;
 pub mod bus;
 pub mod client_logs;
 pub mod cluster;
+pub mod compression;
 pub mod config;
 pub mod db;
 pub mod embed;
@@ -176,20 +177,40 @@ pub async fn static_handler(uri: Uri) -> Response {
     let path = if path.is_empty() { "index.html" } else { path };
 
     if let Some(data) = embed::get(path) {
-        return ([(header::CONTENT_TYPE, embed::content_type(path))], data).into_response();
+        return (
+            [
+                (header::CONTENT_TYPE, embed::content_type(path)),
+                (header::CACHE_CONTROL, cache_control(path)),
+            ],
+            data,
+        )
+            .into_response();
     }
 
     if !is_asset_request(path)
         && let Some(data) = embed::get("index.html")
     {
         return (
-            [(header::CONTENT_TYPE, embed::content_type("index.html"))],
+            [
+                (header::CONTENT_TYPE, embed::content_type("index.html")),
+                (header::CACHE_CONTROL, cache_control("index.html")),
+            ],
             data,
         )
             .into_response();
     }
 
     (StatusCode::NOT_FOUND, format!("見つかりません: /{path}")).into_response()
+}
+
+/// `assets/` の下は名前に中身の印が付くので長く控えてよい。それ以外（画面の本体など）は
+/// 版が変わると中身が変わるので、使う前に毎回確かめさせる。
+fn cache_control(path: &str) -> &'static str {
+    if path.starts_with("assets/") {
+        "private, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
 }
 
 fn is_asset_request(path: &str) -> bool {
@@ -222,6 +243,32 @@ mod tests {
         for (path, expected) in 表 {
             assert_eq!(is_asset_request(path), *expected, "path = {path:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn 中身の印が付いた部品は長く控え画面の本体は毎回確かめる() {
+        for path in embed::list() {
+            let response = static_handler(format!("/{path}").parse().unwrap()).await;
+            let expected = if path.starts_with("assets/") {
+                "private, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            assert_eq!(
+                response.headers().get(header::CACHE_CONTROL).unwrap(),
+                expected,
+                "{path}"
+            );
+        }
+        if embed::get("index.html").is_some() {
+            let response = static_handler("/s/abc".parse().unwrap()).await;
+            assert_eq!(
+                response.headers().get(header::CACHE_CONTROL).unwrap(),
+                "no-cache"
+            );
+        }
+        let missing = static_handler("/assets/no-such-file.js".parse().unwrap()).await;
+        assert!(missing.headers().get(header::CACHE_CONTROL).is_none());
     }
 
     #[tokio::test]

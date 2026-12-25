@@ -309,7 +309,7 @@ impl LocalServer {
                 Arc::clone(&self.auth),
             ));
         }
-        server_core::auth::with_sessions(router, &self.auth)
+        server_core::compression::compressed(server_core::auth::with_sessions(router, &self.auth))
     }
 }
 
@@ -439,7 +439,8 @@ pub async fn serve_server(
                 )),
             Arc::clone(&auth),
         ));
-    let router = server_core::auth::with_sessions(router, &auth);
+    let router =
+        server_core::compression::compressed(server_core::auth::with_sessions(router, &auth));
 
     let listener = bind(&server_config).await?;
     // 乗り換えの印を消す（CICD設計§11）。**サーバモードでも同じ**——PTY は持たないが、
