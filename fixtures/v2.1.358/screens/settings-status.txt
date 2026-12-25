@@ -4,7 +4,7 @@
   Session name:               /rename to add a name
   Session ID:                 00000000-0000-4000-8000-000000000000
   Session kind:               interactive
-  Peer address:               uds:/tmp/cc-socks/12345.sock
+  Peer address:               uds:/tmp/example/12345.sock
   cwd:                        /home/user/project
   Login method:               Claude Ultra account
   Organization:               Example Organization
@@ -20,8 +20,8 @@
   Auto mode server:           Disabled
 
   System diagnostics
-  ⚠ plugin:supabase:supabase needs sign-in · /mcp
-  ⚠ plugin:slack:slack needs sign-in · /mcp
-  ⚠ plugin:context7:context7 needs sign-in · /mcp
+  ⚠ plugin:example-a:example-a needs sign-in · /mcp
+  ⚠ plugin:example-b:example-b needs sign-in · /mcp
+  ⚠ plugin:example-c:example-c needs sign-in · /mcp
 
   ←/→ to switch · esc to close
