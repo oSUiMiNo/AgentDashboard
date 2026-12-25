@@ -301,6 +301,14 @@ describe('画面の中継の台', () => {
     expect(keyButton('esc')).toHaveTextContent('閉じる')
   })
 
+  it('Chrome とのつなぎの窓（/chrome）は、説明・状態・選択肢のどれも日本語で出す', async () => {
+    await show({ ...model, text: fixture('v2.1.358/screens/claude-in-chrome.txt') })
+    const pairs = screen.getByTestId('relay-pairs')
+    expect([...pairs.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(['いまの状態', '拡張機能', 'いつも使うか'])
+    expect([...pairs.querySelectorAll('dd')].map((node) => node.textContent)).toEqual(['この会話では使っていません', '見つかりません', 'いいえ'])
+    expect(screen.getByTestId('screen-relay').textContent).not.toMatch(/Let Claude|Install|Manage|Reconnect|needs extension|Turn on|For one session/u)
+  })
+
   it('文だけの窓（/fast・/workflows）は、端末の文字ではなく本文として出す', async () => {
     await show({ ...model, text: fixture('v2.1.358/screens/fast-mode.txt') })
     expect(screen.queryByTestId('relay-screen')).toBeNull()

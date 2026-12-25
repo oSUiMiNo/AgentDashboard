@@ -49,6 +49,21 @@ describe('readableNodes', () => {
     expect(readableNodes([機械(断り), ...残る])).toEqual(残る)
   })
 
+  it('選択画面を閉じただけの、中身の無いコマンドの結果は捨て、文のある結果と、利用者が打った命令の空の結果は残す', () => {
+    const 機械 = (text: string) => at({ kind: 'user_message', text, origin: { kind: 'injected' } })
+    const 残る = [
+      機械('<local-command-stdout>(no content) と出た</local-command-stdout>'),
+      機械('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>'),
+    ]
+    expect(
+      readableNodes([
+        機械('<local-command-stdout>(no content)</local-command-stdout>'),
+        機械('<local-command-stdout></local-command-stdout>'),
+        ...残る,
+      ]),
+    ).toEqual(残る)
+  })
+
   it('サブエージェントの報告は、ふつうの返答として読ませる', () => {
     expect(readableNodes([at(報告({ message: '終わりました' }))])).toEqual([
       at({ kind: 'assistant_text', text: '終わりました' }),

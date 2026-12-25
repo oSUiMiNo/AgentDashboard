@@ -3027,6 +3027,7 @@ behavior    = "/effort などのコマンドを取り消したとき、履歴に
 gate        = "unit"
 tests       = [
   { file = "web/src/lib/readableNodes.test.ts", name = "コマンドの前に入る決まり文句だけの行は捨て、文が続く行・コマンドの結果・人が貼った同じ文は残す" },
+  { file = "web/src/lib/readableNodes.test.ts", name = "選択画面を閉じただけの、中身の無いコマンドの結果は捨て、文のある結果と、利用者が打った命令の空の結果は残す" },
   { file = "web/src/components/TranscriptTree/TranscriptTree.contextUsage.test.tsx", name = "対象は `## Context Usage` の1種だけ——他の機械メッセージには出ない" },
 ]
 breaks_when = "readableNodes.ts の SAYS_NOTHING から決まり文句の形を外すと「expected [ …(4) ] to deeply equal [ …(3) ]」、TranscriptRow.tsx の answered を見ない形にすると toHaveTextContent で落ちる"
@@ -4194,6 +4195,7 @@ behavior    = "端末の確認の窓をカードに描いたときに、縦の�
 gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/relayScreens.test.tsx", name = "どの窓の写しも、端末の線・英語の決まり文句・切れ端の見出し・括弧の補足を残さない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Chrome とのつなぎの窓（/chrome）は、説明・状態・選択肢のどれも日本語で出す" },
 ]
 breaks_when = "0.1.206 の台で同じ試験を流すと、写しのうち18件が落ちる（作業役が直す前の版で見た）"
 verified    = true

@@ -1,7 +1,7 @@
 import { spanStyle } from '@/lib/relayColor'
 import type { RelaySpan } from '@/lib/protocol'
 import { spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
-import { labelOf, wordsOf } from './relayWords'
+import { labelOf, pairNameOf, pairValueOf, wordsOf } from './relayWords'
 
 export function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] {
   let left = columns
@@ -180,7 +180,7 @@ export function RelayQr({ rows }: { rows: readonly string[] }) {
 }
 
 function PairName({ name }: { name: string }) {
-  const { name: shown, badge, note } = labelOf(name)
+  const { name: shown, badge, note } = labelOf(pairNameOf(name))
   const extra = badge ?? note
   return (
     <dt>
@@ -188,6 +188,27 @@ function PairName({ name }: { name: string }) {
       {extra && <span className="relay-pair-extra">{extra}</span>}
     </dt>
   )
+}
+
+function PairValue({
+  name,
+  screen,
+  styled,
+  at,
+  from,
+}: {
+  name: string
+  screen: ParsedRelay
+  styled?: RelaySpan[][] | null
+  at: number
+  from: number
+}) {
+  const text = screen.lines[at].slice(from).trimEnd()
+  const said = pairValueOf(name, text)
+  if (said === text) return <Spans screen={screen} styled={styled} at={at} from={from} />
+  const spans = spansOfLine(screen, styled, at)
+  const last = spans && dropColumns(spans, from).findLast((span) => span.t.trim() !== '')
+  return <span style={last ? spanStyle(last) : undefined}>{said}</span>
 }
 
 export function RelayPairs({
@@ -210,7 +231,11 @@ export function RelayPairs({
             {pair.lines.map(({ at, from }, nth) => (
               <span key={at}>
                 {nth > 0 && ' '}
-                <Spans screen={screen} styled={styled} at={start + at} from={from} />
+                {pair.lines.length === 1 ? (
+                  <PairValue name={pair.name} screen={screen} styled={styled} at={start + at} from={from} />
+                ) : (
+                  <Spans screen={screen} styled={styled} at={start + at} from={from} />
+                )}
               </span>
             ))}
           </dd>

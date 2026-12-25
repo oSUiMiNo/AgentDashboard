@@ -89,6 +89,19 @@ const TEXTS: Record<string, string> = {
   'Claude Code will be able to read files in this directory and make edits when auto-accept edits is on.':
     'Claude が、足したフォルダのファイルを読めるようになります。編集を自動で受け入れる設定なら、書き換えもします',
   'Directory path': 'フォルダの場所',
+  'Let Claude use your Chrome browser: open sites, fill forms, take screenshots, and read console logs and network requests.':
+    'Claude が Chrome を使えるようになります。ページを開く、欄に書く、画面を撮る、開発者ツールの記録を読む、ができます',
+  'For one session, start with claude --chrome or claude --no-chrome. Claude Code asks before Claude acts on a site, unless your permission mode or a rule in /permissions answers for you.':
+    '1回だけ変えるなら、claude --chrome か claude --no-chrome で始めます。ページを操作する前には、許可のきまりで決まっている物を除いて、毎回聞きます',
+  'not enabled in this session': 'この会話では使っていません',
+  'enabled in this session': 'この会話で使っています',
+  'not detected': '見つかりません',
+  'Install Chrome extension': 'Chrome の拡張機能を入れる',
+  'Manage permissions': '許可を変える',
+  'Reconnect extension': 'つなぎ直す',
+  'Turn on by default': 'いつも使う',
+  'Turn off by default': 'いつもは使わない',
+  'needs extension': '拡張機能が要る',
   'Scan the QR code, or visit claude.ai/mobile': 'スマホのカメラで読むか、claude.ai/mobile を開きます',
   'Sandbox commands, with auto-allow': '囲いの中で、聞かずに動かす',
   'Sandbox commands, with regular permissions': '囲いの中で、いつもどおり聞く',
@@ -155,6 +168,22 @@ export function wordsOf(text: string): string {
   return PATTERNS.reduce((said, [pattern, to]) => said.replace(pattern, to), text)
 }
 
+const PAIR_NAMES: Record<string, string> = {
+  Status: 'いまの状態',
+  Extension: '拡張機能',
+  'By default': 'いつも使うか',
+}
+
+const PAIR_VALUES: Record<string, string> = { on: 'はい', off: 'いいえ' }
+
+export function pairNameOf(name: string): string {
+  return Object.hasOwn(PAIR_NAMES, name) ? PAIR_NAMES[name] : name
+}
+
+export function pairValueOf(name: string, value: string): string {
+  return name === 'By default' && Object.hasOwn(PAIR_VALUES, value) ? PAIR_VALUES[value] : wordsOf(value)
+}
+
 export function optionWordsOf(name: string, special: Special): string {
   if (special === 'teach' && name === 'Yes') return '教える'
   return Object.hasOwn(OPTIONS, name) ? OPTIONS[name] : wordsOf(name)
@@ -172,8 +201,8 @@ export function labelOf(text: string): Label {
   const standard = split.note !== undefined && /^(?:default|既定)$/iu.test(split.note)
   const badge = split.recommended ? 'おすすめ' : standard ? '既定' : undefined
   return {
-    name: split.name + tail,
-    ...(split.note === undefined || standard ? {} : { note: split.note }),
+    name: wordsOf(split.name) + tail,
+    ...(split.note === undefined || standard ? {} : { note: wordsOf(split.note) }),
     ...(badge === undefined ? {} : { badge }),
   }
 }

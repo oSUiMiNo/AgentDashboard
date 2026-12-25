@@ -39,6 +39,7 @@ const SAYS_NOTHING = [
   /^<system-reminder>\s*Your final report is delivered through SubagentHandback\b/u,
   /^\s*\[Image: original \d+x\d+, displayed at [^\]\n]*\]\s*$/u,
   /^\s*<local-command-caveat>(?:(?!<\/local-command-caveat>)[\s\S])*<\/local-command-caveat>\s*$/u,
+  /^\s*<local-command-stdout>\s*(?:\(no content\)\s*)?<\/local-command-stdout>\s*$/u,
 ]
 
 function saysNothing(item: TreeNode): boolean {
