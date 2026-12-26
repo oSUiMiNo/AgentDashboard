@@ -27,12 +27,14 @@ import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
 import * as terminalBridge from '@/lib/terminalBridge'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
-import type { NodeId, TreeNode } from '@/lib/protocol'
+import type { NodeId, PendingPrompt, ScreenRelay, SessionMeta, TreeNode } from '@/lib/protocol'
 import * as sessions from '@/stores/sessions'
 import * as slashCandidates from '@/lib/slashCandidates'
+import * as slashHarvest from '@/lib/slashHarvest'
 import { forgetHarvests } from '@/lib/slashHarvest'
 import { clearSessions, setCardError } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
+import { moveMouse } from '@/test/mouse'
 
 const CARD = '11111111-2222-3333-4444-555555555555' as CardId
 const HOST = 'local'
@@ -1045,6 +1047,7 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
   }
 
   beforeEach(() => {
+    dropDraft(CARD, null)
     集まることにする(['rewind', 'clear', 'model'])
   })
 
@@ -1307,23 +1310,159 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
       expect(screen.queryByTestId('slash-menu-collecting')).toBeNull()
     })
 
-    it('届いて並びが変わっても、選ばれていた命令が選ばれたまま。Enter で別の命令にならない', async () => {
+    it('↑↓ で選んでいた命令は、届いて並びが変わっても選ばれたまま。Enter で別の命令にならない', async () => {
       const 届ける = 後で集まる()
       置く()
       fireEvent.change(入力欄(), { target: { value: '/rew' } })
+      fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
       expect(選択()).toBe('rewind')
       await 届ける(['rewrite', 'rewind'])
       expect(選択()).toBe('rewind')
+      fireEvent.keyDown(入力欄(), { key: 'Enter' })
+      expect(入力欄()).toHaveValue('/rewind')
     })
 
-    it('選ばれていた命令が8行の外へ押し出されるなら、先頭へ出して選んだままにする', async () => {
+    it('↑↓ で選んでいた命令が8行の外へ押し出されるなら、先頭へ出して選んだままにする', async () => {
       const 届ける = 後で集まる()
       置く()
       fireEvent.change(入力欄(), { target: { value: '/rew' } })
+      fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
       await 届ける([...Array.from({ length: 12 }, (_, at) => `rew${at}`), 'rewind'])
       expect(行()).toHaveLength(8)
       expect(行()[0]).toBe('rewind')
       expect(選択()).toBe('rewind')
+    })
+
+    it('集めている途中は、先頭の組み込みを自動で選ばない', () => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      expect(行()).toContain('clear')
+      expect(選択()).toBeNull()
+    })
+
+    it.each(['Enter', 'Tab'])('集めている途中の %s は、打った語と同じ名前が無ければ何も入れない（改行も入れない）', (key) => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      expect(fireEvent.keyDown(入力欄(), { key })).toBe(false)
+      expect(入力欄()).toHaveValue('/cl')
+      expect(screen.getByTestId('slash-menu')).toBeInTheDocument()
+      expect(sendInput).not.toHaveBeenCalled()
+    })
+
+    it.each(['Enter', 'Tab'])('集めている途中は、当たる候補が0件でも %s で何も入れない', (key) => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cleanup-branches' } })
+      expect(行()).toEqual([])
+      expect(fireEvent.keyDown(入力欄(), { key })).toBe(false)
+      expect(入力欄()).toHaveValue('/cleanup-branches')
+    })
+
+    it('集めている途中でも、文の途中のパスの直後の Enter は改行になり、Tab は何も入れない', () => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '場所は /tmp' } })
+      expect(fireEvent.keyDown(入力欄(), { key: 'Enter' })).toBe(true)
+      expect(fireEvent.keyDown(入力欄(), { key: 'Tab' })).toBe(false)
+      expect(入力欄()).toHaveValue('場所は /tmp')
+    })
+
+    it.each(['Enter', 'Tab'])('集めている途中でも、打った語が名前と完全に同じなら %s で確定する', (key) => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '手順の後で /clear' } })
+      expect(fireEvent.keyDown(入力欄(), { key })).toBe(false)
+      expect(入力欄()).toHaveValue('手順の後で /clear')
+      expect(screen.queryByTestId('slash-menu')).toBeNull()
+    })
+
+    it('集めている途中でも、↑↓ で選べば Enter で確定する', () => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/c' } })
+      const 先頭 = 行()[0]
+      fireEvent.keyDown(入力欄(), { key: 'ArrowDown' })
+      expect(選択()).toBe(先頭)
+      fireEvent.keyDown(入力欄(), { key: 'Enter' })
+      expect(入力欄()).toHaveValue(`/${先頭}`)
+    })
+
+    it('自動で選ばれていないまま届いたら、新しい一覧の先頭（自分のコマンド）を選ぶ', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      await 届ける(['cleanup-branches', 'clear'])
+      expect(選択()).toBe('cleanup-branches')
+      fireEvent.keyDown(入力欄(), { key: 'Enter' })
+      expect(入力欄()).toHaveValue('/cleanup-branches')
+    })
+
+    it('マウスを載せただけの行は、届いた一覧へ引き継がない', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      moveMouse(screen.getAllByRole('option').find((one) => one.getAttribute('data-value') === 'clear')!, 4)
+      await 届ける(['cleanup-branches', 'clear'])
+      expect(選択()).toBe('cleanup-branches')
+    })
+
+    it('集めている途中でも、`/` の語が無い文の Enter と Shift+Enter は改行のまま、Ctrl+Enter は送る', async () => {
+      後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: 'ふつうの指示' } })
+      expect(fireEvent.keyDown(入力欄(), { key: 'Enter' })).toBe(true)
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      expect(fireEvent.keyDown(入力欄(), { key: 'Enter', shiftKey: true })).toBe(true)
+      fireEvent.keyDown(入力欄(), { key: 'Enter', ctrlKey: true })
+      await waitFor(() => expect(sendInput).toHaveBeenCalled())
+      expect(sendInput.mock.calls[0][1]).toBe('/cl')
+    })
+
+    it('前に集めた物があれば、集め直している間も先頭を選び、届いた一覧でも先頭を選び直す', async () => {
+      const 前の = ['cleanup-branches', 'clear'].map((name) => ({ name, description: '', source: 'user-command' as const }))
+      vi.spyOn(slashHarvest, 'keptHarvest').mockReturnValue({ candidates: 前の, hidden: 0, unreadable: 0, truncated: false })
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      expect(選択()).toBe('cleanup-branches')
+      await 届ける(['clean-all', 'cleanup-branches', 'clear'])
+      expect(選択()).toBe('clean-all')
+    })
+
+    it('集められず組み込みだけになったときは、今までどおり先頭を選ぶ', async () => {
+      vi.spyOn(slashCandidates, 'harvestCandidates').mockResolvedValue({
+        candidates: [{ name: 'clear', description: '', source: 'builtin' as const }],
+        hidden: 0,
+        unreadable: 1,
+        truncated: false,
+      })
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      await act(async () => {})
+      expect(選択()).toBe('clear')
+      fireEvent.keyDown(入力欄(), { key: 'Enter' })
+      expect(入力欄()).toHaveValue('/clear')
+    })
+
+    it('集めるのに失敗したあとは、Enter を止めない', async () => {
+      vi.spyOn(slashCandidates, 'harvestCandidates').mockRejectedValue(new Error('時間切れ'))
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/cl' } })
+      await act(async () => {})
+      expect(screen.queryByTestId('slash-menu-collecting')).toBeNull()
+      expect(fireEvent.keyDown(入力欄(), { key: 'Enter' })).toBe(true)
+    })
+
+    it('打った語と同じ名前を確定したあと、続きを打ってもカーソルが手前へ戻らない', async () => {
+      const 届ける = 後で集まる()
+      置く()
+      fireEvent.change(入力欄(), { target: { value: '/clear' } })
+      await 届ける(['clear'])
+      fireEvent.keyDown(入力欄(), { key: 'Enter' })
+      fireEvent.change(入力欄(), { target: { value: '/clear ' } })
+      expect((入力欄() as HTMLTextAreaElement).selectionStart).toBe(7)
     })
 
     it('当たるものがまだ無いときは、「無い」ではなく「探しています」と言う', async () => {
@@ -1517,6 +1656,70 @@ describe('スラッシュコマンドの候補（フェーズ2・設計§6・§7
     })
   })
 
+})
+
+describe('窓を開いた命令は、後の断りで入力欄へ戻さない', () => {
+  const meta = (extra: Partial<SessionMeta> = {}) =>
+    ({ card_id: CARD, status: 動いている, position: 0, created_at: 0, ...extra }) as unknown as SessionMeta
+  const 中継 = (requested_at: number) => ({ requested_at, lines: ['Select model'] }) as unknown as ScreenRelay
+  const 確認 = (requested_at: number) =>
+    ({ requested_at, request_id: `r${requested_at}`, kind: 'permission' }) as unknown as PendingPrompt
+
+  function 送る(text: string, extra: Partial<SessionMeta> = {}) {
+    act(() => sessions.upsertSession(meta(extra)))
+    置く()
+    fireEvent.change(screen.getByTestId('composer-input'), { target: { value: text } })
+    fireEvent.submit(screen.getByTestId('composer'))
+    expect(screen.getByTestId('composer-input')).toHaveValue('')
+  }
+
+  const 断る = () => act(() => setCardError(CARD, '端末の表示が変わったので押せません', 'other'))
+  const 欄 = () => screen.getByTestId('composer-input')
+
+  beforeEach(() => {
+    dropDraft(CARD, null)
+  })
+
+  it('送った後に選択画面の中継が出たら、断りが来ても入力欄は空のまま', () => {
+    送る('/model')
+    act(() => sessions.patchSessionRelay(CARD, 中継(100)))
+    断る()
+    expect(欄()).toHaveValue('')
+  })
+
+  it('送った後に確認のカードが出たら、断りが来ても入力欄は空のまま', () => {
+    送る('/permissions')
+    act(() => sessions.patchSessionPrompt(CARD, 確認(100)))
+    断る()
+    expect(欄()).toHaveValue('')
+  })
+
+  it('送った時と別の中継に替わったら、読まれたとみなす', () => {
+    送る('/model', { screen_relay: 中継(50) })
+    act(() => sessions.patchSessionRelay(CARD, 中継(100)))
+    断る()
+    expect(欄()).toHaveValue('')
+  })
+
+  it('中継が出ないまま断りが届いたら、今までどおり戻る', () => {
+    送る('/model')
+    断る()
+    expect(欄()).toHaveValue('/model')
+  })
+
+  it('送った時から出ていた中継が配り直されただけなら、今までどおり戻る', () => {
+    送る('/model', { screen_relay: 中継(50) })
+    act(() => sessions.patchSessionRelay(CARD, 中継(50)))
+    断る()
+    expect(欄()).toHaveValue('/model')
+  })
+
+  it('`/` で始まらない文は、中継が出ても断りで戻る', () => {
+    送る('直して')
+    act(() => sessions.patchSessionRelay(CARD, 中継(100)))
+    断る()
+    expect(欄()).toHaveValue('直して')
+  })
 })
 
 describe('候補を集める口は全文を読む（ファイル閲覧の上限 設計§10-1）', () => {

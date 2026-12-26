@@ -127,7 +127,7 @@ function warningOf(prompt: PendingPrompt, body: PermissionBody): Warning | null 
   return null
 }
 
-export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: CardProps) {
+export function PermissionCard({ prompt, restore, refusal, gate, onAnswer }: CardProps) {
   const [moved, setMoved] = useState<Choice | null>(null)
   const [reason, setReason] = useState(typeof restore === 'string' ? restore : '')
   const [reasonOpen, setReasonOpen] = useState(typeof restore === 'string')
@@ -141,8 +141,8 @@ export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: C
   const answer = (value: PromptAnswer, testId: string, draft?: string) =>
     onAnswer(value, head.title, draft, from(testId))
   const deny = () => answer({ kind: 'deny', message: null, interrupt: false }, 'prompt-deny')
-  const openReason = () => {
-    if (!locked()) setReasonOpen(true)
+  const openReason = (by: 'key' | 'pointer') => {
+    if (!gate.locked(by)) setReasonOpen(true)
   }
   const denyWithReason = () => {
     const text = reason.trim()
@@ -158,10 +158,10 @@ export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: C
   const activate = ({ side, sub }: Choice) => {
     if (side === 'yes') allow(sub < 0 ? null : sub)
     else if (sub < 0) deny()
-    else openReason()
+    else openReason('key')
   }
 
-  const panel = useCardKeys(prompt, locked, (key) => {
+  const panel = useCardKeys(prompt, gate, (key) => {
     if (reasonOpen) {
       if (key !== 'esc') return false
       closeReason()
@@ -192,6 +192,8 @@ export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: C
       path={head.path ?? undefined}
       onOpenPath={head.path === null ? undefined : () => requestOpenFile(head.path!)}
       tone={warning ? 'warn' : 'plain'}
+      arming={gate.arming}
+      held={gate.held}
       aside={(prompt.waiting ?? 0) > 0 ? <Waiting prompt={prompt} /> : undefined}
       sectionProps={sectionProps(prompt, panel)}
       footer={
@@ -226,6 +228,8 @@ export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: C
           <DecisionPair
             groupLabel="権限の確認"
             cursor={cursorOf(choice)}
+            onFocusSide={(cursor) => setMoved(typeof cursor === 'string' ? { side: cursor, sub: -1 } : cursor)}
+            hideEsc={prompt.subagent === true}
             yes={{
               label: '許可',
               testId: 'prompt-allow',
@@ -247,7 +251,7 @@ export function PermissionCard({ prompt, restore, refusal, locked, onAnswer }: C
               tone: 'deny',
               testId: 'prompt-deny',
               onDecide: deny,
-              subs: [{ icon: 'pen', label: '理由をつけて拒否', testId: 'prompt-deny-reason-toggle', onDecide: openReason }],
+              subs: [{ icon: 'pen', label: '理由をつけて拒否', testId: 'prompt-deny-reason-toggle', onDecide: () => openReason('pointer') }],
             }}
           />
         )

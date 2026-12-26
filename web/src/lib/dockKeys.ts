@@ -1,92 +1,167 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
 import { visibleElements } from '@/lib/pjtTabScope'
+import { useCoarsePointer } from '@/lib/pointer'
+import { askedHere } from '@/lib/relayAsk'
 
 export type DockKey = 'up' | 'down' | 'left' | 'right' | 'enter' | 'esc' | 'space' | `digit:${number}`
 
 export const DOCK_GUARD_MS = 800
-export const SWAP_SETTLE_MS = 600
-export const SWAP_ENTER_MS = 200
+export const SWAP_ARM_MS = 800
+export const SWAP_HOLD_MAX_MS = 2_000
+export const HELD_STALE_MS = 3_000
+export const FIRST_POINTER_MS = 350
+export const HELD_NOTICE_MS = 2_500
 const SWAP_WINDOW_MS = 3_000
 
-const held = new Set<string>()
-let releasedAt = 0
+export const SWAPPED_NOTICE = '次の確認に替わったばかりなので、送っていません。もう一度押すと決まります'
+export const FRESH_NOTICE = '出たばかりの確認なので、送っていません。もう一度押すと決まります'
+
+export interface DecisionGate {
+  locked: (by?: 'key' | 'pointer', young?: boolean) => boolean
+  arming: boolean
+  held: string | null
+}
 
 interface Lock {
   since: number
-  armed: boolean
+  swapped: boolean
+  waiting: Map<string, number>
 }
 
-const locks = new Set<Lock>()
+const held = new Map<string, number>()
+let released: { id: string; at: number } | null = null
 const goneAt = new Map<string, number>()
+let arrowSeen = false
+const keyboardListeners = new Set<() => void>()
 
-function settle(lock: Lock, now: number) {
-  if (!lock.armed && held.size === 0 && now >= Math.max(lock.since + SWAP_ENTER_MS, releasedAt) + SWAP_SETTLE_MS) {
-    lock.armed = true
-    locks.delete(lock)
-  }
+function setArrowSeen(seen: boolean) {
+  if (arrowSeen === seen) return
+  arrowSeen = seen
+  for (const listener of keyboardListeners) listener()
 }
 
-function press(id: string) {
-  const now = Date.now()
-  for (const lock of [...locks]) settle(lock, now)
-  held.add(id)
+function press(id: string, repeat = false) {
+  released = null
+  if (!repeat || !held.has(id)) held.set(id, Date.now())
 }
 
 function release(id: string) {
-  if (held.delete(id)) releasedAt = Date.now()
+  const at = held.get(id)
+  if (at === undefined) return
+  held.delete(id)
+  if (id.startsWith('p:')) released = { id, at }
 }
 
-function releaseAll() {
-  if (held.size === 0) return
-  held.clear()
-  releasedAt = Date.now()
+function ageOf(since: number, now: number): number {
+  return now >= since ? now - since : Number.POSITIVE_INFINITY
+}
+
+function stillHeld(lock: Lock, now: number): boolean {
+  if (ageOf(lock.since, now) >= SWAP_HOLD_MAX_MS) return false
+  return [...lock.waiting].some(([id, at]) => held.get(id) === at && ageOf(at, now) < HELD_STALE_MS)
+}
+
+function fromBefore(lock: Lock): boolean {
+  return released !== null && lock.waiting.get(released.id) === released.at
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('keydown', (event) => press(`k:${event.code || event.key}`), true)
+  window.addEventListener('keydown', (event) => press(`k:${event.code || event.key}`, event.repeat), true)
   window.addEventListener('keyup', (event) => release(`k:${event.code || event.key}`), true)
-  window.addEventListener('pointerdown', (event) => press(`p:${event.pointerId ?? 0}`), true)
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      press(`p:${event.pointerId ?? 0}`)
+      if (event.pointerType === 'touch') setArrowSeen(false)
+    },
+    true,
+  )
   window.addEventListener('pointerup', (event) => release(`p:${event.pointerId ?? 0}`), true)
   window.addEventListener('pointercancel', (event) => release(`p:${event.pointerId ?? 0}`), true)
-  window.addEventListener('blur', releaseAll)
+  window.addEventListener('blur', () => held.clear())
 }
 
 export function resetDockKeys() {
   held.clear()
-  releasedAt = 0
-  locks.clear()
+  released = null
   goneAt.clear()
+  setArrowSeen(false)
 }
 
 export function markCardGone(slot: string) {
   goneAt.set(slot, Date.now())
 }
 
-export function useDecisionGate(slot: string, requestKey: string | null): () => boolean {
+function subscribeKeyboard(listener: () => void) {
+  keyboardListeners.add(listener)
+  return () => {
+    keyboardListeners.delete(listener)
+  }
+}
+
+export function useKeyboardInUse(): boolean {
+  const coarse = useCoarsePointer()
+  const seen = useSyncExternalStore(subscribeKeyboard, () => arrowSeen)
+  return !coarse || seen
+}
+
+export function useDecisionGate(slot: string, requestKey: string | null, invited = askedHere(slot)): DecisionGate {
   const seen = useRef<{ key: string | null; lock: Lock | null }>({ key: null, lock: null })
   const previous = seen.current
   if (previous.key !== requestKey) {
+    const now = Date.now()
     const swapped = requestKey !== null &&
-      (previous.key !== null || Date.now() - (goneAt.get(slot) ?? -Infinity) < SWAP_WINDOW_MS)
-    let lock: Lock | null = null
-    if (swapped) {
-      lock = { since: Date.now(), armed: false }
-      locks.add(lock)
-    }
+      (previous.key !== null || now - (goneAt.get(slot) ?? -Infinity) < SWAP_WINDOW_MS)
+    const lock: Lock | null = requestKey === null || (!swapped && invited)
+      ? null
+      : {
+          since: now,
+          swapped,
+          waiting: new Map(swapped ? [...held].filter(([, at]) => ageOf(at, now) < HELD_STALE_MS) : []),
+        }
     seen.current = { key: requestKey, lock }
   }
+
+  const [notice, setNotice] = useState<{ key: string | null; text: string; until: number } | null>(null)
+  const [tick, setTick] = useState(0)
+  const lock = seen.current.lock
+  const armingSince = lock?.swapped && ageOf(lock.since, Date.now()) < SWAP_ARM_MS ? lock.since : null
 
   useEffect(() => {
     if (requestKey === null) return
     return () => markCardGone(slot)
   }, [slot, requestKey])
 
-  return () => {
-    const lock = seen.current.lock
-    if (!lock) return false
-    settle(lock, Date.now())
-    return !lock.armed
+  useEffect(() => {
+    if (armingSince === null) return
+    const timer = setTimeout(() => setTick((count) => count + 1), Math.max(0, armingSince + SWAP_ARM_MS - Date.now()))
+    return () => clearTimeout(timer)
+  }, [armingSince, tick])
+
+  useEffect(() => {
+    if (notice === null) return
+    const timer = setTimeout(() => setNotice(null), Math.max(0, notice.until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  if (notice !== null && notice.key !== requestKey) setNotice(null)
+
+  const locked = (by: 'key' | 'pointer' = 'pointer', young = false) => {
+    const { key, lock } = seen.current
+    const now = Date.now()
+    const swapping = lock !== null && lock.swapped &&
+      (ageOf(lock.since, now) < SWAP_ARM_MS || stillHeld(lock, now) || (by === 'pointer' && fromBefore(lock)))
+    const first = lock !== null && !lock.swapped && by === 'pointer' && ageOf(lock.since, now) < FIRST_POINTER_MS
+    const blocked = young || swapping || first
+    setNotice(blocked ? { key, text: swapping ? SWAPPED_NOTICE : FRESH_NOTICE, until: now + HELD_NOTICE_MS } : null)
+    return blocked
+  }
+
+  return {
+    locked,
+    arming: armingSince !== null,
+    held: notice !== null && notice.key === requestKey ? notice.text : null,
   }
 }
 
@@ -124,7 +199,7 @@ export function useBornAt(panel: RefObject<HTMLElement | null>): number {
 export interface DockKeyOptions {
   enabled: boolean
   bornAt: number
-  locked?: () => boolean
+  gate?: DecisionGate
   leaveComposerEsc?: boolean
 }
 
@@ -176,14 +251,15 @@ export function useDockKeys(
   onKey: (key: DockKey, event: KeyboardEvent) => boolean,
   options: DockKeyOptions,
 ): void {
-  const latest = useRef({ onKey, options })
+  const coarse = useCoarsePointer()
+  const latest = useRef({ onKey, options, coarse })
   useLayoutEffect(() => {
-    latest.current = { onKey, options }
+    latest.current = { onKey, options, coarse }
   })
 
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {
-      const { onKey, options } = latest.current
+      const { onKey, options, coarse } = latest.current
       const element = panel.current
       if (!element || !options.enabled || event.defaultPrevented) return
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -193,30 +269,39 @@ export function useDockKeys(
       if (!(event.target instanceof HTMLElement) || visibleElements('[role="dialog"]').length > 0) return
       const place = placeOf(element, event.target)
       if (place === null) return
-      if (place === 'composer') {
-        if (key === 'space' || key.startsWith('digit:')) return
-        if (key === 'esc' && options.leaveComposerEsc) return
-      }
       const control = place === 'panel' ? event.target.closest('button, a, summary') : null
-      const native = control !== null && !control.classList.contains('decision-opt')
-      const decides = key === 'enter' || key === 'esc' || key === 'space' || key.startsWith('digit:')
-      const early = decides && (Date.now() - options.bornAt < DOCK_GUARD_MS || options.locked?.() === true)
+      const arrow = key === 'up' || key === 'down' || key === 'left' || key === 'right'
       const stop = () => {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
-      if (decides && event.repeat && (key === 'enter' || key === 'esc')) {
-        if (place === 'panel' || key === 'esc') stop()
+      if (coarse && !arrowSeen) {
+        if (!arrow) return
+        setArrowSeen(true)
+        stop()
+        if (control !== null) element.focus({ preventScroll: true })
         return
       }
+      if (place === 'composer') {
+        if (key === 'space' || key.startsWith('digit:')) return
+        if (key === 'esc' && options.leaveComposerEsc) return
+      }
+      const native = control !== null && !control.classList.contains('decision-opt')
+      const decides = !arrow
+      if (decides && event.repeat && (key === 'enter' || key === 'esc')) {
+        if (place !== 'body' || key === 'esc') stop()
+        return
+      }
+      const young = Date.now() - options.bornAt < DOCK_GUARD_MS
+      const early = decides && (options.gate ? options.gate.locked('key', young) : young)
       if (early) {
-        if (key === 'esc' || (place === 'panel' && (key === 'enter' || key === 'space'))) stop()
+        if (key === 'esc' || (place === 'panel' && (key === 'enter' || key === 'space')) || (place === 'composer' && key === 'enter')) stop()
         return
       }
       if (native && (key === 'enter' || key === 'space')) return
       if (!onKey(key, event)) return
       stop()
-      if (control !== null && (key === 'up' || key === 'down' || key === 'left' || key === 'right')) {
+      if (control !== null && arrow) {
         element.focus({ preventScroll: true })
       }
     }

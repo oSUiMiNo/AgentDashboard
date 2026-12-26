@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import type { SlashCandidate } from '@/lib/slashCandidates'
 import { MAX_VISIBLE, SlashMenu } from './SlashMenu'
+import { moveMouse } from '@/test/mouse'
 
 /** 候補を1件組み立てる。 */
 function 候補(name: string, over: Partial<SlashCandidate> = {}): SlashCandidate {
@@ -239,11 +240,18 @@ describe('押したときと、載せたとき', () => {
     expect(止まったか).toBe(true)
   })
 
-  it('マウスを載せると、その番号を返す', async () => {
+  it('マウスを動かして載せると、その番号を返す', () => {
+    const { onHover } = 描く()
+    moveMouse(行たち()[1], 4)
+    expect(onHover).toHaveBeenCalledWith(1)
+  })
+
+  it('止まったマウスの下に行が来ただけなら、選ばない', async () => {
     const { onHover } = 描く()
     const { fireEvent } = await import('@testing-library/react')
     fireEvent.mouseEnter(行たち()[1])
-    expect(onHover).toHaveBeenCalledWith(1)
+    moveMouse(行たち()[1], 0)
+    expect(onHover).not.toHaveBeenCalled()
   })
 })
 

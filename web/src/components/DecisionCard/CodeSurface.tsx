@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { TokenNode } from 'react-diff-view'
 import { copyToClipboard } from '@/lib/clipboard'
 import { tokenizeCode } from '@/lib/highlight'
+import { refocusCard } from './refocus'
 
 const LINE_PX = 20
 const SHOWN_ROWS = 10
@@ -33,20 +34,54 @@ function renderTokens(nodes: readonly TokenNode[]): ReactNode {
   })
 }
 
-function useTokens(text: string, lang: string | null): TokenNode[][] | null {
-  const [done, setDone] = useState<{ text: string; lang: string; lines: TokenNode[][] } | null>(null)
+const HEAD_LINES = 40
+const BLOCK_LINES = 150
+const FIRST_STEP_LINES = 1
+const STEP_LINES = 20
+const SLICE_MS = 40
+
+function blocksOf<T>(lines: readonly T[]): T[][] {
+  const blocks = [lines.slice(0, HEAD_LINES)]
+  for (let at = HEAD_LINES; at < lines.length; at += BLOCK_LINES) blocks.push(lines.slice(at, at + BLOCK_LINES))
+  return blocks
+}
+
+function breathe(): Promise<void> {
+  return new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)))
+}
+
+function useTokens(text: string, lang: string | null, wanted: number): TokenNode[][] {
+  const source = useMemo(() => text.replace(/\r\n?/g, '\n').split('\n'), [text])
+  const [done, setDone] = useState<{ source: string[]; lang: string; lines: TokenNode[][]; state: unknown } | null>(null)
+  const current = done !== null && done.source === source && done.lang === lang ? done : null
   useEffect(() => {
-    if (lang === null) return
+    const goal = Math.min(wanted, source.length)
+    const from = current?.lines.length ?? 0
+    if (lang === null || from >= goal) return
     let alive = true
-    void tokenizeCode(text, lang).then((lines) => {
-      if (alive && lines) setDone({ text, lang, lines })
-    })
+    void (async () => {
+      if (from > 0) await breathe()
+      let lines = current?.lines ?? []
+      let state = current?.state
+      const began = performance.now()
+      do {
+        if (!alive) return
+        const step = source.slice(lines.length, lines.length + (lines.length < HEAD_LINES ? FIRST_STEP_LINES : STEP_LINES))
+        const result = await tokenizeCode(step.join('\n'), lang, state)
+        if (!result) return
+        lines = lines.concat(step.map((_, index) => result.lines[index] ?? []))
+        state = result.state
+      } while (lines.length < goal && performance.now() - began < SLICE_MS)
+      if (alive) setDone({ source, lang, lines, state })
+    })()
     return () => {
       alive = false
     }
-  }, [text, lang])
-  return done !== null && done.text === text && done.lang === lang ? done.lines : null
+  }, [source, lang, wanted, current])
+  return current?.lines ?? NO_TOKENS
 }
+
+const NO_TOKENS: TokenNode[][] = []
 
 function linesOfText(text: string): string[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
@@ -59,29 +94,32 @@ function Surface({
   copy,
   testId,
   diff = false,
+  expanded,
+  onExpand,
   children,
 }: {
   count: number
   copy: string
   testId?: string
   diff?: boolean
+  expanded: boolean
+  onExpand: () => void
   children: ReactNode
 }) {
   const lines = useRef<HTMLDivElement>(null)
   const [rows, setRows] = useState(count)
-  const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle')
 
   useLayoutEffect(() => {
     const element = lines.current
-    if (!element) return
+    if (!element || expanded || count > HEAD_LINES) return
     const measure = () => setRows(element.scrollHeight > 0 ? Math.round(element.scrollHeight / LINE_PX) : count)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [count])
+  }, [count, expanded])
 
   useEffect(() => {
     if (copied === 'idle') return
@@ -89,7 +127,8 @@ function Surface({
     return () => clearTimeout(timer)
   }, [copied])
 
-  const clipped = !expanded && rows > SHOWN_ROWS + SPARE_ROWS
+  const total = count > HEAD_LINES ? count : rows
+  const clipped = !expanded && total > SHOWN_ROWS + SPARE_ROWS
 
   return (
     <div className="decision-code" data-diff={diff}>
@@ -106,69 +145,150 @@ function Surface({
         type="button"
         data-testid="code-copy"
         className="decision-chip decision-copy"
-        onClick={() => {
+        onClick={(event) => {
+          refocusCard(event)
           void copyToClipboard(copy).then((ok) => {
             setCopied(ok ? 'done' : 'failed')
-            if (!ok) setExpanded(true)
+            if (!ok) onExpand()
           })
         }}
       >
         {copied === 'done' ? 'コピーしました' : copied === 'failed' ? 'コピーできません' : 'コピー'}
       </button>
       {clipped && (
-        <button type="button" data-testid="code-all" className="decision-chip decision-all" onClick={() => setExpanded(true)}>
-          全部見る　{rows}行
+        <button
+          type="button"
+          data-testid="code-all"
+          className="decision-chip decision-all"
+          onClick={(event) => {
+            refocusCard(event, true)
+            onExpand()
+          }}
+        >
+          全部見る　{total}行
         </button>
       )}
     </div>
   )
 }
 
-export function CodeSurface({ text, lang, testId }: { text: string; lang: string | null; testId?: string }) {
-  const lines = linesOfText(text)
-  const tokens = useTokens(text, lang)
+interface ChunkProps<T> {
+  rows: T[]
+  tokens: (TokenNode[] | undefined)[]
+  start: number
+  total: number
+  far: boolean
+}
+
+function chunkStyle(rows: number): CSSProperties {
+  return { '--rows': rows } as CSSProperties
+}
+
+function sameChunk<T>(same: (a: T, b: T) => boolean) {
+  return (a: ChunkProps<T>, b: ChunkProps<T>) =>
+    a.start === b.start &&
+    a.total === b.total &&
+    a.far === b.far &&
+    a.rows.length === b.rows.length &&
+    a.rows.every((row, index) => same(row, b.rows[index])) &&
+    a.tokens.every((tokens, index) => tokens === b.tokens[index])
+}
+
+const CodeChunk = memo(function CodeChunk({ rows, tokens, start, total, far }: ChunkProps<string>) {
   return (
-    <Surface count={lines.length} copy={text} testId={testId}>
-      {lines.map((line, index) => (
-        <span key={index} className="decision-code-row">
+    <span className="decision-code-chunk" data-far={far} style={chunkStyle(rows.length)}>
+      {rows.map((text, at) => (
+        <span key={at} className="decision-code-row">
           <span className="decision-code-line">
-            {index === 0 && <span aria-hidden className="decision-code-spacer" />}
-            {tokens?.[index] ? renderTokens(tokens[index]) : line}
+            {start + at === 0 && <span aria-hidden className="decision-code-spacer" />}
+            {text === '' ? <br /> : tokens[at] ? renderTokens(tokens[at]) : text}
           </span>
-          {index < lines.length - 1 && '\n'}
+          {start + at < total - 1 && '\n'}
         </span>
+      ))}
+    </span>
+  )
+}, sameChunk<string>(Object.is))
+
+const DiffChunk = memo(
+  function DiffChunk({ rows, tokens, start, total, far, numbered }: ChunkProps<DiffLine> & { numbered: boolean }) {
+    return (
+      <span className="decision-code-chunk" data-far={far} style={chunkStyle(rows.length)}>
+        {rows.map((line, at) => (
+          <span key={at} className="decision-code-row">
+            <span className="decision-diff-line" data-mark={line.mark} data-numbered={numbered}>
+              {start + at === 0 && <span aria-hidden className="decision-code-spacer" />}
+              {numbered && <span className="decision-diff-number">{line.number}</span>}
+              <span className="decision-diff-mark">{line.mark}</span>
+              {tokens[at] ? renderTokens(tokens[at]) : line.text}
+            </span>
+            {start + at < total - 1 && '\n'}
+          </span>
+        ))}
+      </span>
+    )
+  },
+  sameChunk<DiffLine>((a, b) => a.mark === b.mark && a.number === b.number && a.text === b.text),
+)
+
+function startOf(block: number): number {
+  return block === 0 ? 0 : HEAD_LINES + (block - 1) * BLOCK_LINES
+}
+
+export function CodeSurface({ text, lang, testId }: { text: string; lang: string | null; testId?: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const lines = useMemo(() => linesOfText(text), [text])
+  const blocks = useMemo(() => blocksOf(lines), [lines])
+  const tokens = useTokens(text, lang, expanded ? Number.POSITIVE_INFINITY : HEAD_LINES)
+  return (
+    <Surface count={lines.length} copy={text} testId={testId} expanded={expanded} onExpand={() => setExpanded(true)}>
+      {blocks.slice(0, expanded ? undefined : 1).map((rows, at) => (
+        <CodeChunk
+          key={at}
+          rows={rows}
+          tokens={rows.map((_, index) => tokens[startOf(at) + index])}
+          start={startOf(at)}
+          total={lines.length}
+          far={expanded}
+        />
       ))}
     </Surface>
   )
 }
 
 export function DiffSurface({ lines, lang, testId }: { lines: readonly DiffLine[]; lang: string | null; testId?: string }) {
+  const [expanded, setExpanded] = useState(false)
   const oldText = lines.filter((line) => line.mark !== '+').map((line) => line.text).join('\n')
   const newText = lines.filter((line) => line.mark !== '-').map((line) => line.text).join('\n')
-  const oldTokens = useTokens(oldText, lang)
-  const newTokens = useTokens(newText, lang)
+  const head = lines.slice(0, HEAD_LINES)
+  const wanted = (other: DiffLine['mark']) =>
+    expanded ? Number.POSITIVE_INFINITY : head.filter((line) => line.mark !== other).length
+  const oldTokens = useTokens(oldText, lang, wanted('+'))
+  const newTokens = useTokens(newText, lang, wanted('-'))
   const numbered = lines.some((line) => line.number !== null)
   let oldAt = 0
   let newAt = 0
-  const rows = lines.map((line) => {
-    const tokens = line.mark === '-' ? oldTokens?.[oldAt] : newTokens?.[newAt]
+  const tokens = lines.map((line) => {
+    const found = line.mark === '-' ? oldTokens[oldAt] : newTokens[newAt]
     if (line.mark !== '+') oldAt += 1
     if (line.mark !== '-') newAt += 1
-    return { line, tokens }
+    return found
   })
   return (
-    <Surface count={lines.length} copy={newText} testId={testId} diff>
-      {rows.map(({ line, tokens }, index) => (
-        <span key={index} className="decision-code-row">
-          <span className="decision-diff-line" data-mark={line.mark} data-numbered={numbered}>
-            {index === 0 && <span aria-hidden className="decision-code-spacer" />}
-            {numbered && <span className="decision-diff-number">{line.number}</span>}
-            <span className="decision-diff-mark">{line.mark}</span>
-            {tokens ? renderTokens(tokens) : line.text}
-          </span>
-          {index < rows.length - 1 && '\n'}
-        </span>
-      ))}
+    <Surface count={lines.length} copy={newText} testId={testId} diff expanded={expanded} onExpand={() => setExpanded(true)}>
+      {blocksOf(lines)
+        .slice(0, expanded ? undefined : 1)
+        .map((rows, at) => (
+          <DiffChunk
+            key={at}
+            rows={rows}
+            tokens={tokens.slice(startOf(at), startOf(at) + rows.length)}
+            start={startOf(at)}
+            total={lines.length}
+            far={expanded}
+            numbered={numbered}
+          />
+        ))}
     </Surface>
   )
 }

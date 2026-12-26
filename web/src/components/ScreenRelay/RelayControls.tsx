@@ -1,3 +1,6 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useKeyboardInUse } from '@/lib/dockKeys'
+import { useCoarsePointer } from '@/lib/pointer'
 import type { RelayKeyName } from '@/lib/protocol'
 import type { RelayAction } from '@/lib/relayScreen'
 import { actionWordsOf, adjustWordsOf } from './relayWords'
@@ -66,38 +69,61 @@ const PAD: readonly { key: RelayKeyName; glyph: string; name: string }[] = [
   { key: 'down', glyph: '↓', name: '下' },
   { key: 'right', glyph: '→', name: '右' },
   { key: 'tab', glyph: 'Tab', name: 'Tab' },
+  { key: 'enter', glyph: '決定', name: '決定' },
 ]
+
+const FOLD_AFTER = 3
+const FOLDED_SHOWN = 2
+const TALL_ROWS = 4
 
 export function RelayControls({
   actions,
   movement,
   padded,
+  padDecides,
+  padTurns,
   paired,
   disabled,
   searching,
   onKey,
+  onPad,
   testId = 'relay-actions',
 }: Sender & {
+  onPad?: (key: RelayKeyName) => void
   testId?: string
   actions: RelayAction[]
   movement: string[]
   padded: boolean
+  padDecides: boolean
+  padTurns: boolean
   paired: boolean
   searching: boolean
 }) {
   const close = paired ? undefined : actions.find((action) => action.key === 'esc')
   const chips = actions.filter((action) => action !== close)
+  const keyboard = useKeyboardInUse()
+  const coarse = useCoarsePointer()
+  const row = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [tall, setTall] = useState(false)
+  useLayoutEffect(() => {
+    const element = row.current
+    if (tall || !element) return
+    if (new Set([...element.children].map((child) => (child as HTMLElement).offsetTop)).size >= TALL_ROWS) setTall(true)
+  })
+  const foldable = chips.length > FOLD_AFTER && (coarse || tall)
+  const shown = foldable && !open ? chips.slice(0, FOLDED_SHOWN) : chips
   return (
     <>
       {padded && (
         <div data-testid="relay-pad" className="relay-pad">
-          {PAD.map((entry) => (
+          {PAD.filter(({ key }) => (padDecides || key !== 'enter') && (padTurns || (key !== 'left' && key !== 'right'))).map((entry) => (
             <KeyFace
               key={entry.key}
               relayKey={entry.key}
               name={`${entry.name}キーを送る`}
               disabled={disabled}
-              onKey={onKey}
+              onKey={onPad ?? onKey}
               className="relay-pad-key"
             >
               {entry.glyph}
@@ -106,8 +132,8 @@ export function RelayControls({
         </div>
       )}
       {(chips.length > 0 || movement.length > 0) && (
-        <div data-testid={testId} className="relay-actions">
-          {chips.map((action) => {
+        <div ref={row} data-testid={testId} className="relay-actions">
+          {shown.map((action) => {
             const { name, state } = actionWordsOf(action.label)
             return (
               <KeyFace
@@ -121,12 +147,25 @@ export function RelayControls({
               >
                 <span>{name}</span>
                 {state && <span className="relay-badge">{state}</span>}
-                <kbd aria-hidden className="decision-kbd">
-                  {action.keyLabel}
-                </kbd>
+                {keyboard && (
+                  <kbd aria-hidden className="decision-kbd">
+                    {action.keyLabel}
+                  </kbd>
+                )}
               </KeyFace>
             )
           })}
+          {foldable && (
+            <button
+              type="button"
+              data-testid="relay-more-actions"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+              className="relay-action"
+            >
+              {open ? '閉じる' : 'ほかの操作'}
+            </button>
+          )}
           {movement.length > 0 && (
             <span data-testid="relay-movement" className="relay-movement">
               キーボード：{movement.join('、')}
@@ -144,9 +183,11 @@ export function RelayControls({
           className="decision-btn"
         >
           <span className="decision-btn-label">{close.label}</span>
-          <span aria-hidden className="decision-kbds">
-            <kbd className="decision-kbd">{close.keyLabel}</kbd>
-          </span>
+          {keyboard && (
+            <span aria-hidden className="decision-kbds">
+              <kbd className="decision-kbd">{close.keyLabel}</kbd>
+            </span>
+          )}
         </KeyFace>
       )}
     </>

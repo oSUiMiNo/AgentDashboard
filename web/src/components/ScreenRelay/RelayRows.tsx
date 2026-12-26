@@ -3,12 +3,13 @@ import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurfac
 import type { RelaySpan } from '@/lib/protocol'
 import { CHECKED, spansOfLine, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
 import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
-import { labelOf, sourceWordsOf, wordsOf, type Label } from './relayWords'
+import { isSettings, labelOf, settingNameOf, settingValueOf, sourceWordsOf, wordsOf, type Label } from './relayWords'
 
 export interface LineRows {
   lines: ReadonlySet<number>
   target: number
   pending: number
+  sending: number
   disabled: boolean
   hint: string | null
   onPress: (at: number, clicks: number) => void
@@ -82,10 +83,20 @@ function serverOf(glyph: string, value: string): { state: 'up' | 'down' | 'signi
   return { state: 'up', words: value === '' ? 'つながっています' : value }
 }
 
-type Marked = 'servers' | 'skills' | null
+type Marked = 'servers' | 'skills' | 'settings' | null
+
+function settingCells(line: string): [Label, Label] {
+  const [name, ...rest] = line.replace(CURSOR_MARK, '').trim().split(/\s{2,}/u)
+  return [{ name: settingNameOf(name) }, settingValueOf(rest.join(' '))]
+}
+
+function originalOf(line: string): string | undefined {
+  const name = line.replace(CURSOR_MARK, '').trim().split(/\s{2,}/u)[0]
+  return settingNameOf(name) === name ? undefined : name
+}
 
 function Cells({ line, marked, detail }: { line: string; marked: Marked; detail: string }) {
-  const [name, value] = cellsOf(line)
+  const [name, value] = marked === 'settings' ? settingCells(line) : cellsOf(line)
   const server = marked ? SERVER.exec(name.name) : null
   const status = server && marked === 'servers' ? serverOf(server[1], value.name) : null
   const off = server !== null && marked === 'skills' && server[1] !== '\u2714'
@@ -119,7 +130,8 @@ function ListBlock({
   rows: LineRows
 }) {
   const shown: React.ReactNode[] = []
-  const marked: Marked = screen.title === 'MCP servers' ? 'servers' : screen.title === 'Skills' ? 'skills' : null
+  const marked: Marked =
+    screen.title === 'MCP servers' ? 'servers' : screen.title === 'Skills' ? 'skills' : isSettings(screen) ? 'settings' : null
   let gap = false
   for (let at = start; at < end; at += 1) {
     const raw = screen.lines[at].replace(SIDES, '')
@@ -188,17 +200,25 @@ function ListBlock({
           tabIndex={-1}
           data-testid="relay-line"
           data-on={on}
-          data-pending={line === rows.pending}
+          data-pending={line === rows.pending || line === rows.sending}
           data-scroll-target={on ? '' : undefined}
+          title={marked === 'settings' ? originalOf(raw) : undefined}
           disabled={rows.disabled}
           onClick={(event) => rows.onPress(line, event.detail)}
           className={`relay-line${spaced}`}
         >
           {body}
-          {on && rows.hint !== null && (
-            <span data-testid="relay-line-hint" className="relay-confirm">
-              {rows.hint}
+          {line === rows.sending ? (
+            <span data-testid="relay-pending" className="relay-confirm">
+              送っています
             </span>
+          ) : (
+            on &&
+            rows.hint !== null && (
+              <span data-testid="relay-line-hint" className="relay-confirm">
+                {rows.hint}
+              </span>
+            )
           )}
         </button>,
       )
@@ -283,7 +303,7 @@ function EntryBlock({
           className="relay-search"
         >
           <span className={typed === '' ? 'relay-search-hint' : 'relay-search-typed'}>
-            {typed !== '' ? typed : example ? `例：${value.trim()}` : ''}
+            {typed !== '' ? typed : example ? `例：${value.trim().replace(/^e\.g\.,\s*/u, '').replace(/ or /gu, ' か ')}` : ''}
           </span>
         </button>
       </div>

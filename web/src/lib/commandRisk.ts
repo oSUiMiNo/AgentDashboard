@@ -7,9 +7,11 @@ interface Simple {
   words: string[]
   line: number
   inputs: string[]
+  torn: boolean
 }
 
-const TITLE = 'ファイルを消す命令が入っています'
+const DELETES = 'ファイルを消す命令が入っています'
+const LOST = '元に戻せない命令が入っています'
 const PREFIXES = new Set(['sudo', 'env', 'nohup', 'nice', 'time', 'command', 'exec', 'builtin', 'stdbuf', 'setsid', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!'])
 const VALUE_FLAGS: Record<string, readonly string[]> = {
   sudo: ['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U'],
@@ -20,137 +22,174 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
 }
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash'])
 const DATABASES = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'duckdb', 'bq', 'clickhouse-client', 'sqlcmd'])
-const DROPS = /\b(?:drop|truncate)\s+table\b/i
+const SSH_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w', '-B', '-P'])
+const PRUNABLE = new Set(['system', 'image', 'container', 'volume', 'network', 'builder'])
+const DROPS = /\b(?:drop\s+(?:table|database|schema)\b|truncate\s+(?:table\s+)?["`[\w])/i
+const NAME = /^[\p{L}\p{N}_.+@-][\p{L}\p{N}_.+@ -]*$/u
+const KEYWORDS = new Set(['for', 'case', 'select', 'function'])
 
-function lex(source: string): Simple[] {
+function lex(source: string): { commands: Simple[]; quoted: Simple[] } {
   const commands: Simple[] = []
-  let words: string[] = []
-  let word: string | null = null
+  const quoted: Simple[] = []
   let line = 0
-  let startLine = 0
-  let inputs: string[] = []
-  let heredocs: { delimiter: string; strip: boolean; owner: string[] }[] = []
-  let pendingInput = false
 
-  const endWord = () => {
-    if (word === null) return
-    if (pendingInput) {
-      inputs.push(word)
-      pendingInput = false
-    } else {
-      if (words.length === 0) startLine = line
-      words.push(word)
-    }
-    word = null
-  }
-  const endCommand = () => {
-    endWord()
-    if (words.length > 0) commands.push({ words, line: startLine, inputs })
-    words = []
-    inputs = []
-  }
-  const add = (text: string) => {
-    word = (word ?? '') + text
-  }
+  const read = (from: number, closer: ')' | '`' | null, into: Simple[]): number => {
+    let words: string[] = []
+    let word: string | null = null
+    let startLine = line
+    let inputs: string[] = []
+    let heredocs: { delimiter: string; strip: boolean; owner: string[] }[] = []
+    let pendingInput = false
+    let depth = 0
+    let torn = false
 
-  let at = 0
-  while (at < source.length) {
-    const char = source[at]
-    if (char === '\\') {
-      const next = source[at + 1]
-      if (next === '\n') line += 1
-      else if (next !== undefined) add(next)
-      at += 2
-      continue
-    }
-    if (char === "'") {
-      const end = source.indexOf("'", at + 1)
-      const stop = end < 0 ? source.length : end
-      const inner = source.slice(at + 1, stop)
-      line += inner.split('\n').length - 1
-      add(inner)
-      at = stop + 1
-      continue
-    }
-    if (char === '"') {
-      let inner = ''
-      at += 1
-      while (at < source.length && source[at] !== '"') {
-        if (source[at] === '\\' && at + 1 < source.length) {
-          inner += source[at + 1]
-          at += 2
-          continue
-        }
-        if (source[at] === '\n') line += 1
-        inner += source[at]
-        at += 1
+    const endWord = () => {
+      if (word === null) return
+      if (pendingInput) {
+        inputs.push(word)
+        pendingInput = false
+      } else {
+        if (words.length === 0) startLine = line
+        words.push(word)
       }
-      add(inner)
-      at += 1
-      continue
+      word = null
     }
-    if (char === '#' && word === null) {
-      const end = source.indexOf('\n', at)
-      at = end < 0 ? source.length : end
-      continue
-    }
-    if (char === '<' && source[at + 1] === '<' && source[at + 2] !== '<') {
+    const endCommand = () => {
       endWord()
-      const match = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([^\s;&|<>()]+))/.exec(source.slice(at))
-      if (match) {
-        const bodies: string[] = []
-        heredocs.push({ delimiter: match[2] ?? match[3] ?? match[4], strip: match[1] === '-', owner: bodies })
-        inputs = bodies
-        at += match[0].length
+      if (words.length > 0) into.push({ words, line: startLine, inputs, torn })
+      words = []
+      inputs = []
+      torn = false
+    }
+    const add = (text: string) => {
+      word = (word ?? '') + text
+    }
+
+    let at = from
+    while (at < source.length) {
+      const char = source[at]
+      if (depth === 0 && char === closer) break
+      if (char === '\\') {
+        const next = source[at + 1]
+        if (next === '\n') line += 1
+        else if (next !== undefined) add(next)
+        at += 2
         continue
       }
-    }
-    if (char === '<' || char === '>') {
-      if (word !== null && /^\d$/.test(word)) word = null
-      endWord()
-      while (source[at + 1] === '<' || source[at + 1] === '>' || source[at + 1] === '&') at += 1
-      at += 1
-      while (source[at] === ' ' || source[at] === '\t') at += 1
-      const target = /^[^\s;&|<>()]*/.exec(source.slice(at))?.[0] ?? ''
-      if (char === '<') pendingInput = false
-      at += target.length
-      continue
-    }
-    if (char === '\n') {
-      endCommand()
-      line += 1
-      at += 1
-      while (heredocs.length > 0) {
-        const doc = heredocs.shift()!
-        const body: string[] = []
-        while (at < source.length) {
-          const end = source.indexOf('\n', at)
-          const stop = end < 0 ? source.length : end
-          const text = source.slice(at, stop)
-          at = stop + 1
-          line += 1
-          if ((doc.strip ? text.replace(/^\t+/, '') : text) === doc.delimiter) break
-          body.push(text)
-        }
-        doc.owner.push(body.join('\n'))
+      if (char === "'") {
+        const end = source.indexOf("'", at + 1)
+        const stop = end < 0 ? source.length : end
+        if (end < 0) torn = true
+        const inner = source.slice(at + 1, stop)
+        line += inner.split('\n').length - 1
+        add(inner)
+        at = stop + 1
+        continue
       }
-      continue
-    }
-    if (char === ';' || char === '&' || char === '|' || char === '(' || char === ')' || char === '`') {
-      endCommand()
+      if (char === '"') {
+        let inner = ''
+        at += 1
+        while (at < source.length && source[at] !== '"') {
+          if (source[at] === '\\' && at + 1 < source.length) {
+            inner += source[at + 1]
+            at += 2
+            continue
+          }
+          const substitution = source[at] === '`' ? '`' : source[at] === '$' && source[at + 1] === '(' ? ')' : null
+          if (substitution !== null) {
+            const open = substitution === '`' ? 1 : 2
+            const end = read(at + open, substitution, quoted)
+            inner += source.slice(at, end + 1)
+            at = end + 1
+            continue
+          }
+          if (source[at] === '\n') line += 1
+          inner += source[at]
+          at += 1
+        }
+        if (at >= source.length) torn = true
+        add(inner)
+        at += 1
+        continue
+      }
+      if (char === '#' && word === null) {
+        const end = source.indexOf('\n', at)
+        at = end < 0 ? source.length : end
+        continue
+      }
+      if (char === '<' && source[at + 1] === '<') {
+        if (source[at + 2] === '<') {
+          endWord()
+          pendingInput = true
+          at += 3
+          continue
+        }
+        endWord()
+        const match = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([^\s;&|<>()]+))/.exec(source.slice(at))
+        if (match) {
+          const bodies: string[] = []
+          heredocs.push({ delimiter: match[2] ?? match[3] ?? match[4], strip: match[1] === '-', owner: bodies })
+          inputs = bodies
+          at += match[0].length
+          continue
+        }
+      }
+      if (char === '<' || char === '>') {
+        if (word !== null && /^\d$/.test(word)) word = null
+        endWord()
+        while (source[at + 1] === '<' || source[at + 1] === '>' || source[at + 1] === '&') at += 1
+        at += 1
+        while (source[at] === ' ' || source[at] === '\t') at += 1
+        const target = /^[^\s;&|<>()`]*/.exec(source.slice(at))?.[0] ?? ''
+        at += target.length
+        continue
+      }
+      if (char === '\n') {
+        endCommand()
+        line += 1
+        at += 1
+        while (heredocs.length > 0) {
+          const doc = heredocs.shift()!
+          const body: string[] = []
+          while (at < source.length) {
+            const end = source.indexOf('\n', at)
+            const stop = end < 0 ? source.length : end
+            const text = source.slice(at, stop)
+            const bare = doc.strip ? text.replace(/^\t+/, '') : text
+            if (closer === ')' && bare.startsWith(`${doc.delimiter})`)) {
+              at += text.length - bare.length + doc.delimiter.length
+              break
+            }
+            at = stop + 1
+            line += 1
+            if (bare === doc.delimiter) break
+            body.push(text)
+          }
+          doc.owner.push(body.join('\n'))
+        }
+        continue
+      }
+      if (char === ';' || char === '&' || char === '|' || char === '(' || char === ')' || char === '`') {
+        if (char === '(') depth += 1
+        if (char === ')') depth -= 1
+        endCommand()
+        at += 1
+        continue
+      }
+      if (char === ' ' || char === '\t') {
+        endWord()
+        at += 1
+        continue
+      }
+      add(char)
       at += 1
-      continue
     }
-    if (char === ' ' || char === '\t') {
-      endWord()
-      at += 1
-      continue
-    }
-    add(char)
-    at += 1
+    endCommand()
+    return at
   }
-  endCommand()
-  return commands
+
+  read(0, null, commands)
+  return { commands, quoted }
 }
 
 function baseName(word: string): string {
@@ -194,58 +233,128 @@ function shortFlag(args: readonly string[], letters: RegExp): boolean {
   return args.some((arg) => /^-[^-]/.test(arg) && letters.test(arg.slice(1)))
 }
 
-function destructive(head: string, args: string[]): boolean {
-  if (head === 'rm') return shortFlag(args, /[rRf]/) || args.includes('--recursive') || args.includes('--force')
-  if (head === 'find') {
-    const exec = args.findIndex((arg) => arg === '-exec' || arg === '-execdir')
-    return args.includes('-delete') || (exec >= 0 && baseName(args[exec + 1] ?? '') === 'rm')
-  }
-  if (head === 'git') {
-    const sub = subcommand(args, ['-C', '-c', '--git-dir', '--work-tree'])
-    if (!sub) return false
-    if (sub.name === 'reset') return sub.rest.includes('--hard')
-    if (sub.name === 'clean') return !shortFlag(sub.rest, /n/) && !sub.rest.includes('--dry-run')
-    if (sub.name === 'push') return shortFlag(sub.rest, /f/) || sub.rest.some((arg) => arg.startsWith('--force'))
-    if (sub.name === 'checkout') return sub.rest.includes('--')
-    return false
-  }
-  if (head === 'dd') return args.some((arg) => arg.startsWith('of='))
-  if (head === 'mkfs' || head.startsWith('mkfs.')) return true
-  if (head === 'truncate' || head === 'shred') return true
-  if (head === 'terraform' || head === 'tofu') {
-    const sub = subcommand(args, [])
-    return sub?.name === 'destroy' || (sub?.name === 'apply' && sub.rest.includes('-destroy'))
-  }
-  if (head === 'kubectl') return subcommand(args, ['-n', '--namespace', '--context', '--kubeconfig'])?.name === 'delete'
-  if (head === 'docker' || head === 'podman') {
-    const sub = subcommand(args, ['-H', '--context'])
-    if (!sub) return false
-    if (args.includes('prune')) return true
-    const rest = sub.name === 'container' || sub.name === 'compose' ? subcommand(sub.rest, ['-f', '-p']) : sub
-    return rest !== null && (rest.name === 'rm' || rest.name === 'down') && shortFlag(rest.rest, /v/)
-  }
-  return /^(?:drop|truncate)$/i.test(head) && /^table$/i.test(args[0] ?? '')
+function operands(args: readonly string[]): string[] {
+  return args.filter((arg) => !arg.startsWith('-'))
 }
 
-function riskyLine(source: string, depth: number): number | null {
-  for (const command of lex(source)) {
+function restores(rest: readonly string[]): boolean {
+  const staged = rest.includes('--staged') || shortFlag(rest, /S/)
+  const worktree = rest.includes('--worktree') || shortFlag(rest, /W/)
+  if (staged && !worktree) return false
+  return subcommand(rest, ['-s', '--source']) !== null || rest.includes('--')
+}
+
+type Loss = 'deletes' | 'lost' | null
+
+function lossOfGit(args: readonly string[]): Loss {
+  const sub = subcommand(args, ['-C', '-c', '--git-dir', '--work-tree'])
+  if (!sub) return null
+  const { name, rest } = sub
+  if (name === 'clean') return !shortFlag(rest, /n/) && !rest.includes('--dry-run') ? 'deletes' : null
+  const lost =
+    (name === 'reset' && rest.includes('--hard')) ||
+    (name === 'push' &&
+      (shortFlag(rest, /f/) || rest.some((arg) => arg.startsWith('--force') || arg.startsWith('+')))) ||
+    (name === 'checkout' && (rest.includes('--') || rest.includes('.'))) ||
+    (name === 'restore' && restores(rest)) ||
+    (name === 'branch' &&
+      (shortFlag(rest, /D/) ||
+        ((rest.includes('--delete') || shortFlag(rest, /d/)) && (rest.includes('--force') || shortFlag(rest, /f/))))) ||
+    (name === 'stash' && (rest[0] === 'drop' || rest[0] === 'clear'))
+  return lost ? 'lost' : null
+}
+
+function lossOfDocker(args: readonly string[]): Loss {
+  const sub = subcommand(args, ['-H', '--context'])
+  if (!sub) return null
+  if (PRUNABLE.has(sub.name) && subcommand(sub.rest, [])?.name === 'prune') return 'lost'
+  const rest = sub.name === 'container' || sub.name === 'compose' ? subcommand(sub.rest, ['-f', '-p']) : sub
+  return rest !== null && (rest.name === 'rm' || rest.name === 'down') && shortFlag(rest.rest, /v/) ? 'lost' : null
+}
+
+function lossOf(head: string, args: string[], words: readonly string[]): Loss {
+  if (args.includes('--help') || args.includes('--version')) return null
+  if (head === 'rm' || head === 'rmdir') {
+    if (words.some((word, index) => word === 'command' && /^-[vV]$/.test(words[index + 1] ?? ''))) return null
+    return operands(args).length > 0 || words.some((word) => baseName(word) === 'xargs') ? 'deletes' : null
+  }
+  if (head === 'find') {
+    const exec = args.findIndex((arg) => arg === '-exec' || arg === '-execdir')
+    const runs = exec >= 0 && ['rm', 'rmdir'].includes(baseName(args[exec + 1] ?? ''))
+    return args.includes('-delete') || runs ? 'deletes' : null
+  }
+  if (head === 'shred') return shortFlag(args, /u/) || args.some((arg) => arg.startsWith('--remove')) ? 'deletes' : 'lost'
+  if (head === 'aws') {
+    const service = subcommand(args, ['--profile', '--region', '--endpoint-url', '--output', '--ca-bundle', '--query', '--color'])
+    if (service?.name !== 's3' || args.includes('--dryrun')) return null
+    const verb = subcommand(service.rest, [])?.name
+    return verb === 'rm' || verb === 'rb' ? 'deletes' : null
+  }
+  if (head === 'git') return lossOfGit(args)
+  if (head === 'gh') return args[0] === 'repo' && args[1] === 'delete' ? 'lost' : null
+  if (head === 'dd') return args.some((arg) => arg.startsWith('of=')) ? 'lost' : null
+  if (head === 'mkfs' || head.startsWith('mkfs.') || head === 'truncate') return 'lost'
+  if (head === 'terraform' || head === 'tofu') {
+    const sub = subcommand(args, [])
+    return sub?.name === 'destroy' || (sub?.name === 'apply' && sub.rest.includes('-destroy')) ? 'lost' : null
+  }
+  if (head === 'kubectl') {
+    return subcommand(args, ['-n', '--namespace', '--context', '--kubeconfig'])?.name === 'delete' ? 'lost' : null
+  }
+  if (head === 'docker' || head === 'podman') return lossOfDocker(args)
+  return /^(?:drop|truncate)$/i.test(head) && /^table$/i.test(args[0] ?? '') ? 'lost' : null
+}
+
+function remoteScripts(args: readonly string[], inputs: readonly string[]): string[] {
+  let at = 0
+  while (at < args.length && args[at].startsWith('-')) at += SSH_VALUE_FLAGS.has(args[at]) ? 2 : 1
+  const remote = args.slice(at + 1)
+  const reads = remote.length === 0 || SHELLS.has(baseName(remote[0]))
+  return [remote.join(' '), ...(reads ? inputs : [])]
+}
+
+function riskOf(source: string, depth: number): { line: number; loss: Exclude<Loss, null> } | null {
+  const { commands, quoted } = lex(source)
+  for (const command of [...commands, ...quoted].sort((a, b) => a.line - b.line)) {
     const parsed = commandHead(command.words)
     if (!parsed) continue
     const { head, args } = parsed
-    if (destructive(head, args)) return command.line
-    if (DATABASES.has(head) && [...args, ...command.inputs].some((text) => DROPS.test(text))) return command.line
-    if (depth > 0 && SHELLS.has(head)) {
+    const loss = lossOf(head, args, command.words)
+    if (loss) return { line: command.line, loss }
+    if (DATABASES.has(head) && [...args, ...command.inputs].some((text) => DROPS.test(text))) {
+      return { line: command.line, loss: 'lost' }
+    }
+    if (depth <= 0) continue
+    let scripts: readonly string[] = []
+    if (SHELLS.has(head)) {
       const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg))
-      const scripts = flag >= 0 ? [args[flag + 1] ?? ''] : command.inputs
-      if (scripts.some((script) => riskyLine(script, depth - 1) !== null)) return command.line
+      scripts = flag >= 0 ? [args[flag + 1] ?? ''] : command.inputs
+    } else if (head === 'ssh') {
+      scripts = remoteScripts(args, command.inputs)
+    }
+    for (const script of scripts) {
+      const inner = riskOf(script, depth - 1)
+      if (inner) return { line: command.line, loss: inner.loss }
     }
   }
   return null
 }
 
+export function commandName(command: string): string | null {
+  const first = lex(command.replace(/\r\n?/g, '\n')).commands[0]
+  if (!first) return null
+  const head = commandHead(first.words)?.head
+  if (!head || KEYWORDS.has(head)) return null
+  if (first.torn && head === baseName(first.words[first.words.length - 1])) return null
+  return NAME.test(head) ? head : null
+}
+
 export function commandRisk(command: string): CommandRisk | null {
   const source = command.replace(/\r\n?/g, '\n')
-  const line = riskyLine(source, 2)
-  if (line === null) return null
-  return { title: TITLE, detail: (source.split('\n')[line] ?? '').trim() }
+  const risk = riskOf(source, 2)
+  if (risk === null) return null
+  return {
+    title: risk.loss === 'deletes' ? DELETES : LOST,
+    detail: (source.split('\n')[risk.line] ?? '').trim(),
+  }
 }

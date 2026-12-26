@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AtCandidate } from '@/lib/atCandidates'
 import { AtMenu, visibleStart } from './AtMenu'
 import { MAX_VISIBLE } from './SlashMenu'
+import { moveMouse } from '@/test/mouse'
 
 const 候補 = (path: string, isDir = false): AtCandidate => {
   const clean = path.replace(/\/$/, '')
@@ -68,7 +69,7 @@ describe('@ の候補の一覧', () => {
 
   it('載せた行で onHover が呼ばれる', () => {
     const props = 描く()
-    fireEvent.mouseEnter(screen.getAllByRole('option')[2]!)
+    moveMouse(screen.getAllByRole('option')[2]!, 4)
     expect(props.onHover).toHaveBeenCalledWith(2)
   })
 
@@ -143,7 +144,7 @@ describe('選んでいるパスは必ず見える（レビュー2回目 C3）', 
   it('範囲が動いても、行を指す onHover の番号は候補全体の中の番号', () => {
     const props = 描く({ candidates: 十一, selected: 10 })
     const rows = screen.getAllByRole('option')
-    fireEvent.mouseEnter(rows[rows.length - 1]!)
+    moveMouse(rows[rows.length - 1]!, 4)
     expect(props.onHover).toHaveBeenCalledWith(10)
   })
 

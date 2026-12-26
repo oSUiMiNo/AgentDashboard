@@ -5,9 +5,22 @@ import type { Mock } from 'vitest'
 import { PromptDock } from './PromptDock'
 import type { PendingPrompt, PromptAnswer, SessionMeta } from '@/lib/protocol'
 import { resetDockKeys } from '@/lib/dockKeys'
-import { applyOutboxResult, flushOutbox, outboxHeard, resetPromptOutbox, settlePrompt } from '@/stores/promptOutbox'
+import {
+  applyOutboxResult,
+  flushOutbox,
+  outboxHeard,
+  resetPromptOutbox,
+  settlePrompt,
+  usePromptOutbox,
+} from '@/stores/promptOutbox'
 import { applySessionSnapshot, clearSessions, patchSessionPrompt } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
+
+const touch = vi.hoisted(() => ({ value: false }))
+vi.mock('@/lib/pointer', async (original) => ({
+  ...(await original<typeof import('@/lib/pointer')>()),
+  useCoarsePointer: () => touch.value,
+}))
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 const REQUEST = '9f2c0000000000000000000000000001'
@@ -116,7 +129,7 @@ const plan: PendingPrompt = {
 }
 
 let answerPrompt: Mock<(cardId: string, requestId: string, answer: PromptAnswer) => boolean>
-let reconnectStalled: Mock<() => void>
+let reconnectStalled: Mock<() => boolean>
 let sentOps: (string | undefined)[] = []
 let clock = 1_800_000_000_000
 
@@ -146,12 +159,58 @@ async function next(prompt: PendingPrompt | null) {
 const press = (key: string, extra: object = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...extra })
 
+function tap(element: Element, pointerType = 'mouse') {
+  fireEvent.pointerDown(element, { pointerId: 1, pointerType })
+  fireEvent.pointerUp(element, { pointerId: 1, pointerType })
+  fireEvent.click(element, { detail: 1 })
+}
+
+function stroke(key: string, code = key, on: Element = document.activeElement ?? document.body) {
+  const passed = fireEvent.keyDown(on, { key, code })
+  fireEvent.keyUp(on, { key, code })
+  return passed
+}
+
+function fakeTimers() {
+  vi.useRealTimers()
+  vi.useFakeTimers({ now: clock })
+}
+
+function pass(ms: number) {
+  clock += ms
+  act(() => {
+    vi.advanceTimersByTime(ms)
+  })
+}
+
+function atOnce(change: () => void) {
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+    run(0)
+    return 0
+  })
+  act(change)
+  vi.unstubAllGlobals()
+}
+
+function replace(prompt: PendingPrompt | null) {
+  atOnce(() => patchSessionPrompt(CARD, prompt))
+}
+
+function appear(prompt: PendingPrompt) {
+  act(() => applySessionSnapshot([baseMeta(prompt)]))
+  render(<PromptDock cardId={CARD} />)
+  return screen.findByTestId('prompt-dock')
+}
+
+const SWAPPED_TEXT = '次の確認に替わったばかりなので、送っていません。もう一度押すと決まります'
+const FRESH_TEXT = '出たばかりの確認なので、送っていません。もう一度押すと決まります'
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   later(10_000)
   sentOps = []
   answerPrompt = vi.fn(() => true)
-  reconnectStalled = vi.fn()
+  reconnectStalled = vi.fn(() => true)
   useWsStore.setState({
     status: 'open',
     reconnectStalled,
@@ -163,6 +222,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  touch.value = false
   clearSessions()
   resetPromptOutbox()
   resetDockKeys()
@@ -316,7 +376,7 @@ describe('質問のカード', () => {
     expect(screen.getByRole('tab', { name: '答え済み：果物' })).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('prompt-tab-summary'))
     expect(screen.getByTestId('prompt-submit')).toBeDisabled()
-    expect(screen.getByTestId('prompt-unanswered')).toHaveTextContent('色')
+    expect(screen.getByTestId('prompt-unanswered')).toHaveTextContent('あと1つ選ぶと送れます')
   })
 
   it('複数選択は選んだ順でなく選択肢の順で、まとめて送る', async () => {
@@ -518,7 +578,7 @@ describe('権限確認のカード', () => {
       tool_input: { calendar: 'primary' },
       suggestions: [],
     })
-    expect(screen.getByTestId('decision-kind')).toHaveTextContent('拡張の道具')
+    expect(screen.getByTestId('decision-kind')).toHaveTextContent('外部の道具')
     expect(screen.getByTestId('decision-kind-detail').textContent).toBe('plugin_google_workspace')
     expect(screen.getByTestId('prompt-title').textContent).toBe(operation)
   })
@@ -711,16 +771,19 @@ describe('送り箱と1行', () => {
     fireEvent.click(screen.getByTestId('prompt-allow'))
     act(() => vi.advanceTimersByTime(60_000))
     expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
-    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('回線が不安定です。つながりしだい届けます')
+    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('返事が遅れています。もう一度送っています')
   })
 
-  it('返事が来て確認が消えたら、1行も消える', async () => {
+  it('返事が来て確認が消えたら、✓ の1行を少し見せてから消す', async () => {
     await show(bashPermission)
+    fakeTimers()
     fireEvent.click(screen.getByTestId('prompt-allow'))
     act(() => applyOutboxResult(sentOps[0], true, undefined))
-    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+    expect(sent()).toHaveTextContent('許可しました')
     expect(screen.queryByTestId('prompt-dock')).not.toBeInTheDocument()
-    act(() => patchSessionPrompt(CARD, null))
+    replace(null)
+    pass(420)
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
   })
 
   it('返事を待たずに確認が消えても、1行は残らない', async () => {
@@ -787,6 +850,7 @@ describe('送り箱と1行', () => {
     act(() => applySessionSnapshot([baseMeta(bashPermission)]))
     const view = render(<PromptDock cardId={CARD} />)
     await screen.findByTestId('prompt-dock')
+    later(1_000)
     fireEvent.click(screen.getByTestId('prompt-allow'))
     view.unmount()
     render(<PromptDock cardId={CARD} />)
@@ -809,7 +873,9 @@ describe('送り箱と1行', () => {
     }
     act(() => vi.advanceTimersByTime(1_000))
     act(() => outboxHeard())
-    act(() => vi.advanceTimersByTime(15_000))
+    act(() => vi.advanceTimersByTime(28_999))
+    expect(reconnectStalled).toHaveBeenCalledTimes(4)
+    act(() => vi.advanceTimersByTime(1))
     expect(reconnectStalled).toHaveBeenCalledTimes(4)
     act(() => vi.advanceTimersByTime(3_999))
     expect(reconnectStalled).toHaveBeenCalledTimes(4)
@@ -987,37 +1053,372 @@ describe('キー', () => {
 
   const following: PendingPrompt = { ...bashPermission, request_id: 'request-2' }
 
-  it('連打で出た次の確認は、指が離れて 600ms たつまで、押しても何も起きない（見た目は押せるまま）', async () => {
+  it.each([100, 300, 450])(
+    '入れ替わりから %i ミリ秒おきに押し続けても、800ms を過ぎた最初の押下が通る',
+    async (gap) => {
+      await show(bashPermission)
+      tap(screen.getByTestId('prompt-allow'))
+      replace(following)
+      let since = 0
+      while (answerPrompt.mock.calls.length < 2 && since < 5_000) {
+        later(gap)
+        since += gap
+        tap(screen.getByTestId('prompt-allow'))
+      }
+      expect(answerPrompt).toHaveBeenCalledTimes(2)
+      expect(since).toBe(Math.ceil(800 / gap) * gap)
+    },
+  )
+
+  it('入れ替わりから、キーを 450ms おきに押し続けても、800ms を過ぎた最初の Enter が通る', async () => {
     await show(bashPermission)
-    fireEvent.click(screen.getByTestId('prompt-allow'))
-    await next(following)
-    expect(rows()).toBeInTheDocument()
-    expect(screen.getByTestId('prompt-allow')).toBeEnabled()
-    later(700)
-    fireEvent.click(screen.getByTestId('prompt-allow'))
-    fireEvent.click(screen.getByTestId('prompt-deny-reason-toggle'))
-    expect(screen.queryByTestId('prompt-deny-reason')).not.toBeInTheDocument()
+    stroke('Enter')
+    replace(following)
+    later(450)
+    stroke('Enter')
     expect(answerPrompt).toHaveBeenCalledTimes(1)
-    later(200)
-    fireEvent.click(screen.getByTestId('prompt-allow'))
+    later(450)
+    stroke('Enter')
     expect(answerPrompt).toHaveBeenCalledTimes(2)
   })
 
-  it('連打のキーが押されたままなら、次の確認は離すまで受けない', async () => {
+  it('入れ替わりの前から押していた Enter は、離すまで決まらない。離せばすぐ通る', async () => {
     await show(bashPermission)
-    fireEvent.click(screen.getByTestId('prompt-allow'))
+    tap(screen.getByTestId('prompt-allow'))
     fireEvent.keyDown(document.body, { key: 'Enter', code: 'Enter' })
-    await next(following)
-    later(5_000)
-    press('Enter', { code: 'Enter' })
+    replace(following)
+    later(900)
+    press('Enter', { code: 'Enter', repeat: true })
+    tap(screen.getByTestId('prompt-allow'))
     expect(answerPrompt).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('decision-held')).toHaveTextContent(SWAPPED_TEXT)
     fireEvent.keyUp(document.body, { key: 'Enter', code: 'Enter' })
-    later(599)
-    fireEvent.click(screen.getByTestId('prompt-allow'))
+    tap(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('入れ替わりの前から押していた指は、離したその押下の click も通さない', async () => {
+    await show(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    fireEvent.pointerDown(document.body, { pointerId: 7, pointerType: 'touch' })
+    replace(following)
+    later(900)
+    fireEvent.pointerUp(document.body, { pointerId: 7, pointerType: 'touch' })
+    fireEvent.click(screen.getByTestId('prompt-allow'), { detail: 1 })
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    tap(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('keyup が届かないキーがあっても、入れ替わりから 2秒で受ける', async () => {
+    await show(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    fireEvent.keyDown(document.body, { key: 'F13', code: 'F13' })
+    replace(following)
+    later(1_999)
+    tap(screen.getByTestId('prompt-allow'))
     expect(answerPrompt).toHaveBeenCalledTimes(1)
     later(1)
-    press('Enter', { code: 'Enter' })
+    tap(screen.getByTestId('prompt-allow'))
     expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('3秒より前に押されたまま keyup が届かないキーは、押されていないとみなす', async () => {
+    await show(bashPermission)
+    fireEvent.keyDown(document.body, { key: 'F13', code: 'F13' })
+    later(3_001)
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    later(800)
+    tap(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('初めて出たカードは、350ms の間はクリックを受けず、そのことを出す', async () => {
+    await appear(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    expect(screen.getByTestId('decision-held')).toHaveTextContent(FRESH_TEXT)
+    later(349)
+    tap(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).not.toHaveBeenCalled()
+    later(1)
+    tap(screen.getByTestId('prompt-allow'))
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['クリック', () => tap(screen.getByTestId('prompt-allow'))],
+    ['Enter', () => stroke('Enter')],
+    ['Esc', () => stroke('Escape')],
+    ['数字', () => stroke('1', 'Digit1')],
+  ])('入れ替わった直後の%sは、止めたことを出す', async (_name, act_) => {
+    await show(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    later(100)
+    act_()
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    const held = screen.getByTestId('decision-held')
+    expect(held).toHaveTextContent(SWAPPED_TEXT)
+    expect(held).toHaveAttribute('role', 'status')
+  })
+
+  it.each([
+    ['Enter', () => stroke('Enter')],
+    ['Esc', () => stroke('Escape')],
+  ])('出てすぐの%sは、止めたことを出す', async (_name, act_) => {
+    await appear(bashPermission)
+    later(500)
+    act_()
+    expect(answerPrompt).not.toHaveBeenCalled()
+    expect(screen.getByTestId('decision-held')).toHaveTextContent(FRESH_TEXT)
+  })
+
+  it('断りの1行は 2.5秒で消える。続けて止めたら、そこから数え直す', async () => {
+    await show(bashPermission)
+    fakeTimers()
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    stroke('Enter')
+    pass(500)
+    stroke('Enter')
+    pass(2_499)
+    expect(screen.getByTestId('decision-held')).toBeInTheDocument()
+    pass(1)
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+  })
+
+  it('決まったら、断りの1行はすぐ消える。別の確認にも持ち越さない', async () => {
+    await show(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    stroke('Enter')
+    replace({ ...bashPermission, request_id: 'request-3' })
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+    stroke('Enter')
+    expect(screen.getByTestId('decision-held')).toBeInTheDocument()
+    later(800)
+    stroke('Enter')
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('入れ替わりの 800ms の間だけ、まだ押せない見た目にする。初めてのカードは変えない', async () => {
+    await show(bashPermission)
+    expect(rows()).not.toHaveAttribute('data-arming')
+    fakeTimers()
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    expect(rows()).toHaveAttribute('data-arming', 'true')
+    pass(799)
+    expect(rows()).toHaveAttribute('data-arming', 'true')
+    pass(1)
+    expect(rows()).not.toHaveAttribute('data-arming')
+  })
+
+  it('裏の PJT タブへ回っている間に歯止めが解けても、戻った時に見た目が固まらない', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    const page = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <section data-testid="session-view">
+          <PromptDock cardId={CARD} />
+        </section>
+      </Activity>
+    )
+    const view = render(page('visible'))
+    await screen.findByTestId('prompt-dock')
+    later(1_000)
+    fakeTimers()
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    stroke('Enter')
+    expect(rows()).toHaveAttribute('data-arming', 'true')
+    view.rerender(page('hidden'))
+    pass(5_000)
+    view.rerender(page('visible'))
+    pass(1)
+    expect(rows()).not.toHaveAttribute('data-arming')
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+  })
+
+  it('入力欄が空の時の早すぎる Enter は、改行を入れない。押しっぱなしの分も', async () => {
+    const composer = await withComposer(bashPermission)
+    tap(screen.getByTestId('prompt-allow'))
+    replace(following)
+    composer.focus()
+    expect(fireEvent.keyDown(composer, { key: 'Enter', code: 'Enter' })).toBe(false)
+    expect(fireEvent.keyDown(composer, { key: 'Enter', code: 'Enter', repeat: true })).toBe(false)
+    expect(screen.getByTestId('decision-held')).toBeInTheDocument()
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('指の端末のキー', () => {
+  const allow = () => screen.getByTestId('prompt-allow')
+  const deny = () => screen.getByTestId('prompt-deny')
+
+  beforeEach(() => {
+    touch.value = true
+  })
+
+  it('矢印を押すまで、Enter・Esc は取らず、既定の動きのまま流す', async () => {
+    await show(bashPermission)
+    expect(allow()).toHaveAttribute('data-on', 'false')
+    expect(stroke('Enter')).toBe(true)
+    expect(stroke('Escape')).toBe(true)
+    expect(answerPrompt).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+  })
+
+  it('1回目の矢印は印を出すだけで動かさず、次からは PC と同じ', async () => {
+    await show(bashPermission)
+    stroke('ArrowRight')
+    expect(allow()).toHaveAttribute('data-on', 'true')
+    expect(deny()).toHaveAttribute('data-on', 'false')
+    stroke('ArrowRight')
+    expect(deny()).toHaveAttribute('data-on', 'true')
+    stroke('Enter')
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+  })
+
+  it('画面に触ると、また印を消してキーを取らない。ペンやマウスでは戻さない', async () => {
+    await show(bashPermission)
+    stroke('ArrowDown')
+    fireEvent.pointerDown(document.body, { pointerId: 2, pointerType: 'mouse' })
+    fireEvent.pointerUp(document.body, { pointerId: 2, pointerType: 'mouse' })
+    expect(allow()).toHaveAttribute('data-on', 'true')
+    fireEvent.pointerDown(document.body, { pointerId: 3, pointerType: 'touch' })
+    fireEvent.pointerUp(document.body, { pointerId: 3, pointerType: 'touch' })
+    expect(allow()).toHaveAttribute('data-on', 'false')
+    stroke('Enter')
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+
+  it('入力欄の改行は、矢印を押すまで通る', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    render(
+      <section data-testid="session-view">
+        <PromptDock cardId={CARD} />
+        <textarea data-testid="composer-input" aria-label="指示" />
+      </section>,
+    )
+    await screen.findByTestId('prompt-dock')
+    later(1_000)
+    const composer = screen.getByLabelText('指示')
+    composer.focus()
+    expect(fireEvent.keyDown(composer, { key: 'Enter', code: 'Enter' })).toBe(true)
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+})
+
+describe('送った後の1行', () => {
+  const sent = () => screen.getByTestId('prompt-sent')
+
+  async function sentAllow() {
+    await show(bashPermission)
+    fakeTimers()
+    tap(screen.getByTestId('prompt-allow'))
+  }
+
+  const accept = () =>
+    atOnce(() => {
+      applyOutboxResult(sentOps[0], true, '')
+      patchSessionPrompt(CARD, null)
+      settlePrompt(CARD, null)
+    })
+
+  it('返事が速くても、出始めから 420ms は ✓ の1行を保つ', async () => {
+    await sentAllow()
+    pass(15)
+    accept()
+    expect(sent()).toHaveTextContent('許可しました')
+    expect(sent()).toHaveTextContent('テストを流す')
+    expect(sent()).toHaveAttribute('data-state', 'done')
+    expect(sent().querySelector('.decision-spin')).toBeNull()
+    expect(sent().querySelector('.decision-done')).not.toBeNull()
+    pass(404)
+    expect(sent()).toBeInTheDocument()
+    pass(1)
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+  })
+
+  it('返事が遅くても、✓ は 240ms は見せる', async () => {
+    await sentAllow()
+    pass(600)
+    accept()
+    pass(239)
+    expect(sent()).toHaveTextContent('許可しました')
+    pass(1)
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+  })
+
+  it('次の確認が届いたら、待たずにすぐ次のカードを出す', async () => {
+    await sentAllow()
+    act(() => applyOutboxResult(sentOps[0], true, ''))
+    replace({ ...bashPermission, request_id: 'request-2' })
+    expect(screen.getByTestId('prompt-dock')).toHaveAttribute('data-request', 'request-2')
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+    replace(null)
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+  })
+
+  it('返事が無いまま確認が消えた時は、通ったとは言わない', async () => {
+    await sentAllow()
+    atOnce(() => {
+      patchSessionPrompt(CARD, null)
+      settlePrompt(CARD, null)
+    })
+    pass(50)
+    expect(screen.queryByText('許可しました')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['拒否', bashPermission, 'prompt-deny', '拒否しました'],
+    ['質問', singleQuestion, 'prompt-submit', '答えを送りました'],
+    ['計画の承認', plan, 'prompt-plan-auto', '承認しました'],
+  ])('%sが通ったら、そのことを言い切る', async (_name, prompt, testId, text) => {
+    await show(prompt)
+    tap(screen.getByTestId(testId))
+    accept()
+    expect(sent()).toHaveTextContent(text)
+  })
+
+  it('計画の修正の依頼が通ったら「修正を頼みました」', async () => {
+    await show(plan)
+    tap(screen.getByTestId('prompt-plan-revise-toggle'))
+    fireEvent.change(screen.getByTestId('prompt-plan-revise-message'), { target: { value: '直して' } })
+    tap(screen.getByTestId('prompt-plan-revise-send'))
+    accept()
+    expect(sent()).toHaveTextContent('修正を頼みました')
+  })
+
+  it('線はつながっていて返事が遅い時は「もう一度送っています」、切れていれば回線の文', async () => {
+    await sentAllow()
+    const slow = () =>
+      act(() =>
+        usePromptOutbox.setState((state) => ({
+          entries: { ...state.entries, [REQUEST]: { ...state.entries[REQUEST], slow: true } },
+        })),
+      )
+    slow()
+    expect(sent()).toHaveTextContent('返事が遅れています。もう一度送っています')
+    act(() => {
+      useWsStore.setState({ status: 'closed' })
+    })
+    expect(sent()).toHaveTextContent('回線が不安定です。つながりしだい届けます')
+  })
+
+  it('20秒を過ぎたら「カードに戻す」が出て、押すとカードが戻る', async () => {
+    await sentAllow()
+    expect(screen.queryByTestId('prompt-return')).not.toBeInTheDocument()
+    pass(20_000)
+    const back = screen.getByTestId('prompt-return')
+    expect(back).toHaveClass('decision-chip')
+    expect(back).toHaveTextContent('カードに戻す')
+    tap(back)
+    expect(screen.getByTestId('prompt-dock')).toBeInTheDocument()
+    expect(screen.queryByTestId('prompt-sent')).not.toBeInTheDocument()
   })
 })
 

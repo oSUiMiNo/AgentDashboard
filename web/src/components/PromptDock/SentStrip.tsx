@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
-import { Spinner } from '@/components/DecisionCard/icons'
-import { cancelAnswer, type OutboxEntry } from '@/stores/promptOutbox'
+import { Glyph, Spinner } from '@/components/DecisionCard/icons'
+import { cancelAnswer, returnToCard, type OutboxEntry } from '@/stores/promptOutbox'
 import { useWsStore } from '@/stores/ws'
 
 export interface Fold {
@@ -11,13 +11,14 @@ export interface Fold {
 
 const EASE = 'cubic-bezier(.2,.8,.2,1)'
 
-export function SentStrip({ entry, fold }: { entry: OutboxEntry; fold: Fold | null }) {
+export function SentStrip({ entry, fold, passed }: { entry: OutboxEntry; fold: Fold | null; passed: string | null }) {
   const closed = useWsStore((state) => state.status === 'closed')
   const root = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLSpanElement>(null)
   const mark = useRef<HTMLSpanElement>(null)
   const flying = useRef<HTMLSpanElement>(null)
-  const poor = entry.slow || closed
+  const offline = closed || entry.state === 'queued'
+  const poor = passed === null && (entry.slow || closed)
 
   useLayoutEffect(() => {
     const box = root.current
@@ -63,11 +64,24 @@ export function SentStrip({ entry, fold }: { entry: OutboxEntry; fold: Fold | nu
     <div ref={root} data-testid="prompt-sent" data-state={entry.state} data-request={entry.requestId} className="decision-sent">
       <span ref={ghost} aria-hidden hidden className="decision-ghost" />
       <span ref={mark} aria-hidden className="decision-sent-mark">
-        <Spinner />
+        {passed === null ? (
+          <Spinner />
+        ) : (
+          <span className="decision-done">
+            <Glyph name="ok" width={2.6} />
+          </span>
+        )}
         <span ref={flying} className="decision-flying" />
       </span>
-      <b>{entry.label}を送っています</b>
-      <span className="decision-sent-title" data-poor={poor}>{poor ? '回線が不安定です。つながりしだい届けます' : entry.title}</span>
+      <b>{passed ?? `${entry.label}を送っています`}</b>
+      <span className="decision-sent-title" data-poor={poor}>
+        {!poor ? entry.title : offline ? '回線が不安定です。つながりしだい届けます' : '返事が遅れています。もう一度送っています'}
+      </span>
+      {passed === null && entry.returnable && (
+        <button type="button" data-testid="prompt-return" onClick={() => returnToCard(entry.requestId)} className="decision-chip">
+          カードに戻す
+        </button>
+      )}
       {entry.state === 'queued' && (
         <button type="button" data-testid="prompt-cancel" onClick={() => cancelAnswer(entry.requestId)} className="decision-chip">
           取り消す

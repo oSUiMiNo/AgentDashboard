@@ -1,13 +1,52 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useDecisionGate } from '@/lib/dockKeys'
 import { promptStatusLabel, type CardId, type PendingPrompt, type PromptAnswer } from '@/lib/protocol'
-import { submitAnswer, usePromptOutbox } from '@/stores/promptOutbox'
+import { submitAnswer, usePromptOutbox, type OutboxEntry } from '@/stores/promptOutbox'
 import { useSessionPrompt } from '@/stores/sessions'
 import type { CardProps } from './card'
 import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { QuestionCard } from './QuestionCard'
 import { SentStrip, type Fold } from './SentStrip'
+
+const PASSED_MS = 420
+const PASSED_SEEN_MS = 240
+
+interface Passed {
+  entry: OutboxEntry
+  until: number
+}
+
+function usePassed(cardId: CardId, request: string | null): Passed | null {
+  const [passed, setPassed] = useState<Passed | null>(null)
+  const since = useRef(new Map<string, number>())
+
+  useEffect(
+    () =>
+      usePromptOutbox.subscribe((state, before) => {
+        for (const entry of Object.values(state.entries)) {
+          if (entry.cardId !== cardId) continue
+          const was = before.entries[entry.requestId]
+          if (!was) since.current.set(entry.requestId, Date.now())
+          if (entry.state !== 'done' || was?.state === 'done') continue
+          const now = Date.now()
+          setPassed({ entry, until: Math.max((since.current.get(entry.requestId) ?? now) + PASSED_MS, now + PASSED_SEEN_MS) })
+          since.current.delete(entry.requestId)
+        }
+      }),
+    [cardId],
+  )
+
+  useEffect(() => {
+    if (passed === null) return
+    const timer = setTimeout(() => setPassed(null), Math.max(0, passed.until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [passed])
+
+  const other = passed !== null && request !== null && request !== passed.entry.requestId
+  if (other) setPassed(null)
+  return other ? null : passed
+}
 
 function answerName(answer: PromptAnswer): string {
   switch (answer.kind) {
@@ -37,6 +76,21 @@ function Card(props: CardProps) {
   }
 }
 
+function passedText(answer: PromptAnswer): string {
+  switch (answer.kind) {
+    case 'question':
+      return '答えを送りました'
+    case 'allow':
+      return '許可しました'
+    case 'deny':
+      return '拒否しました'
+    case 'plan_approve':
+      return '承認しました'
+    case 'plan_revise':
+      return '修正を頼みました'
+  }
+}
+
 function foldOf(prompt: PendingPrompt, root: HTMLElement | null, from: Element | null): Fold {
   const card = root?.querySelector<HTMLElement>('[data-testid="prompt-dock"]') ?? null
   const glyph = from?.querySelector('svg') ?? null
@@ -53,7 +107,8 @@ export function PromptDock({ cardId }: { cardId: CardId }) {
   const request = prompt?.request_id ?? null
   const entry = usePromptOutbox((state) => (request === null ? undefined : state.entries[request]))
   const refusal = usePromptOutbox((state) => (request === null ? undefined : state.refusals[request]))
-  const locked = useDecisionGate(cardId, request)
+  const gate = useDecisionGate(cardId, request, false)
+  const passed = usePassed(cardId, request)
   const root = useRef<HTMLDivElement>(null)
   const fold = useRef<Fold | null>(null)
   const hadFocus = useRef(false)
@@ -68,27 +123,32 @@ export function PromptDock({ cardId }: { cardId: CardId }) {
   }, [shown, request])
 
   const answer = (value: PromptAnswer, title: string, draft: unknown, from: Element | null) => {
-    if (!prompt || locked()) return
+    if (!prompt || gate.locked('pointer')) return
     hadFocus.current = root.current?.contains(document.activeElement) === true
     fold.current = foldOf(prompt, root.current, from)
     submitAnswer({ cardId, requestId: prompt.request_id, answer: value, label: answerName(value), title, draft })
   }
 
+  const sending = passed?.entry ?? (prompt && entry && entry.state !== 'done' ? entry : null)
+
   return (
     <>
       <div role="status" aria-live="polite" data-testid="prompt-live" className="sr-only">
-        {!prompt || entry?.state === 'done'
-          ? ''
-          : entry
-            ? `${entry.label}を送っています`
-            : `${promptStatusLabel(prompt.kind)}：答えると Claude が先へ進みます`}
+        {passed
+          ? passedText(passed.entry.answer)
+          : !prompt || entry?.state === 'done'
+            ? ''
+            : entry
+              ? `${entry.label}を送っています`
+              : `${promptStatusLabel(prompt.kind)}：答えると Claude が先へ進みます`}
       </div>
       <div ref={root} className="contents">
-        {prompt && entry && entry.state !== 'done' && (
+        {sending && (
           <SentStrip
-            key={prompt.request_id}
-            entry={entry}
-            fold={fold.current?.requestId === prompt.request_id ? fold.current : null}
+            key={sending.requestId}
+            entry={sending}
+            passed={passed ? passedText(passed.entry.answer) : null}
+            fold={fold.current?.requestId === sending.requestId ? fold.current : null}
           />
         )}
         {prompt && !entry && (
@@ -97,7 +157,7 @@ export function PromptDock({ cardId }: { cardId: CardId }) {
             prompt={prompt}
             restore={refusal?.draft}
             refusal={refusal?.message ?? null}
-            locked={locked}
+            gate={gate}
             onAnswer={answer}
           />
         )}

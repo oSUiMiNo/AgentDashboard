@@ -53,7 +53,7 @@
 }
 
 [data-view='terminal'] .decision-card {
-  --decision-height: min(40dvh, 22rem);
+  --decision-height: max(min(40dvh, 22rem), min(15rem, 64dvh));
 }
 
 .decision-card:focus-visible {
@@ -131,6 +131,17 @@
   line-height: 1.4375rem;
   font-weight: 650;
   letter-spacing: 0.005em;
+}
+
+.decision-title[data-cut='true'] {
+  -webkit-line-clamp: 2;
+}
+
+.decision-full {
+  font-size: 0.875rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .decision-path {
@@ -219,12 +230,44 @@ button.decision-path:hover {
   overscroll-behavior: contain;
 }
 
-.decision-body:empty {
+.decision-body:empty,
+.decision-body:has(> .relay-content:only-child:empty) {
   display: none;
 }
 
 .decision-body > * {
   flex-shrink: 0;
+}
+
+.decision-dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.decision-held {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.375rem);
+  left: 0;
+  z-index: 4;
+  margin: 0;
+  border-radius: 0.6875rem;
+  padding: 0.5rem 0.75rem;
+  background: color-mix(in srgb, var(--foreground) 14%, var(--popover));
+  box-shadow: var(--lift-1), 0 6px 18px rgb(0 0 0 / 45%);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  pointer-events: none;
+  animation: decision-held-in 160ms cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+
+.decision-card > .decision-held {
+  right: 0.875rem;
+  bottom: 0.875rem;
+  left: 0.875rem;
 }
 
 .decision-foot {
@@ -397,6 +440,15 @@ button.decision-path:hover {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
 }
 
+.decision-code-chunk {
+  display: block;
+}
+
+.decision-code-chunk[data-far='true'] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--rows) * 20px);
+}
+
 .decision-code-line {
   display: block;
   min-height: 20px;
@@ -480,12 +532,27 @@ button.decision-path:hover {
   --no-fill: color-mix(in srgb, var(--foreground) 84%, var(--popover));
 }
 
+@property --fill-yes {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+@property --fill-no {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
 .decision-fill {
+  --fill-yes: var(--accent-solid);
+  --fill-no: var(--no-fill);
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(to right, var(--accent-solid) 50%, var(--no-fill) 50%);
+  background: linear-gradient(to right, var(--fill-yes) 50%, var(--fill-no) 50%);
   pointer-events: none;
+  transition: --fill-yes 120ms linear, --fill-no 120ms linear;
 }
 
 .decision-fill[data-on='false'] {
@@ -493,7 +560,7 @@ button.decision-path:hover {
 }
 
 .decision-fill[data-slide='true'] {
-  transition: clip-path 140ms cubic-bezier(0.2, 0, 0, 1);
+  transition: clip-path 140ms cubic-bezier(0.2, 0, 0, 1), --fill-yes 120ms linear, --fill-no 120ms linear;
 }
 
 .decision-col {
@@ -501,6 +568,10 @@ button.decision-path:hover {
   flex-direction: column;
   gap: 0.25rem;
   min-width: 0;
+}
+
+.decision-lone[data-side='no'] {
+  grid-column: 2;
 }
 
 .decision-btn,
@@ -523,6 +594,21 @@ button.decision-path:hover {
   color: color-mix(in srgb, var(--d) 30%, var(--foreground));
   font-size: 0.9375rem;
   font-weight: 650;
+}
+
+.decision-btn-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.decision-btn-note {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 0.9375rem;
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .decision-btn:hover:not(:disabled) {
@@ -555,7 +641,7 @@ button.decision-path:hover {
 }
 
 .decision-btn > svg,
-.decision-btn-label,
+.decision-btn-text,
 .decision-sub > svg,
 .decision-sub-text {
   position: relative;
@@ -677,9 +763,103 @@ button.decision-path:hover {
   font-weight: 650;
 }
 
+.decision-send {
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
 .decision-send:disabled {
   background: color-mix(in srgb, var(--foreground) 7%, var(--popover));
   color: var(--muted-foreground);
+}
+
+.decision-card[data-arming='true'] .decision-fill {
+  --fill-yes: color-mix(in srgb, var(--accent-solid) 34%, var(--popover));
+  --fill-no: color-mix(in srgb, var(--no-fill) 34%, var(--popover));
+}
+
+.decision-card[data-arming='true'] .decision-btn[data-on='true'],
+.decision-card[data-arming='true'] .decision-btn[data-on='true']:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--d) 30%, var(--foreground));
+}
+
+.decision-card[data-arming='true'] .decision-btn[data-on='true'] > svg {
+  color: var(--d);
+}
+
+.decision-card[data-arming='true'] .decision-btn[data-tone='plain'][data-on='true'] {
+  color: var(--foreground);
+}
+
+.decision-card[data-arming='true'] .decision-sub[data-on='true'],
+.decision-card[data-arming='true'] .decision-sub[data-on='true'] code {
+  color: var(--foreground);
+}
+
+.decision-card[data-arming='true'] .decision-sub[data-on='true'] :is(svg, .decision-sub-target) {
+  color: var(--muted-foreground);
+}
+
+.decision-card[data-arming='true'] .decision-send:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-solid) 34%, var(--popover));
+  color: color-mix(in srgb, var(--accent-solid) 30%, var(--foreground));
+}
+
+.decision-card:not([data-arming='true']) .decision-btn[data-on='true']:focus-visible::after,
+.decision-card:not([data-arming='true']) .decision-sub[data-on='true']:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 2;
+  border-radius: 0.5rem;
+  box-shadow: inset 0 0 0 2px var(--ink);
+  pointer-events: none;
+}
+
+.decision-card:not([data-arming='true']) .decision-send:focus-visible:not(:disabled) {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
+}
+
+.decision-card:has(:is(button, a, summary):focus-visible:not(.decision-btn, .decision-sub, .decision-send, .decision-opt)) .decision-kbd {
+  color: color-mix(in srgb, currentColor 40%, transparent);
+  background: transparent;
+}
+
+.decision-card:has(.decision-more) {
+  gap: 0.5rem;
+  padding: 0.625rem;
+}
+
+.decision-card:has(.decision-more) .decision-pair {
+  row-gap: 0.5rem;
+}
+
+.decision-more {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  border: 0;
+  border-radius: 0.5625rem;
+  background: color-mix(in srgb, var(--foreground) 6%, var(--popover));
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+}
+
+.decision-more:hover {
+  background: color-mix(in srgb, var(--foreground) 11%, var(--popover));
+}
+
+.decision-more-mark {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.decision-more[aria-expanded='true'] > .decision-more-mark {
+  rotate: 180deg;
 }
 
 .decision-opts {
@@ -707,8 +887,16 @@ button.decision-path:hover {
   background: color-mix(in srgb, var(--foreground) 9%, var(--popover));
 }
 
-.decision-opt[data-on='true'] {
+.decision-opt[data-on='true']:not([data-multi]) {
   background: color-mix(in srgb, var(--accent-solid) 21%, var(--popover));
+}
+
+.decision-opt[data-multi][aria-checked='true'] {
+  background: color-mix(in srgb, var(--accent-solid) 21%, var(--popover));
+}
+
+.decision-opt[data-multi][data-on='true'] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent-solid) 80%, var(--popover));
 }
 
 .decision-num {
@@ -766,7 +954,8 @@ button.decision-path:hover {
   white-space: pre-wrap;
 }
 
-.decision-opt[data-on='true'] .decision-opt-detail {
+.decision-opt[data-on='true']:not([data-multi]) .decision-opt-detail,
+.decision-opt[data-multi][aria-checked='true'] .decision-opt-detail {
   color: color-mix(in srgb, var(--foreground) 70%, var(--accent-solid));
 }
 
@@ -891,7 +1080,7 @@ button.decision-path:hover {
   white-space: nowrap;
 }
 
-.decision-sent [data-testid='prompt-cancel'] {
+.decision-sent :is([data-testid='prompt-cancel'], [data-testid='prompt-return']) {
   margin-left: auto;
 }
 
@@ -1010,8 +1199,19 @@ button.decision-path:hover {
   color: var(--accent-solid);
 }
 
-.decision-sent-mark[data-flying='true'] > .decision-spin {
+.decision-sent-mark[data-flying='true'] > :is(.decision-spin, .decision-done) {
   visibility: hidden;
+}
+
+.decision-done {
+  display: grid;
+  place-items: center;
+}
+
+.decision-done > svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--accent-solid);
 }
 
 @container decision (max-width: 599px) {
@@ -1023,6 +1223,11 @@ button.decision-path:hover {
 @container decision (max-width: 479px) {
   .decision-kbds {
     display: none;
+  }
+
+  .decision-lone,
+  .decision-lone[data-side='no'] {
+    grid-column: 1 / -1;
   }
 
   .decision-pair {
@@ -1043,6 +1248,13 @@ button.decision-path:hover {
     max-height: 160px !important;
   }
 
+}
+
+@media (pointer: coarse) {
+  .decision-code-spacer {
+    width: 6.25rem;
+    height: 2.5rem;
+  }
 }
 
 @media (pointer: coarse) {
@@ -1076,6 +1288,17 @@ button.decision-path:hover {
   }
 }
 
+@keyframes decision-held-in {
+  from {
+    transform: translateY(6px);
+    clip-path: inset(100% -24px 0 -24px);
+  }
+  to {
+    transform: translateY(0);
+    clip-path: inset(-24px -24px -24px -24px);
+  }
+}
+
 @keyframes decision-spin {
   to {
     transform: rotate(360deg);
@@ -1095,6 +1318,7 @@ button.decision-path:hover {
 @media (prefers-reduced-motion: reduce) {
   .decision-card,
   .decision-card::after,
+  .decision-held,
   .decision-spin {
     animation: none;
   }
@@ -1105,7 +1329,8 @@ button.decision-path:hover {
   }
 }
 
-[data-quiet] :is(.decision-card, .decision-card::after, .decision-spin, .decision-sent) {
+[data-quiet] :is(.decision-card, .decision-held, .decision-spin, .decision-sent),
+[data-quiet] .decision-card::after {
   animation: none;
 }
 

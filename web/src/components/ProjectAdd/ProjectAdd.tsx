@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button'
 import { CloseGlyph, PlusGlyph } from '@/components/ui/glyphs'
 import { FileTypeIcon } from '@/components/ui/fileTypeIcon'
 import { Input } from '@/components/ui/input'
+import { mouseMoved } from '@/lib/pointer'
 import type { ProjectKind } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
 import { sectionText } from '@/lib/sectionText'
@@ -614,7 +615,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
                     className={`flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
                       at === activeIndex ? 'bg-accent' : 'hover:bg-accent/60'
                     }`}
-                    onMouseEnter={() => setSelectedPath(match.path)}
+                    onMouseMove={(event) => mouseMoved(event.nativeEvent) && setSelectedPath(match.path)}
                     onClick={() => choose(match.path)}
                   >
                     <FileTypeIcon className="size-4 shrink-0" type="folder" />

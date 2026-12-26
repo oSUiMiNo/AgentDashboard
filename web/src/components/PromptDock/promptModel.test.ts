@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EMPTY_DRAFT,
   buildQuestionAnswers,
+  cardHead,
   displayToolName,
   draftValues,
   isAnswered,
@@ -171,6 +172,17 @@ describe('許可の候補の言い方', () => {
     expect(label()).toBe('次から聞かない')
   })
 
+  it('毎回聞く候補は、「聞かない」と逆の意味にならない言い方にする', () => {
+    const label = (destination?: string) =>
+      suggestionView({ type: 'addRules', rules: [{ toolName: 'Read' }], behavior: 'ask', destination }).label
+    expect(label('session')).toBe('このセッションの間は毎回聞く')
+    expect(label('localSettings')).toBe('この PJT では毎回聞く')
+    expect(label('projectSettings')).toBe('この PJT では毎回聞く')
+    expect(label('userSettings')).toBe('この PC では毎回聞く')
+    expect(label('cliArg')).toBe('この起動の間は毎回聞く')
+    expect(label()).toBe('次から毎回聞く')
+  })
+
   it('権限モードを変える候補は、モードの綴りでなく画面の表示名で見せ、範囲は下の行', () => {
     expect(suggestionView({ type: 'setMode', mode: 'acceptEdits', destination: 'session' })).toEqual({
       label: '書き換えを自動で許可',
@@ -195,5 +207,18 @@ describe('許可の候補の言い方', () => {
     const view = suggestionView({ type: 'somethingNew', x: 1 })
     expect(view.label).toBe('候補のとおりに許可')
     expect(view.code).toContain('somethingNew')
+  })
+})
+
+describe('説明の無い命令の見出し', () => {
+  const title = (command: string) =>
+    cardHead({ request_id: 'r', kind: 'permission', tool_name: 'Bash', tool_input: { command }, suggestions: [], requested_at: 1 }).title
+
+  it('先頭の記号と引用符を外して実行ファイルの名前を出し、取れなければ決まった言い方にする', () => {
+    expect(title('(cd /x && ls)')).toBe('cd を実行する')
+    expect(title('"my tool" --x')).toBe('my tool を実行する')
+    expect(title('"my')).toBe('コマンドを実行する')
+    expect(title('[ -f a ] && echo ok')).toBe('コマンドを実行する')
+    expect(title('npm run build')).toBe('npm を実行する')
   })
 })

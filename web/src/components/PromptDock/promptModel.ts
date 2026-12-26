@@ -1,5 +1,5 @@
 import type { DecisionIcon } from '@/components/DecisionCard/DecisionCard'
-import { commandHead } from '@/lib/commandRisk'
+import { commandName } from '@/lib/commandRisk'
 import { toDiffSource, type DiffSource } from '@/lib/diff'
 import { permissionModeInfo, type PendingPrompt, type QuestionAnswer } from '@/lib/protocol'
 
@@ -278,6 +278,14 @@ const RULE_LABELS: Record<string, string> = {
   cliArg: 'この起動の間は聞かない',
 }
 
+const ASK_LABELS: Record<string, string> = {
+  session: 'このセッションの間は毎回聞く',
+  localSettings: 'この PJT では毎回聞く',
+  projectSettings: 'この PJT では毎回聞く',
+  userSettings: 'この PC では毎回聞く',
+  cliArg: 'この起動の間は毎回聞く',
+}
+
 export interface SuggestionView {
   label: string
   code: string | null
@@ -340,7 +348,9 @@ export function suggestionView(suggestion: unknown): SuggestionView {
     const rules = Array.isArray(record.rules)
       ? record.rules.map(ruleOf).filter((rule): rule is Rule => rule !== null)
       : []
-    const label = (destination === null ? undefined : RULE_LABELS[destination]) ?? '次から聞かない'
+    const [labels, fallback] =
+      record.behavior === 'ask' ? [ASK_LABELS, '次から毎回聞く'] : [RULE_LABELS, '次から聞かない']
+    const label = (destination === null ? undefined : labels[destination]) ?? fallback
     return { label, ...rulesView(rules) }
   }
   if (type === 'setMode') {
@@ -432,11 +442,6 @@ function hostOf(url: string): string {
   }
 }
 
-function firstCommand(command: string): string | null {
-  const line = command.split('\n').map((text) => text.trim()).find((text) => text !== '' && !text.startsWith('#'))
-  return line ? (commandHead(line.split(/\s+/))?.head ?? null) : null
-}
-
 export function cardHead(prompt: PendingPrompt): CardHead {
   const input = asRecord(prompt.tool_input)
   const name = prompt.tool_name
@@ -450,7 +455,7 @@ export function cardHead(prompt: PendingPrompt): CardHead {
   }
   if (COMMAND_TOOLS.has(name)) {
     const description = asString(input?.description)
-    const head = firstCommand(asString(input?.command) ?? '')
+    const head = commandName(asString(input?.command) ?? '')
     return done('command', 'コマンドの実行', description || (head ? `${head} を実行する` : 'コマンドを実行する'))
   }
   const filePath = asString(input?.file_path) ?? asString(input?.notebook_path)
@@ -482,7 +487,7 @@ export function cardHead(prompt: PendingPrompt): CardHead {
   const mcp = mcpToolParts(name)
   if (mcp) {
     detail.push(mcp.provider)
-    return done('plug', '拡張の道具', mcp.operation)
+    return done('plug', '外部の道具', mcp.operation)
   }
   return done('tool', '道具の実行', name)
 }

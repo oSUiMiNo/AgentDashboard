@@ -230,6 +230,14 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
   font-weight: 600;
 }
 
+.relay-line > .relay-confirm {
+  margin-left: auto;
+}
+
+.relay-line:has(> .relay-confirm) .relay-cell {
+  flex-basis: 8rem;
+}
+
 .relay-still .relay-cell {
   font-weight: 500;
 }
@@ -466,7 +474,47 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
   font-size: 0.75rem;
 }
 
+.relay-arg-long {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.decision-plane.relay-arg-long {
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.relay-rewind {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.relay-rewind p {
+  margin: 0;
+}
+
+.relay-outcome .relay-badge {
+  margin-left: 0.5rem;
+}
+
+.relay-files {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  list-style: disc;
+}
+
 @media (pointer: coarse) {
+  .relay-dock .decision-opt {
+    padding-block: 0.25rem;
+  }
+
   .relay-action .decision-kbd,
   .relay-search .decision-kbd {
     display: none;
@@ -518,7 +566,8 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
 
 .relay-pad {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 0.25rem;
 }
 
@@ -538,7 +587,7 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
   display: none;
 }
 
-.relay-dock[data-sent='true'] > .decision-foot {
+.relay-dock[data-sent='true'] .decision-foot {
   overflow: visible;
 }
 

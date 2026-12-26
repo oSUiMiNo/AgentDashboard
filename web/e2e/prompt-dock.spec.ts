@@ -149,6 +149,7 @@ async function settled(page: Page) {
 }
 
 const PAST_GUARD_MS = 900
+const PAST_FIRST_PRESS_MS = 450
 
 async function openPermission(page: Page, prompt: unknown = PERMISSION) {
   await openDashboard(page)
@@ -369,6 +370,26 @@ test('単独画面：ターミナル表示でも台が出る', async ({ page }) 
   })
 })
 
+test('844×390 の横向きのターミナル表示でも、許可・拒否・ほかの答え方が切れずに全部見える', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 })
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  await showTerminal(page)
+  await deliverPrompt(page, cardId, { ...PERMISSION, tool_input: { command: 'npm test\n'.repeat(12) } })
+  const dock = page.getByTestId('prompt-dock')
+  await expect(dock.getByTestId('decision-more')).toBeVisible()
+  await dock.evaluate(async (el) => { await Promise.allSettled(el.getAnimations().map((a) => a.finished)) })
+  const card = (await dock.boundingBox())!
+  for (const name of ['prompt-allow', 'prompt-deny', 'decision-more']) {
+    const button = dock.getByTestId(name)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    const box = (await button.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(card.y + card.height)
+  }
+})
+
 test('390px：端末の長い計画は台の内側で送り、差分のパスは左にそろえる', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 780 })
   await openDashboard(page)
@@ -383,7 +404,9 @@ test('390px：端末の長い計画は台の内側で送り、差分のパスは
   const area = dock.locator('.decision-body')
   await expect.poll(() => area.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
   expect(await dock.evaluate((el) => el.offsetHeight)).toBeLessThanOrEqual(312)
-  const confirm = dock.getByTestId('prompt-plan-manual')
+  await expect(dock.getByTestId('prompt-plan-manual')).toHaveCount(0)
+  const confirm = dock.getByTestId('decision-more')
+  await expect(confirm).toHaveText('ほかの答え方')
   await expect(confirm).toBeInViewport()
   await area.evaluate((el) => { el.scrollTop = el.scrollHeight })
   expect(await area.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
@@ -606,6 +629,7 @@ test.describe('タッチ', () => {
     await expect(page.getByTestId('dpad')).toHaveCount(0)
 
     await takeSentFrames(page)
+    await page.waitForTimeout(PAST_FIRST_PRESS_MS)
     const deny = (await page.getByTestId('prompt-deny').boundingBox())!
     await page.touchscreen.tap(deny.x + deny.width / 2, deny.y + deny.height / 2)
 
@@ -643,6 +667,7 @@ test('入力欄に1字あると、Enter は台に届かない', async ({ page })
 test('押した瞬間に1行へたたみ、サーバーが黙ったままでも60秒戻らない', async ({ page }) => {
   await page.clock.install()
   await openPermission(page)
+  await page.waitForTimeout(PAST_FIRST_PRESS_MS)
   await page.getByTestId('prompt-allow').click()
   const strip = page.getByTestId('prompt-sent')
   await expect(page.getByTestId('prompt-dock')).toHaveCount(0)
@@ -656,6 +681,7 @@ test('押した瞬間に1行へたたみ、サーバーが黙ったままでも6
 
 test('線が切れているあいだの答えは、つながりしだい同じ op で届く', async ({ page }) => {
   const cardId = await openPermission(page)
+  await page.waitForTimeout(PAST_FIRST_PRESS_MS)
   await cutLine(page)
   await page.getByTestId('prompt-allow').click()
   const strip = page.getByTestId('prompt-sent')
@@ -717,6 +743,35 @@ test('次の確認がすぐ出ても、続けて押しただけでは2件目は�
   await page.waitForTimeout(PAST_GUARD_MS * 2)
   await allow.click()
   await expect.poll(async () => (await answers(page)).map((sent) => sent.request_id)).toEqual(['req-p-1', 'req-p-2'])
+  await acceptAnswer(page, cardId)
+})
+
+test('次の確認が同じ場所に出た後、押し続けても必ず決まり、止めた時は理由が出る', async ({ page }) => {
+  const cardId = await openPermission(page)
+  await page.waitForTimeout(PAST_FIRST_PRESS_MS)
+  const allow = (await page.getByTestId('prompt-allow').boundingBox())!
+  const press = () => page.mouse.click(allow.x + allow.width / 2, allow.y + allow.height / 2)
+  await press()
+  await expect.poll(async () => (await captured(page)).sent.length).toBe(1)
+  await page.evaluate(() => {
+    const box = window as unknown as { __notes: string[] }
+    box.__notes = []
+    new MutationObserver(() => {
+      const note = document.querySelector('[data-testid="decision-held"]')?.textContent
+      if (note && !box.__notes.includes(note)) box.__notes.push(note)
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  await acceptAnswer(page, cardId)
+  await deliverPrompt(page, cardId, { ...PERMISSION, request_id: 'req-p-2' })
+  await page.locator('[data-request="req-p-2"]').waitFor()
+  for (let count = 0; count < 25 && (await captured(page)).sent.length < 2; count += 1) {
+    await press()
+    await page.waitForTimeout(120)
+  }
+  expect((await answers(page)).map((sent) => sent.request_id)).toEqual(['req-p-1', 'req-p-2'])
+  expect(await page.evaluate(() => (window as unknown as { __notes: string[] }).__notes)).toEqual([
+    '次の確認に替わったばかりなので、送っていません。もう一度押すと決まります',
+  ])
   await acceptAnswer(page, cardId)
 })
 

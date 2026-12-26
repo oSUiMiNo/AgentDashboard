@@ -63,7 +63,15 @@ import type {
   SessionStatus,
 } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
-import { applyOutboxResult, flushOutbox, outboxCards, outboxHeard, settlePrompt } from '@/stores/promptOutbox'
+import {
+  STALL_FIRST_MS,
+  applyOutboxResult,
+  flushOutbox,
+  forgetPrompts,
+  outboxCards,
+  outboxHeard,
+  settlePrompt,
+} from '@/stores/promptOutbox'
 import { applyRewindOutcome } from '@/stores/rewind'
 import { useSettingsStore } from '@/stores/settings'
 import {
@@ -227,8 +235,12 @@ interface WsState {
    * カードへ戻す。**送れたら真**（線が切れているときは偽）。
    */
   answerPrompt: (cardId: CardId, requestId: string, answer: PromptAnswer, op?: string) => boolean
-  /** 答えの返事が来ないまま線が黙ったときに、線を捨てて張り直す */
-  reconnectStalled: () => void
+  /**
+   * 答えの返事が来ないまま線が黙ったときに、線を捨てて張り直す。つなぎかけの線と、開いて間もない
+   * 線は捨てない。**張り直したら真**
+   */
+  reconnectStalled: () => boolean
+  resync: () => void
   /**
    * 画面の中継の台から押したキーを送る。**押した中継（`requestedAt`）がまだ出ているときだけ**
    * サーバが端末へ届ける（消えた後のキーが次の画面へ入らない）。**送れたら真**
@@ -284,6 +296,9 @@ interface WsState {
  * React の状態に入れないのは、再レンダリングのたびに繋ぎ直す事故を避けるため。
  */
 let socket: WebSocket | null = null
+let openedAt = 0
+let held: (string | ArrayBuffer)[] | null = null
+let snapshotRun: AbortController | null = null
 
 /**
  * 開いているターミナルの台帳。カードID → 受け取り口と端末の大きさ。
@@ -447,24 +462,27 @@ type SetState = (partial: Partial<WsState>) => void
 
 const SNAPSHOT_TIMEOUT_MS = 20_000
 
-/**
- * `GET /api/sessions` で現在の一覧を取り込む（設計§4 の初期スナップショット）。
- *
- * サーバが居ない状態でも画面は出したいので、失敗しても接続処理は続ける。
- */
-async function loadSnapshot(): Promise<boolean> {
+async function fetchSessions(signal: AbortSignal): Promise<SessionMeta[] | null> {
   try {
-    const response = await fetch('/api/sessions', { signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS) })
+    const response = await fetch('/api/sessions', { signal })
     if (response.status === 401) {
       // **401 は障害ではない。** 入館証が切れただけなので、赤いバナーを出さずに
       // ログイン画面へ戻す（バナーを出しても利用者にできることが無い）
       useAuthStore.getState().markSignedOut()
-      return false
+      return null
     }
     if (!response.ok) {
-      return false
+      return null
     }
-    const list = (await response.json()) as SessionMeta[]
+    return (await response.json()) as SessionMeta[]
+  } catch {
+    // 接続できないこと自体は WebSocket 側の onerror で画面に出る
+    return null
+  }
+}
+
+function applySnapshot(list: SessionMeta[]): boolean {
+  try {
     applySessionSnapshot(list)
     for (const cardId of outboxCards()) {
       settlePrompt(cardId, list.find((meta) => meta.card_id === cardId)?.pending_prompt?.request_id ?? null)
@@ -478,7 +496,46 @@ async function loadSnapshot(): Promise<boolean> {
     void loadProjects()
     return true
   } catch {
-    // 接続できないこと自体は WebSocket 側の onerror で画面に出る
+    return false
+  }
+}
+
+/**
+ * `GET /api/sessions` で現在の一覧を取り込む（設計§4 の初期スナップショット）。
+ *
+ * サーバが居ない状態でも画面は出したいので、失敗しても接続処理は続ける。
+ */
+async function loadSnapshot(set: SetState): Promise<'taken' | 'failed' | 'stale'> {
+  const line = socket
+  snapshotRun?.abort()
+  const run = new AbortController()
+  snapshotRun = run
+  held ??= []
+  const timeout = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS)
+  timeout.addEventListener('abort', () => run.abort(timeout.reason))
+  const list = await fetchSessions(run.signal)
+  if (snapshotRun !== run || socket !== line) return 'stale'
+  snapshotRun = null
+  const taken = list !== null && applySnapshot(list)
+  const waiting = held ?? []
+  held = null
+  for (const data of waiting) deliver(data, set)
+  return taken ? 'taken' : 'failed'
+}
+
+function deliver(data: string | ArrayBuffer, set: SetState) {
+  if (typeof data === 'string') {
+    handleJson(data, set)
+    return
+  }
+  handleBinary(data)
+}
+
+function isAcceptedResult(data: string | ArrayBuffer): boolean {
+  if (typeof data !== 'string' || !data.startsWith('{"t":"prompt_result"')) return false
+  try {
+    return (JSON.parse(data) as { ok?: unknown }).ok === true
+  } catch {
     return false
   }
 }
@@ -613,19 +670,13 @@ async function openSocket(set: SetState) {
   socket = next
   // 全体像と線は並行して開き、全体像を当てるまで届いた便は順番のまま溜める。当てる前に
   // 流すと、遅れて届いたスナップショットが差分より後に適用され、状態が巻き戻って見える
-  let held: (string | ArrayBuffer)[] | null = []
+  held = null
   let missed = false
-  const deliver = (data: string | ArrayBuffer) => {
-    if (typeof data === 'string') {
-      handleJson(data, set)
-      return
-    }
-    handleBinary(data)
-  }
 
   next.onopen = () => {
     if (socket !== next) return
     retryAttempt = 0
+    openedAt = Date.now()
     set({ status: 'open' })
     // 開き直したときに台帳の購読を出し直す。初回は台帳が空なので何も起きない
     resubscribe()
@@ -642,7 +693,7 @@ async function openSocket(set: SetState) {
     // 直接開いたセッションの画面が「探しています」のまま動かない
     if (missed) {
       missed = false
-      void loadSnapshot()
+      void loadSnapshot(set)
     }
   }
 
@@ -673,20 +724,15 @@ async function openSocket(set: SetState) {
     if (socket !== next || next.readyState !== WebSocket.OPEN) return
     outboxHeard()
     const data = event.data as string | ArrayBuffer
-    if (held && !(typeof data === 'string' && data.startsWith('{"t":"prompt_result"'))) {
+    if (held && !isAcceptedResult(data)) {
       held.push(data)
       return
     }
-    deliver(data)
+    deliver(data, set)
   }
 
-  const taken = await loadSnapshot()
-  const waiting: (string | ArrayBuffer)[] = held
-  held = null
-  if (socket !== next) return
-  for (const data of waiting) deliver(data)
-  if (!taken) {
-    if (next.readyState === WebSocket.OPEN) void loadSnapshot()
+  if ((await loadSnapshot(set)) === 'failed') {
+    if (next.readyState === WebSocket.OPEN) void loadSnapshot(set)
     else missed = true
   }
 }
@@ -708,13 +754,19 @@ export const useWsStore = create<WsState>((set) => ({
 
   reconnectStalled: () => {
     const old = socket
-    if (!old || closedByUs) return
+    if (!old || closedByUs || old.readyState !== WebSocket.OPEN || Date.now() - openedAt < STALL_FIRST_MS) return false
     socket = null
     for (const card of transcripts) awaitTranscript(card)
     set({ status: 'closed' })
     old.close()
     report('ws_close', 'WARN', '答えの返事が届かないので WebSocket を張り直します')
     void openSocket(set)
+    return true
+  },
+
+  resync: () => {
+    if (socket?.readyState !== WebSocket.OPEN || snapshotRun) return
+    void loadSnapshot(set)
   },
 
   disconnect: () => {
@@ -726,6 +778,9 @@ export const useWsStore = create<WsState>((set) => ({
     retryAttempt = 0
     socket?.close()
     socket = null
+    snapshotRun?.abort()
+    snapshotRun = null
+    held = null
     terminals.clear()
     for (const card of transcripts) resetTranscript(card)
     transcripts.clear()
@@ -911,7 +966,7 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'session_removed':
       removeSession(message.card_id)
-      settlePrompt(message.card_id, null)
+      forgetPrompts(message.card_id)
       feeds.delete(message.card_id)
       transcripts.delete(message.card_id)
       resetTranscript(message.card_id)

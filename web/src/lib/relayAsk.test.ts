@@ -18,6 +18,19 @@ describe('自分で開いた選択画面かどうか', () => {
     expect(askedHere(CARD)).toBe(false)
   })
 
+  it('窓を開く組み込みの命令だけを、自分で開いたと見る', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1_000)
+    for (const text of ['/compact', '/clear', '/my-skill 引数', '/plugin:run', '/', '/modelx', 'パスは /model です']) {
+      noteCommand(CARD, text)
+      expect(askedHere(CARD), text).toBe(false)
+    }
+    for (const text of ['/model', '/config', '/resume', '/permissions', '/rewind', '/mcp', '/effort high', '/branch']) {
+      forgetAsks()
+      noteCommand(CARD, text)
+      expect(askedHere(CARD), text).toBe(true)
+    }
+  })
+
   it('短い方の期限で、長い方を縮めない', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
     noteCommand(CARD, '/resume')

@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from 'react'
-import { useBornAt, useDockKeys, type DockKey } from '@/lib/dockKeys'
+import { useBornAt, useDockKeys, type DecisionGate, type DockKey } from '@/lib/dockKeys'
 import type { PendingPrompt, PromptAnswer } from '@/lib/protocol'
 import { promptStatusLabel } from '@/lib/protocol'
 
@@ -7,13 +7,13 @@ export interface CardProps {
   prompt: PendingPrompt
   restore: unknown
   refusal: string | null
-  locked: () => boolean
+  gate: DecisionGate
   onAnswer: (answer: PromptAnswer, title: string, draft: unknown, from: Element | null) => void
 }
 
 export function useCardKeys(
   prompt: PendingPrompt,
-  locked: () => boolean,
+  gate: DecisionGate,
   onKey: (key: DockKey, event: KeyboardEvent) => boolean,
 ): RefObject<HTMLElement | null> {
   const panel = useRef<HTMLElement>(null)
@@ -21,7 +21,7 @@ export function useCardKeys(
   useDockKeys(panel, onKey, {
     enabled: true,
     bornAt,
-    locked,
+    gate,
     leaveComposerEsc: prompt.subagent === true || prompt.kind === 'question',
   })
   return panel

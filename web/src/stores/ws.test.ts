@@ -1344,13 +1344,154 @@ describe('答えを待つものの便', () => {
   it('reconnectStalled は線を捨てて張り直し、古い線の知らせは効かない', async () => {
     await カードを1枚立てる()
     const old = latest()
-    useWsStore.getState().reconnectStalled()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(useWsStore.getState().reconnectStalled()).toBe(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(old.readyState).toBe(FakeSocket.CLOSED)
     expect(FakeSocket.instances).toHaveLength(2)
     latest().accept()
     old.drop()
     expect(useWsStore.getState().status).toBe('open')
+  })
+
+  it('reconnectStalled は、開いてから4秒たつまでの線と、つなぎかけの線を捨てない', async () => {
+    await カードを1枚立てる()
+    await vi.advanceTimersByTimeAsync(3_999)
+    expect(useWsStore.getState().reconnectStalled()).toBe(false)
+    expect(FakeSocket.instances).toHaveLength(1)
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(latest().readyState).toBe(FakeSocket.CONNECTING)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useWsStore.getState().reconnectStalled()).toBe(false)
+    expect(FakeSocket.instances).toHaveLength(2)
+    expect(latest().readyState).toBe(FakeSocket.CONNECTING)
+  })
+
+  function 全体像を手で返す() {
+    const asked: Array<{ reply: (list: SessionMeta[]) => void; fail: () => void; signal?: AbortSignal | null }> = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      fetched.push(String(url))
+      if (!String(url).includes('/api/sessions')) {
+        const body = String(url).includes('/api/settings') ? useSettingsStore.getState().settings : []
+        return { ok: true, json: async () => body } as unknown as Response
+      }
+      return new Promise<Response>((resolve) => {
+        asked.push({
+          reply: (list) => resolve({ ok: true, json: async () => list } as unknown as Response),
+          fail: () => resolve({ ok: false, status: 503, json: async () => [] } as unknown as Response),
+          signal: init?.signal,
+        })
+      })
+    })
+    return asked
+  }
+
+  const 確認 = (requestId: string) => ({ ...待ち, request_id: requestId })
+
+  it('古い全体像が、後に取った全体像と便の後に届いても、当てない', async () => {
+    await カードを1枚立てる()
+    const card = getSession(CARD)!
+    const asked = 全体像を手で返す()
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(2_000)
+    latest().accept()
+    expect(asked).toHaveLength(2)
+    asked[1].reply([{ ...card, pending_prompt: null }])
+    await vi.advanceTimersByTimeAsync(0)
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('新しい確認') })
+    asked[0].reply([{ ...card, pending_prompt: 確認('古い確認') }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('新しい確認')
+    expect(asked[0].signal?.aborted).toBe(true)
+  })
+
+  it('張り直し中の断りは全体像を当てた後に流し、消えた確認のカードは戻らない', async () => {
+    await カードを1枚立てる()
+    const card = getSession(CARD)!
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    latest().drop()
+    答える()
+    const asked = 全体像を手で返す()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    const op = (送った答え(latest())[0] as { op: string }).op
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null })
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op, ok: false, message: '答えを待っている確認はありません' })
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
+    expect(usePromptOutbox.getState().entries[REQUEST].state).toBe('sent')
+    asked[0].reply([{ ...card, pending_prompt: null }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
+    expect(usePromptOutbox.getState().entries[REQUEST]).toBeUndefined()
+    expect(getSession(CARD)?.pending_prompt).toBeNull()
+    resetPromptOutbox()
+  })
+
+  it('張り直し中でも、通った結果は全体像を待たずに届く', async () => {
+    await カードを1枚立てる()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 待ち })
+    latest().drop()
+    答える()
+    全体像を手で返す()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    const op = (送った答え(latest())[0] as { op: string }).op
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op, ok: true })
+    expect(usePromptOutbox.getState().entries[REQUEST].state).toBe('done')
+    resetPromptOutbox()
+  })
+
+  it('resync は全体像を取り直し、当てるまで届いた便を溜めて後から流す', async () => {
+    await カードを1枚立てる()
+    const card = getSession(CARD)!
+    const asked = 全体像を手で返す()
+    useWsStore.getState().resync()
+    useWsStore.getState().resync()
+    expect(asked).toHaveLength(1)
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('後の確認') })
+    expect(getSession(CARD)?.pending_prompt ?? null).toBeNull()
+    asked[0].reply([{ ...card, pending_prompt: 確認('全体像の確認') }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('後の確認')
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('その後') })
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('その後')
+  })
+
+  it('取り直しに失敗しても、溜めた便は流す', async () => {
+    await カードを1枚立てる()
+    const asked = 全体像を手で返す()
+    useWsStore.getState().resync()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('溜まった確認') })
+    asked[0].fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt?.request_id).toBe('溜まった確認')
+    expect(asked).toHaveLength(1)
+  })
+
+  it('溜めている間に線が替わったら、古い線の便は捨てる', async () => {
+    await カードを1枚立てる()
+    const card = getSession(CARD)!
+    const asked = 全体像を手で返す()
+    useWsStore.getState().resync()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('古い線の確認') })
+    latest().drop()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().accept()
+    asked[1].reply([{ ...card, pending_prompt: null }])
+    asked[0].reply([{ ...card, pending_prompt: 確認('古い全体像') }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt).toBeNull()
+  })
+
+  it('線が開いていなければ resync は何もしない', async () => {
+    await カードを1枚立てる()
+    latest().drop()
+    const before = snapshots()
+    useWsStore.getState().resync()
+    expect(snapshots()).toBe(before)
   })
 
   it('答えを送っただけでは、台を閉じない（待つものはサーバの便でだけ消える）', async () => {

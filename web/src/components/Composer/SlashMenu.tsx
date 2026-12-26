@@ -28,6 +28,7 @@
  * 色は `color-mix` で**不透明に**混ぜる。
  */
 import { useEffect, useRef } from 'react'
+import { mouseMoved } from '@/lib/pointer'
 import type { SlashCandidate } from '@/lib/slashCandidates'
 import { keepSelectedInView, useMenuRoom } from './useMenuRoom'
 
@@ -179,7 +180,7 @@ export function SlashMenu({
                     : // 選ばれていない行は**地の色そのもの**。塗ると選択の印が効かなくなる
                       { background: 'transparent' }
                 }
-                onMouseEnter={() => onHover(index)}
+                onMouseMove={(event) => mouseMoved(event.nativeEvent) && onHover(index)}
                 // **`onMouseDown` で拾う。** `onClick` だと、その前に入力欄から
                 // 焦点が外れて一覧が閉じ、押したはずの行が消える
                 onMouseDown={(event) => {

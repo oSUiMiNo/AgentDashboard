@@ -17,6 +17,7 @@ export interface RelayAction {
   keyLabel: string
   label: string
   stays?: true
+  verb?: string
 }
 
 export interface RelaySlider {
@@ -50,6 +51,8 @@ export interface ParsedRelay {
   adjust: { label: string } | null
   actions: RelayAction[]
   movement: string[]
+  heading: boolean
+  valued: boolean
 }
 
 const BOUNDARY = /^\s*▔{10,}/u
@@ -72,6 +75,8 @@ const SWITCH = /^(\S(?:.*?\S)?)\s{2,}(\S+)$/u
 const COLUMNS = /\S {2,}\S/u
 const CURSOR_PREFIX = /^\s*(?:[❯›▶]\s+)?/u
 const INDENTED_CURSOR = /^\s+❯/u
+const ENDING_VERBS = new Set(['confirm', 'save', 'select', 'resume', 'submit', 'apply'])
+const HEADED = /^↓\s+to\s+navigate\b/iu
 const ENTRY = /^\s*>(?:\s|$)/u
 export const CHECKED = /^\[[✔x×]\]\s+/u
 export const UNCHECKED = /^\[ \]\s+/u
@@ -443,7 +448,13 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
     if (Object.hasOwn(KEY_LABELS, lower)) {
       const shown = lower === 'space' && checkbox ? '選ぶ・外す' : label
       const stays = lower === 'esc' && STAYING.has(does.toLowerCase())
-      actions.push({ key: lower as RelayKeyName, keyLabel: KEY_LABELS[lower], label: shown, ...(stays && { stays }) })
+      actions.push({
+        key: lower as RelayKeyName,
+        keyLabel: KEY_LABELS[lower],
+        label: shown,
+        verb: does.toLowerCase(),
+        ...(stays && { stays }),
+      })
       continue
     }
     if ([...keys].length === 1) {
@@ -455,6 +466,17 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
   const rank = (key: RelayKeyName) => (key === 'enter' ? 0 : key === 'esc' ? 2 : 1)
   actions.sort((a, b) => rank(a.key) - rank(b.key))
   return { actions, movement, adjust }
+}
+
+function markStaying(actions: RelayAction[], picking: boolean) {
+  const back = actions.some((action) => action.key === 'esc' && action.verb === 'go back')
+  for (const action of actions) {
+    if (action.key === 'space') action.stays = true
+    if (action.key !== 'enter') continue
+    const verb = action.verb ?? ''
+    const choosing = verb === 'confirm' || verb === 'select'
+    if (!ENDING_VERBS.has(verb) || (choosing && picking) || (verb === 'select' && back)) action.stays = true
+  }
 }
 
 function trimRange(lines: string[], start: number, end: number): [number, number] | null {
@@ -596,7 +618,8 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   const after = blocksOf(range, listEnd, end, structured)
 
   const checkbox = options.length > 0 && options.every((option) => option.checked !== null)
-  const footer = readFooter((lone >= 0 ? [lines[lone]] : lines.slice(end)).map((line) => line.trim()).join(' '), structured, checkbox, adjustLabel !== null)
+  const foot = (lone >= 0 ? [lines[lone]] : lines.slice(end)).map((line) => line.trim()).join(' ')
+  const footer = readFooter(foot, structured, checkbox, adjustLabel !== null)
   if (found) {
     footer.adjust = null
     if (found.toggle) {
@@ -615,6 +638,10 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   const entries = lines.slice(top, end).flatMap((line, at) => (ENTRY.test(line) ? [top + at] : []))
   const entry =
     !structured && entries.length === 1 && footer.actions.some((action) => action.key === 'enter') ? entries[0] : -1
+  const valued =
+    !structured &&
+    lines.slice(0, end).some((line, at) => (pressable.includes(at) || CURSOR.test(line)) && COLUMNS.test(line.replace(CURSOR_PREFIX, '').trim()))
+  markStaying(footer.actions, valued || tabs !== null)
 
   return {
     lines: shown,
@@ -645,7 +672,25 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
     adjust: adjustLabel !== null ? { label: adjustLabel } : footer.adjust,
     actions: footer.actions,
     movement: footer.movement,
+    heading: HEADED.test(foot) && !foot.includes('↑/↓'),
+    valued,
   }
+}
+
+export function enterEnds(screen: ParsedRelay): boolean {
+  return screen.actions.some((action) => action.key === 'enter' && action.stays !== true)
+}
+
+export function closesWindow(
+  screen: ParsedRelay,
+  key: RelayKeyName,
+  { whole, searching, byNumber }: { whole: boolean; searching: boolean; byNumber: boolean },
+): boolean {
+  const ends = whole || enterEnds(screen)
+  if (key === 'enter' || key.startsWith('decide@')) return ends
+  if (key === 'esc') return !screen.actions.some((action) => action.key === 'esc' && action.stays)
+  if (key === 'text:s') return !searching && screen.actions.some((action) => action.key === key)
+  return byNumber && ends && /^[1-9]$/u.test(key)
 }
 
 export function hasNumberedOptions(text: string): boolean {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AtCandidate } from '@/lib/atCandidates'
+import { mouseMoved } from '@/lib/pointer'
 import { MAX_VISIBLE } from './SlashMenu'
 import { keepSelectedInView, useMenuRoom } from './useMenuRoom'
 
@@ -76,7 +77,7 @@ export function AtMenu({ candidates, selected, partial, onPick, onHover }: Props
                     }
                   : { background: 'transparent' }
               }
-              onMouseEnter={() => onHover(index)}
+              onMouseMove={(event) => mouseMoved(event.nativeEvent) && onHover(index)}
               onMouseDown={(event) => {
                 event.preventDefault()
                 onPick(candidate)

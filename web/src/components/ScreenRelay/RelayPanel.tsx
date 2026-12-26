@@ -3,7 +3,7 @@ import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/DecisionCard/DecisionPair'
 import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
-import { DOCK_GUARD_MS, useBornAt, useDecisionGate, useDockKeys, type DockKey } from '@/lib/dockKeys'
+import { DOCK_GUARD_MS, HELD_NOTICE_MS, useBornAt, useDecisionGate, useDockKeys, type DockKey } from '@/lib/dockKeys'
 import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 import { useCoarsePointer } from '@/lib/pointer'
 import {
@@ -16,16 +16,18 @@ import {
 import { ASK_BY_KEY_MS, askedHere, noteAsk } from '@/lib/relayAsk'
 import { arrowsBetween, supportedByOldHost } from '@/lib/relayKeys'
 import { readPermissionDialog, subChoiceOf } from '@/lib/relayPermission'
-import { parseRelayScreen, pickOf, spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
+import { closesWindow, parseRelayScreen, pickOf, spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
 import { getCardNotices, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { RelayChoices, RelayLevels } from './RelayChoices'
 import { RelayAdjust, RelayControls } from './RelayControls'
 import { followed, shownIndex, stepFrom, type LocalMark, type MarkItem } from './relayMark'
 import { RelayPermissionBody } from './RelayPermissionBody'
+import { RelayRewindBody, RelayRewindWarning } from './RelayRewindBody'
 import { RelayBlocks, type LineRows } from './RelayRows'
 import { RelayScreenText } from './RelayScreenText'
-import { movementWordsOf, optionWordsOf, permissionHead, RELAY_TITLE, windowHead } from './relayWords'
+import { movementWordsOf, optionWordsOf, permissionHead, RELAY_TITLE, tabNameOf, windowHead } from './relayWords'
+import { readRewindConfirm } from './rewindConfirm'
 import { useClosingHold } from './useClosingHold'
 import { useRelayKeyboard } from './useRelayKeyboard'
 
@@ -44,7 +46,8 @@ export const FADING_NOTE_DELAY_MS = 500
 export const DOUBLE_ENTER_MS = 300
 export const FRESH_MS = DOCK_GUARD_MS
 export const OWN_CHANGE_MS = 1_000
-export const TOO_FRESH = '画面が出たばかりなので、送りませんでした。中身を見てから、もう一度押してください'
+export const SENDING_WAIT = '送っています。返事を待っています'
+export const AIM_WAIT_MS = 1_500
 
 const EDGE_FADE = 20
 const SCROLL_LINE = 40
@@ -206,10 +209,10 @@ function Tabs({
               onClick={(event) => onPick(index, event.detail)}
               className="relay-tab"
             >
-              {tab}
+              {tabNameOf(tab)}
             </button>
           ) : (
-            <span className="relay-tab">{tab}</span>
+            <span className="relay-tab">{tabNameOf(tab)}</span>
           )}
         </li>
       ))}
@@ -249,6 +252,17 @@ interface Asked {
   pick: string
   seq: number
   requestedAt: number
+}
+
+interface Sending {
+  stamp: string
+  index: number
+  seq: number
+}
+
+interface Aimed {
+  pick: string
+  timer: ReturnType<typeof setTimeout>
 }
 
 interface Decided {
@@ -292,6 +306,9 @@ export function LivePanel({
   const [decided, setDecided] = useState<Decided | null>(null)
   const [settled, setSettled] = useState(false)
   const [silent, setSilent] = useState(false)
+  const [sending, setSending] = useState<Sending | null>(null)
+  const [nag, setNag] = useState<string | null>(null)
+  const aimed = useRef<Aimed | null>(null)
   const sent = useRef<number | null>(null)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const notices = useCardNotices(cardId)
@@ -352,8 +369,37 @@ export function LivePanel({
     cardId,
     `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`,
   )
+  const sendingRefusal = sending === null ? undefined : notices.find((notice) => notice.seq > sending.seq)?.message
+  const waiting = sending !== null && sending.stamp === stamp && sendingRefusal === undefined ? sending : null
+  const busy = () => waiting !== null || aimed.current !== null
+  const dropAim = () => {
+    if (aimed.current !== null) clearTimeout(aimed.current.timer)
+    aimed.current = null
+  }
+
+  useEffect(() => () => clearTimeout(aimed.current?.timer), [])
+
+  useEffect(() => {
+    if (sending === null) return
+    const timer = setTimeout(() => setSending(null), PICK_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [sending])
+
+  useLayoutEffect(() => {
+    if (sending === null) return
+    if (sendingRefusal !== undefined) setRefused(sendingRefusal)
+    if (sendingRefusal !== undefined || sending.stamp !== stamp) setSending(null)
+  }, [sending, sendingRefusal, stamp])
+
+  useEffect(() => {
+    if (nag === null) return
+    const timer = setTimeout(() => setNag(null), HELD_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [nag])
 
   useKeptLayoutEffect(() => {
+    dropAim()
+    setSending(null)
     sent.current = null
     setAsked(null)
     setWanted((before) => (Object.keys(before).length === 0 ? before : {}))
@@ -449,7 +495,8 @@ export function LivePanel({
     stopSync()
     const item = items[index]
     const from = sent.current ?? cursorAt
-    if (!item || cursorAt < 0 || index === from) return
+    const heading = extended && screen.heading
+    if (!item || cursorAt < 0 || (index === from && !heading) || (heading && aimed.current?.pick === item.pick)) return
     const keys = extended ? [pickKey(item.line, item.pick)] : arrowsBetween(from, index)
     if (ask('row', index, item.pick, keys)) sent.current = index
   }
@@ -473,13 +520,14 @@ export function LivePanel({
     setMark({ pick: item.pick, line: item.line, place, follow })
   }
 
-  const closes = (key: RelayKeyName) =>
-    key === 'enter' ||
-    (key === 'esc' && !screen.actions.some((action) => action.key === 'esc' && action.stays)) ||
-    key.startsWith('decide@') ||
-    (key === 'text:s' && !searching && screen.actions.some((action) => action.key === key))
-  const press = (key: RelayKeyName) => {
+  const press = (key: RelayKeyName, at = shown) => {
     if (fading) return
+    const committing =
+      /^(decide|toggle)@/u.test(key) || ((key === 'enter' || key === 'space') && screen.actions.some((action) => action.key === key))
+    if (committing && busy()) {
+      setNag(stamp)
+      return
+    }
     if (key === 'enter' || key.startsWith('decide@')) {
       const now = performance.now()
       if (now - entered.current < DOUBLE_ENTER_MS) return
@@ -488,17 +536,26 @@ export function LivePanel({
     if (!key.startsWith('decide@') && key !== 'esc') flush()
     stopSync()
     setAsked(null)
-    const closing = closes(key) || (structured && screen.cursor < 0 && !searching && /^[1-9]$/u.test(key))
+    const closing = closesWindow(screen, key, {
+      whole: permission !== null || special !== null,
+      searching,
+      byNumber: structured && screen.cursor < 0 && !searching,
+    })
     const seq = latestSeq()
-    if (transmit(key) && closing) {
-      if (extended) hold.start()
-      const focused = document.activeElement
-      if (focused !== input.current && panel.current?.contains(focused)) panel.current.focus({ preventScroll: true })
-      setDecided({ seq, shape, stamp })
+    if (!transmit(key)) return
+    if (!closing) {
+      if (committing) setSending({ stamp, index: at, seq })
+      return
     }
+    if (extended) hold.start()
+    const focused = document.activeElement
+    if (focused !== input.current && panel.current?.contains(focused)) panel.current.focus({ preventScroll: true })
+    setDecided({ seq, shape, stamp })
   }
 
+  const headed = extended && !structured && screen.heading
   const lineAct = (['enter', 'space'] as const).find((key) => screen.actions.some((action) => action.key === key))
+  const rowsDecide = !structured && items.length > 0 && shown >= 0 && (lineAct === 'space' || screen.heading)
   const toggle = (index: number) => {
     const option = screen.options[index]
     if (!extended || !option) {
@@ -518,11 +575,38 @@ export function LivePanel({
       setWanted((before) => ({ ...before, [option.pick]: next }))
     }
   }
+  const aim = (index: number) => {
+    const item = items[index]
+    if (fading || !item) return
+    if (busy()) {
+      setNag(stamp)
+      return
+    }
+    const seq = latestSeq()
+    markAt(index)
+    stopSync()
+    if (!(pending?.kind === 'row' && pending.pick === item.pick)) {
+      if (!ask('row', index, item.pick, [pickKey(item.line, item.pick)])) return
+      sent.current = index
+    }
+    aimed.current = {
+      pick: item.pick,
+      timer: setTimeout(() => {
+        aimed.current = null
+        setSending(null)
+      }, AIM_WAIT_MS),
+    }
+    setSending({ stamp, index, seq })
+  }
   const decide = (index: number) => {
     if (fading) return
     const item = items[index]
     if (!item || (screen.checkbox && structured)) {
       press('enter')
+      return
+    }
+    if (headed && cursorAt >= 0) {
+      aim(index)
       return
     }
     if (structured && cursorAt < 0) {
@@ -534,16 +618,40 @@ export function LivePanel({
     const act = structured ? 'enter' : lineAct
     if (!act) return
     if (atomic && cursorAt >= 0) {
-      press(`${act === 'space' ? 'toggle' : 'decide'}@${screen.offset + item.line}:${item.pick}`)
+      press(`${act === 'space' ? 'toggle' : 'decide'}@${screen.offset + item.line}:${item.pick}`, index)
       return
     }
     if (index === (sent.current ?? cursorAt) && rowPending < 0) {
-      press(act)
+      press(act, index)
       return
     }
     markAt(index)
     syncTo(index)
   }
+  const confirm = () => {
+    if (headed && shown >= 0) aim(shown)
+    else if (shown >= 0 && (structured || lineAct === 'enter' || rowsDecide)) decide(shown)
+    else press('enter')
+  }
+  const tap = (key: RelayKeyName) => {
+    if (!gate.locked('pointer')) press(key)
+  }
+  const pad = (key: RelayKeyName) => {
+    if (key !== 'enter') press(key)
+    else if (!gate.locked('pointer')) confirm()
+  }
+
+  useLayoutEffect(() => {
+    const aiming = aimed.current
+    if (aiming === null) return
+    if (items[shown]?.pick !== aiming.pick) {
+      dropAim()
+      setSending(null)
+    } else if (!screen.heading && lineAct && items[cursorAt]?.pick === aiming.pick) {
+      dropAim()
+      decide(cursorAt)
+    }
+  }, [stamp, shown])
 
   const here = (label: string) => `${place}:${label}`
   const arm = (label: string, clicks: number) => {
@@ -554,8 +662,9 @@ export function LivePanel({
     const item = items[index]
     if (fading || clicks > 1 || !item) return
     const same = index === shown
-    const locked = gate()
-    const again = !locked && arm(item.pick, clicks)
+    const deciding = (same && (clicks === 0 || armed === here(item.pick))) || (screen.checkbox && structured)
+    const locked = deciding && gate.locked('pointer')
+    const again = !locked && !gate.arming && arm(item.pick, clicks)
     if (structured && cursorAt < 0) {
       markAt(index)
       const option = screen.options[index]
@@ -603,14 +712,10 @@ export function LivePanel({
     press(direction)
   }
   const strike = (key: RelayKeyName) => {
-    if (fading) return
-    const steering = STEERS.has(key)
-    if (collapsed) return
-    if (!steering && performance.now() - fresh.current < FRESH_MS) {
-      setRefused(TOO_FRESH)
-      return
-    }
-    if ((key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)) && gate()) return
+    if (fading || collapsed) return
+    const deciding = key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)
+    const young = !STEERS.has(key) && performance.now() - fresh.current < FRESH_MS
+    if ((deciding || young) && gate.locked('key', young)) return
     if ((key === 'up' || key === 'down') && items.length > 0 && cursorAt >= 0) {
       move(key)
       return
@@ -629,7 +734,11 @@ export function LivePanel({
         return
       }
     }
-    if (key === 'enter' && shown >= 0 && (structured || lineAct === 'enter')) {
+    if ((key === 'enter' || key === 'space') && headed && shown >= 0) {
+      aim(shown)
+      return
+    }
+    if (key === 'enter' && shown >= 0 && (structured || lineAct !== undefined)) {
       decide(shown)
       return
     }
@@ -680,7 +789,7 @@ export function LivePanel({
   useDockKeys(panel, onDockKey, {
     enabled: !fading && !collapsed,
     bornAt: invited && bornAt === firstBorn ? 0 : bornAt,
-    locked: gate,
+    gate,
     leaveComposerEsc: permission?.agentType != null,
   })
 
@@ -717,11 +826,12 @@ export function LivePanel({
     lines: new Set(extended ? screen.pressable : []),
     target: markedLine,
     pending: rowPending >= 0 ? (items[rowPending]?.line ?? -1) : -1,
+    sending: waiting !== null && !structured ? (items[waiting.index]?.line ?? -1) : -1,
     disabled: fading,
     onPress: pressLine,
-    onSearch: extended && screen.search && screen.actions.some((action) => action.key === 'text:/') ? () => press('text:/') : null,
+    onSearch: extended && screen.search && screen.actions.some((action) => action.key === 'text:/') ? () => tap('text:/') : null,
     hint:
-      shown >= 0 && lineAct && armed === here(items[shown]?.pick ?? '')
+      shown >= 0 && (lineAct || screen.heading) && armed === here(items[shown]?.pick ?? '')
         ? `${againWords}${lineAct === 'space' ? '切り替え' : '決定'}`
         : null,
   }
@@ -732,14 +842,23 @@ export function LivePanel({
 
   const enterAction = screen.actions.find((action) => action.key === 'enter')
   const escAction = screen.actions.find((action) => action.key === 'esc')
-  const paired = permission !== null || structured || enterAction !== undefined
+  const paired = permission !== null || structured || enterAction !== undefined || rowsDecide
   const actions = screen.actions.filter(
     (action) =>
-      (extended || supportedByOldHost(action.key)) && !(paired && (action.key === 'enter' || action.key === 'esc')),
+      (extended || supportedByOldHost(action.key)) &&
+      !(paired && (action.key === 'enter' || action.key === 'esc')) &&
+      !(rowsDecide && lineAct === 'space' && action.key === 'space'),
   )
+  const current = rowsDecide ? screen.lines[markedLine]?.replace(/^\s*\u276F?\s*/u, '').trim().split(/\s{2,}/u)[1] : undefined
+  const doing =
+    lineAct === 'space'
+      ? '切り替える'
+      : (enterAction?.label ??
+        (current === undefined ? '決める' : /^(on|off|true|false)$/u.test(current) ? '切り替える' : '開く'))
+  const waitingNote = waiting !== null && !items[waiting.index] ? '送っています' : undefined
 
   const pressPair = (index: number) => () => {
-    if (gate()) return
+    if (gate.locked('pointer')) return
     markAt(index)
     decide(index)
   }
@@ -764,6 +883,8 @@ export function LivePanel({
           yes={{ label: '許可', testId: 'relay-option', disabled: fading, onDecide: pressPair(yesAt), subs }}
           no={{ label: '拒否', testId: 'relay-option', tone: 'deny', disabled: fading, onDecide: pressPair(noAt) }}
           cursor={cursor}
+          hideEsc={permission.agentType != null}
+          onFocusSide={(side) => markAt(side === 'yes' ? yesAt : side === 'no' ? noAt : subAt[side.sub])}
         />
       )
     }
@@ -796,19 +917,19 @@ export function LivePanel({
             subs,
           }}
           cursor={shown === yesAt ? 'yes' : shown === noAt ? 'no' : restAt.includes(shown) ? { side: 'no', sub: restAt.indexOf(shown) } : null}
+          onFocusSide={(side) => markAt(side === 'yes' ? yesAt : side === 'no' ? noAt : restAt[side.sub])}
         />
       )
     }
     return (
       <DecisionPair
         yes={{
-          label: enterAction?.label ?? '決める',
+          label: doing,
           testId: 'relay-decide',
           disabled: fading,
+          note: waitingNote,
           onDecide: () => {
-            if (gate()) return
-            if (shown >= 0 && (structured || lineAct === 'enter')) decide(shown)
-            else press('enter')
+            if (!gate.locked('pointer')) confirm()
           },
         }}
         no={{
@@ -816,7 +937,7 @@ export function LivePanel({
           testId: 'relay-cancel',
           tone: 'plain',
           disabled: fading,
-          onDecide: () => press('esc'),
+          onDecide: () => tap('esc'),
         }}
         cursor="yes"
       />
@@ -829,6 +950,7 @@ export function LivePanel({
   const toggles = rest.filter((action) => action.label.includes('切り替え'))
   const others = rest.filter((action) => !action.label.includes('切り替え') && !(rows.onSearch && action.key === 'text:/'))
   const listed = permission === null && special === null && structured
+  const rewind = permission ? null : readRewindConfirm(screen, relay.text)
 
   return (
     <DecisionCard
@@ -841,6 +963,8 @@ export function LivePanel({
       path={head.path}
       tone={warned || plain?.warn ? 'warn' : 'plain'}
       aside={onClose ? <CloseButton onClose={onClose} /> : undefined}
+      arming={gate.arming}
+      held={gate.held ?? (nag === stamp ? SENDING_WAIT : null)}
       sectionProps={{
         ref: panel,
         className: 'relay-dock',
@@ -886,26 +1010,31 @@ export function LivePanel({
                 </p>
               )}
               {fading && <FadingNote />}
-              {screen.adjust && !tabbing && <RelayAdjust label={screen.adjust.label} disabled={fading} onKey={press} />}
+              {screen.adjust && !tabbing && <RelayAdjust label={screen.adjust.label} disabled={fading} onKey={tap} />}
               <RelayControls
                 testId="relay-toggles"
                 actions={toggles}
                 movement={[]}
                 padded={coarse && !structured && slider === null && permission === null}
+                padDecides={!paired}
+                padTurns={!screen.adjust || tabbing}
                 paired
                 disabled={fading}
                 searching={searching}
-                onKey={press}
+                onKey={tap}
+                onPad={pad}
               />
               {pair()}
               <RelayControls
                 actions={others}
                 movement={movement}
                 padded={false}
+                padDecides={false}
+                padTurns={false}
                 paired={paired}
                 disabled={fading}
                 searching={searching}
-                onKey={press}
+                onKey={tap}
               />
             </>
           )}
@@ -917,6 +1046,27 @@ export function LivePanel({
           <Note note={note} />
           {permission ? (
             <RelayPermissionBody permission={permission} />
+          ) : rewind ? (
+            <>
+              <RelayRewindBody rewind={rewind} />
+              <RelayRewindWarning rewind={rewind} />
+              {listed && (
+                <RelayChoices
+                  screen={screen}
+                  label={head.title}
+                  target={shown}
+                  pending={rowPending}
+                  sending={waiting?.index ?? -1}
+                  checkedOf={() => false}
+                  disabled={fading}
+                  revealable={!fading && screen.cursor >= 0}
+                  special={special}
+                  hintOf={hintOf}
+                  onPick={pick}
+                  onReveal={reveal}
+                />
+              )}
+            </>
           ) : (
             <>
               <Tabs
@@ -970,6 +1120,7 @@ export function LivePanel({
                   label={head.title}
                   target={shown}
                   pending={rowPending}
+                  sending={waiting !== null && structured ? waiting.index : -1}
                   checkedOf={(option) => wanted[option.pick] ?? option.checked === true}
                   disabled={fading}
                   revealable={!fading && screen.cursor >= 0}

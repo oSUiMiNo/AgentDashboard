@@ -15,6 +15,7 @@ const fixtures = ['v2.1.358/screens', 'v2.1.354/screens', 'v2.1.353/screens', 'v
     .map((file) => ({ folder, name: file.slice(0, -'.txt'.length) })),
 )
 const windows = fixtures.filter(({ name }) => !COMPOSER_SCREENS.test(name))
+const NEW = ['permission-rule-add', 'permissions-heading', 'permissions-list', 'sandbox-list', 'settings-auto-compact-window', 'settings-config-open', 'settings-config-toggle']
 const composers = fixtures.filter(({ name }) => COMPOSER_SCREENS.test(name))
 
 const LEFTOVERS: [string, RegExp][] = [
@@ -25,6 +26,10 @@ const LEFTOVERS: [string, RegExp][] = [
   ['省略の行', /more lines|lines? hidden/iu],
   ['足元の英語', /tab to amend|esc to (cancel|close)|enter to (confirm|select|submit)/iu],
   ['状態の字', /[\u2718\u2714\u25EF]/u],
+  ['巻き戻しの英語', /The conversation|The code (will|has)|Messages (after|before)|Summarizing|Restore to the point|Restored files|Summarize up to/u],
+  ['道具の窓の英語', /Claude wants|only allowing|Use skill|Claude may use|About the|Tool use|\(MCP\)|allow reading from/u],
+  ['設定の名前', /Auto-compact|Show tips|Reduce motion|Thinking mode|Session recap|Rewind code|Verbose output|Default permission mode|Theme mode|Copy on select|Editor mode|Local notifications|Output style|ANSI colors|New custom theme|For complex work|For your toughest|Most efficient|Fastest for/u],
+  ['タブの英語', /^(Recently blocked|Auto mode|Workspace|Installed|Built-in|Marketplaces|Overrides|Discover)$/mu],
   ['英語の決まり文句', /\b(seconds?|minutes?|days?|weeks?) ago\b|No code changes|Code changes unknown|files changed/u],
 ]
 
@@ -70,7 +75,8 @@ beforeEach(() => resetDockKeys())
 describe('実物の窓の写しを、全部カードで出す', () => {
   it('写しが揃っている', () => {
     expect(windows.length).toBeGreaterThan(20)
-    expect(windows.filter(({ name }) => /^permission(?!s)/u.test(name)).length).toBeGreaterThanOrEqual(8)
+    expect(windows.filter(({ name }) => /^permission(?!s)/u.test(name)).length).toBeGreaterThanOrEqual(17)
+    expect(windows.map(({ name }) => name)).toEqual(expect.arrayContaining(NEW))
   })
 
   it('どの窓の写しも、端末の線・英語の決まり文句・切れ端の見出し・括弧の補足を残さない', () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { hasNumberedOptions, parseRelayScreen, pickOf } from './relayScreen'
+import { enterEnds, hasNumberedOptions, parseRelayScreen, pickOf } from './relayScreen'
 
 const fixture = (path: string) => readFileSync(resolve(__dirname, '../../../fixtures', path), 'utf8')
 const v354 = (name: string) => parseRelayScreen(fixture(`v2.1.354/screens/${name}.txt`))
@@ -365,5 +365,57 @@ describe('本物の画面で足した読み取り', () => {
   it('カーソルも上下の案内も無い画面は、台の中を送る。上下の案内があれば端末へ送る', () => {
     expect(parseRelayScreen('  Settings  Status  Config\n\n  Version: 1\n\n  ←/→ to switch · Esc to close').scrolls).toBe(true)
     expect(parseRelayScreen('  Stats\n\n  Total: 1\n\n  ↑/↓ to scroll · Esc to close').scrolls).toBe(false)
+  })
+})
+
+describe('見出しに焦点がある窓・閉じる Enter', () => {
+  const screen = (path: string) => parseRelayScreen(fixture(path))
+
+  it.each([
+    ['v2.1.354/screens/settings-config.txt', true],
+    ['v2.1.354/screens/permissions.txt', true],
+    ['v2.1.358/screens/permissions-heading.txt', true],
+    ['v2.1.358/screens/sandbox.txt', true],
+    ['v2.1.358/screens/permissions-list.txt', false],
+    ['v2.1.358/screens/sandbox-list.txt', false],
+    ['v2.1.358/screens/settings-config-toggle.txt', false],
+    ['v2.1.358/screens/settings-config-open.txt', false],
+    ['v2.1.354/screens/mcp.txt', false],
+    ['v2.1.354/screens/select-model.txt', false],
+  ])('%s の見出しの焦点は %s', (path, heading) => {
+    expect(screen(path).heading).toBe(heading)
+  })
+
+  it.each([
+    ['v2.1.354/screens/select-model.txt', true],
+    ['v2.1.354/screens/select-effort.txt', true],
+    ['v2.1.354/screens/theme.txt', true],
+    ['v2.1.354/screens/resume.txt', true],
+    ['v2.1.353/screens/rewind-options-edit.txt', true],
+    ['v2.1.358/screens/settings-auto-compact-window.txt', false],
+    ['v2.1.358/screens/trust-folder.txt', true],
+    ['v2.1.232/screens/multi-select.txt', true],
+    ['v2.1.353/screens/rewind-menu-short.txt', false],
+    ['v2.1.354/screens/mcp.txt', false],
+    ['v2.1.354/screens/memory.txt', false],
+    ['v2.1.354/screens/settings-config.txt', false],
+    ['v2.1.358/screens/settings-config-open.txt', false],
+    ['v2.1.358/screens/permissions-list.txt', false],
+    ['v2.1.358/screens/sandbox-list.txt', false],
+    ['v2.1.358/screens/vscode-welcome.txt', false],
+    ['v2.1.358/screens/plugin-discover.txt', false],
+    ['v2.1.358/screens/export.txt', false],
+    ['v2.1.358/screens/hooks.txt', false],
+    ['v2.1.358/screens/add-dir.txt', false],
+  ])('%s の Enter で窓が終わるのは %s', (path, ends) => {
+    expect(enterEnds(screen(path))).toBe(ends)
+  })
+
+  it('値の列がある窓を見分ける', () => {
+    expect(screen('v2.1.358/screens/settings-config-toggle.txt').valued).toBe(true)
+    expect(screen('v2.1.354/screens/settings-config.txt').valued).toBe(true)
+    expect(screen('v2.1.358/screens/permissions-list.txt').valued).toBe(false)
+    expect(screen('v2.1.358/screens/sandbox-list.txt').valued).toBe(false)
+    expect(screen('v2.1.358/screens/settings-auto-compact-window.txt').valued).toBe(false)
   })
 })

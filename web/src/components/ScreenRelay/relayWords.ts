@@ -43,6 +43,11 @@ const TITLES: [RegExp, string][] = [
   [/^Dynamic workflows$/u, 'ワークフロー'],
   [/^Help$/u, '使い方'],
   [/^Get the Claude app on your phone$/u, 'スマホに Claude を入れる'],
+  [/^Auto-compact window$/u, '自動の要約を始める大きさ'],
+  [/^Add allow permission rule$/u, '許可のきまりを足す'],
+  [/^Add ask permission rule$/u, '毎回聞くきまりを足す'],
+  [/^Add deny permission rule$/u, '断るきまりを足す'],
+  [/^Welcome to Claude Code for VS Code$/u, 'VS Code 用の Claude Code へようこそ'],
 ]
 
 const OPTIONS: Record<string, string> = {
@@ -60,6 +65,15 @@ const OPTIONS: Record<string, string> = {
   'Restore conversation': '会話だけを戻す',
   'Restore code': 'ファイルだけを戻す',
   'Summarize from here': 'ここから先を要約する',
+  'Summarize up to here': 'ここまでを要約する',
+  'Dark mode': '暗い画面',
+  'Light mode': '明るい画面',
+  'Dark mode (colorblind-friendly)': '暗い画面・色を見分けやすい配色',
+  'Light mode (colorblind-friendly)': '明るい画面・色を見分けやすい配色',
+  'Dark mode (ANSI colors only)': '暗い画面・端末の色だけ',
+  'Light mode (ANSI colors only)': '明るい画面・端末の色だけ',
+  'New custom theme…': '自分のテーマを作る…',
+  auto: '自動',
   'Never mind': 'やめる',
   'Auto (match terminal)': 'Auto（端末に合わせる）',
 }
@@ -129,11 +143,40 @@ const TEXTS: Record<string, string> = {
   'No code changes': 'コードの変更なし',
   'Code changes unknown': 'コードの変更は不明',
   'Plugin MCPs (/plugin to manage)': 'プラグインの MCP、/plugin で管理',
+  'Permission rules are a tool name, optionally followed by a specifier in parentheses.':
+    'きまりは道具の名前で書きます。かっこで対象を絞れます',
+  Rule: 'きまり',
+  '\u25CF Claude has context of \u29C9 open files and \u29C9 selected lines': 'Claude は、開いているファイルと選んだ行を読めます',
+  "\u25CF Review Claude Code's changes +11 -22 in the comfort of your IDE": 'エディタの中で、変更を確かめられます',
+  '\u25CF Ctrl+Esc to open Claude Code': 'Ctrl+Esc で Claude Code を開きます',
+  '\u25CF Ctrl+Alt+K to reference files or lines in your input': 'Ctrl+Alt+K で、入力欄からファイルや行を指せます',
   '\u26A0 No code restore': '\u26A0 コードは戻せません',
   'Agent MCPs': 'エージェントの MCP',
 }
 
 const PATTERNS: [RegExp, string][] = [
+  [
+    /^\u26A0 When on, anyone nearby could use a voice call to control this computer.*$/u,
+    '\u26A0 オンにすると、画面をロックしていても、近くの人が音声通話でこの PC のファイルやブラウザを操作できます',
+  ],
+  [
+    /^Auto-compact is off, so the window has no effect\. Applies to (.+?)\. Larger sizes use more tokens, especially when resuming long sessions\.$/u,
+    '自動の要約が切ってあるので、大きさを変えても効きません。$1 に効きます。大きいほど、長い会話を再開する時にトークンを多く使います',
+  ],
+  [
+    /^Applies to (.+?)\. Larger sizes use more tokens, especially when resuming long sessions\.$/u,
+    '$1 に効きます。大きいほど、長い会話を再開する時にトークンを多く使います',
+  ],
+  [/^installed extension v([\d.]+)$/u, '拡張機能 v$1 を入れました'],
+  [/^(\d+(?:\.\d+)?[kKmM]) tokens$/u, '$1トークン'],
+  [/For complex work and everyday tasks/u, '難しい作業とふだん使いに'],
+  [/For your toughest challenges/u, '最も難しい作業に'],
+  [/Most efficient for simpler tasks/u, '簡単な作業を手早く'],
+  [/Fastest for quick answers/u, '短い答えがいちばん速い'],
+  [/Our most capable and intuitive model\./u, '最も賢く扱いやすいモデル'],
+  [/Fast, go-to model for coding and everyday work\./u, '速く、コードとふだん使いの定番'],
+  [/Efficient model that excels at visual understanding and computer use\./u, '画像の理解と画面の操作が得意'],
+  [/Fast and affordable model for easier tasks\./u, '簡単な作業に向く、速くて安いモデル'],
   [/\s*\(ctrl\+[a-z] to [^)]*\)/giu, ''],
   [/^Syntax theme:\s*/u, '配色：'],
   [/\b(\d+) seconds? ago\b/u, '$1秒前'],
@@ -182,6 +225,124 @@ export function pairNameOf(name: string): string {
 
 export function pairValueOf(name: string, value: string): string {
   return name === 'By default' && Object.hasOwn(PAIR_VALUES, value) ? PAIR_VALUES[value] : wordsOf(value)
+}
+
+const SETTING_NAMES: Record<string, string> = {
+  'Auto-compact': '会話の自動の要約',
+  'Auto-compact window': '自動の要約を始める大きさ',
+  'Idle compaction': '手が空いた時の要約',
+  'Voice requests while locked': 'ロック中の音声の頼み',
+  'Continue automatically at usage limit': '使える量の上限でも自動で続ける',
+  'Switch models when a message is flagged': '指示が引っかかった時のモデル切り替え',
+  'Show tips': '使い方の助言を出す',
+  'Reduce motion': '動きを減らす',
+  'Show Clawd carrying files': 'ファイルを運ぶ Clawd を出す',
+  'Thinking mode': '考えてから答える',
+  'Prompt suggestions': '次の指示の候補を出す',
+  'Session recap': '会話の振り返りを出す',
+  'Rewind code (checkpoints)': '巻き戻しでファイルも戻す',
+  'Dynamic workflows': 'ワークフロー',
+  'Ultracode keyword trigger': 'ultracode の合言葉で起こす',
+  'Dynamic workflow size': 'ワークフローの大きさ',
+  Artifacts: 'アーティファクト',
+  'Verbose output': '詳しい出力',
+  'Terminal progress bar': '端末の進み具合の棒',
+  'Show turn duration': '応答にかかった時間を出す',
+  'Precompute compaction': '要約を先に用意する',
+  'Time format': '時刻の書き方',
+  'Default permission mode': '最初の許可の決まり',
+  'Worktree base ref': '作業ツリーの元',
+  'Use auto mode during plan': '計画中も自動モード',
+  'Respect .gitignore in file picker': 'ファイル選びで .gitignore に従う',
+  'Skip the /copy picker': '/copy の選ぶ画面を飛ばす',
+  'Copy on select': '選んだら写す',
+  'Auto-scroll': '自動で下へ送る',
+  'Open agents view by default': '作業役の一覧を先に開く',
+  '\u2190 opens agents': '\u2190 で作業役の一覧を開く',
+  'Auto-update channel': '自動の更新の版',
+  Theme: '見た目のテーマ',
+  'Local notifications': 'この PC の通知',
+  'Output style': '答えの書き方',
+  Language: '言葉',
+  'Editor mode': '入力欄の操作',
+  'Question auto-continue timeout': '質問を待たずに進むまでの時間',
+  'Show last response in external editor': '直前の応答を外のエディタに出す',
+  'Show PR status footer': 'PR の状況を下に出す',
+}
+
+const SETTING_VALUES: Record<string, string> = {
+  on: 'オン',
+  off: 'オフ',
+  true: 'オン',
+  false: 'オフ',
+  auto: '自動',
+  Auto: '自動',
+  default: '既定',
+  Default: '既定',
+  never: 'しない',
+  medium: '中',
+  small: '小',
+  large: '大',
+  fresh: '新しく取った所から',
+  head: '今の場所から',
+  normal: '通常',
+  disabled: '無効',
+  enabled: '有効',
+  'Ask each time': '毎回聞く',
+  'Switch automatically': '自動で切り替える',
+  'Dark mode': '暗い画面',
+  'Light mode': '明るい画面',
+}
+
+const SETTING_NOTES: [RegExp, string][] = [
+  [/^default$/u, '既定'],
+  [/^set by env: (.+)$/u, '環境変数 $1 で指定'],
+  [/^(\d+(?:\.\d+)?[kKmM]) tokens$/u, '$1トークン'],
+  [/^English$/u, '英語'],
+]
+
+export function isSettings(screen: ParsedRelay): boolean {
+  return /^(Settings|Config)$/u.test(screen.title ?? '')
+}
+
+export function settingNameOf(name: string): string {
+  return Object.hasOwn(SETTING_NAMES, name) ? SETTING_NAMES[name] : wordsOf(name)
+}
+
+export function settingValueOf(value: string): Label {
+  const [, base, note, tail] = /^(.*?)(?:\s*\((.*)\))?(\s*\u203A)?$/u.exec(value)!
+  const said = Object.hasOwn(SETTING_VALUES, base) ? SETTING_VALUES[base] : wordsOf(base)
+  const name = `${said}${tail ?? ''}`
+  if (note === undefined) return { name }
+  const noted = SETTING_NOTES.reduce((text, [pattern, to]) => text.replace(pattern, to), note)
+  return noted === '既定' ? { name, badge: noted } : { name, note: noted }
+}
+
+const TAB_NAMES: Record<string, string> = {
+  Status: '状態',
+  Config: '設定',
+  Usage: '使った量',
+  Stats: '統計',
+  'Recently blocked': '最近断った',
+  Allow: '許可',
+  Ask: '毎回聞く',
+  Deny: '断る',
+  'Auto mode': '自動モード',
+  Workspace: '作業フォルダ',
+  Discover: '探す',
+  Installed: '入れた物',
+  'Built-in': '最初から',
+  Marketplaces: '配布元',
+  Errors: 'エラー',
+  Mode: 'モード',
+  Overrides: '例外',
+  Dependencies: '依存',
+  General: '全般',
+  Commands: 'コマンド',
+}
+
+export function tabNameOf(name: string): string {
+  return Object.hasOwn(TAB_NAMES, name) ? TAB_NAMES[name] : name
 }
 
 export function optionWordsOf(name: string, special: Special): string {
@@ -292,6 +453,9 @@ export function windowHead(screen: ParsedRelay): WindowHead {
     }
   }
   const title = screen.title?.replace(/^\p{S}\s+/u, '') ?? null
+  if (title === 'Rewind' && says(screen, /Restore to the point (before|after) you sent/u)) {
+    return { ...base, title: says(screen, /Summarizing\u2026/u) ? '要約しています' : 'どこまで戻しますか？' }
+  }
   const servers = /^(\d+) new MCP servers? found/u.exec(title ?? '')
   if (servers) return { ...base, icon: 'plug', title: `新しい MCP サーバーが${servers[1]}個あります` }
   if (screen.options.some((option) => /^(Type something\.|Chat about this)$/u.test(option.name))) {
@@ -301,7 +465,7 @@ export function windowHead(screen: ParsedRelay): WindowHead {
   const known = TITLES.find(([pattern]) => pattern.test(title))
   if (!known) return { ...base, known: false, title }
   const count = /\((\d+) of (\d+)\)$/u.exec(title)
-  return { ...base, title: known[1], kindDetail: count ? `${count[1]} / ${count[2]}` : title }
+  return { ...base, title: known[1], kindDetail: count ? `${count[1]} / ${count[2]}` : undefined }
 }
 
 export interface PermissionHead {
@@ -315,11 +479,11 @@ export interface PermissionHead {
 export function permissionHead(permission: RelayDecision): PermissionHead {
   const { tool, heading, body, agentType } = permission
   const by = agentType === null ? undefined : agentType === 'general-purpose' ? 'サブエージェント' : `サブエージェント ${agentType}`
-  const head = (icon: DecisionIcon, kind: string, title: string, path?: string): PermissionHead => ({
+  const head = (icon: DecisionIcon, kind: string, title: string, path?: string, from?: string): PermissionHead => ({
     icon,
     kind,
     title,
-    ...(by === undefined ? {} : { kindDetail: by }),
+    kindDetail: [from, by].filter((part) => part !== undefined).join('・') || undefined,
     ...(path === undefined ? {} : { path }),
   })
   if (permission.kind === 'command') {
@@ -332,9 +496,14 @@ export function permissionHead(permission: RelayDecision): PermissionHead {
     return head('file', kind, name || 'ファイルを書き換えてよいですか', heading?.includes('/') ? heading : undefined)
   }
   if (permission.kind === 'fetch') return head('web', 'ウェブページの読み取り', heading ?? 'ウェブページを読んでよいですか')
-  if (tool === null) return head('command', '許可の確認', 'コマンドを実行してよいですか')
-  if (/^Read\b/u.test(tool)) return head('file', 'ファイルの読み取り', heading ?? 'ファイルを読んでよいですか')
+  if (permission.kind === 'mcp') return head('plug', '外部の道具', heading ?? '外部の道具を使ってよいですか', undefined, permission.server ?? undefined)
+  if (permission.kind === 'search') return head('search', 'ウェブ検索', heading ?? 'ウェブを検索してよいですか')
+  if (permission.kind === 'read') {
+    return head('file', 'ファイルの読み取り', heading?.split('/').at(-1) || 'ファイルを読んでよいですか', heading?.includes('/') ? heading : undefined)
+  }
+  if (permission.kind === 'skill') return head('list', 'スキルの実行', heading ?? 'スキルを使ってよいですか')
+  if (tool === null) return head('command', '許可の確認', 'この操作を許可しますか？')
   if (/^Web ?Search/u.test(tool)) return head('search', 'ウェブ検索', heading ?? 'ウェブを検索してよいですか')
-  if (/MCP/u.test(tool)) return head('plug', '拡張の道具', heading ?? '拡張の道具を使ってよいですか')
+  if (/MCP/u.test(tool)) return head('plug', '外部の道具', heading ?? '外部の道具を使ってよいですか')
   return head('tool', '道具の実行', heading ?? '道具を使ってよいですか')
 }

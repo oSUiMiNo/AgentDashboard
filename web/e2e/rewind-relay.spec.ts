@@ -805,7 +805,7 @@ test('ほかの本物の画面：一覧に読めるものは行に、読めな�
     if (name === 'memory') await expect(dock.getByTestId('relay-line')).toHaveCount(0)
     if (name === 'settings-config') {
       await takeRelayKeys(page)
-      await dock.getByTestId('relay-line').filter({ hasText: 'Show tips' }).click()
+      await dock.getByTestId('relay-line').filter({ hasText: '使い方の助言を出す' }).click()
       const 溜まり: string[] = []
       await expect
         .poll(() => 送られたキー(page, 溜まり), 届くまで)
@@ -835,7 +835,7 @@ test('タブは押すと差の数だけ左右が送られ、カーソルの無�
   await page.keyboard.press('PageDown')
   expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(40)
   await 絵にする(page, 'screen-status')
-  await dock.getByTestId('relay-tab').filter({ hasText: 'Usage' }).click()
+  await dock.getByTestId('relay-tab').filter({ hasText: '使った量' }).click()
   const 溜まり: string[] = []
   await expect.poll(() => 送られたキー(page, 溜まり), 届くまで).toEqual(['right', 'right'])
 })

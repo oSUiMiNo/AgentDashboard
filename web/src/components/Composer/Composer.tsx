@@ -118,8 +118,10 @@ import {
   pushCardNotice,
   watchCardNotices,
   useSessionCard,
+  getSessionCard,
+  subscribeSessionChanges,
 } from '@/stores/sessions'
-import { humanPromptTexts, watchUserMessage } from '@/stores/transcript'
+import { humanPromptTexts, watchUserMessage, withdrawSent } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
 import { keepInSight, MAX_VISIBLE, SlashMenu } from './SlashMenu'
@@ -137,6 +139,21 @@ import { useKeptEffect, usePjtHiddenCheck, usePjtScreenKey } from '@/lib/pjtTabS
  * ずっと後で来た無関係な断り（権限モードの切替が断られた等）で古い本文が戻ってしまう。
  */
 const RESTORE_WINDOW_MS = 20_000
+
+function watchCardWindow(cardId: CardId, onOpen: () => void): () => void {
+  const openedAt = () => {
+    const meta = getSessionCard(cardId)
+    return [meta?.screen_relay?.requested_at, meta?.pending_prompt?.requested_at]
+  }
+  const before = openedAt()
+  const stop = subscribeSessionChanges(() => {
+    if (openedAt().some((at, kind) => at !== undefined && at !== before[kind])) {
+      stop()
+      onOpen()
+    }
+  })
+  return stop
+}
 
 /** 送ったものの控え。断りが届いたらこれを画面へ戻す。 */
 interface 控え {
@@ -212,13 +229,15 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const [harvest, setHarvest] = useState<CandidateHarvest | null>(null)
   // 一覧の中で選ばれている番号。**打ち直すたびに選び直しへ戻す**。
   // **`null` は「まだ人が選んでいない」**——厳密な一致では先頭が選ばれたものとして
-  // 扱い（今日どおり）、あいまいな一致では**どれも選ばれていないまま**開く（設計§20-5）
+  // 扱い（今日どおり）、あいまいな一致と集めている途中では**どれも選ばれていないまま**
+  // 開く（設計§20-5）
   const [selected, setSelected] = useState<number | null>(null)
   // Esc で閉じたか。**打ち直せばまた開く**——閉じたまま戻らないと、打ち間違いを
   // 直すたびに一覧を諦めることになる
   const [dismissed, setDismissed] = useState(false)
   const [付け替え, set付け替え] = useState<string | null>(null)
   const 選ばれている名前 = useRef<string | null>(null)
+  const 矢印で選んだ = useRef(false)
   // いま入力欄のどこに居るか。**一覧を出すかは、先頭ではなくここで決まる**——
   // 文の途中に打った `/` でも名前を思い出せるように（2026-09-08）
   const [caret, setCaret] = useState(0)
@@ -277,6 +296,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     setAttachments(held.attachments)
     if (経路 !== '断り') {
       markComposerRestored(cardId, held.text)
+      withdrawSent(cardId, held.text)
     }
     return true
   }
@@ -434,8 +454,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     // 回線が遅いと、集め終わるまでに何十秒もかかりうる
     setHarvest(keptHarvest(host, project) ?? builtinHarvest())
     const 入れ替える = (got: CandidateHarvest) => {
-      // **選ばれている行を、入れ替わりで別の命令にしない。** 同じ名前の行へ付け替える
-      set付け替え(選ばれている名前.current)
+      // **↑↓ で選んだ行を、入れ替わりで別の命令にしない。** 同じ名前の行へ付け替える。
+      // 自動で先頭が選ばれていただけなら引き継がず、新しい一覧の先頭を選ぶ
+      set付け替え(矢印で選んだ.current ? 選ばれている名前.current : null)
       setSelected(null)
       setHarvest(got)
     }
@@ -499,14 +520,17 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
 
   const at = useAtCompletion({ text, caret, host, cwd: project, disabled: ended })
 
-  // いま実際に選ばれている番号。**厳密なら先頭、あいまいなら「なし」から始まる**
+  const 集めている = harvest?.collecting ?? false
+
+  // いま実際に選ばれている番号。**厳密なら先頭、あいまいなら「なし」から始まる**。
+  // **集めている途中も「なし」**
   const 付け替え先 = 付け替え === null ? -1 : 候補.findIndex((candidate) => candidate.name === 付け替え)
   const 選んでいる番号 =
     selected !== null
       ? Math.min(selected, Math.max(0, 候補.length - 1))
       : 付け替え先 >= 0
         ? 付け替え先
-        : あいまい
+        : あいまい || 集めている
           ? null
           : 0
   useLayoutEffect(() => {
@@ -520,8 +544,15 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (場所 === null) return
     // **語のぶんだけを差し替える。** 先頭から置き換えると、文の途中で選んだ瞬間に
     // 前の文が丸ごと消える
-    setText(`${text.slice(0, 場所.start)}/${candidate.name}${text.slice(場所.end)}`)
-    置き直す位置.current = 場所.start + 1 + candidate.name.length
+    const 次の文 = `${text.slice(0, 場所.start)}/${candidate.name}${text.slice(場所.end)}`
+    const 次の位置 = 場所.start + 1 + candidate.name.length
+    if (次の文 === text) {
+      inputRef.current?.setSelectionRange(次の位置, 次の位置)
+      setCaret(次の位置)
+    } else {
+      setText(次の文)
+      置き直す位置.current = 次の位置
+    }
     setDismissed(true)
     inputRef.current?.focus()
   }
@@ -651,7 +682,12 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     控え中.current = held
     // 読まれたら畳む（取り消し 設計§4）。**時間の窓は保険として残す**——
     // 記録が届かない経路（線が切れた等）で永久に開いたままにしないため
-    held.見張りを外す = watchUserMessage(cardId, text, 読まれたことにする)
+    const 発言の見張りを外す = watchUserMessage(cardId, text, 読まれたことにする)
+    const 窓の見張りを外す = text.startsWith('/') ? watchCardWindow(cardId, 控えを捨てる) : () => {}
+    held.見張りを外す = () => {
+      発言の見張りを外す()
+      窓の見張りを外す()
+    }
 
     履歴の巡り.current = null
     setText('')
@@ -703,7 +739,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           collecting={harvest?.collecting ?? false}
           text={問い合わせ?.token ?? text}
           onPick={確定する}
-          onHover={setSelected}
+          onHover={(index) => {
+            矢印で選んだ.current = false
+            setSelected(index)
+          }}
         />
       )}
       {at.open && (
@@ -851,6 +890,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
             // 打ち間違いを直すたびに一覧を諦めることになる**
             setSelected(null)
             set付け替え(null)
+            矢印で選んだ.current = false
             setDismissed(false)
             履歴の巡り.current = null
           }}
@@ -889,10 +929,27 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               shiftKey: event.shiftKey,
               isComposing: event.nativeEvent.isComposing,
             }
-            //
+            if (
+              集めている &&
+              選んでいる番号 === null &&
+              isCandidateAccept(押し分けの材料, 候補が出ている)
+            ) {
+              const 同じ名前 = 候補.find((one) => `/${one.name}` === 問い合わせ?.token)
+              if (同じ名前) {
+                event.preventDefault()
+                確定する(同じ名前)
+                return
+              }
+              if (問い合わせ?.start === 0 || isCandidateAccept(押し分けの材料, 候補が出ている, false)) {
+                event.preventDefault()
+                return
+              }
+            }
             // **選んでいない Enter は奪わない**（設計§20-5）。あいまいの層は「どれも
             // 選ばれていない」状態で開くので、素の Enter は今日と同じく改行になる。
-            // **Tab は選んでいなくても確定する**ので、そのときは先頭を採る
+            // **Tab は選んでいなくても確定する**ので、そのときは先頭を採る。
+            // **集めている途中だけは別で**、選んでいない Enter・Tab は打った語と同じ名前だけを
+            // 確定する。無ければ何も入れない（文の途中の語なら、改行はそのまま入る）
             if (
               isCandidateAccept(
                 押し分けの材料,
@@ -945,6 +1002,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                 // **どれも選ばれていないところから動かしたら、先頭が選ばれる**
                 // （設計§20-5）。ここから先の Enter は確定してよい——
                 // **人が明示的に選んだ**ので、選んでから送る道を塞ぐ理由が無い
+                矢印で選んだ.current = true
                 setSelected(0)
               } else {
                 // 端で止める。**巡回させない**——長い一覧で端まで送ったつもりが
@@ -952,6 +1010,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                 // **数えるのは「いま選ばれている番号」**——厳密な一致では `selected`
                 // が `null` のまま先頭を指しているので、生の値で数えると1つずれる
                 const 幅 = Math.min(候補.length, MAX_VISIBLE)
+                矢印で選んだ.current = true
                 setSelected(
                   操作 === 'up'
                     ? Math.max(0, Math.min(選んでいる番号, 幅 - 1) - 1)

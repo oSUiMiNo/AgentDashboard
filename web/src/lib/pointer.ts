@@ -184,3 +184,14 @@ export function useLandscape(): boolean {
 export function isCoarsePointer(): boolean {
   return read(COARSE)
 }
+
+/**
+ * マウスが本当に動いたか。
+ *
+ * 止まったマウスの下に一覧が出たり、一覧が送られて行が動いたりすると、ブラウザは
+ * 動いていないマウスの分も `mouseenter` を出す。それで行を選ぶと、Enter が利用者の
+ * 選んでいない行を決めてしまう。
+ */
+export function mouseMoved(event: { movementX?: number; movementY?: number }): boolean {
+  return event.movementX !== 0 || event.movementY !== 0
+}

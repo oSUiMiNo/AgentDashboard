@@ -1,10 +1,34 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type RefObject } from 'react'
 import { Glyph, type DecisionIcon } from './icons'
+import { refocusCard } from './refocus'
 
 export type { DecisionIcon } from './icons'
 
 export type DecisionSectionProps = ComponentPropsWithRef<'section'> & {
   [key: `data-${string}`]: string | number | boolean | undefined
+}
+
+const TITLE_LINES = '3'
+
+function useCut(title: string): { heading: RefObject<HTMLHeadingElement | null>; cut: boolean } {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const element = heading.current
+    if (!element) return
+    const measure = () => {
+      element.style.setProperty('-webkit-line-clamp', TITLE_LINES)
+      const over = element.scrollHeight > element.clientHeight + 1
+      element.style.removeProperty('-webkit-line-clamp')
+      setCut(over)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [title])
+  return { heading, cut }
 }
 
 export function DecisionCard({
@@ -20,6 +44,8 @@ export function DecisionCard({
   tone = 'plain',
   footer,
   sectionProps,
+  arming,
+  held,
   children,
 }: {
   testId: 'prompt-dock' | 'screen-relay'
@@ -34,16 +60,25 @@ export function DecisionCard({
   tone?: 'plain' | 'warn'
   footer?: ReactNode
   sectionProps?: DecisionSectionProps
+  arming?: boolean
+  held?: string | null
   children?: ReactNode
 }) {
   const { className, ...rest } = sectionProps ?? {}
   const prefix = testId === 'prompt-dock' ? 'prompt' : 'relay'
+  const { heading, cut } = useCut(title)
+  const notice = held ? (
+    <p role="status" data-testid="decision-held" className="decision-held">
+      {held}
+    </p>
+  ) : null
   return (
     <section
       tabIndex={-1}
       {...rest}
       data-testid={testId}
       data-tone={tone}
+      data-arming={arming ? 'true' : undefined}
       aria-label={label}
       className={className ? `decision-card ${className}` : 'decision-card'}
     >
@@ -56,12 +91,21 @@ export function DecisionCard({
             <b data-testid="decision-kind">{kind}</b>
             {kindDetail && <span data-testid="decision-kind-detail">{kindDetail}</span>}
           </div>
-          <h2 data-testid={`${prefix}-title`} className="decision-title">
+          <h2 ref={heading} data-testid={`${prefix}-title`} data-cut={cut ? 'true' : undefined} className="decision-title">
             {title}
           </h2>
           {path &&
             (onOpenPath ? (
-              <button type="button" data-testid="diff-open-file" title="ファイルの列で開く" onClick={onOpenPath} className="decision-path">
+              <button
+                type="button"
+                data-testid="diff-open-file"
+                title="ファイルの列で開く"
+                onClick={(event) => {
+                  refocusCard(event)
+                  onOpenPath()
+                }}
+                className="decision-path"
+              >
                 {path}
               </button>
             ) : (
@@ -72,12 +116,24 @@ export function DecisionCard({
         </div>
         {aside && <div className="decision-aside">{aside}</div>}
       </header>
-      {children ? (
+      {children || cut ? (
         <div data-edge-fade-y="" className="decision-body">
+          {cut && (
+            <div data-testid="decision-full" className="decision-plane decision-full">
+              {title}
+            </div>
+          )}
           {children}
         </div>
       ) : null}
-      {footer && <footer className="decision-foot">{footer}</footer>}
+      {footer ? (
+        <div className="decision-dock">
+          {notice}
+          <footer className="decision-foot">{footer}</footer>
+        </div>
+      ) : (
+        notice
+      )}
     </section>
   )
 }

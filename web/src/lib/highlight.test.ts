@@ -48,14 +48,26 @@ describe('差分の色付けは、行番号の位置へ置く', () => {
   })
 })
 
-describe('命令の色付けは、撮るたびに変わらない', () => {
-  it('読み込みや負荷で遅い回でも、途中で打ち切らず同じ色になる', async () => {
-    const command = "python3 - <<'E'\nvalue = 'text' + str(3)\nE\necho \"$HOME/$(date +%F)\" | wc -l"
+describe('命令の色付け', () => {
+  it('1行に時間がかかりすぎたら打ち切り、字は1つも落とさない', async () => {
+    const command = "value = 'text' + str(3)\n" + 'const x = "$HOME/$(date +%F)" | wc -l && echo done'
     const usual = await tokenizeCode(command, 'shell')
     let clock = 0
     const slow = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1_000))
     const late = await tokenizeCode(command, 'shell')
     slow.mockRestore()
-    expect(late).toEqual(usual)
+    expect(late?.lines.map(textOf)).toEqual(command.split('\n'))
+    expect(late?.lines).not.toEqual(usual?.lines)
+  })
+
+  it('前の塊の続きの状態を渡すと、塊をまたぐコメントと文字列の色が切れない', async () => {
+    const lines = ['const a = 1', '/*', 'const b = 2', '*/', 'const c = `x', 'const d = 3', '`', 'const e = 4']
+    const whole = await tokenizeCode(lines.join('\n'), 'typescript')
+    const head = await tokenizeCode(lines.slice(0, 2).join('\n'), 'typescript')
+    const middle = await tokenizeCode(lines.slice(2, 5).join('\n'), 'typescript', head?.state)
+    const tail = await tokenizeCode(lines.slice(5).join('\n'), 'typescript', middle?.state)
+    expect([...(head?.lines ?? []), ...(middle?.lines ?? []), ...(tail?.lines ?? [])]).toEqual(whole?.lines)
+    const alone = await tokenizeCode(lines.slice(2, 5).join('\n'), 'typescript')
+    expect(alone?.lines[0]).not.toEqual(middle?.lines[0])
   })
 })

@@ -66,8 +66,9 @@ const MAX_LINE_CHARS = 2000
 type Highlighter = {
   codeToHast: (
     code: string,
-    options: { lang: string; theme: string; tokenizeTimeLimit?: number; tokenizeMaxLineLength?: number },
+    options: { lang: string; theme: string; tokenizeMaxLineLength?: number; grammarState?: unknown },
   ) => unknown
+  getLastGrammarState: (hast: unknown) => unknown
 }
 
 let highlighter: Promise<Highlighter | null> | null = null
@@ -179,7 +180,12 @@ export async function tokenizeHunks(
   }
 }
 
-export async function tokenizeCode(code: string, lang: string): Promise<TokenNode[][] | null> {
+export interface CodeTokens {
+  lines: TokenNode[][]
+  state: unknown
+}
+
+export async function tokenizeCode(code: string, lang: string, after?: unknown): Promise<CodeTokens | null> {
   if (!Object.hasOwn(LANG_LOADERS, lang)) {
     return null
   }
@@ -188,14 +194,13 @@ export async function tokenizeCode(code: string, lang: string): Promise<TokenNod
     return null
   }
   try {
-    return linesOf(
-      shiki.codeToHast(code.replace(/\r\n?/g, '\n'), {
-        lang,
-        theme: THEME,
-        tokenizeTimeLimit: 0,
-        tokenizeMaxLineLength: MAX_LINE_CHARS,
-      }),
-    )
+    const hast = shiki.codeToHast(code.replace(/\r\n?/g, '\n'), {
+      lang,
+      theme: THEME,
+      tokenizeMaxLineLength: MAX_LINE_CHARS,
+      grammarState: after,
+    })
+    return { lines: linesOf(hast), state: shiki.getLastGrammarState(hast) }
   } catch {
     return null
   }

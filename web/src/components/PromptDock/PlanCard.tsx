@@ -20,7 +20,7 @@ import { planTextOf } from './promptModel'
 
 const TITLE = 'この計画で進めますか？'
 
-export function PlanCard({ prompt, restore, refusal, locked, onAnswer }: CardProps) {
+export function PlanCard({ prompt, restore, refusal, gate, onAnswer }: CardProps) {
   const [moved, setMoved] = useState<Choice | null>(null)
   const [message, setMessage] = useState(typeof restore === 'string' ? restore : '')
   const [reviseOpen, setReviseOpen] = useState(typeof restore === 'string')
@@ -31,8 +31,8 @@ export function PlanCard({ prompt, restore, refusal, locked, onAnswer }: CardPro
     onAnswer(value, TITLE, draft, panel.current?.querySelector(`[data-testid="${testId}"]`) ?? null)
   const approve = (mode: 'auto' | 'manual') =>
     answer({ kind: 'plan_approve', mode }, mode === 'auto' ? 'prompt-plan-auto' : 'prompt-plan-manual')
-  const openRevise = () => {
-    if (!locked()) setReviseOpen(true)
+  const openRevise = (by: 'key' | 'pointer') => {
+    if (!gate.locked(by)) setReviseOpen(true)
   }
   const revise = () => {
     const text = message.trim()
@@ -43,19 +43,19 @@ export function PlanCard({ prompt, restore, refusal, locked, onAnswer }: CardPro
     panel.current?.focus({ preventScroll: true })
   }
 
-  const panel = useCardKeys(prompt, locked, (key) => {
+  const panel = useCardKeys(prompt, gate, (key) => {
     if (reviseOpen) {
       if (key !== 'esc') return false
       closeRevise()
       return true
     }
     if (key === 'enter') {
-      if (choice.side === 'no') openRevise()
+      if (choice.side === 'no') openRevise('key')
       else approve(choice.sub < 0 ? 'auto' : 'manual')
       return true
     }
     if (key === 'esc') {
-      openRevise()
+      openRevise('key')
       return true
     }
     const next = moveChoice(choice, key, { yes: 1, no: 0 })
@@ -71,6 +71,8 @@ export function PlanCard({ prompt, restore, refusal, locked, onAnswer }: CardPro
       icon="plan"
       kind="計画の確認"
       title={TITLE}
+      arming={gate.arming}
+      held={gate.held}
       aside={(prompt.waiting ?? 0) > 0 ? <Waiting prompt={prompt} /> : undefined}
       sectionProps={sectionProps(prompt, panel)}
       footer={
@@ -104,13 +106,16 @@ export function PlanCard({ prompt, restore, refusal, locked, onAnswer }: CardPro
           <DecisionPair
             groupLabel="計画の確認"
             cursor={cursorOf(choice)}
+            onFocusSide={(cursor) => setMoved(typeof cursor === 'string' ? { side: cursor, sub: -1 } : cursor)}
+            hideEsc={prompt.subagent === true}
             yes={{
               label: '進める',
               testId: 'prompt-plan-auto',
+              note: '以後の確認は自動',
               onDecide: () => approve('auto'),
               subs: [{ icon: 'check', label: '1つずつ確認しながら進める', testId: 'prompt-plan-manual', onDecide: () => approve('manual') }],
             }}
-            no={{ label: '直してもらう', tone: 'plain', icon: 'pen', testId: 'prompt-plan-revise-toggle', onDecide: openRevise }}
+            no={{ label: '直してもらう', tone: 'plain', icon: 'pen', testId: 'prompt-plan-revise-toggle', onDecide: () => openRevise('pointer') }}
           />
         )
       }

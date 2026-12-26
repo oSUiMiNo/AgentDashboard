@@ -25,6 +25,7 @@ export function RelayChoices({
   label,
   target,
   pending,
+  sending,
   checkedOf,
   disabled,
   revealable,
@@ -37,6 +38,7 @@ export function RelayChoices({
   label: string
   target: number
   pending: number
+  sending: number
   checkedOf: (option: RelayOption) => boolean
   disabled: boolean
   revealable: boolean
@@ -71,7 +73,7 @@ export function RelayChoices({
           role: screen.checkbox ? 'checkbox' : 'radio',
           'aria-checked': marked,
           'aria-current': at ? 'true' : undefined,
-          'data-pending': index === pending,
+          'data-pending': index === pending || index === sending,
           'data-scroll-target': at ? '' : undefined,
         }}
         name={
@@ -83,10 +85,16 @@ export function RelayChoices({
                 ✓ いまの値
               </span>
             )}
-            {hint !== null && (
-              <span data-testid="relay-confirm-hint" className="relay-confirm">
-                {hint}
+            {index === sending ? (
+              <span data-testid="relay-pending" className="relay-confirm">
+                送っています
               </span>
+            ) : (
+              hint !== null && (
+                <span data-testid="relay-confirm-hint" className="relay-confirm">
+                  {hint}
+                </span>
+              )
             )}
           </>
         }

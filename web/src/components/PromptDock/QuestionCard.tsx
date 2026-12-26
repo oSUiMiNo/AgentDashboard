@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { OptionRow } from '@/components/DecisionCard/OptionRow'
 import { splitName } from '@/components/DecisionCard/splitName'
-import type { DockKey } from '@/lib/dockKeys'
+import { useKeyboardInUse, type DockKey } from '@/lib/dockKeys'
 import { useCoarsePointer } from '@/lib/pointer'
 import { Refused, Waiting, cardLabel, sectionProps, useCardKeys, type CardProps } from './card'
 import {
@@ -23,8 +23,18 @@ function tabLabel(item: QuestionItem, index: number): string {
   return item.header !== '' ? item.header : `質問${index + 1}`
 }
 
-function shownValue(item: QuestionItem, value: string): string {
-  return item.options.some((option) => option.label === value) ? splitName(value).name : value
+function shownValue(item: QuestionItem, value: string): ReactNode {
+  if (!item.options.some((option) => option.label === value)) return value
+  const split = splitName(value)
+  const shared = item.options.filter((option) => splitName(option.label).name === split.name).length > 1
+  const note = shared ? [split.note, split.recommended ? 'おすすめ' : null].filter(Boolean).join('・') : ''
+  if (note === '') return split.name
+  return (
+    <>
+      {split.name}
+      <span className="text-muted-foreground ml-1.5 text-xs font-normal">{note}</span>
+    </>
+  )
 }
 
 function untouched(item: QuestionItem): QuestionDraft {
@@ -33,7 +43,7 @@ function untouched(item: QuestionItem): QuestionDraft {
     : { picked: [item.options[0].label], otherOn: false, otherText: '' }
 }
 
-export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: CardProps) {
+export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardProps) {
   const items = parseQuestions(prompt.tool_input)
   const restored = restore as Restored | undefined
   const [drafts, setDrafts] = useState<(QuestionDraft | null)[]>(() => restored?.drafts ?? items.map(() => null))
@@ -41,6 +51,7 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
   const [cursors, setCursors] = useState<number[]>(() => items.map(() => 0))
   const input = useRef<HTMLInputElement>(null)
   const coarse = useCoarsePointer()
+  const keyboard = useKeyboardInUse()
 
   const multi = items.length > 1
   const summaryIndex = items.length
@@ -49,8 +60,10 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
   const effective = items.map((entry, index) => drafts[index] ?? untouched(entry))
   const values = items.map((entry, index) => draftValues(entry, effective[index] ?? EMPTY_DRAFT))
   const answered = values.map((value) => value.length > 0)
-  const allAnswered = answered.length > 0 && answered.every(Boolean)
   const touched = items.map((_, index) => drafts[index] !== null && answered[index])
+  const ready = multi ? touched : answered
+  const allReady = ready.length > 0 && ready.every(Boolean)
+  const firstPending = ready.indexOf(false)
 
   const draft = item ? (effective[active] ?? EMPTY_DRAFT) : EMPTY_DRAFT
   const freeIndex = item?.options.length ?? 0
@@ -102,7 +115,10 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
     setActive(index)
   }
   const submit = () => {
-    if (!allAnswered) return
+    if (!allReady) {
+      if (onSummary) goTo(firstPending)
+      return
+    }
     onAnswer(
       { kind: 'question', answers: buildQuestionAnswers(items, effective) },
       items[0]?.header || items[0]?.question || '質問',
@@ -151,13 +167,9 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
     else pick(index)
     return true
   }
-  const panel = useCardKeys(prompt, locked, onKey)
+  const panel = useCardKeys(prompt, gate, onKey)
 
   const next = multi && !onSummary
-  const unanswered = items
-    .map((entry, index) => ({ entry, index }))
-    .filter(({ index }) => !answered[index])
-
   return (
     <DecisionCard
       testId="prompt-dock"
@@ -166,6 +178,8 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
       kind="Claude からの質問"
       kindDetail={[item?.header, prompt.subagent ? 'サブエージェント' : null].filter(Boolean).join('・') || undefined}
       title={onSummary ? '答えを確かめて送る' : (item?.question ?? '質問')}
+      arming={gate.arming}
+      held={gate.held}
       sectionProps={sectionProps(prompt, panel)}
       aside={
         multi || (prompt.waiting ?? 0) > 0 ? (
@@ -175,7 +189,7 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
               <div role="tablist" aria-label="質問" className="decision-steps">
                 {items.map((entry, index) => (
                   <button
-                    key={entry.question}
+                    key={index}
                     type="button"
                     role="tab"
                     data-testid="prompt-tab"
@@ -205,15 +219,15 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
       footer={
         items.length === 0 ? undefined : (
           <>
-            {onSummary && !allAnswered && (
+            {onSummary && !allReady && (
               <p data-testid="prompt-unanswered" className="decision-note">
-                未回答：{unanswered.map(({ entry, index }) => tabLabel(entry, index)).join('、')}
+                あと{ready.filter((done) => !done).length}つ選ぶと送れます
               </p>
             )}
             <button
               type="button"
               data-testid={next ? 'prompt-next' : 'prompt-submit'}
-              disabled={next ? !answered[active] : !allAnswered}
+              disabled={next ? !answered[active] : !allReady}
               aria-keyshortcuts="Enter"
               onClick={advance}
               className="decision-send"
@@ -236,11 +250,18 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
       {onSummary ? (
         <ul data-testid="prompt-summary" className="decision-opts">
           {items.map((entry, index) => (
-            <li key={entry.question}>
+            <li key={index}>
               <button type="button" onClick={() => goTo(index)} className="decision-summary">
                 <span className="decision-opt-detail">{entry.question}</span>
                 <span className="decision-opt-name">
-                  {values[index].length > 0 ? values[index].map((value) => shownValue(entry, value)).join('、') : '未回答'}
+                  {ready[index]
+                    ? values[index].map((value, at) => (
+                        <Fragment key={at}>
+                          {at > 0 && '、'}
+                          {shownValue(entry, value)}
+                        </Fragment>
+                      ))
+                    : 'まだ選んでいません'}
                 </span>
               </button>
             </li>
@@ -261,7 +282,7 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
                     key={option.label}
                     number={index < 9 ? index + 1 : null}
                     mark={item.multiSelect ? 'check' : 'number'}
-                    on={selected === index}
+                    on={selected === index && (keyboard || !item.multiSelect)}
                     checked={item.multiSelect ? draft.picked.includes(option.label) : null}
                     name={split.name}
                     detail={[split.note, option.description].filter(Boolean).join('・') || undefined}
@@ -270,6 +291,7 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
                     onPick={() => pick(index)}
                     buttonProps={{
                       role: item.multiSelect ? 'checkbox' : 'radio',
+                      'data-multi': item.multiSelect ? true : undefined,
                       'aria-checked': draft.picked.includes(option.label),
                       'aria-keyshortcuts': index < 9 ? String(index + 1) : undefined,
                     }}
@@ -279,13 +301,14 @@ export function QuestionCard({ prompt, restore, refusal, locked, onAnswer }: Car
               <OptionRow
                 number={freeIndex < 9 ? freeIndex + 1 : null}
                 mark={item.multiSelect ? 'check' : 'number'}
-                on={selected === freeIndex}
+                on={selected === freeIndex && (keyboard || !item.multiSelect)}
                 checked={item.multiSelect ? draft.otherOn : null}
                 name="自分で書く"
                 testId="prompt-free-toggle"
                 onPick={() => chooseFree(true)}
                 buttonProps={{
                   role: item.multiSelect ? 'checkbox' : 'radio',
+                  'data-multi': item.multiSelect ? true : undefined,
                   'aria-checked': draft.otherOn,
                   'aria-keyshortcuts': freeIndex < 9 ? String(freeIndex + 1) : undefined,
                 }}
