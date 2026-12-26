@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { registerComposer, requestQueueFill, requestRewoundTextRestore } from './composerBridge'
+import {
+  registerComposer,
+  requestEscRestore,
+  requestQueueFill,
+  requestRewoundTextRestore,
+} from './composerBridge'
 
 const handle = (parked: boolean) => ({
   parked: () => parked,
@@ -23,5 +28,21 @@ describe('同じカードの入力欄が2つあるとき', () => {
     expect(hidden.appendQueued).not.toHaveBeenCalled()
     expect(hidden.restoreRewound).not.toHaveBeenCalled()
     off.forEach((stop) => stop())
+  })
+
+  it('Esc で戻す文は、裏に残した画面の入力欄へは頼まない', () => {
+    const hidden = { ...handle(true), restoreOnEsc: vi.fn(() => true) }
+    const off = registerComposer('esc', hidden)
+
+    expect(requestEscRestore('esc')).toBe(false)
+    expect(hidden.restoreOnEsc).not.toHaveBeenCalled()
+
+    const shown = { ...handle(false), restoreOnEsc: vi.fn(() => true) }
+    const offShown = registerComposer('esc', shown)
+    expect(requestEscRestore('esc')).toBe(true)
+    expect(shown.restoreOnEsc).toHaveBeenCalledTimes(1)
+    expect(hidden.restoreOnEsc).not.toHaveBeenCalled()
+    off()
+    offShown()
   })
 })

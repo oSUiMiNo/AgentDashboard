@@ -79,6 +79,10 @@ function shownFirst(set: Set<ComposerHandle>): ComposerHandle[] {
 export function requestEscRestore(cardId: CardId): boolean {
   let restored = false
   for (const handle of handles.get(cardId) ?? []) {
+    // 裏の画面の入力欄へ戻しても、利用者には見えない
+    if (handle.parked?.()) {
+      continue
+    }
     restored = handle.restoreOnEsc() || restored
   }
   return restored
