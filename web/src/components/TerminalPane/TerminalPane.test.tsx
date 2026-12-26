@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Terminal as TerminalClass } from '@xterm/xterm'
-import { Activity } from 'react'
+import { Activity, useLayoutEffect, useRef } from 'react'
 import type { IBufferLine, Terminal } from '@xterm/xterm'
 import { TERMINAL_GRID, TERMINAL_OPTIONS, TerminalPane } from './TerminalPane'
 import { KIND_PTY_OUTPUT, KIND_PTY_SNAPSHOT } from '@/lib/frame'
@@ -1957,6 +1957,118 @@ describe('TerminalPane のコピーの合図（OSC 52。修正ラッシュ_2026-
     await 書き終わり()
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith('いま写した字')
+  })
+})
+
+describe('PJT タブを移る時の端末', () => {
+  const CARD_B = '99999999-8888-7777-6666-555555555555'
+  const 元 = useWsStore.getState()
+  const resize = vi.fn(元.resize)
+  const resubscribeTerminal = vi.fn(元.resubscribeTerminal)
+
+  beforeEach(() => {
+    useWsStore.setState({ resize, resubscribeTerminal })
+    resize.mockClear()
+    resubscribeTerminal.mockClear()
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(672)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      // 格子は1行 12px、入れ物は 720px
+      if (!this.classList.contains('xterm-screen')) return 720
+      const 端末 = this.closest('[data-testid="terminal"]') as HTMLElement & { __terminal?: Terminal }
+      return (端末.__terminal?.rows ?? 0) * 12
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useWsStore.setState({ resize: 元.resize, resubscribeTerminal: 元.resubscribeTerminal })
+  })
+
+  /** `PjtPages` と同じく、画面ごとに入れ物を1つ持って描画中に書き換える */
+  function Tab画面({ card, 表 }: { card: string; 表: boolean }) {
+    const scope = useRef({ hidden: false, portal: null })
+    scope.current.hidden = !表
+    return (
+      <PjtTabScopeProvider value={scope.current}>
+        <Activity mode={表 ? 'visible' : 'hidden'}>
+          <TerminalPane cardId={card} />
+        </Activity>
+      </PjtTabScopeProvider>
+    )
+  }
+
+  /** 表に来たタブの焦点を戻すのと同じく、親の layout の段で焦点を移す */
+  function Two画面({ a, b, 焦点 }: { a: boolean; b: boolean; 焦点?: 'b' }) {
+    const box = useRef<HTMLDivElement>(null)
+    useLayoutEffect(() => {
+      if (焦点) box.current?.querySelectorAll('textarea')[1]?.focus()
+    }, [焦点])
+    return (
+      <div ref={box}>
+        <Tab画面 card={CARD} 表={a} />
+        <Tab画面 card={CARD_B} 表={b} />
+      </div>
+    )
+  }
+
+  const 箱 = (container: HTMLElement, at: number) =>
+    container.querySelectorAll<HTMLElement>('[data-testid="terminal"]')[at]
+  const 落ち着く = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 400)))
+  const 送った行 = (card: string) => resize.mock.calls.filter((call) => call[0] === card)
+
+  it('操作中の端末を置いて移り、戻ると行数を送る（移り先の焦点の復元が先に操作中を奪わない）', async () => {
+    const view = render(<Two画面 a b />)
+    await 描かれた端末(箱(view.container, 0))
+    await 描かれた端末(箱(view.container, 1))
+    await 落ち着く()
+    view.rerender(<Two画面 a b={false} />)
+    act(() => view.container.querySelectorAll('textarea')[0].focus())
+    fireEvent.pointerDown(箱(view.container, 0))
+    view.rerender(<Two画面 a={false} b 焦点="b" />)
+    await 落ち着く()
+    resize.mockClear()
+
+    view.rerender(<Two画面 a b={false} 焦点="b" />)
+
+    expect(送った行(CARD)).toEqual([[CARD, 120, 59]])
+  })
+
+  /** 先に出した端末が操作中。あとの端末は行数を名乗らないので、裏に回す */
+  async function 操作中でない端末を裏へ() {
+    const 描く = (表: boolean) => (
+      <>
+        <TerminalPane cardId={CARD_B} />
+        <Tab画面 card={CARD} 表={表} />
+      </>
+    )
+    const view = render(描く(true))
+    await 描かれた端末(箱(view.container, 0))
+    await 描かれた端末(箱(view.container, 1))
+    await 落ち着く()
+    view.rerender(描く(false))
+    resize.mockClear()
+    return { 戻る: () => view.rerender(描く(true)) }
+  }
+
+  it('裏に居る間に別の画面が行数を変えたら、戻った時に自分の行数で取り直す', async () => {
+    const { 戻る } = await 操作中でない端末を裏へ()
+    act(() => 元.resize(CARD, 120, 30))
+
+    戻る()
+
+    expect(resubscribeTerminal.mock.calls).toEqual([[CARD, 120, 59]])
+  })
+
+  it('大きさが変わっていなければ、sub_pty も resize も送らない', async () => {
+    const { 戻る } = await 操作中でない端末を裏へ()
+
+    戻る()
+    await 落ち着く()
+
+    expect(resubscribeTerminal).not.toHaveBeenCalled()
+    expect(送った行(CARD)).toEqual([])
   })
 })
 

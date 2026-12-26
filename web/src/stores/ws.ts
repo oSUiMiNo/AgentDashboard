@@ -286,6 +286,8 @@ interface WsState {
     rows: number,
     listener: TerminalListener,
   ) => () => void
+  /** この大きさで購読し直す（サーバが大きさを変えて全画面を送り直す）。台帳に無ければ何もしない */
+  resubscribeTerminal: (cardId: CardId, cols: number, rows: number) => void
   /** 履歴の購読を始める。戻り値を呼ぶと購読を止める */
   subscribeTranscript: (cardId: CardId) => () => void
 }
@@ -325,6 +327,12 @@ interface TerminalEntry {
   rows: number
 }
 const terminals = new Map<CardId, TerminalEntry>()
+
+/** 台帳にあるターミナルの大きさ（このタブが最後にサーバへ名乗ったもの）。 */
+export function terminalSize(cardId: CardId): { cols: number; rows: number } | null {
+  const entry = terminals.get(cardId)
+  return entry ? { cols: entry.cols, rows: entry.rows } : null
+}
 
 /** 開いている履歴の台帳。 */
 const transcripts = new Set<CardId>()
@@ -934,6 +942,14 @@ export const useWsStore = create<WsState>((set) => ({
       terminals.delete(cardId)
       send({ t: 'unsub_pty', card_id: cardId })
     }
+  },
+
+  resubscribeTerminal: (cardId, cols, rows) => {
+    const entry = terminals.get(cardId)
+    if (!entry) return
+    entry.cols = cols
+    entry.rows = rows
+    send({ t: 'sub_pty', card_id: cardId, cols, rows })
   },
 
   // 履歴はターミナルと違い、受け取り口を渡さない。届いたノードは transcript ストアが

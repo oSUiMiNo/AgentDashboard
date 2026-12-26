@@ -14,7 +14,7 @@ import {
 } from './sessions'
 import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
-import { useWsStore } from './ws'
+import { terminalSize, useWsStore } from './ws'
 import { resetPromptOutbox, submitAnswer, usePromptOutbox } from './promptOutbox'
 import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
 import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
@@ -353,6 +353,27 @@ describe('WebSocket ストア', () => {
     閉じる[1]()
     閉じる[3]()
     expect([count('unsub_transcript'), count('unsub_pty')]).toEqual([1, 1])
+  })
+
+  it('台帳に在る端末は、大きさを書き換えて購読し直す', async () => {
+    await useWsStore.getState().connect()
+    latest().accept()
+    useWsStore.getState().subscribeTerminal(CARD, 120, 40, () => {})
+
+    useWsStore.getState().resubscribeTerminal(CARD, 120, 59)
+
+    expect(latest().requests().at(-1)).toEqual({ t: 'sub_pty', card_id: CARD, cols: 120, rows: 59 })
+    expect(terminalSize(CARD)).toEqual({ cols: 120, rows: 59 })
+  })
+
+  it('台帳に無い端末は、購読し直しで何も送らない', async () => {
+    await useWsStore.getState().connect()
+    latest().accept()
+
+    useWsStore.getState().resubscribeTerminal(CARD, 120, 59)
+
+    expect(latest().requests()).toHaveLength(0)
+    expect(terminalSize(CARD)).toBeNull()
   })
 
   it('画面から外した購読は出し直さない', async () => {

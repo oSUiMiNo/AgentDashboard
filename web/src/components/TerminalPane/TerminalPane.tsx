@@ -11,7 +11,7 @@
  * しきい値をサーバから受け取っているのは、`config.toml` の設定を実際に効かせるため。
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from '@xterm/xterm'
@@ -51,7 +51,7 @@ import {
 } from '@/lib/terminalBridge'
 import { createTouchScroller, DEFAULT_TUNING } from '@/lib/touch'
 import type { CardId } from '@/lib/protocol'
-import { useWsStore } from '@/stores/ws'
+import { terminalSize, useWsStore } from '@/stores/ws'
 import { useKeptEffect } from '@/lib/pjtTabScope'
 
 interface Props {
@@ -486,11 +486,13 @@ export function TerminalPane({ cardId }: Props) {
 
     // 裏の端末は行数を名乗らず、WebGL の枠も持たない（ブラウザは16個ほどで古い物から捨てる）
     let 持っていた = false
+    let 隠れた時の大きさ: ReturnType<typeof terminalSize> = null
     // キーの受け口はカードに1つ。同じカードの別の画面の端末が持って行くので、戻ったら取り直す
     let 受け口を取り直す = () => {}
     表裏.current = {
       裏へ: () => {
         持っていた = activePane === self
+        隠れた時の大きさ = terminalSize(cardId)
         if (持っていた) activePane = null
         isActive = false
         if (webgl !== null) {
@@ -502,6 +504,12 @@ export function TerminalPane({ cardId }: Props) {
       表へ: () => {
         if (disposed) return
         受け口を取り直す()
+        // 裏の間に別の画面が PTY の大きさを変えた時だけ、自分の大きさで画面ごと取り直す
+        const いま = terminalSize(cardId)
+        if (いま && (いま.cols !== 隠れた時の大きさ?.cols || いま.rows !== 隠れた時の大きさ.rows)) {
+          applyRows()
+          useWsStore.getState().resubscribeTerminal(cardId, GRID_COLS, term.rows)
+        }
         if (持っていた) switchTo()
         持っていた = false
         if (!coarse && webgl === null) 載せる()
@@ -1192,7 +1200,9 @@ export function TerminalPane({ cardId }: Props) {
     }
   }, [cardId])
 
-  useEffect(() => {
+  // layout の段で走らせる。passive だと、表に来たタブの焦点の復元（layout）が先に
+  // 操作中を奪い、隠れる側が「持っていた」と覚えられない
+  useLayoutEffect(() => {
     表裏.current?.表へ()
     return () => 表裏.current?.裏へ()
   }, [cardId])
