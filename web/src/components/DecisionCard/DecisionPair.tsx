@@ -9,14 +9,14 @@ export type SubAction = {
   code?: string
   tail?: string
   testId: string
-  onDecide: () => void
+  onDecide: (from?: Element) => void
   disabled?: boolean
 }
 
 export type DecisionSide = {
   label: string
   testId: string
-  onDecide: () => void
+  onDecide: (from?: Element) => void
   disabled?: boolean
   subs?: SubAction[]
   icon?: MarkIcon
@@ -57,7 +57,7 @@ function Subs({
       data-tone={tone}
       data-on={onSub === index}
       disabled={sub.disabled}
-      onClick={sub.onDecide}
+      onClick={(event) => sub.onDecide(event.currentTarget)}
       onFocus={(event) => {
         if (byKey(event)) onFocusSide?.({ side, sub: index })
       }}
@@ -110,7 +110,7 @@ function Column({
         data-on={onMain}
         disabled={data.disabled}
         aria-keyshortcuts={keys.length > 0 ? keys.join(' ').replace('Esc', 'Escape') : undefined}
-        onClick={data.onDecide}
+        onClick={(event) => data.onDecide(event.currentTarget)}
         onFocus={(event) => {
           if (byKey(event)) onFocusSide?.(side)
         }}

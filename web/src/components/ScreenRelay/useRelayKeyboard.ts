@@ -130,6 +130,7 @@ export function useRelayKeyboard(
           if (event.repeat && last && last.rev === rev && performance.now() - last.at < REPEAT_WAIT_MS) return
           paced.current = { at: performance.now(), rev }
         }
+        if (target.matches('.decision-opt')) receiver()?.focus({ preventScroll: true })
         onKey(key)
       },
     },

@@ -63,6 +63,22 @@ const risky: [string, string][] = [
   ['docker builder prune -f', LOST],
   ['docker rm -fv web', LOST],
   ['docker compose down -v', LOST],
+  ['docker compose down --volumes', LOST],
+  ['docker compose -f compose.yml down --volumes', LOST],
+  ['docker volume rm data', LOST],
+  ['docker volume remove data', LOST],
+  ['docker exec web rm -rf /srv/data', DELETES],
+  ['docker exec -it -u root web rm a.txt', DELETES],
+  ["docker exec web sh -c 'rm -rf cache'", DELETES],
+  ['docker compose exec -T app rm -rf tmp', DELETES],
+  ['docker compose -p x exec db psql -c "DROP TABLE users"', LOST],
+  ['git push --delete origin old', LOST],
+  ['git push origin --delete old', LOST],
+  ['git push origin :old', LOST],
+  ['rsync -av --delete src/ dst/', DELETES],
+  ['rsync -a --delete-after src/ host:/srv/', DELETES],
+  ['git checkout -f main', LOST],
+  ['git checkout --force main', LOST],
 ]
 
 const safe = [
@@ -120,6 +136,19 @@ const safe = [
   'echo x > out.txt',
   'cat a.txt 2>&1 | tee b.txt',
   'truncate --help',
+  'docker compose down',
+  'docker volume ls',
+  'docker volume create data',
+  'docker exec web ls -la',
+  'docker exec -it web sh',
+  'docker compose exec app npm run build',
+  'git push origin main:main',
+  'git push origin HEAD:refs/heads/topic',
+  'git push origin :',
+  'rsync -av src/ dst/',
+  'rsync -an --delete src/ dst/',
+  'rsync --dry-run --delete src/ dst/',
+  'git checkout -b topic origin/main',
 ]
 
 describe('commandRisk', () => {
@@ -139,6 +168,7 @@ describe('commandRisk', () => {
   it('該当の1行を返す', () => {
     expect(commandRisk('cd app\n  sudo rm -rf out  \nls')?.detail).toBe('sudo rm -rf out')
     expect(commandRisk('echo a\necho "x $(\n rm b)"\n')?.detail).toBe('rm b)"')
+    expect(commandRisk('echo "a \\\nb"\nrm -rf out')?.detail).toBe('rm -rf out')
   })
 })
 

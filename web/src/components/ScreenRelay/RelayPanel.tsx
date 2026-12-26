@@ -3,7 +3,15 @@ import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/DecisionCard/DecisionPair'
 import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
-import { DOCK_GUARD_MS, HELD_NOTICE_MS, useBornAt, useDecisionGate, useDockKeys, type DockKey } from '@/lib/dockKeys'
+import {
+  DOCK_GUARD_MS,
+  HELD_NOTICE_MS,
+  useBornAt,
+  useDecisionGate,
+  useDockKeys,
+  useKeyboardInUse,
+  type DockKey,
+} from '@/lib/dockKeys'
 import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 import { useCoarsePointer } from '@/lib/pointer'
 import {
@@ -39,6 +47,8 @@ export const STOPPED_RECORD_NOTE =
 export const RELAY_PICK_UNCONFIRMED = '動かせたか確かめられませんでした'
 export const RELAY_SENT = '選んだ内容を送っています'
 export const RELAY_SENT_SILENT = '端末の返事がまだありません'
+export const RELAY_CLOSING = '閉じています'
+export const AIM_UNANSWERED = '端末の返事が無かったので、まだ決めていません。もう一度押してください'
 export const PICK_WAIT_MS = 6_000
 export const SYNC_IDLE_MS = 150
 export const SENT_SETTLE_MS = 600
@@ -47,7 +57,6 @@ export const DOUBLE_ENTER_MS = 300
 export const FRESH_MS = DOCK_GUARD_MS
 export const OWN_CHANGE_MS = 1_000
 export const SENDING_WAIT = '送っています。返事を待っています'
-export const AIM_WAIT_MS = 1_500
 
 const EDGE_FADE = 20
 const SCROLL_LINE = 40
@@ -68,6 +77,9 @@ const STEERS = new Set<RelayKeyName>([
   'backspace',
   'delete',
 ])
+
+const JUMPS = new Set<RelayKeyName>(['tab', 'shift+tab', 'home', 'end', 'pageup', 'pagedown'])
+const SHIFT_TAB = /\(shift\+tab\)/iu
 
 const OFFLINE_NOTICE = 'サーバへ繋がっていないので、送れませんでした'
 
@@ -258,10 +270,12 @@ interface Sending {
   stamp: string
   index: number
   seq: number
+  aim?: true
 }
 
 interface Aimed {
   pick: string
+  index: number
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -269,6 +283,7 @@ interface Decided {
   seq: number
   shape: string
   stamp: string
+  key: RelayKeyName
 }
 
 export function LivePanel({
@@ -289,6 +304,7 @@ export function LivePanel({
   const atomic = relay.decides === true
   const fading = relay.fading === true
   const coarse = useCoarsePointer()
+  const keyboard = useKeyboardInUse()
   const panel = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -365,12 +381,21 @@ export function LivePanel({
   useLayoutEffect(() => {
     panel.current?.querySelector('[data-testid="relay-title"]')?.toggleAttribute('data-user-text', question)
   }, [question, head.title])
+  const shifting = screen.options.some((option) => SHIFT_TAB.test(`${option.name} ${option.detail}`))
+  const shiftSub = permission?.yesSubs.findIndex((option) => SHIFT_TAB.test(`${option.name} ${option.detail}`)) ?? -1
+  useLayoutEffect(() => {
+    panel.current?.querySelectorAll('.decision-sub').forEach((button, at) => {
+      if (keyboard && at === shiftSub) button.setAttribute('aria-keyshortcuts', 'Shift+Tab')
+      else button.removeAttribute('aria-keyshortcuts')
+    })
+  })
   const gate = useDecisionGate(
     cardId,
     `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`,
   )
   const sendingRefusal = sending === null ? undefined : notices.find((notice) => notice.seq > sending.seq)?.message
   const waiting = sending !== null && sending.stamp === stamp && sendingRefusal === undefined ? sending : null
+  const showing = sending !== null && (sending.aim || sending.stamp === stamp) && sendingRefusal === undefined ? sending : null
   const busy = () => waiting !== null || aimed.current !== null
   const dropAim = () => {
     if (aimed.current !== null) clearTimeout(aimed.current.timer)
@@ -387,8 +412,11 @@ export function LivePanel({
 
   useLayoutEffect(() => {
     if (sending === null) return
-    if (sendingRefusal !== undefined) setRefused(sendingRefusal)
-    if (sendingRefusal !== undefined || sending.stamp !== stamp) setSending(null)
+    if (sendingRefusal !== undefined) {
+      dropAim()
+      setRefused(sendingRefusal)
+    }
+    if (sendingRefusal !== undefined || (!sending.aim && sending.stamp !== stamp)) setSending(null)
   }, [sending, sendingRefusal, stamp])
 
   useEffect(() => {
@@ -431,7 +459,7 @@ export function LivePanel({
       setAsked(null)
       sent.current = null
       setMark(null)
-      setRefused(RELAY_PICK_UNCONFIRMED)
+      setRefused((before) => (before === AIM_UNANSWERED ? before : RELAY_PICK_UNCONFIRMED))
     }, PICK_WAIT_MS)
     return () => clearTimeout(timer)
   }, [asked])
@@ -543,6 +571,10 @@ export function LivePanel({
     })
     const seq = latestSeq()
     if (!transmit(key)) return
+    if (JUMPS.has(key)) {
+      setMark(null)
+      sent.current = null
+    }
     if (!closing) {
       if (committing) setSending({ stamp, index: at, seq })
       return
@@ -550,12 +582,14 @@ export function LivePanel({
     if (extended) hold.start()
     const focused = document.activeElement
     if (focused !== input.current && panel.current?.contains(focused)) panel.current.focus({ preventScroll: true })
-    setDecided({ seq, shape, stamp })
+    setDecided({ seq, shape, stamp, key })
   }
 
   const headed = extended && !structured && screen.heading
   const lineAct = (['enter', 'space'] as const).find((key) => screen.actions.some((action) => action.key === key))
   const rowsDecide = !structured && items.length > 0 && shown >= 0 && (lineAct === 'space' || screen.heading)
+  const offRow = (index: number) =>
+    extended && !structured && screen.valued && lineAct !== undefined && cursorAt >= 0 && index >= 0 && index !== cursorAt
   const toggle = (index: number) => {
     const option = screen.options[index]
     if (!extended || !option) {
@@ -591,12 +625,16 @@ export function LivePanel({
     }
     aimed.current = {
       pick: item.pick,
+      index,
       timer: setTimeout(() => {
         aimed.current = null
+        sent.current = null
         setSending(null)
-      }, AIM_WAIT_MS),
+        setAsked(null)
+        setRefused(AIM_UNANSWERED)
+      }, PICK_WAIT_MS),
     }
-    setSending({ stamp, index, seq })
+    setSending({ stamp, index, seq, aim: true })
   }
   const decide = (index: number) => {
     if (fading) return
@@ -605,7 +643,7 @@ export function LivePanel({
       press('enter')
       return
     }
-    if (headed && cursorAt >= 0) {
+    if ((headed && cursorAt >= 0) || offRow(index)) {
       aim(index)
       return
     }
@@ -629,7 +667,7 @@ export function LivePanel({
     syncTo(index)
   }
   const confirm = () => {
-    if (headed && shown >= 0) aim(shown)
+    if ((headed && shown >= 0) || offRow(shown)) aim(shown)
     else if (shown >= 0 && (structured || lineAct === 'enter' || rowsDecide)) decide(shown)
     else press('enter')
   }
@@ -637,8 +675,18 @@ export function LivePanel({
     if (!gate.locked('pointer')) press(key)
   }
   const pad = (key: RelayKeyName) => {
-    if (key !== 'enter') press(key)
-    else if (!gate.locked('pointer')) confirm()
+    const arrow = key === 'up' || key === 'down'
+    if (arrow && !screen.heading && items.length > 0 && cursorAt >= 0) {
+      move(key)
+    } else if (key !== 'enter') {
+      press(key)
+      if (arrow) {
+        setMark(null)
+        sent.current = null
+      }
+    } else if (!gate.locked('pointer')) {
+      confirm()
+    }
   }
 
   useLayoutEffect(() => {
@@ -647,8 +695,14 @@ export function LivePanel({
     if (items[shown]?.pick !== aiming.pick) {
       dropAim()
       setSending(null)
-    } else if (!screen.heading && lineAct && items[cursorAt]?.pick === aiming.pick) {
+    } else if (
+      !screen.heading &&
+      lineAct &&
+      items[cursorAt]?.pick === aiming.pick &&
+      (cursorAt === aiming.index || items.filter((item) => item.pick === aiming.pick).length < 2)
+    ) {
       dropAim()
+      setSending(null)
       decide(cursorAt)
     }
   }, [stamp, shown])
@@ -663,7 +717,7 @@ export function LivePanel({
     if (fading || clicks > 1 || !item) return
     const same = index === shown
     const deciding = (same && (clicks === 0 || armed === here(item.pick))) || (screen.checkbox && structured)
-    const locked = deciding && gate.locked('pointer')
+    const locked = (deciding || gate.arming) && gate.locked('pointer')
     const again = !locked && !gate.arming && arm(item.pick, clicks)
     if (structured && cursorAt < 0) {
       markAt(index)
@@ -685,6 +739,9 @@ export function LivePanel({
     if (same && again) decide(index)
   }
   const pressLine = (at: number, clicks: number) => pick(screen.pressable.indexOf(at), clicks)
+  const markByFocus = (index: number) => {
+    if (!fading) markAt(index)
+  }
   const pickLevel = (index: number, clicks: number) => {
     if (fading || clicks > 1 || slider === null || index === level) return
     flush()
@@ -713,8 +770,9 @@ export function LivePanel({
   }
   const strike = (key: RelayKeyName) => {
     if (fading || collapsed) return
-    const deciding = key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)
-    const young = !STEERS.has(key) && performance.now() - fresh.current < FRESH_MS
+    const granting = shifting && key === 'shift+tab'
+    const deciding = granting || key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)
+    const young = (granting || !STEERS.has(key)) && performance.now() - fresh.current < FRESH_MS
     if ((deciding || young) && gate.locked('key', young)) return
     if ((key === 'up' || key === 'down') && items.length > 0 && cursorAt >= 0) {
       move(key)
@@ -734,7 +792,7 @@ export function LivePanel({
         return
       }
     }
-    if ((key === 'enter' || key === 'space') && headed && shown >= 0) {
+    if ((key === 'enter' || key === 'space') && ((headed && shown >= 0) || offRow(shown))) {
       aim(shown)
       return
     }
@@ -821,18 +879,19 @@ export function LivePanel({
     if (screen.cursorLine < 0 && container) container.scrollTop = 0
   }, [place, screen.cursorLine])
 
+  const unsettled = !screen.heading && offRow(shown)
   const againWords = `もう一度${coarse ? 'タップで' : '押すと'}`
   const rows: LineRows = {
     lines: new Set(extended ? screen.pressable : []),
     target: markedLine,
     pending: rowPending >= 0 ? (items[rowPending]?.line ?? -1) : -1,
-    sending: waiting !== null && !structured ? (items[waiting.index]?.line ?? -1) : -1,
+    sending: showing !== null && !structured ? (items[showing.index]?.line ?? -1) : -1,
     disabled: fading,
     onPress: pressLine,
     onSearch: extended && screen.search && screen.actions.some((action) => action.key === 'text:/') ? () => tap('text:/') : null,
     hint:
       shown >= 0 && (lineAct || screen.heading) && armed === here(items[shown]?.pick ?? '')
-        ? `${againWords}${lineAct === 'space' ? '切り替え' : '決定'}`
+        ? `${againWords}${lineAct === 'space' && !unsettled ? '切り替え' : '決定'}`
         : null,
   }
   const hintOf = (index: number) =>
@@ -850,12 +909,13 @@ export function LivePanel({
       !(rowsDecide && lineAct === 'space' && action.key === 'space'),
   )
   const current = rowsDecide ? screen.lines[markedLine]?.replace(/^\s*\u276F?\s*/u, '').trim().split(/\s{2,}/u)[1] : undefined
-  const doing =
-    lineAct === 'space'
+  const doing = unsettled
+    ? '決める'
+    : lineAct === 'space'
       ? '切り替える'
       : (enterAction?.label ??
         (current === undefined ? '決める' : /^(on|off|true|false)$/u.test(current) ? '切り替える' : '開く'))
-  const waitingNote = waiting !== null && !items[waiting.index] ? '送っています' : undefined
+  const waitingNote = showing !== null && !items[showing.index] ? '送っています' : undefined
 
   const pressPair = (index: number) => () => {
     if (gate.locked('pointer')) return
@@ -950,6 +1010,7 @@ export function LivePanel({
   const toggles = rest.filter((action) => action.label.includes('切り替え'))
   const others = rest.filter((action) => !action.label.includes('切り替え') && !(rows.onSearch && action.key === 'text:/'))
   const listed = permission === null && special === null && structured
+  const windowKey = `${relay.requested_at}|${named}|${permission?.heading ?? ''}`
   const rewind = permission ? null : readRewindConfirm(screen, relay.text)
 
   return (
@@ -992,7 +1053,7 @@ export function LivePanel({
               <span aria-hidden className="decision-sent-mark">
                 <Spinner />
               </span>
-              <b>{RELAY_SENT}</b>
+              <b>{decided?.key === 'esc' ? RELAY_CLOSING : RELAY_SENT}</b>
               <span className="decision-sent-title" data-poor={silent}>
                 {silent ? RELAY_SENT_SILENT : head.title}
               </span>
@@ -1013,6 +1074,7 @@ export function LivePanel({
               {screen.adjust && !tabbing && <RelayAdjust label={screen.adjust.label} disabled={fading} onKey={tap} />}
               <RelayControls
                 testId="relay-toggles"
+                windowKey={windowKey}
                 actions={toggles}
                 movement={[]}
                 padded={coarse && !structured && slider === null && permission === null}
@@ -1026,6 +1088,7 @@ export function LivePanel({
               />
               {pair()}
               <RelayControls
+                windowKey={windowKey}
                 actions={others}
                 movement={movement}
                 padded={false}
@@ -1056,13 +1119,14 @@ export function LivePanel({
                   label={head.title}
                   target={shown}
                   pending={rowPending}
-                  sending={waiting?.index ?? -1}
+                  sending={showing?.index ?? -1}
                   checkedOf={() => false}
                   disabled={fading}
                   revealable={!fading && screen.cursor >= 0}
                   special={special}
                   hintOf={hintOf}
                   onPick={pick}
+                  onMark={markByFocus}
                   onReveal={reveal}
                 />
               )}
@@ -1120,13 +1184,14 @@ export function LivePanel({
                   label={head.title}
                   target={shown}
                   pending={rowPending}
-                  sending={waiting !== null && structured ? waiting.index : -1}
+                  sending={showing !== null && structured ? showing.index : -1}
                   checkedOf={(option) => wanted[option.pick] ?? option.checked === true}
                   disabled={fading}
                   revealable={!fading && screen.cursor >= 0}
                   special={special}
                   hintOf={hintOf}
                   onPick={pick}
+                  onMark={markByFocus}
                   onReveal={reveal}
                 />
               )}

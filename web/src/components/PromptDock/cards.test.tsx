@@ -168,3 +168,19 @@ describe('計画の「進める」', () => {
     expect(pair().yes.subs!.map((sub) => sub.label)).toEqual(['1つずつ確認しながら進める'])
   })
 })
+
+describe('送った後の印', () => {
+  it('2つ目の「聞かないようにする」を押したら、押したボタンを渡す', () => {
+    show(PermissionCard, {
+      ...permission,
+      suggestions: [
+        { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls:*' }], behavior: 'allow', destination: 'session' },
+        { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'cat:*' }], behavior: 'allow', destination: 'session' },
+      ],
+    })
+    const pushed = document.createElement('button')
+    act(() => (seen.pair as unknown as { yes: { subs: { onDecide: (from: Element) => void }[] } }).yes.subs[1].onDecide(pushed))
+    expect(onAnswer.mock.calls[0]?.[0]).toEqual({ kind: 'allow', suggestion: 1 })
+    expect(onAnswer.mock.calls[0]?.[3]).toBe(pushed)
+  })
+})

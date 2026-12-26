@@ -75,7 +75,11 @@ export function SentStrip({ entry, fold, passed }: { entry: OutboxEntry; fold: F
       </span>
       <b>{passed ?? `${entry.label}を送っています`}</b>
       <span className="decision-sent-title" data-poor={poor}>
-        {!poor ? entry.title : offline ? '回線が不安定です。つながりしだい届けます' : '返事が遅れています。もう一度送っています'}
+        {!poor
+          ? entry.title
+          : offline
+            ? '回線が不安定です。つながりしだい届けます'
+            : `返事が遅れています${entry.resent ? '。もう一度送っています' : ''}`}
       </span>
       {passed === null && entry.returnable && (
         <button type="button" data-testid="prompt-return" onClick={() => returnToCard(entry.requestId)} className="decision-chip">

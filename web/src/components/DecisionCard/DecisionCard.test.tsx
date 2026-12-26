@@ -70,11 +70,34 @@ describe('止めていることの見せ方', () => {
     expect(screen.getByTestId('decision-held').closest('.decision-foot')).toBeNull()
   })
 
-  it('1行は、場所を取らずに重ねる。弱い面と「動きを抑える」の光の決まりがある', () => {
+  it('1行は、場所を取らずに、本文ではなく決めるボタンの下へ重ねる。弱い面と「動きを抑える」の光の決まりがある', () => {
     expect(CSS).toMatch(/\.decision-held \{[^}]*position: absolute/)
+    expect(CSS).not.toMatch(/\.decision-held \{[^}]*bottom:/)
     expect(CSS).toMatch(/\.decision-card\[data-arming='true'\] \.decision-fill \{/)
     expect(CSS).toMatch(/\[data-quiet\] \.decision-card::after[^{]*\{[^}]*animation: none/)
     expect(CSS).not.toMatch(/:is\([^)]*::after[^)]*\)/)
+  })
+
+  it.each([
+    ['決めるボタンがあれば、そのすぐ下', <button type="button" className="decision-send" key="send">送る</button>, '52px'],
+    ['無ければ、決める段の下の端にそろえる', <button type="button" key="chip">閉じる</button>, '44px'],
+  ])('1行は%sに置き、本文へは上げない', (_name, footer, top) => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('decision-dock')) return new DOMRect(0, 100, 300, 80)
+      if (this.classList.contains('decision-send')) return new DOMRect(0, 100, 300, 48)
+      if (this.classList.contains('decision-held')) return new DOMRect(0, 0, 300, 36)
+      return new DOMRect(0, 0, 0, 0)
+    })
+    render(card({ held: 'もう一度押すと決まります', footer }))
+    expect(screen.getByTestId('decision-held').style.top).toBe(top)
+  })
+
+  it('答えのボタンは、押したその要素を渡す', () => {
+    const decided = vi.fn()
+    render(pair({ yes: { ...choose, subs: [{ icon: 'loop', label: 'a', testId: 'sub', onDecide: () => {} }, { icon: 'loop', label: 'b', testId: 'sub', onDecide: decided }] } }))
+    const second = screen.getAllByTestId('sub')[1]
+    fireEvent.click(second)
+    expect(decided).toHaveBeenCalledWith(second)
   })
 
   it('指の端末では、コピーの札の高さぶん、命令の上の行を空ける', () => {

@@ -167,9 +167,11 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
     else pick(index)
     return true
   }
-  const panel = useCardKeys(prompt, gate, onKey)
+  const panel = useCardKeys(prompt, gate, onKey, (key) => !!item && (key === 'space' || key.startsWith('digit:')))
 
   const next = multi && !onSummary
+  const tabbable = Math.max(0, selected)
+  const tabIndexOf = (index: number) => (item?.multiSelect || tabbable === index ? undefined : -1)
   return (
     <DecisionCard
       testId="prompt-dock"
@@ -289,11 +291,16 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                     recommended={split.recommended}
                     testId="prompt-choice"
                     onPick={() => pick(index)}
+                    onKeyFocus={() => {
+                      if (item.multiSelect) point(index)
+                      else if (selected !== index) pick(index)
+                    }}
                     buttonProps={{
                       role: item.multiSelect ? 'checkbox' : 'radio',
                       'data-multi': item.multiSelect ? true : undefined,
                       'aria-checked': draft.picked.includes(option.label),
                       'aria-keyshortcuts': index < 9 ? String(index + 1) : undefined,
+                      tabIndex: tabIndexOf(index),
                     }}
                   />
                 )
@@ -306,11 +313,16 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                 name="自分で書く"
                 testId="prompt-free-toggle"
                 onPick={() => chooseFree(true)}
+                onKeyFocus={() => {
+                  if (item.multiSelect) point(freeIndex)
+                  else if (selected !== freeIndex) chooseFree(false)
+                }}
                 buttonProps={{
                   role: item.multiSelect ? 'checkbox' : 'radio',
                   'data-multi': item.multiSelect ? true : undefined,
                   'aria-checked': draft.otherOn,
                   'aria-keyshortcuts': freeIndex < 9 ? String(freeIndex + 1) : undefined,
+                  tabIndex: tabIndexOf(freeIndex),
                 }}
               />
             </div>

@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { GLOBAL_TARGET } from '@/lib/annotationTarget'
 import { reviveState } from '@/lib/protocol'
 import type { ClientMessage, ServerMessage, SessionMeta, SessionStatus } from '@/lib/protocol'
-import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
+import { KIND_PTY_SNAPSHOT, encodeFrame } from '@/lib/frame'
 import {
   clearSessions,
   getCardNotices,
@@ -1458,6 +1458,24 @@ describe('答えを待つものの便', () => {
     expect(getSession(CARD)?.pending_prompt?.request_id).toBe('後の確認')
     latest().deliver({ t: 'prompt', card_id: CARD, prompt: 確認('その後') })
     expect(getSession(CARD)?.pending_prompt?.request_id).toBe('その後')
+  })
+
+  it('resync の間も、端末の絵と会話の行は止めずに流す', async () => {
+    await カードを1枚立てる()
+    const drawn = vi.fn()
+    useWsStore.getState().subscribeTerminal(CARD, 80, 24, drawn)
+    useWsStore.getState().subscribeTranscript(CARD)
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 0 })
+    全体像を手で返す()
+    const before = getSession(CARD)!.status.kind
+    useWsStore.getState().resync()
+    latest().onmessage?.({ data: encodeFrame(KIND_PTY_SNAPSHOT, CARD, new Uint8Array([0x41])) } as MessageEvent)
+    latest().deliver({ t: 'transcript_append', card_id: CARD,
+      nodes: [{ id: 'n1', ts: 10, branch: 0, parent: null, node: { kind: 'thinking', text: 'x' } }] })
+    latest().deliver({ t: 'status', card_id: CARD, status: { kind: 'working' }, subagent_active: 0, last_activity_at: 5 })
+    expect(drawn).toHaveBeenCalledTimes(1)
+    expect(getNode(CARD, 'n1')).toBeDefined()
+    expect(getSession(CARD)?.status.kind).toBe(before)
   })
 
   it('取り直しに失敗しても、溜めた便は流す', async () => {

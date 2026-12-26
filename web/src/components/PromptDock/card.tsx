@@ -15,6 +15,7 @@ export function useCardKeys(
   prompt: PendingPrompt,
   gate: DecisionGate,
   onKey: (key: DockKey, event: KeyboardEvent) => boolean,
+  picks?: (key: DockKey) => boolean,
 ): RefObject<HTMLElement | null> {
   const panel = useRef<HTMLElement>(null)
   const bornAt = useBornAt(panel)
@@ -22,6 +23,7 @@ export function useCardKeys(
     enabled: true,
     bornAt,
     gate,
+    picks,
     leaveComposerEsc: prompt.subagent === true || prompt.kind === 'question',
   })
   return panel

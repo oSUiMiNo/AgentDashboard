@@ -1720,6 +1720,23 @@ describe('窓を開いた命令は、後の断りで入力欄へ戻さない', (
     断る()
     expect(欄()).toHaveValue('直して')
   })
+
+  it('読まれた命令の見張りは、次に送った文の控えを捨てない', () => {
+    送る('/model')
+    読まれたことにする('/model')
+    fireEvent.change(欄(), { target: { value: '直して' } })
+    fireEvent.submit(screen.getByTestId('composer'))
+    act(() => sessions.patchSessionRelay(CARD, 中継(100)))
+    断る()
+    expect(欄()).toHaveValue('直して')
+  })
+
+  it('`/` で始まるパスの文は命令と数えず、中継が出ても断りで戻る', () => {
+    送る('/home/x.md も見て')
+    act(() => sessions.patchSessionRelay(CARD, 中継(100)))
+    断る()
+    expect(欄()).toHaveValue('/home/x.md も見て')
+  })
 })
 
 describe('候補を集める口は全文を読む（ファイル閲覧の上限 設計§10-1）', () => {

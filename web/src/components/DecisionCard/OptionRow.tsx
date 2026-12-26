@@ -16,6 +16,7 @@ export function OptionRow({
   recommended,
   disabled,
   onPick,
+  onKeyFocus,
   testId,
   buttonProps,
 }: {
@@ -29,6 +30,7 @@ export function OptionRow({
   recommended?: boolean
   disabled?: boolean
   onPick: (event: MouseEvent<HTMLButtonElement>) => void
+  onKeyFocus?: () => void
   testId: string
   buttonProps?: OptionButtonProps
 }) {
@@ -41,6 +43,9 @@ export function OptionRow({
       data-on={on}
       disabled={disabled}
       onClick={onPick}
+      onFocus={(event) => {
+        if (onKeyFocus && event.currentTarget.matches(':focus-visible')) onKeyFocus()
+      }}
       className={className ? `decision-opt ${className}` : 'decision-opt'}
     >
       {mark === 'check' ? (

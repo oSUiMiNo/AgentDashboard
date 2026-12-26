@@ -23,6 +23,8 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash'])
 const DATABASES = new Set(['psql', 'mysql', 'mariadb', 'sqlite3', 'duckdb', 'bq', 'clickhouse-client', 'sqlcmd'])
 const SSH_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w', '-B', '-P'])
+const COMPOSE_VALUE_FLAGS = ['-f', '-p', '--file', '--project-name', '--profile', '--env-file', '--project-directory']
+const EXEC_VALUE_FLAGS = ['-e', '--env', '--env-file', '-u', '--user', '-w', '--workdir', '--detach-keys', '--index']
 const PRUNABLE = new Set(['system', 'image', 'container', 'volume', 'network', 'builder'])
 const DROPS = /\b(?:drop\s+(?:table|database|schema)\b|truncate\s+(?:table\s+)?["`[\w])/i
 const NAME = /^[\p{L}\p{N}_.+@-][\p{L}\p{N}_.+@ -]*$/u
@@ -91,7 +93,8 @@ function lex(source: string): { commands: Simple[]; quoted: Simple[] } {
         at += 1
         while (at < source.length && source[at] !== '"') {
           if (source[at] === '\\' && at + 1 < source.length) {
-            inner += source[at + 1]
+            if (source[at + 1] === '\n') line += 1
+            else inner += source[at + 1]
             at += 2
             continue
           }
@@ -254,8 +257,10 @@ function lossOfGit(args: readonly string[]): Loss {
   const lost =
     (name === 'reset' && rest.includes('--hard')) ||
     (name === 'push' &&
-      (shortFlag(rest, /f/) || rest.some((arg) => arg.startsWith('--force') || arg.startsWith('+')))) ||
-    (name === 'checkout' && (rest.includes('--') || rest.includes('.'))) ||
+      (shortFlag(rest, /[fd]/) ||
+        rest.some((arg) => arg.startsWith('--force') || arg === '--delete' || /^\+|^:./.test(arg)))) ||
+    (name === 'checkout' &&
+      (rest.includes('--') || rest.includes('.') || rest.includes('--force') || shortFlag(rest, /f/))) ||
     (name === 'restore' && restores(rest)) ||
     (name === 'branch' &&
       (shortFlag(rest, /D/) ||
@@ -264,12 +269,30 @@ function lossOfGit(args: readonly string[]): Loss {
   return lost ? 'lost' : null
 }
 
+function dockerCommand(args: readonly string[]): { name: string; rest: string[] } | null {
+  const sub = subcommand(args, ['-H', '--context'])
+  if (sub?.name === 'compose') return subcommand(sub.rest, COMPOSE_VALUE_FLAGS)
+  return sub?.name === 'container' ? subcommand(sub.rest, []) : sub
+}
+
 function lossOfDocker(args: readonly string[]): Loss {
   const sub = subcommand(args, ['-H', '--context'])
   if (!sub) return null
-  if (PRUNABLE.has(sub.name) && subcommand(sub.rest, [])?.name === 'prune') return 'lost'
-  const rest = sub.name === 'container' || sub.name === 'compose' ? subcommand(sub.rest, ['-f', '-p']) : sub
-  return rest !== null && (rest.name === 'rm' || rest.name === 'down') && shortFlag(rest.rest, /v/) ? 'lost' : null
+  const verb = subcommand(sub.rest, [])?.name
+  if (PRUNABLE.has(sub.name) && verb === 'prune') return 'lost'
+  if (sub.name === 'volume') return verb === 'rm' || verb === 'remove' ? 'lost' : null
+  const rest = dockerCommand(args)
+  return rest !== null &&
+    (rest.name === 'rm' || rest.name === 'down') &&
+    (shortFlag(rest.rest, /v/) || rest.rest.includes('--volumes'))
+    ? 'lost'
+    : null
+}
+
+function execInner(args: readonly string[]): string[] | null {
+  const sub = dockerCommand(args)
+  if (sub?.name !== 'exec') return null
+  return subcommand(sub.rest, EXEC_VALUE_FLAGS)?.rest ?? null
 }
 
 function lossOf(head: string, args: string[], words: readonly string[]): Loss {
@@ -302,6 +325,10 @@ function lossOf(head: string, args: string[], words: readonly string[]): Loss {
     return subcommand(args, ['-n', '--namespace', '--context', '--kubeconfig'])?.name === 'delete' ? 'lost' : null
   }
   if (head === 'docker' || head === 'podman') return lossOfDocker(args)
+  if (head === 'rsync') {
+    const dry = shortFlag(args, /n/) || args.includes('--dry-run')
+    return !dry && args.some((arg) => arg === '--del' || arg === '--delete' || arg.startsWith('--delete-')) ? 'deletes' : null
+  }
   return /^(?:drop|truncate)$/i.test(head) && /^table$/i.test(args[0] ?? '') ? 'lost' : null
 }
 
@@ -313,29 +340,35 @@ function remoteScripts(args: readonly string[], inputs: readonly string[]): stri
   return [remote.join(' '), ...(reads ? inputs : [])]
 }
 
+function lossOfCommand(words: readonly string[], inputs: readonly string[], depth: number): Loss {
+  const parsed = commandHead(words)
+  if (!parsed) return null
+  const { head, args } = parsed
+  const loss = lossOf(head, args, words)
+  if (loss) return loss
+  if (DATABASES.has(head) && [...args, ...inputs].some((text) => DROPS.test(text))) return 'lost'
+  const inner = head === 'docker' || head === 'podman' ? execInner(args) : null
+  if (inner) return lossOfCommand(inner, inputs, depth)
+  if (depth <= 0) return null
+  let scripts: readonly string[] = []
+  if (SHELLS.has(head)) {
+    const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg))
+    scripts = flag >= 0 ? [args[flag + 1] ?? ''] : inputs
+  } else if (head === 'ssh') {
+    scripts = remoteScripts(args, inputs)
+  }
+  for (const script of scripts) {
+    const found = riskOf(script, depth - 1)
+    if (found) return found.loss
+  }
+  return null
+}
+
 function riskOf(source: string, depth: number): { line: number; loss: Exclude<Loss, null> } | null {
   const { commands, quoted } = lex(source)
   for (const command of [...commands, ...quoted].sort((a, b) => a.line - b.line)) {
-    const parsed = commandHead(command.words)
-    if (!parsed) continue
-    const { head, args } = parsed
-    const loss = lossOf(head, args, command.words)
+    const loss = lossOfCommand(command.words, command.inputs, depth)
     if (loss) return { line: command.line, loss }
-    if (DATABASES.has(head) && [...args, ...command.inputs].some((text) => DROPS.test(text))) {
-      return { line: command.line, loss: 'lost' }
-    }
-    if (depth <= 0) continue
-    let scripts: readonly string[] = []
-    if (SHELLS.has(head)) {
-      const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg))
-      scripts = flag >= 0 ? [args[flag + 1] ?? ''] : command.inputs
-    } else if (head === 'ssh') {
-      scripts = remoteScripts(args, command.inputs)
-    }
-    for (const script of scripts) {
-      const inner = riskOf(script, depth - 1)
-      if (inner) return { line: command.line, loss: inner.loss }
-    }
   }
   return null
 }

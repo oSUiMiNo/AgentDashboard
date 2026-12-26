@@ -298,6 +298,20 @@ interface WsState {
 let socket: WebSocket | null = null
 let openedAt = 0
 let held: (string | ArrayBuffer)[] | null = null
+let holdAll = true
+const ORDERED = new Set([
+  'session_upsert',
+  'session_removed',
+  'status',
+  'context_usage',
+  'effort',
+  'prompt',
+  'screen_relay',
+  'prompt_result',
+  'rate_limits',
+  'session_cost',
+  'agent_presence',
+])
 let snapshotRun: AbortController | null = null
 
 /**
@@ -505,12 +519,15 @@ function applySnapshot(list: SessionMeta[]): boolean {
  *
  * サーバが居ない状態でも画面は出したいので、失敗しても接続処理は続ける。
  */
-async function loadSnapshot(set: SetState): Promise<'taken' | 'failed' | 'stale'> {
+async function loadSnapshot(set: SetState, whole = true): Promise<'taken' | 'failed' | 'stale'> {
   const line = socket
   snapshotRun?.abort()
   const run = new AbortController()
   snapshotRun = run
-  held ??= []
+  if (held === null) {
+    held = []
+    holdAll = whole
+  } else if (whole) holdAll = true
   const timeout = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS)
   timeout.addEventListener('abort', () => run.abort(timeout.reason))
   const list = await fetchSessions(run.signal)
@@ -529,6 +546,12 @@ function deliver(data: string | ArrayBuffer, set: SetState) {
     return
   }
   handleBinary(data)
+}
+
+function waits(data: string | ArrayBuffer): boolean {
+  if (isAcceptedResult(data)) return false
+  if (holdAll) return true
+  return typeof data === 'string' && ORDERED.has(/^\{"t":"([a-z_]+)"/.exec(data)?.[1] ?? '')
 }
 
 function isAcceptedResult(data: string | ArrayBuffer): boolean {
@@ -724,7 +747,7 @@ async function openSocket(set: SetState) {
     if (socket !== next || next.readyState !== WebSocket.OPEN) return
     outboxHeard()
     const data = event.data as string | ArrayBuffer
-    if (held && !isAcceptedResult(data)) {
+    if (held && waits(data)) {
       held.push(data)
       return
     }
@@ -766,7 +789,7 @@ export const useWsStore = create<WsState>((set) => ({
 
   resync: () => {
     if (socket?.readyState !== WebSocket.OPEN || snapshotRun) return
-    void loadSnapshot(set)
+    void loadSnapshot(set, false)
   },
 
   disconnect: () => {

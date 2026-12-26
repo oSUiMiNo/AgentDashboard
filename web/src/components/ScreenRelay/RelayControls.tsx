@@ -88,7 +88,9 @@ export function RelayControls({
   onKey,
   onPad,
   testId = 'relay-actions',
+  windowKey,
 }: Sender & {
+  windowKey: string
   onPad?: (key: RelayKeyName) => void
   testId?: string
   actions: RelayAction[]
@@ -106,6 +108,12 @@ export function RelayControls({
   const row = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [tall, setTall] = useState(false)
+  const [seen, setSeen] = useState(windowKey)
+  if (seen !== windowKey) {
+    setSeen(windowKey)
+    setOpen(false)
+    setTall(false)
+  }
   useLayoutEffect(() => {
     const element = row.current
     if (tall || !element) return
@@ -163,7 +171,7 @@ export function RelayControls({
               onClick={() => setOpen(!open)}
               className="relay-action"
             >
-              {open ? '閉じる' : 'ほかの操作'}
+              {open ? 'たたむ' : 'ほかの操作'}
             </button>
           )}
           {movement.length > 0 && (

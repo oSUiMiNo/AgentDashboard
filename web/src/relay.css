@@ -615,3 +615,16 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
 [data-quiet] .relay-strip {
   animation: none;
 }
+
+.relay-dock .decision-sub[aria-keyshortcuts='Shift+Tab']::after {
+  content: 'Shift+Tab';
+  flex: none;
+  margin-left: auto;
+  border-radius: 0.3125rem;
+  padding: 0 0.4375rem;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+}

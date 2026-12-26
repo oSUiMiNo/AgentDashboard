@@ -137,23 +137,25 @@ export function PermissionCard({ prompt, restore, refusal, gate, onAnswer }: Car
   const choice = moved ?? { side: warning ? 'no' : 'yes', sub: -1 }
   const suggestions = suggestionsOf(prompt)
 
-  const from = (testId: string) => panel.current?.querySelector(`[data-testid="${testId}"]`) ?? null
-  const answer = (value: PromptAnswer, testId: string, draft?: string) =>
-    onAnswer(value, head.title, draft, from(testId))
-  const deny = () => answer({ kind: 'deny', message: null, interrupt: false }, 'prompt-deny')
+  const find = (testId: string, at = 0) => panel.current?.querySelectorAll(`[data-testid="${testId}"]`)[at] ?? null
+  const answer = (value: PromptAnswer, from: Element | null, draft?: string) => onAnswer(value, head.title, draft, from)
+  const deny = (from?: Element) => answer({ kind: 'deny', message: null, interrupt: false }, from ?? find('prompt-deny'))
   const openReason = (by: 'key' | 'pointer') => {
     if (!gate.locked(by)) setReasonOpen(true)
   }
   const denyWithReason = () => {
     const text = reason.trim()
-    if (text !== '') answer({ kind: 'deny', message: text, interrupt: false }, 'prompt-deny-reason-send', text)
+    if (text !== '') answer({ kind: 'deny', message: text, interrupt: false }, find('prompt-deny-reason-send'), text)
   }
   const closeReason = () => {
     setReasonOpen(false)
     panel.current?.focus({ preventScroll: true })
   }
-  const allow = (suggestion: number | null) =>
-    answer({ kind: 'allow', suggestion }, suggestion === null ? 'prompt-allow' : 'prompt-allow-suggestion')
+  const allow = (suggestion: number | null, from?: Element) =>
+    answer(
+      { kind: 'allow', suggestion },
+      from ?? (suggestion === null ? find('prompt-allow') : find('prompt-allow-suggestion', suggestion)),
+    )
 
   const activate = ({ side, sub }: Choice) => {
     if (side === 'yes') allow(sub < 0 ? null : sub)
@@ -233,7 +235,7 @@ export function PermissionCard({ prompt, restore, refusal, gate, onAnswer }: Car
             yes={{
               label: '許可',
               testId: 'prompt-allow',
-              onDecide: () => allow(null),
+              onDecide: (from) => allow(null, from),
               subs: suggestions.map((suggestion, index) => {
                 const view = suggestionView(suggestion)
                 return {
@@ -242,7 +244,7 @@ export function PermissionCard({ prompt, restore, refusal, gate, onAnswer }: Car
                   code: view.code ?? undefined,
                   tail: view.tail ?? undefined,
                   testId: 'prompt-allow-suggestion',
-                  onDecide: () => allow(index),
+                  onDecide: (from?: Element) => allow(index, from),
                 }
               }),
             }}

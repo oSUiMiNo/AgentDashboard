@@ -139,6 +139,7 @@ import { useKeptEffect, usePjtHiddenCheck, usePjtScreenKey } from '@/lib/pjtTabS
  * ずっと後で来た無関係な断り（権限モードの切替が断られた等）で古い本文が戻ってしまう。
  */
 const RESTORE_WINDOW_MS = 20_000
+const COMMAND_LINE = /^\/[^\s/]+(?:\s|$)/u
 
 function watchCardWindow(cardId: CardId, onOpen: () => void): () => void {
   const openedAt = () => {
@@ -326,6 +327,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return
     }
     held.読まれた = true
+    held.見張りを外す()
     held.見張りを外す = () => {}
     clearTimeout(held.timer)
     held.timer = setTimeout(控えを捨てる, READ_HOLD_MS)
@@ -683,7 +685,11 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     // 読まれたら畳む（取り消し 設計§4）。**時間の窓は保険として残す**——
     // 記録が届かない経路（線が切れた等）で永久に開いたままにしないため
     const 発言の見張りを外す = watchUserMessage(cardId, text, 読まれたことにする)
-    const 窓の見張りを外す = text.startsWith('/') ? watchCardWindow(cardId, 控えを捨てる) : () => {}
+    const 窓の見張りを外す = COMMAND_LINE.test(text)
+      ? watchCardWindow(cardId, () => {
+          if (控え中.current === held) 控えを捨てる()
+        })
+      : () => {}
     held.見張りを外す = () => {
       発言の見張りを外す()
       窓の見張りを外す()

@@ -32,6 +32,7 @@ export function RelayChoices({
   special,
   hintOf,
   onPick,
+  onMark,
   onReveal,
 }: {
   screen: ParsedRelay
@@ -45,9 +46,11 @@ export function RelayChoices({
   special: Special
   hintOf: (index: number) => string | null
   onPick: (index: number, clicks: number) => void
+  onMark?: (index: number) => void
   onReveal: (direction: 'up' | 'down') => void
 }) {
   const utterances = /^(Rewind$|Resume session\b)/u.test(screen.title ?? '')
+  const tabbable = target >= 0 && target < screen.options.length ? target : 0
   const row = (option: RelayOption, index: number) => {
     const at = index === target
     const marked = screen.checkbox ? checkedOf(option) : at
@@ -66,6 +69,7 @@ export function RelayChoices({
         disabled={disabled}
         testId="relay-option"
         onPick={(event) => onPick(index, event.detail)}
+        onKeyFocus={onMark && !at ? () => onMark(index) : undefined}
         recommended={words.badge === 'おすすめ'}
         buttonProps={{
           className: bare ? 'relay-bare' : undefined,
@@ -75,6 +79,7 @@ export function RelayChoices({
           'aria-current': at ? 'true' : undefined,
           'data-pending': index === pending || index === sending,
           'data-scroll-target': at ? '' : undefined,
+          tabIndex: onMark && !screen.checkbox && index !== tabbable ? -1 : undefined,
         }}
         name={
           <>

@@ -67,8 +67,22 @@ export function DecisionCard({
   const { className, ...rest } = sectionProps ?? {}
   const prefix = testId === 'prompt-dock' ? 'prompt' : 'relay'
   const { heading, cut } = useCut(title)
+  const line = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    const text = line.current
+    const dock = text?.parentElement
+    if (!text || !dock?.classList.contains('decision-dock')) return
+    const box = dock.getBoundingClientRect()
+    const low = Math.max(
+      ...[...dock.querySelectorAll('.decision-btn, .decision-send')].map((button) => button.getBoundingClientRect().bottom),
+    )
+    const top = low > box.top
+      ? Math.min(low - box.top + 4, box.height + 4)
+      : Math.max(0, box.height - text.getBoundingClientRect().height)
+    text.style.top = `${top}px`
+  })
   const notice = held ? (
-    <p role="status" data-testid="decision-held" className="decision-held">
+    <p ref={line} role="status" data-testid="decision-held" className="decision-held">
       {held}
     </p>
   ) : null
@@ -128,8 +142,8 @@ export function DecisionCard({
       ) : null}
       {footer ? (
         <div className="decision-dock">
-          {notice}
           <footer className="decision-foot">{footer}</footer>
+          {notice}
         </div>
       ) : (
         notice

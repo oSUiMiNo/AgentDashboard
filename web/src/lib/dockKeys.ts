@@ -200,6 +200,7 @@ export interface DockKeyOptions {
   enabled: boolean
   bornAt: number
   gate?: DecisionGate
+  picks?: (key: DockKey) => boolean
   leaveComposerEsc?: boolean
 }
 
@@ -293,7 +294,8 @@ export function useDockKeys(
         return
       }
       const young = Date.now() - options.bornAt < DOCK_GUARD_MS
-      const early = decides && (options.gate ? options.gate.locked('key', young) : young)
+      const selects = options.picks?.(key) === true && !(native && key === 'space')
+      const early = decides && !selects && (options.gate ? options.gate.locked('key', young) : young)
       if (early) {
         if (key === 'esc' || (place === 'panel' && (key === 'enter' || key === 'space')) || (place === 'composer' && key === 'enter')) stop()
         return
@@ -301,7 +303,7 @@ export function useDockKeys(
       if (native && (key === 'enter' || key === 'space')) return
       if (!onKey(key, event)) return
       stop()
-      if (control !== null && arrow) {
+      if (control !== null && (arrow || key.startsWith('digit:'))) {
         element.focus({ preventScroll: true })
       }
     }

@@ -1,5 +1,5 @@
 import type { ClientMessage, ServerMessage, SessionMeta } from '@/lib/protocol'
-import { clearSessions, getSession } from './sessions'
+import { clearSessions, getCardNotices, getSession } from './sessions'
 import { useWsStore } from './ws'
 import { resetPromptOutbox, returnToCard, submitAnswer, usePromptOutbox } from './promptOutbox'
 import { useSettingsStore } from './settings'
@@ -225,9 +225,10 @@ describe('送り箱の時計', () => {
     await raise()
     answer()
     latest().deliver({ t: 'prompt_result', card_id: CARD, op: latest().answers()[0].op, ok: true } as never)
+    await listen(7_000)
+    expect(entry().state).toBe('done')
     await listen(60_000)
     expect(latest().answers()).toHaveLength(1)
-    expect(entry().state).toBe('done')
   })
 
   it('確認が消えたら送り直しは止まる', async () => {
@@ -261,6 +262,71 @@ describe('断りと確かめ直し', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetched.filter((url) => url.includes('/api/sessions')).length).toBe(before + 1)
     expect(getSession(CARD)?.pending_prompt).toBeNull()
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
+  })
+})
+
+describe('先の答えがもう通っていた時', () => {
+  const PASSED = '先に送った「許可」がもう通っています'
+  const told = () => getCardNotices(CARD).map((notice) => notice.message)
+
+  async function answerAgain() {
+    await raise()
+    answer()
+    await listen(20_000)
+    returnToCard(REQUEST)
+    submitAnswer({ cardId: CARD, requestId: REQUEST, answer: { kind: 'deny', message: null, interrupt: false }, label: '拒否', title: '題' })
+    return latest().answers().at(-1)!.op
+  }
+
+  it('確認が消えた後に理由が届いても、理由の文を出して片付ける', async () => {
+    const op = await answerAgain()
+    latest().deliver({ t: 'prompt', card_id: CARD, prompt: null } as never)
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op, ok: false, message: PASSED } as never)
+    expect(told()).toEqual([PASSED])
+    expect(entry()).toBeUndefined()
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
+  })
+
+  it('理由が先に届き、取り直して確認が無ければ、理由の文を残してカードは出し直さない', async () => {
+    const op = await answerAgain()
+    snapshot = [meta(CARD, null)]
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op, ok: false, message: PASSED } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getSession(CARD)?.pending_prompt).toBeNull()
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
+    expect(told()).toEqual([PASSED])
+  })
+})
+
+describe('通ったのに確認が消えない', () => {
+  const WAITING = 'まだ答えを待っています。もう一度選んでください'
+  const asked = () => fetched.filter((url) => url.includes('/api/sessions')).length
+
+  async function accepted(after: unknown) {
+    await raise()
+    answer(CARD, REQUEST, { picked: 'みかん' })
+    snapshot = [meta(CARD, after)]
+    latest().deliver({ t: 'prompt_result', card_id: CARD, op: latest().answers()[0].op, ok: true } as never)
+    return asked()
+  }
+
+  it('8秒たっても同じ確認が残れば、1回取り直し、それでも残れば書きかけごとカードへ戻す', async () => {
+    const before = await accepted(pending())
+    await vi.advanceTimersByTimeAsync(7_900)
+    expect(asked()).toBe(before)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(asked()).toBe(before + 1)
+    expect(entry()).toBeUndefined()
+    expect(usePromptOutbox.getState().refusals[REQUEST]).toEqual({ cardId: CARD, message: WAITING, draft: { picked: 'みかん' } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked()).toBe(before + 1)
+  })
+
+  it('取り直して確認が消えていれば、何も出さない', async () => {
+    await accepted(null)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(entry()).toBeUndefined()
     expect(usePromptOutbox.getState().refusals[REQUEST]).toBeUndefined()
   })
 })

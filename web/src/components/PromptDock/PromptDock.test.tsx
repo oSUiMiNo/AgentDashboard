@@ -1393,7 +1393,7 @@ describe('送った後の1行', () => {
     expect(sent()).toHaveTextContent('修正を頼みました')
   })
 
-  it('線はつながっていて返事が遅い時は「もう一度送っています」、切れていれば回線の文', async () => {
+  it('線はつながっていて返事が遅い時は、送り直した後だけ「もう一度送っています」、切れていれば回線の文', async () => {
     await sentAllow()
     const slow = () =>
       act(() =>
@@ -1402,6 +1402,13 @@ describe('送った後の1行', () => {
         })),
       )
     slow()
+    expect(sent()).toHaveTextContent('返事が遅れています')
+    expect(sent()).not.toHaveTextContent('もう一度送っています')
+    act(() =>
+      usePromptOutbox.setState((state) => ({
+        entries: { ...state.entries, [REQUEST]: { ...state.entries[REQUEST], resent: true } },
+      })),
+    )
     expect(sent()).toHaveTextContent('返事が遅れています。もう一度送っています')
     act(() => {
       useWsStore.setState({ status: 'closed' })
@@ -1462,5 +1469,118 @@ describe('注意の面と残り時間', () => {
     await show({ ...bashPermission, waiting: 2, subagent: true, agent_type: 'reviewer' })
     expect(screen.getByTestId('prompt-waiting')).toHaveTextContent('ほか2件')
     expect(screen.getByTestId('decision-kind-detail')).toHaveTextContent('サブエージェント・reviewer')
+  })
+})
+
+describe('焦点と印', () => {
+  let visible = true
+  const rows = () => screen.getAllByTestId('prompt-choice')
+
+  beforeEach(() => {
+    visible = true
+    const original = Element.prototype.matches
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      return selector === ':focus-visible' ? visible : original.call(this, selector)
+    })
+  })
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('キーで焦点を置いた答えに印が移り、Enter はその答えを送る。押して来た焦点では動かさない', async () => {
+    await show(singleQuestion)
+    visible = false
+    act(() => rows()[1].focus())
+    expect(rows()[0]).toHaveAttribute('data-on', 'true')
+    act(() => screen.getByTestId('prompt-dock').focus())
+    visible = true
+    act(() => rows()[1].focus())
+    expect(rows()[1]).toHaveAttribute('data-on', 'true')
+    press('Enter')
+    const sentAnswer = JSON.stringify(answerPrompt.mock.calls[0]?.[2])
+    expect(sentAnswer).toContain('みかん')
+    expect(sentAnswer).not.toContain('りんご')
+  })
+
+  it('複数選択では、Space が切り替えるのは焦点のある行', async () => {
+    await show({
+      ...singleQuestion,
+      tool_input: { questions: [(multiQuestions.tool_input as { questions: unknown[] }).questions[1]] },
+    })
+    act(() => rows()[1].focus())
+    press(' ')
+    expect(rows()[1]).toHaveAttribute('aria-checked', 'true')
+    expect(rows()[0]).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('1つ選ぶ質問の Tab は、選んでいる答えにだけ止まり、ほかの答えを通らずに「送る」へ行ける', async () => {
+    await show(singleQuestion)
+    const tabbable = () => [...rows(), screen.getByTestId('prompt-free-toggle')].map((row) => row.getAttribute('tabindex'))
+    expect(tabbable()).toEqual([null, '-1', '-1'])
+    press('2')
+    expect(tabbable()).toEqual(['-1', null, '-1'])
+  })
+
+  it('行に焦点がある時の数字キーは、焦点をカードへ戻して、印と輪を食い違わせない', async () => {
+    await show(singleQuestion)
+    act(() => rows()[0].focus())
+    press('2')
+    expect(rows()[1]).toHaveAttribute('data-on', 'true')
+    expect(document.activeElement).toBe(screen.getByTestId('prompt-dock'))
+  })
+})
+
+describe('出た直後の、選ぶだけのキー', () => {
+  it.each([
+    ['数字', singleQuestion, '2', 'data-on'],
+    [
+      'Space',
+      { ...singleQuestion, tool_input: { questions: [(multiQuestions.tool_input as { questions: unknown[] }).questions[1]] } },
+      ' ',
+      'aria-checked',
+    ],
+  ])('%s は止めずに選び、「送っていません」を出さない', async (_name, prompt, key, mark) => {
+    await appear(prompt)
+    stroke(key, key, screen.getByTestId('prompt-dock'))
+    const rows = screen.getAllByTestId('prompt-choice')
+    expect(rows[key === ' ' ? 0 : 1]).toHaveAttribute(mark, 'true')
+    expect(screen.queryByTestId('decision-held')).not.toBeInTheDocument()
+    expect(answerPrompt).not.toHaveBeenCalled()
+  })
+})
+
+describe('取り消しと、遅れている時の文', () => {
+  it('送れていない質問の答えを取り消すと、選んだ答えごとカードに戻る', async () => {
+    answerPrompt.mockReturnValue(false)
+    await show(singleQuestion)
+    tap(screen.getAllByTestId('prompt-choice')[1])
+    tap(screen.getByTestId('prompt-submit'))
+    tap(screen.getByTestId('prompt-cancel'))
+    await screen.findByTestId('prompt-dock')
+    expect(screen.getAllByTestId('prompt-choice')[1]).toHaveAttribute('data-on', 'true')
+    expect(screen.queryByTestId('prompt-refused')).not.toBeInTheDocument()
+  })
+
+  it('送れていない拒否を取り消すと、書いた理由ごとカードに戻る', async () => {
+    answerPrompt.mockReturnValue(false)
+    await show(bashPermission)
+    tap(screen.getByTestId('prompt-deny-reason-toggle'))
+    fireEvent.change(screen.getByTestId('prompt-deny-reason'), { target: { value: 'やめて' } })
+    tap(screen.getByTestId('prompt-deny-reason-send'))
+    tap(screen.getByTestId('prompt-cancel'))
+    await screen.findByTestId('prompt-dock')
+    expect(screen.getByTestId('prompt-deny-reason')).toHaveValue('やめて')
+  })
+
+  it('「もう一度送っています」は、実際に送り直した後だけ', async () => {
+    await show(bashPermission)
+    fakeTimers()
+    tap(screen.getByTestId('prompt-allow'))
+    pass(4_000)
+    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('返事が遅れています')
+    expect(screen.getByTestId('prompt-sent')).not.toHaveTextContent('もう一度送っています')
+    expect(answerPrompt).toHaveBeenCalledTimes(1)
+    pass(4_000)
+    expect(answerPrompt).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('prompt-sent')).toHaveTextContent('もう一度送っています')
   })
 })
