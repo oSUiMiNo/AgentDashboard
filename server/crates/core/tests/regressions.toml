@@ -3099,6 +3099,28 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "Claude が動いている途中で止めた発言（中断の行が続く物）は、畳まずに打ち消し線で残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/rewound.test.ts", name = "中断の行が直後にある取り消しは、取り消し線のまま残す" },
+]
+breaks_when = "rewound.ts の interrupted を外すと、畳んだ物が空でなくなって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "Claude が読む前に取り消した発言は、次に来た物が他のセッションの連絡や手元の命令でも、会話の並びに残らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "取り消した後に他セッションの連絡が同じ親で始まったら連絡に印を付ける" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "取り消した後の手元の命令には覚え書きでなく命令に印を付ける" },
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "消えた発言を指す先は消えた物のうち最初の物" },
+]
+breaks_when = "thread.rs の Lineage::lost_below がいつも None を返す形にすると、印が空で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "Esc で閉じた @ の候補は、利用者が文字を変えたときには同じ文字へ打ち戻しても開き直る"
 gate        = "unit"
 tests       = [
@@ -3155,6 +3177,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "とても長い命令やファイルの確認が出たとき、見える先頭の40行だけを描き、開いた時に残りを少しずつ描く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/DecisionCard/CodeSurface.test.tsx", name = "畳んでいる間は先頭40行だけ。「全部見る」には全部の行数を出す" },
+  { file = "web/src/components/DecisionCard/CodeSurface.test.tsx", name = "開くと全部を描き、少しずつ前の続きから色付けする。字は元のまま" },
+]
+breaks_when = "CodeSurface.tsx の先頭だけを描く分け方を外すと、行の数が 500 になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "まだ何も書いていないサブエージェントを開いたとき、動いている間と終わった後で別の文を出し、「セッションが動き出すと」とは書かない"
 gate        = "unit"
 tests       = [
@@ -3203,6 +3236,16 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "エフォートの画面を動かしている間に頼んだモードの切り替えは_その画面へ打ち込まない" },
 ]
 breaks_when = "mod.rs の is_driving_screen から effort_switching を外すと「★動かしている画面が台に出た」で落ちる。write_instruction の screen_drive のロックを外すと、指示がスライダーへ入って切り替えが落ちる。switch_permission_mode のロックを外すと「★モードのキーがエフォートの画面へ入った」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "カードの「コピー」「全部見る」を押した後に Enter を押したとき、補助のボタンではなく確認の答えが決まる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "指やマウスで押した後は、焦点をカードへ戻す" },
+]
+breaks_when = "CodeSurface.tsx の refocusCard の呼び出しを外すと、焦点がボタンに残って落ちる"
 verified    = true
 
 [[entry]]
@@ -3424,6 +3467,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ツールの確認や選択への答えを送ったあとサーバから結果が来なければ、同じ印で 8秒・16秒・30秒おきに送り直し、線が黙っていれば1回だけ張り直す。結果が届いたら止まる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/promptOutbox.test.ts", name = "線はほかの便で生きていて結果だけが来なければ、8秒で同じ印で送り直し、線は張り直さない" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "送り直しの間隔は 8秒 → 16秒 → 30秒で頭打ちになる" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "答えが2件あって線が黙っても、張り直しは1回だけ" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "結果が来たら送り直しは止まる" },
+]
+breaks_when = "promptOutbox.ts の送り直しの時限を外すと、送った数の期待で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "ディスクが混んで記録の書き込みに何秒もかかるときでも、記録を読む側（一覧・選択画面・設定）は待たずに返る"
 gate        = "unit"
 tests       = [
@@ -3567,6 +3623,30 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話の自動の要約が始まった後に発言を取り消したとき、要約と次の発言を残して、その発言だけを畳む"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "要約をまたいで返事の無いまま次の発言が来たら前の発言は取り消された物" },
+  { file = "web/src/lib/rewound.test.ts", name = "その発言だけを畳み、間の要約と次の発言は残す" },
+  { file = "web/src/lib/rewound.test.ts", name = "同じ記録の画像も一緒に畳む" },
+]
+breaks_when = "thread.rs の withdraw_unread を外すと取り消しの印が空で落ち、rewound.ts の withdrawn を空にすると畳んだ物が空で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "低い画面のターミナル表示で確認が出たとき、中身が入り切らない時だけ「ほかの答え方」をたたみ、幅が少し揺れてもたたむ・開くを繰り返さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "高さの上限が 420px 未満で中身が入り切らないとき、子の候補を「ほかの答え方」にたたみ、押すと開く" },
+  { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "高さの上限が 420px 未満でも、中身が全部入り切るなら、たたまない" },
+  { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "たたむとスクロールバーが消えて幅が少し変わっても、たたむ・開くを繰り返さない" },
+]
+breaks_when = "DecisionPair.tsx の SAME_WIDTH_PX を 0 にすると、描き直しが止まらずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "作業の途中に読まれた追加の指示は、灰色の行から青い吹き出しに変わり、読み込み直しても残る"
 gate        = "e2e"
 tests       = [
@@ -3658,7 +3738,7 @@ behavior    = "入力欄で / を打ったとき、回線が遅くて候補を�
 gate        = "unit"
 tests       = [
   { file = "web/src/components/Composer/Composer.test.tsx", name = "打った瞬間に組み込みの命令が出て、読み込み中だと言い、届いたら入れ替わる" },
-  { file = "web/src/components/Composer/Composer.test.tsx", name = "届いて並びが変わっても、選ばれていた命令が選ばれたまま。Enter で別の命令にならない" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "↑↓ で選んでいた命令は、届いて並びが変わっても選ばれたまま。Enter で別の命令にならない" },
   { file = "web/src/lib/slashCandidates.test.ts", name = "同時に4本まで読み、返る順がばらばらでも並びは変わらない" },
   { file = "web/src/lib/slashHarvest.test.ts", name = "同じ PC・同じ PJT の画面が何枚開いても、読みに行くのは1回だけ" },
 ]
@@ -3755,6 +3835,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "命令の候補を集めている途中で Enter・Tab を押したとき、打った語と違う命令を入力欄へ入れない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "集めている途中は、先頭の組み込みを自動で選ばない" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "集めている途中でも、↑↓ で選べば Enter で確定する" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "集めている途中でも、文の途中のパスの直後の Enter は改行になり、Tab は何も入れない" },
+  { file = "web/src/components/Composer/SlashMenu.test.tsx", name = "止まったマウスの下に行が来ただけなら、選ばない" },
+]
+breaks_when = "Composer.tsx の選んでいる番号から「集めている」を外すと、先頭の組み込みが選ばれて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "回線がつながり直したときに同じ答えがもう一度届いても、断らずに渡せたと返す"
 gate        = "unit"
 tests       = [
@@ -3774,6 +3867,31 @@ tests       = [
 ]
 breaks_when = "promptOutbox.ts の flushOutbox を ws.ts の onopen から外すと、名指しの1本目が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "外部の道具（MCP）・検索・スキル・読み取りの確認に端末で答えたとき、画面のカードも下りる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "mcpの窓も一度見えて消えて動き出したら下ろす" },
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "web検索の窓も一度見えて消えて動き出したら下ろす" },
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "スキルの窓も一度見えて消えて動き出したら下ろす" },
+]
+breaks_when = "prompt_window.rs の binds_tool を元の種類だけに戻すと、窓が結び付かずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "外部の道具（MCP）・検索・読み取り・スキルの確認を端末から中継したとき、道具の名前と渡す値を日本語のカードに読み分ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "外部の道具は、題とサーバーの名前・渡す値・折り畳んだ説明を出す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "折り返した長い値は、1つの文につなぐ" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "検索は、見出しに検索の言葉を出し、探す先を添える" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "スキルは、名前と説明の文" },
+]
+breaks_when = "relayPermission.ts の読み分けを外すと、題が「この操作を許可しますか？」になって落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3798,7 +3916,7 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "巻き戻したあとで同じ親から新しい発言が生えたときは、古い側を「巻き戻し前のやりとり」へ畳み、新しい側は残す"
+behavior    = "巻き戻したあとで同じ親から新しい発言が生えたときは、古い側を「取り消し・巻き戻し前のやりとり」へ畳み、新しい側は残す"
 gate        = "unit"
 tests       = [
   { file = "web/src/lib/rewound.test.ts", name = "言い直した発言の手前まで、巻き戻された側の先頭から畳む" },
@@ -3836,6 +3954,17 @@ tests       = [
 ]
 breaks_when = "（未検証）session/mod.rs の write_terminal_input で巻き戻し中を見る判定を外すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "巻き戻しの確かめの窓が出たとき、戻す先・起きること・注意を日本語で出し、端末の英語の文を残さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "問い・戻す先の発言・起きること・注意を日本語で出し、英語の文を残さない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "ファイルが1つ・3つ以上・数だけの形も読み、読めない文は原文のまま出す" },
+]
+breaks_when = "rewindConfirm.ts の読み取りを外すと「どこまで戻しますか？」が出ずに落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3898,6 +4027,18 @@ tests       = [
   { file = "web/src/lib/subagents.test.ts", name = "手元に無く状態も載っていない古い相手は、背景で起こした印があっても「実行中」と推測せず「結果不明」にする。状態が届けばそれを出す" },
 ]
 breaks_when = "subagents.ts の deriveSubagents で、手元に無い相手の推測の結果をそのまま使うと「expected [ [ 'running', true ] ] to deeply equal [ [ 'unknown', false ] ]」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "指で触る端末では、矢印を押すまで Enter・Esc を取らず、改行の Enter で確認に答えてしまわない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "矢印を押すまで、Enter・Esc は取らず、既定の動きのまま流す" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "入力欄の改行は、矢印を押すまで通る" },
+  { file = "web/src/lib/dockKeys.test.ts", name = "指の端末では、矢印を押すまで false。画面に触ると戻る" },
+]
+breaks_when = "dockKeys.ts の useKeyboardInUse を常に true にすると、送った物が空でなくなって落ちる"
 verified    = true
 
 [[entry]]
@@ -4004,6 +4145,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "構造化ビューの表・コード・引用のすぐ下の箇条書きが、くっつかずに段落と同じかそれより広く開き、表は1行おきの面で行を分ける"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "表・コード・引用の直後の箇条書きは、段落と同じかそれより広く開き、表は線なしの1行おきの面で分ける" },
+  { file = "web/e2e/file-markdown-editor.spec.ts", name = "表は線で囲まず、1行おきの薄い面で行を分ける" },
+]
+breaks_when = "index.css の :is(pre, table, blockquote, hr) + :is(ul, ol) の余白を外すと、間が 0 より小さくなって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "構造化ビューを開いたとき、いちばん下まで着く（1行ぶんほど残らない）"
 gate        = "e2e"
 tests       = [
@@ -4036,6 +4188,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "横向きのスマホのターミナル表示（844×390）で確認が出たとき、「許可」「拒否」「ほかの答え方」が下で切れずに全部見える"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/prompt-dock.spec.ts", name = "844×390 の横向きのターミナル表示でも、許可・拒否・ほかの答え方が切れずに全部見える" },
+]
+breaks_when = "decisionCard.css のターミナル表示の --decision-height から max(…, min(15rem, 64dvh)) を外すと、ボタンの下端がカードの下端を越えて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "注意の帯（パーサの縮退・版の切り替えなど）が出たとき、サイドバーは帯の高さだけ下がり、画面の名前と一覧が重ならない"
 gate        = "e2e"
 tests       = [
@@ -4043,6 +4205,16 @@ tests       = [
 ]
 breaks_when = "（未検証）Sidebar.tsx の上端から --notice-h を外すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "消す・元に戻せない命令の許可が出たとき、見出しの下に注意の印を出し、戻せる命令には出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/commandRisk.test.ts", name = "消す・戻せない命令だけに印を出し、消さない・戻せる命令には出さない" },
+]
+breaks_when = "commandRisk.ts の読み取りを前の版へ戻すと、見逃しと誤検出で落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4184,6 +4356,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "確認が次の確認へ入れ替わった直後に押し続けたとき、0.8秒を過ぎた最初の押下が必ず通り、止めた時は理由の1行が出る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "入れ替わりから、キーを 450ms おきに押し続けても、800ms を過ぎた最初の Enter が通る" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "断りの1行は 2.5秒で消える。続けて止めたら、そこから数え直す" },
+  { file = "web/src/lib/dockKeys.test.ts", name = "初めて出たカードは、350ms の間だけ押下を止める。キーはここでは止めない" },
+  { file = "web/src/lib/dockKeys.test.ts", name = "直前に同じ場所の確認が消えていれば、入れ替わりとして 800ms 止める" },
+]
+breaks_when = "dockKeys.ts の歯止めを押すたびに延ばす形へ戻すと、800ms を過ぎた Enter が送られずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "空白入りのフォルダを @ で選んだ後に続けてファイルを選んでも、後ろの文の引用符を巻き込まない"
 gate        = "unit"
 tests       = [
@@ -4191,6 +4376,17 @@ tests       = [
 ]
 breaks_when = "（未検証）atMention.ts で、閉じる引用符を後ろの文から探す形へ戻すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "窓を開く命令（/model など）を送って選択画面が出た後に断りが届いたとき、打った命令を入力欄へ戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "送った後に選択画面の中継が出たら、断りが来ても入力欄は空のまま" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "中継が出ないまま断りが届いたら、今までどおり戻る" },
+]
+breaks_when = "Composer.tsx の窓の見張りを外すと、入力欄に命令が戻って落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4218,6 +4414,75 @@ tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Chrome とのつなぎの窓（/chrome）は、説明・状態・選択肢のどれも日本語で出す" },
 ]
 breaks_when = "0.1.206 の台で同じ試験を流すと、写しのうち18件が落ちる（作業役が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の窓がどの確認の物か決められないとき、どのカードにも結び付けず、下ろしもしない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "窓がどちらの確認か決められないときは結び付けず下ろしもしない" },
+]
+breaks_when = "prompt.rs の observe_window を最初に合った確認へ結び付ける形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の選択画面が開いた直後（見出しに焦点がある間）でも、行を押す・Enter で決めるが効き、決めるのは1回だけになる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "今の行を押しても pick を送る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Enter は、その行へ pick を送り、一覧に入ったら続けて1回だけ切り替える" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "1.5秒で一覧にならなければ、印だけ残して何も決めない" },
+]
+breaks_when = "RelayPanel.tsx の headed を常に false にすると、pick を送らずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の選択画面で「開く」を押したとき、窓が閉じるまでカードをたたまず、行に送っている印を出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "設定の「開く」は、カードを残して行に送っている印を出し、返事までの2回目は送らずに知らせる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "返事が無ければ、6秒で印を消して、もう一度決められる" },
+]
+breaks_when = "RelayPanel.tsx の「開く」を決めた扱いへ戻すと、カードがたたまれて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の選択画面の見出しに焦点がある間は、先に一覧へ入ってから移動と決定を行い、入れないときは何も確定しない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_heading.rs", name = "decideは見出しに焦点がある窓で先に一覧へ入ってから1回で決まる" },
+  { file = "server/crates/session-host-core/tests/relay_heading.rs", name = "decideは見出しに焦点がある窓でも上の行へ着いて決まる" },
+  { file = "server/crates/session-host-core/tests/relay_heading.rs", name = "一覧へ入れない窓では2回で諦めて何も確定しない" },
+]
+breaks_when = "relay.rs の is_heading_focused を常に false にすると、確定のキーが捨てられて dropped-enter で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "答えが通って確認が消えたとき、カードが黙って消えず、✓ の1行で「許可しました」などと言い切ってから消える"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "返事が来て確認が消えたら、✓ の1行を少し見せてから消す" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "返事が速くても、出始めから 420ms は ✓ の1行を保つ" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "返事が無いまま確認が消えた時は、通ったとは言わない" },
+]
+breaks_when = "PromptDock.tsx の ✓ の段を外すと「許可しました」が見つからずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "答えの結果が 20秒を過ぎても届かないとき、書きかけを保ったままカードへ戻して、答え直せる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/promptOutbox.test.ts", name = "最初に送ってから20秒で returnable になる（送り直しでは数え直さない）" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "returnToCard は書きかけを保ってカードへ戻し、遅れて届いた結果でも壊れず、新しい印で答え直せる" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "20秒を過ぎたら「カードに戻す」が出て、押すとカードが戻る" },
+]
+breaks_when = "promptOutbox.ts の returnable を立てないと「カードに戻す」が見つからずに落ちる"
 verified    = true
 
 [[entry]]
@@ -4265,6 +4530,19 @@ tests       = [
 ]
 breaks_when = "dockKeys.ts の useDecisionGate がいつも偽を返す形にすると、名指しの2本が落ちる見込み"
 verified    = false
+retired     = { by = "構造化ビュー強化", on = "2026-12-26" }
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "線を張り直している間に古い全体像が後から届いたとき、新しい状態を上書きせず、消えた確認のカードを戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/ws.test.ts", name = "古い全体像が、後に取った全体像と便の後に届いても、当てない" },
+  { file = "web/src/stores/ws.test.ts", name = "張り直し中の断りは全体像を当てた後に流し、消えた確認のカードは戻らない" },
+  { file = "web/src/stores/ws.test.ts", name = "resync は全体像を取り直し、当てるまで届いた便を溜めて後から流す" },
+]
+breaks_when = "ws.ts の全体像の番号の比べを外すと、古い全体像のカードが残って落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4300,6 +4578,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "表のすぐ下に箇条書きが続くとき、段落どうしの間より狭くならず、表は線ではなく1行おきの薄い面で行を分ける"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "表・コード・引用の直後の箇条書きは、段落と同じかそれより広く開き、表は線なしの1行おきの面で分ける" },
+  { file = "web/e2e/file-markdown-editor.spec.ts", name = "表は線で囲まず、1行おきの薄い面で行を分ける" },
+]
+breaks_when = "index.css の表の余白を外すと、間隔が -4px になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "裏の作業を待つ報告がいくつもある依頼のときも、パソコンの幅とスマホの幅で、画面に残るのは畳み1つと最終回答だけになる"
 gate        = "e2e"
 tests       = [
@@ -4319,6 +4608,16 @@ tests       = [
 ]
 breaks_when = "（未検証）prompt.rs の答えの確かめから、未回答の質問の列挙を外すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "複数の質問の途中で開いていない質問が残ったまま送ろうとしたとき、1つ目の選択肢を答えとして送らず、その質問へ移る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/QuestionCard.test.tsx", name = "→ で通り過ぎた質問は「まだ」。まとめの Enter は送らず、最初のまだの質問へ移る" },
+]
+breaks_when = "QuestionCard.tsx の「まだ」の判定を外すと、送った物が空でなくなって落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4438,6 +4737,19 @@ tests       = [
 ]
 breaks_when = "（未検証）escRestore の控えの取り出しを外す、または上書きの確認を外すと、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送った直後に取り消したとき・巻き戻しが成功したとき、次の発言を待たずにその場で会話の並びから消え、読まれていたら元に戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/withdrawn.test.ts", name = "返事の付く前に取り消すと、次の発言を待たずに畳む" },
+  { file = "web/src/stores/withdrawn.test.ts", name = "画像つきで送った発言も、画像ごとその場で畳む" },
+  { file = "web/src/stores/withdrawn.test.ts", name = "取り消しが間に合わず返事が届いたら、元に戻す" },
+  { file = "web/src/components/Composer/Composer.withdraw.test.tsx", name = "入力欄へ戻すのと同時に、履歴では畳む" },
+]
+breaks_when = "transcript.ts の withdrawSent を空にすると畳まれずに落ち、withdrawn.ts の stillWithdrawn をいつも真にすると戻らずに落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4574,6 +4886,30 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "選択画面を閉じたら_画面が立てた権限確認待ちも次の見回りを待たずに下りる" },
 ]
 breaks_when = "relay.rs の sync_and_emit_screen_relay で release_asking_with_relay を呼ばない形にすると、「★待ちの表示が、台が消えた後まで残る」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "配信が混んで取りこぼしたとき、確認への答えの結果と巻き戻しの結果は、控えから引き直して答えた画面へ届く"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼした確認の答えと巻き戻しの結果は控えから引き直して届ける" },
+  { file = "server/crates/server-core/src/ws.rs", name = "届けた確認の答えと巻き戻しの結果は待ちから外れる" },
+  { file = "server/crates/server-core/src/ws.rs", name = "確認の答えと巻き戻しの頼みは番号を持つ" },
+]
+breaks_when = "registry.rs の op_answer_of から PromptResult と RewindOutcome を外すと「★取りこぼした結果を控えから引き直して送っていない」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "配信を取りこぼした接続があるとき、列を読み切った所でカードの今の姿を1回だけ送り直し、消えた確認が残らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼした確認の消滅は一覧の送り直しで追いつく" },
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼしが続いても読み切るまで一覧は1回だけでその時の姿を送る" },
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼしが無ければ一覧は送らない" },
+]
+breaks_when = "ws.rs の pump_events で behind を立てないと「★取りこぼした後に一覧を送り直していない」で落ちる"
 verified    = true
 
 [[entry]]
