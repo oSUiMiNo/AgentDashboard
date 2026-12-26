@@ -246,6 +246,22 @@ describe('列の中身', () => {
     expect(screen.getByTestId('pjt-tabs')).not.toHaveAttribute('data-next')
   })
 
+  it('幅を引いている途中で列が消えても、文字を選べる状態へ戻り、幅を覚える', async () => {
+    置く()
+    const 縁 = screen.getByTestId('pjt-tabs-resizer')
+    const 幅 = usePjtTabs.getState().width
+    fireEvent.pointerDown(縁, { pointerId: 1, button: 0, clientX: 100 })
+    fireEvent.pointerMove(縁, { pointerId: 1, clientX: 130 })
+    expect(document.body.style.userSelect).toBe('none')
+    expect(readPjtTabs().width).not.toBe(幅 + 30)
+
+    await 押す(screen.getByTestId('pjt-tabs-toggle'))
+
+    expect(screen.queryByTestId('pjt-tabs-resizer')).toBeNull()
+    expect(document.body.style.userSelect).toBe('')
+    expect(readPjtTabs().width).toBe(幅 + 30)
+  })
+
   it('矢印キーで幅を変える', () => {
     置く()
     fireEvent.keyDown(screen.getByTestId('pjt-tabs-resizer'), { key: 'ArrowRight' })

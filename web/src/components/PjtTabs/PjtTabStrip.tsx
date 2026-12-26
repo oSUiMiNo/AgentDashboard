@@ -217,9 +217,18 @@ function Resizer({ width }: { width: number }) {
     if (held.current === null) return
     held.current = null
     setDragging(false)
-    document.body.style.userSelect = ''
-    usePjtTabs.getState().setWidth(usePjtTabs.getState().width)
   }
+
+  // 引いている最中に列が消えると `pointerup` が来ないので、戻すのと覚えるのは後片付けで
+  useEffect(() => {
+    if (!dragging) return
+    const 控え = document.body.style.userSelect
+    document.body.style.userSelect = 'none'
+    return () => {
+      document.body.style.userSelect = 控え
+      usePjtTabs.getState().setWidth(usePjtTabs.getState().width)
+    }
+  }, [dragging])
 
   return (
     <div
@@ -239,7 +248,6 @@ function Resizer({ width }: { width: number }) {
         event.currentTarget.setPointerCapture?.(event.pointerId)
         held.current = { x: event.clientX, width }
         setDragging(true)
-        document.body.style.userSelect = 'none'
       }}
       onPointerMove={(event) => {
         const start = held.current
