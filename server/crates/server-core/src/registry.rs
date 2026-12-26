@@ -18,6 +18,10 @@
 //! 配ってしまうと、画面には出るのに再読み込みで消える（嘘になる）。代わりに
 //! エラーを配ってバナーに出す（設計§12 の DB 断の行）。
 //!
+//! **例外はローカルモードの、人を待たせる知らせ**（確認・状態・画面の中継など。
+//! [`SessionRegistry::ahead`]）。書き込みがディスク待ちで詰まると許可の確認が何分も
+//! 画面に出なくなるので、書くのを待たずに先に配る。状態は続けて DB にも書く。
+//!
 //! 揮発の知らせ（パーサの健康状態・自己修復の進行・操作の失敗）は DB へ書かずに
 //! 素通しする。真実として残す性質のものではない。
 
@@ -462,7 +466,111 @@ pub struct SessionRegistry {
     removal_retry_kick: watch::Sender<u64>,
     /// 更新（[`Self::upsert`]）を決めた所で1回止める口（**テスト用**）
     update_pause: Mutex<Option<UpdatePause>>,
-    relays: Mutex<HashMap<CardId, Option<protocol::ScreenRelay>>>,
+    /// 書き込みを待たずに先に配った値の控え（[`Self::ahead`]）。**`records`・`removed`・
+    /// 記録の `meta` より先に取る。** 配るのもこの鍵の中で行い、順序を揃える
+    ahead: Mutex<HashMap<CardId, Ahead>>,
+}
+
+type StatusSight = (SessionStatus, u32, i64);
+
+/// ターンの終わりの状態か。**これだけは先に配らず、会話の行を書いた後に配る。**
+/// `session send --wait` と画面の畳みは、この知らせが来たら最後の返答が揃っているとみなす。
+fn follows_lines(status: SessionStatus) -> bool {
+    matches!(
+        status,
+        SessionStatus::WaitingInput | SessionStatus::WaitingSubagents | SessionStatus::Ended { .. }
+    )
+}
+
+/// カードごとの、先に知った値。`None` は「まだ知らない」、`Some(None)` は「無しと知っている」。
+///
+/// 後から追いついた古い報告（[`SessionRegistry::upsert`]）には、知っている値をかぶせる。
+#[derive(Default)]
+struct Ahead {
+    relay: Option<Option<protocol::ScreenRelay>>,
+    prompt: Option<Option<protocol::PendingPrompt>>,
+    /// 画面へ配ってある状態
+    status: Option<StatusSight>,
+    /// いちばん新しく報告された状態。ターンの終わりは、列の順が来るまで `status` と食い違う
+    latest: Option<StatusSight>,
+    effort: Option<Option<String>>,
+    context_usage: Option<Option<ContextUsage>>,
+    cost: Option<Option<SessionCost>>,
+}
+
+impl Ahead {
+    /// カードの姿の報告が出た時点の値を控え、その状態の組を返す。
+    ///
+    /// **記録にまだ無いカードは、知らない欄だけを埋める。** 先に届いた軽い便のほうが
+    /// 新しいことがある。記録にあるカードは全部入れ替える——起こし直した実体は、
+    /// 前の実体の値を消す軽い便を出さない。状態は姿の報告だけで変わることがあるので、
+    /// いつも入れ替える。
+    fn take_report(&mut self, meta: &SessionMeta, in_records: bool) -> StatusSight {
+        fn hold<T>(slot: &mut Option<T>, value: T, replace: bool) {
+            if replace || slot.is_none() {
+                *slot = Some(value);
+            }
+        }
+        hold(&mut self.relay, meta.screen_relay.clone(), in_records);
+        hold(&mut self.prompt, meta.pending_prompt.clone(), in_records);
+        hold(&mut self.effort, meta.effort.clone(), in_records);
+        hold(&mut self.context_usage, meta.context_usage, in_records);
+        hold(&mut self.cost, meta.cost, in_records);
+        let sight = (
+            meta.status,
+            running_subagents(meta.status, meta.subagent_active),
+            meta.last_activity_at,
+        );
+        self.report_status(sight);
+        sight
+    }
+
+    /// 報告された状態を控える。返り値は「いま先に配ってよい」。
+    fn report_status(&mut self, sight: StatusSight) -> bool {
+        self.latest = Some(sight);
+        let now = !follows_lines(sight.0);
+        if now {
+            self.status = Some(sight);
+        }
+        now
+    }
+
+    /// 列の順が来たターンの終わりが、いまもいちばん新しい状態なら、配ったことにする。
+    fn turn_ended(&mut self, sight: StatusSight) -> bool {
+        let ended = follows_lines(sight.0) && self.latest == Some(sight);
+        if ended {
+            self.status = Some(sight);
+        }
+        ended
+    }
+
+    fn lay_over(&mut self, meta: &mut SessionMeta) {
+        if let Some(relay) = &self.relay {
+            meta.screen_relay = relay.clone();
+        }
+        if let Some(prompt) = &self.prompt {
+            meta.pending_prompt = prompt.clone();
+        }
+        self.turn_ended((
+            meta.status,
+            running_subagents(meta.status, meta.subagent_active),
+            meta.last_activity_at,
+        ));
+        if let Some((status, subagent_active, last_activity_at)) = self.status {
+            meta.status = status;
+            meta.subagent_active = subagent_active;
+            meta.last_activity_at = last_activity_at;
+        }
+        if let Some(effort) = &self.effort {
+            meta.effort = effort.clone();
+        }
+        if let Some(context_usage) = self.context_usage {
+            meta.context_usage = context_usage;
+        }
+        if let Some(cost) = self.cost {
+            meta.cost = cost;
+        }
+    }
 }
 
 /// 一覧から外したカードの印（実装レビュー第5回 Astra 1）。
@@ -870,7 +978,7 @@ impl SessionRegistry {
             removal_retry_first: Mutex::new(REMOVAL_RETRY_FIRST),
             removal_retry_kick: watch::channel(0).0,
             update_pause: Mutex::new(None),
-            relays: Mutex::new(HashMap::new()),
+            ahead: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -1194,7 +1302,7 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in 対象 {
-            let _order = self.relays.lock().expect("ロックが壊れていない");
+            let _order = self.ahead.lock().expect("ロックが壊れていない");
             let mut meta = record.meta();
             meta.branched_from = Some(branched_from);
             record.store_meta(meta);
@@ -1741,7 +1849,7 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in affected {
-            let _order = self.relays.lock().expect("ロックが壊れていない");
+            let _order = self.ahead.lock().expect("ロックが壊れていない");
             let mut meta = record.meta();
             meta.nickname = nickname.clone();
             record.store_meta(meta);
@@ -3064,9 +3172,9 @@ impl SessionRegistry {
             return Ok(());
         };
         {
-            let relays = self.relays.lock().expect("ロックが壊れていない");
-            if let Some(relay) = relays.get(&meta.card_id) {
-                meta.screen_relay = relay.clone();
+            let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
+            if let Some(held) = ahead.get_mut(&meta.card_id) {
+                held.lay_over(&mut meta);
             }
             record.store_meta(meta);
         }
@@ -3088,7 +3196,7 @@ impl SessionRegistry {
             Reach::ThisInstance => self.publish_local(record.account_id, message),
         };
         {
-            let _order = self.relays.lock().expect("ロックが壊れていない");
+            let _order = self.ahead.lock().expect("ロックが壊れていない");
             send(ServerMessage::SessionUpsert {
                 session: Box::new(record.meta()),
             });
@@ -3111,10 +3219,8 @@ impl SessionRegistry {
     /// **そのカードが `account_id` のものだと確かめてから呼ぶ**（実装レビュー第9回 Astra 1）。
     /// 印はそのアカウントにだけ立つ。
     fn drop_record(&self, account_id: Uuid, card_id: CardId) {
-        self.relays
-            .lock()
-            .expect("ロックが壊れていない")
-            .remove(&card_id);
+        let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
+        ahead.remove(&card_id);
         let mut records = self.records.lock().expect("ロックが壊れていない");
         records.remove(&card_id);
         self.removed
@@ -3372,6 +3478,25 @@ impl SessionRegistry {
             .exec(&self.db)
             .await?;
 
+        // **先に配ってあるカードは、手元も配信も触らない。** 書くのを待っている間に
+        // 状態が進んでいると、古い値へ戻してしまう。ターンの終わりだけは、ここで配る
+        let sight = (status, subagent_active, last_activity_at);
+        let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
+        if let Some(held) = ahead.get_mut(&card_id)
+            && held.latest.is_some()
+            && !held.turn_ended(sight)
+        {
+            return Ok(());
+        }
+        self.show_status(&record, sight);
+        Ok(())
+    }
+
+    fn show_status(
+        &self,
+        record: &SessionRecord,
+        (status, subagent_active, last_activity_at): StatusSight,
+    ) {
         {
             let mut meta = record.meta.lock().expect("ロックが壊れていない");
             meta.status = status;
@@ -3382,14 +3507,13 @@ impl SessionRegistry {
         self.publish(
             record.account_id,
             ServerMessage::Status {
-                card_id,
+                card_id: record.card_id,
                 status,
                 subagent_active,
                 last_activity_at,
                 op: None,
             },
         );
-        Ok(())
     }
 
     /// コンテキスト残量の軽い便。**記録（DB）を触らない**（コンテキスト残量設計§4）。
@@ -3489,23 +3613,103 @@ impl SessionRegistry {
         );
     }
 
-    pub fn relay_ahead(
-        &self,
-        origin: &ReportOrigin,
-        card_id: CardId,
-        relay: Option<protocol::ScreenRelay>,
-    ) {
-        let mut relays = self.relays.lock().expect("ロックが壊れていない");
-        let removed = self
+    /// 人を待たせる知らせを、記録への書き込みの列に並ばせずに配る（ローカルモードだけ）。
+    ///
+    /// 返り値は「これで済んだ＝列に積まなくてよい」。状態と姿の報告は DB への書き込みが
+    /// 残るので、配ったうえで `false` を返す。
+    pub fn ahead(&self, origin: &ReportOrigin, message: &ServerMessage) -> bool {
+        if origin.agent_id.is_some() {
+            return false;
+        }
+        let card_id = match message {
+            ServerMessage::RateLimits { limits, login, .. } => {
+                let _order = self.ahead.lock().expect("ロックが壊れていない");
+                self.rate_limits(origin, limits.clone(), login.clone());
+                return true;
+            }
+            ServerMessage::SessionUpsert { session } => session.card_id,
+            ServerMessage::ScreenRelay { card_id, .. }
+            | ServerMessage::Prompt { card_id, .. }
+            | ServerMessage::Effort { card_id, .. }
+            | ServerMessage::ContextUsage { card_id, .. }
+            | ServerMessage::SessionCost { card_id, .. }
+            | ServerMessage::PromptResult { card_id, .. }
+            | ServerMessage::RewindOutcome { card_id, .. }
+            | ServerMessage::Status {
+                card_id, op: None, ..
+            } => *card_id,
+            ServerMessage::Error {
+                card_id: Some(card_id),
+                ops,
+                ..
+            } if ops.is_empty() => *card_id,
+            _ => return false,
+        };
+        let queued_too = matches!(
+            message,
+            ServerMessage::Status { .. } | ServerMessage::SessionUpsert { .. }
+        );
+        let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
+        if self
             .removed
             .lock()
             .expect("ロックが壊れていない")
-            .contains(origin.account_id, card_id);
-        if removed {
-            return;
+            .contains(origin.account_id, card_id)
+        {
+            return !queued_too;
         }
-        relays.insert(card_id, relay.clone());
-        self.screen_relay(origin, card_id, relay);
+        let held = ahead.entry(card_id).or_default();
+        match message {
+            ServerMessage::ScreenRelay { relay, .. } => {
+                held.relay = Some(relay.clone());
+                self.screen_relay(origin, card_id, relay.clone());
+            }
+            ServerMessage::Prompt { prompt, .. } => {
+                held.prompt = Some(prompt.clone());
+                self.prompt(origin, card_id, prompt.clone());
+            }
+            ServerMessage::Effort { effort, .. } => {
+                held.effort = Some(effort.clone());
+                self.effort(origin, card_id, effort.clone());
+            }
+            ServerMessage::ContextUsage { usage, .. } => {
+                held.context_usage = Some(*usage);
+                self.context_usage(origin, card_id, *usage);
+            }
+            ServerMessage::SessionCost { cost, .. } => {
+                held.cost = Some(Some(*cost));
+                self.session_cost(origin, card_id, *cost);
+            }
+            ServerMessage::Status {
+                status,
+                subagent_active,
+                last_activity_at,
+                ..
+            } => {
+                let sight = (
+                    *status,
+                    running_subagents(*status, *subagent_active),
+                    *last_activity_at,
+                );
+                if held.report_status(sight)
+                    && let Some(record) = self.owned(origin.account_id, card_id)
+                {
+                    self.show_status(&record, sight);
+                }
+            }
+            ServerMessage::SessionUpsert { session } => {
+                let record = self.owned(origin.account_id, card_id);
+                let sight = held.take_report(session, record.is_some());
+                if let Some(record) = record.filter(|_| !follows_lines(sight.0)) {
+                    let meta = record.meta();
+                    if (meta.status, meta.subagent_active, meta.last_activity_at) != sight {
+                        self.show_status(&record, sight);
+                    }
+                }
+            }
+            _ => self.publish(origin.account_id, message.clone()),
+        }
+        !queued_too
     }
 
     /// 使用上限の軽い便。**記録（DB）を触らない**（status設計「保管」）。

@@ -32,7 +32,10 @@ use session_host_core::{
     parser::ParserSupervisor,
     session::{self, SessionManager},
 };
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::{broadcast, mpsc};
 
 /// 見つからないカードを指されたときの説明。
@@ -815,10 +818,15 @@ where
 /// DB が真実になったので、間に記録層（[`SessionRegistry`]）が入る。
 ///
 /// ```text
-/// SessionManager --emit--> ReportingSink --(待ち行列)--> SessionRegistry
+/// SessionManager --emit--> ReportingSink --(すぐ)------> SessionRegistry::ahead
+///                                        |                └ ブラウザへ配る（確認・状態・中継など）
+///                                        └-(待ち行列)--> SessionRegistry
 ///                                                         ├ DB へ書く
 ///                                                         └ ブラウザへ配る
 /// ```
+///
+/// 人を待たせる知らせは、DB の書き込みがディスク待ちで詰まっていても出せるように、
+/// 列に並ばせずに先に配る。
 ///
 /// # 待ち行列に上限を置かない
 ///
@@ -835,10 +843,23 @@ pub struct ReportingSink {
     /// 同じプロセス内の購読者（自己修復）向け
     bus: LocalEventBus,
     /// 記録層への待ち行列
-    reports: mpsc::UnboundedSender<Report>,
+    reports: Reports,
     /// 画面が繋がっているかを聞くための記録層（確認を出してよいかの判断）
     registry: Arc<SessionRegistry>,
 }
+
+/// 待ち行列の入口。積んだ時刻を添える（待たされた長さを残すため）。
+struct Reports(mpsc::UnboundedSender<(Instant, Report)>);
+
+impl Reports {
+    fn send(&self, report: Report) -> Result<(), ()> {
+        self.0.send((Instant::now(), report)).map_err(|_| ())
+    }
+}
+
+/// これより長く列で待った報告があれば、書き込みが追いついていないと記録に残す。
+const REPORT_LAG_AFTER: Duration = Duration::from_secs(2);
+const REPORT_LAG_EVERY: Duration = Duration::from_secs(30);
 
 /// 記録層へ運ぶもの1件。
 ///
@@ -858,13 +879,10 @@ enum Report {
 impl EventSink for ReportingSink {
     fn emit(&self, event: ServerMessage) {
         // 記録層が落ちている（受け口が閉じた）場合でも、手元の購読者へは配り続ける
-        if let ServerMessage::ScreenRelay { card_id, relay } = &event {
-            self.registry.relay_ahead(
-                &server_core::registry::ReportOrigin::local(),
-                *card_id,
-                relay.clone(),
-            );
-        } else {
+        if !self
+            .registry
+            .ahead(&server_core::registry::ReportOrigin::local(), &event)
+        {
             let _ = self.reports.send(Report::Volatile(event.clone()));
         }
         self.bus.emit(event);
@@ -906,7 +924,7 @@ impl EventSink for ReportingSink {
 /// カード宛て）も「終わった」と扱う——二度と書ける見込みが無いものを待ち続けると、
 /// そのカードの位置が永久に止まる。
 pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> Arc<ReportingSink> {
-    let (reports, mut inbox) = mpsc::unbounded_channel::<Report>();
+    let (reports, mut inbox) = mpsc::unbounded_channel::<(Instant, Report)>();
     let watching = Arc::clone(&registry);
     tokio::spawn(async move {
         // 報告の出どころは常に同じ（このプロセスの中の1台）。セルフホストモードでは
@@ -914,7 +932,20 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
         let origin = server_core::registry::ReportOrigin::local();
         // 1本のタスクで順に処理する。**順序がそのまま DB への書き込み順になる**ので、
         // 巻き戻し（TranscriptReset）が履歴を追い越さない（設計§6-2）
-        while let Some(report) = inbox.recv().await {
+        let mut warned_at: Option<Instant> = None;
+        while let Some((queued_at, report)) = inbox.recv().await {
+            let waited = queued_at.elapsed();
+            if waited > REPORT_LAG_AFTER
+                && warned_at.is_none_or(|at| at.elapsed() >= REPORT_LAG_EVERY)
+            {
+                warned_at = Some(Instant::now());
+                tracing::warn!(
+                    kind = "report_lag",
+                    waited_ms = waited.as_millis() as u64,
+                    left = inbox.len(),
+                    "記録への書き込みが追いつかず、報告が待たされています"
+                );
+            }
             match report {
                 Report::Volatile(message) => {
                     registry.apply(&origin, message).await;
@@ -966,7 +997,7 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
     });
     Arc::new(ReportingSink {
         bus: LocalEventBus::new(),
-        reports,
+        reports: Reports(reports),
         registry: watching,
     })
 }

@@ -322,3 +322,327 @@ async fn カードが記録に入る前に出た画面の中継も_入った時�
     );
     std::fs::remove_dir_all(&h.dir).ok();
 }
+
+fn 確認() -> protocol::PendingPrompt {
+    protocol::PendingPrompt {
+        request_id: "r1".to_string(),
+        kind: protocol::PromptKind::Permission,
+        tool_name: "Bash".to_string(),
+        tool_input: serde_json::json!({"command": "ls"}),
+        suggestions: Vec::new(),
+        permission_mode: None,
+        requested_at: 1,
+        agent_type: None,
+        subagent: false,
+        waiting: 0,
+        notice: None,
+    }
+}
+
+fn 姿の報告(
+    card_id: CardId,
+    status: SessionStatus,
+    prompt: Option<protocol::PendingPrompt>,
+) -> ServerMessage {
+    let mut meta = meta(card_id);
+    meta.status = status;
+    meta.pending_prompt = prompt;
+    ServerMessage::SessionUpsert {
+        session: Box::new(meta),
+    }
+}
+
+fn 状態(card_id: CardId, status: SessionStatus, at: i64) -> ServerMessage {
+    ServerMessage::Status {
+        card_id,
+        status,
+        subagent_active: 0,
+        last_activity_at: at,
+        op: None,
+    }
+}
+
+fn 番兵() -> ServerMessage {
+    ServerMessage::Error {
+        card_id: None,
+        message: "番兵".to_string(),
+        kind: protocol::ws::ErrorKind::Other,
+        busy: None,
+        withdrawn: None,
+        ops: Vec::new(),
+    }
+}
+
+async fn 番兵まで(
+    events: &mut tokio::sync::broadcast::Receiver<server_core::registry::AccountEvent>,
+) -> Vec<ServerMessage> {
+    let mut 届いた = Vec::new();
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let event = events.recv().await.expect("配る口が開いている");
+            if matches!(&event.message, ServerMessage::Error { message, .. } if message == "番兵")
+            {
+                return;
+            }
+            届いた.push(event.message);
+        }
+    })
+    .await
+    .expect("番兵が届くこと");
+    届いた
+}
+
+fn 確認の知らせ(card_id: CardId, prompt: Option<protocol::PendingPrompt>) -> ServerMessage {
+    ServerMessage::Prompt { card_id, prompt }
+}
+
+#[tokio::test]
+async fn 書き込みを待っている間も確認と状態の知らせは届き_遅れた報告で戻らない() {
+    let h = harness("prompt-ahead").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    届くまで(&mut events, |message| {
+        matches!(message, ServerMessage::SessionUpsert { .. }).then_some(())
+    })
+    .await
+    .expect("記録に入る");
+
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    止めた.止まるまで待つ().await;
+
+    h.sink.emit(確認の知らせ(card_id, Some(確認())));
+    h.sink
+        .emit(状態(card_id, SessionStatus::WaitingPermission, 2));
+    let 出た = 届くまで(&mut events, |message| match message {
+        ServerMessage::Prompt {
+            prompt: Some(_), ..
+        } => Some("確認"),
+        ServerMessage::Status {
+            status: SessionStatus::WaitingPermission,
+            ..
+        } => Some("状態"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        出た,
+        Some("確認"),
+        "★書き込みを待っている間、許可の確認が届かない"
+    );
+    assert!(
+        届くまで(&mut events, |message| matches!(
+            message,
+            ServerMessage::Status {
+                status: SessionStatus::WaitingPermission,
+                ..
+            }
+        )
+        .then_some(()))
+        .await
+        .is_some(),
+        "★書き込みを待っている間、状態が届かない"
+    );
+
+    h.sink.emit(姿の報告(
+        card_id,
+        SessionStatus::WaitingPermission,
+        Some(確認()),
+    ));
+    h.sink.emit(確認の知らせ(card_id, None));
+    h.sink.emit(状態(card_id, SessionStatus::Working, 3));
+    assert!(
+        届くまで(&mut events, |message| matches!(
+            message,
+            ServerMessage::Prompt { prompt: None, .. }
+        )
+        .then_some(()))
+        .await
+        .is_some(),
+        "★書き込みを待っている間、片付いた確認が画面に残る"
+    );
+    assert!(
+        届くまで(&mut events, |message| matches!(
+            message,
+            ServerMessage::Status {
+                status: SessionStatus::Working,
+                ..
+            }
+        )
+        .then_some(()))
+        .await
+        .is_some(),
+        "★書き込みを待っている間、状態が戻らない"
+    );
+
+    h.sink.emit(番兵());
+    止めた.進める();
+    let 遅れて = 番兵まで(&mut events).await;
+    assert!(
+        遅れて
+            .iter()
+            .any(|message| matches!(message, ServerMessage::SessionUpsert { .. })),
+        "遅れた報告が配られること"
+    );
+    for message in &遅れて {
+        match message {
+            ServerMessage::SessionUpsert { session } => {
+                assert_eq!(session.pending_prompt, None, "★片付いた確認を出し直した");
+                assert_eq!(
+                    session.status,
+                    SessionStatus::Working,
+                    "★古い状態を出し直した"
+                );
+            }
+            ServerMessage::Status { status, .. } => {
+                assert_eq!(*status, SessionStatus::Working, "★古い状態を出し直した");
+            }
+            ServerMessage::Prompt { prompt, .. } => {
+                assert_eq!(*prompt, None, "★片付いた確認を出し直した");
+            }
+            _ => {}
+        }
+    }
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn カードが記録に入る前に出た確認と状態も_入った時の姿に乗る() {
+    let h = harness("prompt-before-card").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    止めた.止まるまで待つ().await;
+    h.sink.emit(確認の知らせ(card_id, Some(確認())));
+    h.sink
+        .emit(状態(card_id, SessionStatus::WaitingPermission, 2));
+    止めた.進める();
+    let 入った時 = 届くまで(&mut events, |message| match message {
+        ServerMessage::SessionUpsert { session } => Some(session.clone()),
+        _ => None,
+    })
+    .await
+    .expect("記録に入る");
+    assert_eq!(
+        入った時.pending_prompt,
+        Some(確認()),
+        "★先に出た確認が落ちた"
+    );
+    assert_eq!(
+        入った時.status,
+        SessionStatus::WaitingPermission,
+        "★先に出た状態が落ちた"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn 先に配った状態は後からDBにも書かれ_起こし直しの報告は控えた値を消す() {
+    let h = harness("status-db").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    h.sink.emit(ServerMessage::Effort {
+        card_id,
+        effort: Some("high".to_string()),
+    });
+    h.sink.emit(番兵());
+    番兵まで(&mut events).await;
+
+    h.sink
+        .emit(姿の報告(card_id, SessionStatus::Starting, None));
+    h.sink
+        .emit(状態(card_id, SessionStatus::WaitingPermission, 7));
+    h.sink.emit(番兵());
+    let 届いた = 番兵まで(&mut events).await;
+    assert!(
+        届いた.iter().any(|message| matches!(
+            message,
+            ServerMessage::Status {
+                status: SessionStatus::Starting,
+                ..
+            }
+        )),
+        "★姿の報告に在る状態が、先に配られない"
+    );
+    assert!(
+        届いた.iter().all(|message| !matches!(
+            message,
+            ServerMessage::SessionUpsert { session } if session.effort.is_some()
+        )),
+        "★起こし直した姿に、前の実体の値が残った"
+    );
+
+    let 読み直し = SessionRegistry::load(h.db.clone(), WINDOW, None, NoticeLimits::default())
+        .await
+        .expect("記録層を立てられること");
+    let 記録 = 読み直し.list(server_core::db::LOCAL_ACCOUNT_ID);
+    assert_eq!(
+        記録
+            .first()
+            .map(|meta| (meta.status, meta.last_activity_at)),
+        Some((SessionStatus::WaitingPermission, 7)),
+        "★先に配った状態が DB に残らない"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn ターンの終わりの知らせは_先に積んだ報告を書いた後に届き_許可待ちは待たない() {
+    let h = harness("turn-end").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    h.sink.emit(番兵());
+    番兵まで(&mut events).await;
+
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    止めた.止まるまで待つ().await;
+    h.sink.emit(状態(card_id, SessionStatus::WaitingInput, 5));
+    h.sink.emit(確認の知らせ(card_id, Some(確認())));
+    let 先に = 届くまで(&mut events, |message| match message {
+        ServerMessage::Prompt { .. } => Some("確認"),
+        ServerMessage::Status {
+            status: SessionStatus::WaitingInput,
+            ..
+        } => Some("終わり"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        先に,
+        Some("確認"),
+        "★書いていない行が在るのに、ターンの終わりが先に届いた"
+    );
+    h.sink.emit(番兵());
+    止めた.進める();
+    let 遅れて = 番兵まで(&mut events).await;
+    let 姿の所 = 遅れて
+        .iter()
+        .position(|message| matches!(message, ServerMessage::SessionUpsert { .. }))
+        .expect("先に積んだ報告が配られること");
+    let 終わりの所 = 遅れて.iter().position(|message| {
+        matches!(
+            message,
+            ServerMessage::Status {
+                status: SessionStatus::WaitingInput,
+                ..
+            }
+        )
+    });
+    assert!(
+        終わりの所.is_some_and(|at| at > 姿の所),
+        "★ターンの終わりが、先に積んだ報告の後に届かない"
+    );
+    assert!(
+        matches!(
+            &遅れて[姿の所],
+            ServerMessage::SessionUpsert { session } if session.status == SessionStatus::Working
+        ),
+        "★先に積んだ報告に、まだ来ていないターンの終わりが乗った"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
+}

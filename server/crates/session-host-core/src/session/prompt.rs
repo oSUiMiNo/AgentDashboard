@@ -92,7 +92,17 @@ struct WindowSight {
 #[derive(Default)]
 struct Queue {
     held: VecDeque<Held>,
-    answered: VecDeque<String>,
+    answered: VecDeque<(String, PromptAnswer)>,
+}
+
+fn answer_label(answer: &PromptAnswer) -> &'static str {
+    match answer {
+        PromptAnswer::Question { .. } => "質問への答え",
+        PromptAnswer::Allow { .. } => "許可",
+        PromptAnswer::Deny { .. } => "拒否",
+        PromptAnswer::PlanApprove { .. } => "計画の承認",
+        PromptAnswer::PlanRevise { .. } => "計画の直し",
+    }
 }
 
 pub fn agent_of(payload: &Value) -> Option<String> {
@@ -137,7 +147,7 @@ pub fn hook_ends_prompt(
 pub enum Answered {
     /// いま受け口へ渡して、列から外した確認
     Now(Box<PendingPrompt>),
-    /// もう答えた確認への二度目の答え（つなぎ直しの送り直し）
+    /// もう答えた確認へ、同じ答えがもう一度届いた（つなぎ直しの送り直し）
     Again,
 }
 
@@ -259,6 +269,7 @@ impl PromptCell {
     pub fn answer(
         &self,
         request_id: &str,
+        sent: &PromptAnswer,
         make: impl FnOnce(&PendingPrompt) -> Result<String, String>,
     ) -> Result<Answered, String> {
         let mut queue = self.lock();
@@ -267,8 +278,14 @@ impl PromptCell {
             .iter()
             .position(|held| held.prompt.request_id == request_id)
         else {
-            if queue.answered.iter().any(|id| id == request_id) {
-                return Ok(Answered::Again);
+            if let Some((_, passed)) = queue.answered.iter().find(|(id, _)| id == request_id) {
+                if passed == sent {
+                    return Ok(Answered::Again);
+                }
+                return Err(format!(
+                    "先に送った「{}」がもう通っています",
+                    answer_label(passed)
+                ));
             }
             return Err(if queue.held.is_empty() {
                 NO_PENDING.to_string()
@@ -281,7 +298,9 @@ impl PromptCell {
         if taken.reply.send(Reply::Body(body)).is_err() {
             return Err(HOOK_GONE.to_string());
         }
-        queue.answered.push_back(taken.prompt.request_id.clone());
+        queue
+            .answered
+            .push_back((taken.prompt.request_id.clone(), sent.clone()));
         if queue.answered.len() > ANSWERED_KEPT {
             queue.answered.pop_front();
         }
@@ -1121,10 +1140,9 @@ mod tests {
     }
 
     fn 許可する(cell: &PromptCell, request_id: &str) -> Answered {
-        cell.answer(request_id, |prompt| {
-            build_reply(prompt, &PromptAnswer::Allow { suggestion: None })
-        })
-        .expect("答えられること")
+        let allow = PromptAnswer::Allow { suggestion: None };
+        cell.answer(request_id, &allow, |prompt| build_reply(prompt, &allow))
+            .expect("答えられること")
     }
 
     #[test]
@@ -1133,7 +1151,11 @@ mod tests {
         let prompt = 権限();
         let mut receiver = cell.open(prompt.clone(), None);
         let err = cell
-            .answer("古いid", |_| Ok("{}".to_string()))
+            .answer(
+                "古いid",
+                &PromptAnswer::Allow { suggestion: None },
+                |_| Ok("{}".to_string()),
+            )
             .expect_err("断られること");
         assert_eq!(err, STALE_PROMPT);
         assert_eq!(cell.current(), Some(prompt));
@@ -1148,7 +1170,9 @@ mod tests {
         let receiver = cell.open(prompt, None);
         drop(receiver);
         let err = cell
-            .answer(&id, |_| Ok("{}".to_string()))
+            .answer(&id, &PromptAnswer::Allow { suggestion: None }, |_| {
+                Ok("{}".to_string())
+            })
             .expect_err("渡せなかったと断ること");
         assert_eq!(err, HOOK_GONE);
         assert!(cell.current().is_none(), "切れた確認は残さない");
@@ -1158,7 +1182,10 @@ mod tests {
     fn 確認が無いときの答えは断る() {
         let cell = PromptCell::default();
         assert_eq!(
-            cell.answer("x", |_| Ok("{}".to_string())).unwrap_err(),
+            cell.answer("x", &PromptAnswer::Allow { suggestion: None }, |_| Ok(
+                "{}".to_string()
+            ))
+            .unwrap_err(),
             NO_PENDING
         );
     }
@@ -1170,10 +1197,9 @@ mod tests {
         let id = prompt.request_id.clone();
         let mut receiver = cell.open(prompt, None);
         assert!(
-            cell.answer(&id, |prompt| build_reply(
-                prompt,
-                &PromptAnswer::Allow { suggestion: None }
-            ))
+            cell.answer(&id, &PromptAnswer::Allow { suggestion: None }, |prompt| {
+                build_reply(prompt, &PromptAnswer::Allow { suggestion: None })
+            })
             .is_err()
         );
         assert!(cell.current().is_some());
@@ -1222,6 +1248,7 @@ mod tests {
     #[test]
     fn 同じ答えがもう一度届いたら成功と分かり覚えるのは直近の16件() {
         let cell = PromptCell::default();
+        let allow = PromptAnswer::Allow { suggestion: None };
         let ids: Vec<String> = (0..17)
             .map(|_| {
                 let prompt = 権限();
@@ -1233,16 +1260,35 @@ mod tests {
             })
             .collect();
         assert!(matches!(
-            cell.answer(&ids[16], |_| Err("呼ばれない".to_string())),
+            cell.answer(&ids[16], &allow, |_| Err("呼ばれない".to_string())),
             Ok(Answered::Again)
         ));
         assert!(matches!(
-            cell.answer(&ids[1], |_| Err("呼ばれない".to_string())),
+            cell.answer(&ids[1], &allow, |_| Err("呼ばれない".to_string())),
             Ok(Answered::Again)
         ));
         assert_eq!(
-            cell.answer(&ids[0], |_| Ok("{}".to_string())).unwrap_err(),
+            cell.answer(&ids[0], &allow, |_| Ok("{}".to_string()))
+                .unwrap_err(),
             NO_PENDING
+        );
+    }
+
+    #[test]
+    fn もう答えた確認に違う答えが届いたら断って先に通った答えを言う() {
+        let cell = PromptCell::default();
+        let prompt = 権限();
+        let id = prompt.request_id.clone();
+        let _receiver = cell.open(prompt, None);
+        許可する(&cell, &id);
+        let deny = PromptAnswer::Deny {
+            message: None,
+            interrupt: false,
+        };
+        assert_eq!(
+            cell.answer(&id, &deny, |_| Err("呼ばれない".to_string()))
+                .map(|answered| matches!(answered, Answered::Again)),
+            Err("先に送った「許可」がもう通っています".to_string())
         );
     }
 

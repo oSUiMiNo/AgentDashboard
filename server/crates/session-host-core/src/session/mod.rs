@@ -6012,10 +6012,9 @@ impl SessionManager {
         let Some(session) = self.get(card_id) else {
             return refuse("セッションが見つかりません".to_string());
         };
-        let taken = match session
-            .prompt
-            .answer(request_id, |pending| prompt::build_reply(pending, answer))
-        {
+        let taken = match session.prompt.answer(request_id, answer, |pending| {
+            prompt::build_reply(pending, answer)
+        }) {
             Ok(prompt::Answered::Now(taken)) => taken,
             Ok(prompt::Answered::Again) => {
                 tracing::info!(

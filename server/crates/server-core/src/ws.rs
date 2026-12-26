@@ -1514,7 +1514,8 @@ async fn handle_pty_input(
 /// （`SessionRegistry::op_answer`）を引く口で、待っている番号は `pending` が持つ。
 ///
 /// **そのうえで、配信の列を読み切った所で、カードのいまの姿を全部送り直す。** `cards` は
-/// 一覧を引く口（`SessionRegistry::list`）で、接続した直後に送るものと同じ。
+/// 一覧を引く口（`SessionRegistry::list`）で、接続した直後に送るものと同じ。この接続へ在ると
+/// 伝えたのに今は無いカードには、外した知らせも送る（取りこぼした中に在ったかもしれない）。
 async fn pump_events(
     account_id: uuid::Uuid,
     mut events: broadcast::Receiver<AccountEvent>,
@@ -1524,13 +1525,22 @@ async fn pump_events(
     cards: impl Fn() -> Vec<SessionMeta>,
 ) {
     let mut behind = false;
+    let mut shown: HashSet<CardId> = cards().iter().map(|meta| meta.card_id).collect();
     loop {
         let received = if behind {
             match events.try_recv() {
                 Ok(event) => Ok(event),
                 Err(broadcast::error::TryRecvError::Empty) => {
                     behind = false;
-                    for meta in cards() {
+                    let current = cards();
+                    let alive: HashSet<CardId> = current.iter().map(|meta| meta.card_id).collect();
+                    for &card_id in shown.difference(&alive) {
+                        if !send_json(&outbound, ServerMessage::SessionRemoved { card_id }).await {
+                            return;
+                        }
+                    }
+                    shown = alive;
+                    for meta in current {
                         let upsert = ServerMessage::SessionUpsert {
                             session: Box::new(meta),
                         };
@@ -1556,6 +1566,15 @@ async fn pump_events(
                     continue;
                 }
                 pending.settle(&event.message);
+                match &event.message {
+                    ServerMessage::SessionUpsert { session } => {
+                        shown.insert(session.card_id);
+                    }
+                    ServerMessage::SessionRemoved { card_id } => {
+                        shown.remove(card_id);
+                    }
+                    _ => {}
+                }
                 if !send_json(&outbound, event.message).await {
                     break;
                 }
@@ -2338,9 +2357,64 @@ mod tests {
         assert_eq!(一覧の数(&届いた), 1, "★一覧を2回以上送っている");
         assert_eq!(
             引いた回数.load(Ordering::Relaxed),
-            1,
-            "★取りこぼしのたびに一覧を引いている"
+            2,
+            "★取りこぼしのたびに一覧を引いている（始まりの1回と送り直しの1回だけ）"
         );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn 取りこぼした中で外されたカードは_外した知らせを送り直す() {
+        let account_id = uuid::Uuid::new_v4();
+        let (残る, 最初から, 後から) = (CardId::new(), CardId::new(), CardId::new());
+        let 姿 = Arc::new(Mutex::new(vec![試験用の姿(残る), 試験用の姿(最初から)]));
+        let (events, receiver) = broadcast::channel::<AccountEvent>(4);
+        let (outbound, mut sent) = mpsc::channel(64);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            PendingOps::default(),
+            |_| None,
+            {
+                let 姿 = Arc::clone(&姿);
+                move || 姿.lock().expect("ロックが壊れていない").clone()
+            },
+        ));
+        流す(
+            &events,
+            account_id,
+            ServerMessage::SessionUpsert {
+                session: Box::new(試験用の姿(後から)),
+            },
+        );
+        流す(&events, account_id, 番兵(残る));
+        条件に合うまで(&mut sent, "番兵が届かない", 番兵である).await;
+
+        姿.lock().expect("ロックが壊れていない").truncate(1);
+        for card_id in [最初から, 後から] {
+            流す(
+                &events,
+                account_id,
+                ServerMessage::SessionRemoved { card_id },
+            );
+        }
+        for _ in 0..16 {
+            流す(&events, account_id, ふだんの知らせ(残る));
+        }
+        流す(&events, account_id, 番兵(残る));
+        let 届いた = 条件に合うまで(
+            &mut sent,
+            "取りこぼした後に一覧を送り直していない",
+            |message| matches!(message, ServerMessage::SessionUpsert { .. }),
+        )
+        .await;
+        for card_id in [最初から, 後から] {
+            assert!(
+                届いた.contains(&ServerMessage::SessionRemoved { card_id }),
+                "★取りこぼした中で外したカードが画面に残る"
+            );
+        }
         task.abort();
     }
 
