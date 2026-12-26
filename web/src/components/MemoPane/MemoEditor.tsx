@@ -41,7 +41,7 @@
 
 import { BlockNoteView } from '@blocknote/shadcn'
 import { useCreateBlockNote } from '@blocknote/react'
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 
 import { メモの見た目を借りる } from './blockNoteStyles'
 import { isComposerSubmit } from '@/lib/keys'
@@ -231,8 +231,9 @@ export function MemoEditor({
     editor.replaceBlocks(editor.document, blocks as never)
   }, [editor])
 
-  // 打つたびに書きかけを覚える。**確定していない字を失わない**（設計§8-1）
-  useEffect(() => {
+  // 打つたびに書きかけを覚える。**確定していない字を失わない**（設計§8-1）。
+  // 裏でも画像の運び終わりで中身が変わるので、購読は畳まない
+  useKeptEffect(() => {
     if (changeRef.current === undefined) {
       return
     }
