@@ -543,7 +543,7 @@ impl 照合の止め所 {
 ///
 /// **答えの配送を、配信の取りこぼしとカードの有無から切り離す**ために持つ。
 ///
-/// - **取りこぼし（Astra 4）**：答え（番号付きの `Status`・断り）は1回しか出ないのに、ふだんの
+/// - **取りこぼし（Astra 4）**：答え（[`op_answer_of`] が答えと読むもの）は1回しか出ないのに、ふだんの
 ///   知らせと同じ配信（溢れたら古いものを捨てる）へ1回流すだけだった。混んで捨てられると、
 ///   後の知らせには番号が無いので CLI は時間切れになった。答えを配る前にここへ残し、接続が
 ///   取りこぼしたら番号で引き直す（[`SessionRegistry::op_answer`]。第5回で起こし直しの断りを
@@ -663,11 +663,22 @@ fn is_interim_answer(message: &ServerMessage) -> bool {
 
 /// 番号付きの頼みへの答えなら、宛先のカードと答えた番号（実装レビュー第7回 Astra 3・4）。
 ///
-/// 答えの形は2つ：成功の `Status`（番号1つ）と、断り（`Error`。束ねた番号を全部運ぶ）。
+/// 答えの形は4つ：成功の `Status`・確認への答えの結果（`PromptResult`）・巻き戻しの結果
+/// （`RewindOutcome`。どれも番号1つ）と、断り（`Error`。束ねた番号を全部運ぶ）。
 /// 番号の無いものは答えではない。
 pub(crate) fn op_answer_of(message: &ServerMessage) -> Option<(Option<CardId>, &[OpId])> {
     match message {
         ServerMessage::Status {
+            card_id,
+            op: Some(op),
+            ..
+        }
+        | ServerMessage::PromptResult {
+            card_id,
+            op: Some(op),
+            ..
+        }
+        | ServerMessage::RewindOutcome {
             card_id,
             op: Some(op),
             ..

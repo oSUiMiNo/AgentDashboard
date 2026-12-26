@@ -67,8 +67,8 @@ const OUTBOUND_QUEUE_MESSAGES: usize = 64;
 
 /// 1つの接続が、答えを待っている番号付きの頼みとして覚えておく数（[`PendingOps`]）。
 ///
-/// CLI は頼みを1つしか待たないので、溢れるのは答えの来ない頼み（古い PC への頼み）を積み続けた
-/// 長い接続だけである。古い順に忘れる。
+/// CLI は頼みを1つしか待たないので、溢れるのは答えが配信を通らない頼み（古い PC への頼み・
+/// その場で返した断り）を積み続けた長い接続だけである。古い順に忘れる。
 const PENDING_OPS_KEPT: usize = 64;
 
 /// この接続が番号を振って頼み、答えをまだ渡していない頼み（寝ているカードばかりなのに、
@@ -556,6 +556,10 @@ async fn client_loop(state: AppState, identity: Identity, socket: WebSocket) {
             outbound.clone(),
             pending.clone(),
             move |op| registry.op_answer(account_id, op),
+            {
+                let registry = Arc::clone(&state.registry);
+                move || registry.list(account_id)
+            },
         ))
     };
 
@@ -1374,7 +1378,8 @@ fn request_op(request: &ClientMessage) -> Option<protocol::ws::OpId> {
     match request {
         ClientMessage::Kill { op, .. }
         | ClientMessage::ReviveSession { op, .. }
-        | ClientMessage::AnswerPrompt { op, .. } => *op,
+        | ClientMessage::AnswerPrompt { op, .. }
+        | ClientMessage::Rewind { op, .. } => *op,
         _ => None,
     }
 }
@@ -1504,18 +1509,48 @@ async fn handle_pty_input(
 /// 配信の口は1本のままで、受け取る側が捨てる。アカウントごとにチャネルを分けるのは
 /// インスタンスを跨ぐとき（§9-2）の話で、1インスタンスのうちはここで足りる。
 ///
-/// **取りこぼしたら、番号付きの答えだけは引き直す**（寝ているカードばかりなのに、メモリ不足で
+/// **取りこぼしたら、番号付きの答えは控えから引き直す**（寝ているカードばかりなのに、メモリ不足で
 /// セッションを起こせない 実装レビュー第7回 Astra 4）。`answer` は記録層の控え
 /// （`SessionRegistry::op_answer`）を引く口で、待っている番号は `pending` が持つ。
+///
+/// **そのうえで、配信の列を読み切った所で、カードのいまの姿を全部送り直す。** `cards` は
+/// 一覧を引く口（`SessionRegistry::list`）で、接続した直後に送るものと同じ。
 async fn pump_events(
     account_id: uuid::Uuid,
     mut events: broadcast::Receiver<AccountEvent>,
     outbound: mpsc::Sender<Message>,
     pending: PendingOps,
     answer: impl Fn(OpId) -> Option<ServerMessage>,
+    cards: impl Fn() -> Vec<SessionMeta>,
 ) {
+    let mut behind = false;
     loop {
-        match events.recv().await {
+        let received = if behind {
+            match events.try_recv() {
+                Ok(event) => Ok(event),
+                Err(broadcast::error::TryRecvError::Empty) => {
+                    behind = false;
+                    for meta in cards() {
+                        let upsert = ServerMessage::SessionUpsert {
+                            session: Box::new(meta),
+                        };
+                        if !send_json(&outbound, upsert).await {
+                            return;
+                        }
+                    }
+                    continue;
+                }
+                Err(broadcast::error::TryRecvError::Lagged(count)) => {
+                    Err(broadcast::error::RecvError::Lagged(count))
+                }
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    Err(broadcast::error::RecvError::Closed)
+                }
+            }
+        } else {
+            events.recv().await
+        };
+        match received {
             Ok(event) => {
                 if event.account_id != account_id {
                     continue;
@@ -1525,11 +1560,13 @@ async fn pump_events(
                     break;
                 }
             }
-            // 一覧の更新は、取りこぼしても次の知らせ（`SessionUpsert` は全体を運ぶ）で追いつく。
-            // **答えは追いつかない**——1回しか出ず、後の知らせには番号が無い。捨てられたぶんに
-            // 待っている頼みの答えがあったかもしれないので、控えから引き直して送る（控えは配る前に
-            // 書かれるので、捨てられた答えは必ず控えにある）
+            // **捨てられたものは、次の知らせでは追いつかないことがある。** 答えは1回しか出ず、
+            // 後の知らせには番号が無いので、控えから引き直して送る（控えは配る前に書かれるので、
+            // 捨てられた答えは必ず控えにある）。確認の出現と消滅・画面の中継・エフォートなども
+            // 次がすぐ来るとは限らないので、印を立てて、列を読み切った所で姿を送り直す。
+            // ここで毎回送ると、遅い受け手がさらに遅れて取りこぼしが続く
             Err(broadcast::error::RecvError::Lagged(_)) => {
+                behind = true;
                 for message in pending.recover(&answer) {
                     if !send_json(&outbound, message).await {
                         return;
@@ -1848,6 +1885,7 @@ mod tests {
             outbound,
             pending.clone(),
             move |asked| (asked == op).then(|| 控え.clone()),
+            Vec::new,
         ));
 
         assert_eq!(
@@ -1888,6 +1926,7 @@ mod tests {
                     None
                 }
             },
+            Vec::new,
         ));
         流す(&events, account_id, 答え(card_id, 届けた));
         流す(&events, account_id, 番兵(card_id));
@@ -1912,7 +1951,17 @@ mod tests {
     }
 
     fn 試験用の記録(card_id: CardId) -> Arc<SessionRecord> {
-        let meta = SessionMeta {
+        Arc::new(SessionRecord::new(
+            試験用の姿(card_id),
+            uuid::Uuid::new_v4(),
+            64,
+            0,
+            true,
+        ))
+    }
+
+    fn 試験用の姿(card_id: CardId) -> SessionMeta {
+        SessionMeta {
             card_id,
             project: protocol::ProjectId("/tmp/project".to_string()),
             claude_session_id: None,
@@ -1941,8 +1990,388 @@ mod tests {
             screen_relay: None,
             rate_limits: None,
             cost: None,
+        }
+    }
+
+    async fn 立てた記録層() -> (Arc<SessionRegistry>, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "agentdashboard-ws-lagged-{}.db",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let db = crate::db::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .expect("SQLite へ繋げること");
+        let registry =
+            SessionRegistry::load(db, 100, None, crate::registry::NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+        (registry, path)
+    }
+
+    async fn 次に届くもの(
+        outbound: &mut mpsc::Receiver<Message>,
+        何を: &str,
+    ) -> ServerMessage {
+        let message = tokio::time::timeout(Duration::from_secs(10), outbound.recv())
+            .await
+            .unwrap_or_else(|_| panic!("★{何を}"))
+            .expect("送り口が閉じていない");
+        let Message::Text(text) = message else {
+            panic!("文字の便だけが届くこと: {message:?}");
         };
-        Arc::new(SessionRecord::new(meta, uuid::Uuid::new_v4(), 64, 0, true))
+        serde_json::from_str(text.as_str()).expect("送ったものは読めること")
+    }
+
+    fn 番兵である(message: &ServerMessage) -> bool {
+        matches!(
+            message,
+            ServerMessage::Status {
+                op: None,
+                last_activity_at: 番兵の時刻,
+                ..
+            }
+        )
+    }
+
+    async fn 条件に合うまで(
+        outbound: &mut mpsc::Receiver<Message>,
+        何を: &str,
+        条件: impl Fn(&ServerMessage) -> bool,
+    ) -> Vec<ServerMessage> {
+        let mut 届いた = Vec::new();
+        loop {
+            let message = 次に届くもの(outbound, 何を).await;
+            let 合った = 条件(&message);
+            届いた.push(message);
+            if 合った {
+                return 届いた;
+            }
+        }
+    }
+
+    fn 一覧の数(届いた: &[ServerMessage]) -> usize {
+        届いた
+            .iter()
+            .filter(|message| matches!(message, ServerMessage::SessionUpsert { .. }))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn 取りこぼした確認の答えと巻き戻しの結果は控えから引き直して届ける() {
+        let (registry, path) = 立てた記録層().await;
+        let origin = crate::registry::ReportOrigin::local();
+        let account_id = origin.account_id;
+        let card_id = CardId::new();
+        let (渡せた, 断り, 巻き戻し) = (OpId::new(), OpId::new(), OpId::new());
+        let 結果たち = [
+            ServerMessage::PromptResult {
+                card_id,
+                op: Some(渡せた),
+                ok: true,
+                message: String::new(),
+            },
+            ServerMessage::PromptResult {
+                card_id,
+                op: Some(断り),
+                ok: false,
+                message: "確認はもうありません".to_string(),
+            },
+            ServerMessage::RewindOutcome {
+                card_id,
+                outcome: protocol::RewindOutcome {
+                    ok: true,
+                    message: "巻き戻しました".to_string(),
+                    restored_text: None,
+                    stopped_screen: None,
+                },
+                op: Some(巻き戻し),
+            },
+        ];
+        let pending = PendingOps::default();
+        for op in [渡せた, 断り, 巻き戻し] {
+            registry.accept_op(account_id, card_id, op);
+            pending.add(op);
+        }
+        let (events, receiver) = broadcast::channel::<AccountEvent>(4);
+        for 結果 in &結果たち {
+            assert!(registry.apply(&origin, 結果.clone()).await);
+            流す(&events, account_id, 結果.clone());
+        }
+        for _ in 0..16 {
+            流す(&events, account_id, ふだんの知らせ(card_id));
+        }
+        流す(&events, account_id, 番兵(card_id));
+        let (outbound, mut sent) = mpsc::channel(64);
+        let 控え = Arc::clone(&registry);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            pending.clone(),
+            move |op| 控え.op_answer(account_id, op),
+            Vec::new,
+        ));
+
+        let 届いた = 条件に合うまで(&mut sent, "番兵が届かない", 番兵である).await;
+        for 結果 in &結果たち {
+            assert_eq!(
+                届いた.iter().filter(|message| *message == 結果).count(),
+                1,
+                "★取りこぼした結果を控えから引き直して送っていない: {結果:?}"
+            );
+        }
+        assert!(
+            pending.0.lock().expect("ロックが壊れていない").is_empty(),
+            "引き直した番号を待ち続けている"
+        );
+        task.abort();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn 届けた確認の答えと巻き戻しの結果は待ちから外れる() {
+        let account_id = uuid::Uuid::new_v4();
+        let card_id = CardId::new();
+        let (確認, 巻き戻し) = (OpId::new(), OpId::new());
+        let pending = PendingOps::default();
+        pending.add(確認);
+        pending.add(巻き戻し);
+        let (events, receiver) = broadcast::channel::<AccountEvent>(8);
+        流す(
+            &events,
+            account_id,
+            ServerMessage::PromptResult {
+                card_id,
+                op: Some(確認),
+                ok: true,
+                message: String::new(),
+            },
+        );
+        流す(
+            &events,
+            account_id,
+            ServerMessage::RewindOutcome {
+                card_id,
+                outcome: protocol::RewindOutcome {
+                    ok: false,
+                    message: "止めました".to_string(),
+                    restored_text: None,
+                    stopped_screen: None,
+                },
+                op: Some(巻き戻し),
+            },
+        );
+        流す(&events, account_id, 番兵(card_id));
+        let (outbound, mut sent) = mpsc::channel(64);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            pending.clone(),
+            |_| None,
+            Vec::new,
+        ));
+
+        条件に合うまで(&mut sent, "番兵が届かない", 番兵である).await;
+        assert!(
+            pending.0.lock().expect("ロックが壊れていない").is_empty(),
+            "★届けた結果の番号を待ち続けている（取りこぼすたびに同じ結果を送り直す）"
+        );
+        task.abort();
+    }
+
+    #[test]
+    fn 確認の答えと巻き戻しの頼みは番号を持つ() {
+        let card_id = CardId::new();
+        let op = OpId::new();
+        let 確認: ClientMessage = serde_json::from_value(serde_json::json!({
+            "t": "answer_prompt",
+            "card_id": card_id,
+            "request_id": "r1",
+            "answer": { "kind": "deny" },
+            "op": op,
+        }))
+        .expect("読めること");
+        let 巻き戻し: ClientMessage = serde_json::from_value(serde_json::json!({
+            "t": "rewind",
+            "card_id": card_id,
+            "target": { "nth_from_latest": 1, "text_head": "先頭" },
+            "action": "summarize_from",
+            "op": op,
+        }))
+        .expect("読めること");
+        assert_eq!(request_op(&確認), Some(op));
+        assert_eq!(
+            request_op(&巻き戻し),
+            Some(op),
+            "★巻き戻しの頼みを番号として控えていない（取りこぼした結果を引き直せない）"
+        );
+    }
+
+    #[tokio::test]
+    async fn 取りこぼした確認の消滅は一覧の送り直しで追いつく() {
+        let (registry, path) = 立てた記録層().await;
+        let origin = crate::registry::ReportOrigin::local();
+        let account_id = origin.account_id;
+        let card_id = CardId::new();
+        let 確認 = protocol::PendingPrompt {
+            request_id: "r1".to_string(),
+            kind: protocol::PromptKind::Permission,
+            tool_name: "Bash".to_string(),
+            tool_input: serde_json::json!({}),
+            suggestions: Vec::new(),
+            permission_mode: None,
+            requested_at: 1,
+            agent_type: None,
+            subagent: false,
+            waiting: 0,
+            notice: None,
+        };
+        let 消滅 = ServerMessage::Prompt {
+            card_id,
+            prompt: None,
+        };
+        for message in [
+            ServerMessage::SessionUpsert {
+                session: Box::new(試験用の姿(card_id)),
+            },
+            ServerMessage::Prompt {
+                card_id,
+                prompt: Some(確認),
+            },
+            消滅.clone(),
+        ] {
+            assert!(registry.apply(&origin, message).await);
+        }
+        let (events, receiver) = broadcast::channel::<AccountEvent>(4);
+        流す(&events, account_id, 消滅.clone());
+        for _ in 0..16 {
+            流す(&events, account_id, ふだんの知らせ(card_id));
+        }
+        流す(&events, account_id, 番兵(card_id));
+        let (outbound, mut sent) = mpsc::channel(64);
+        let 一覧 = Arc::clone(&registry);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            PendingOps::default(),
+            |_| None,
+            move || 一覧.list(account_id),
+        ));
+
+        let 届いた = 条件に合うまで(
+            &mut sent,
+            "取りこぼした後に一覧を送り直していない",
+            |message| matches!(message, ServerMessage::SessionUpsert { .. }),
+        )
+        .await;
+        assert!(!届いた.contains(&消滅), "確認の消滅が配信に残っている");
+        let Some(ServerMessage::SessionUpsert { session }) = 届いた.last() else {
+            unreachable!();
+        };
+        assert_eq!(session.card_id, card_id);
+        assert_eq!(session.pending_prompt, None);
+        task.abort();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn 取りこぼしが続いても読み切るまで一覧は1回だけでその時の姿を送る() {
+        let account_id = uuid::Uuid::new_v4();
+        let card_id = CardId::new();
+        let 姿 = Arc::new(Mutex::new(試験用の姿(card_id)));
+        let 引いた回数 = Arc::new(AtomicU64::new(0));
+        let (events, receiver) = broadcast::channel::<AccountEvent>(4);
+        for _ in 0..16 {
+            流す(&events, account_id, ふだんの知らせ(card_id));
+        }
+        let (outbound, mut sent) = mpsc::channel(1);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            PendingOps::default(),
+            |_| None,
+            {
+                let 姿 = Arc::clone(&姿);
+                let 引いた回数 = Arc::clone(&引いた回数);
+                move || {
+                    引いた回数.fetch_add(1, Ordering::Relaxed);
+                    vec![姿.lock().expect("ロックが壊れていない").clone()]
+                }
+            },
+        ));
+
+        let mut 届いた = Vec::new();
+        for _ in 0..3 {
+            届いた.push(次に届くもの(&mut sent, "知らせが届かない").await);
+            for _ in 0..16 {
+                流す(&events, account_id, ふだんの知らせ(card_id));
+            }
+        }
+        姿.lock().expect("ロックが壊れていない").effort = Some("high".to_string());
+        流す(&events, account_id, 番兵(card_id));
+        届いた.extend(
+            条件に合うまで(
+                &mut sent,
+                "取りこぼした後に一覧を送り直していない",
+                |message| matches!(message, ServerMessage::SessionUpsert { .. }),
+            )
+            .await,
+        );
+        assert!(
+            届いた.iter().any(番兵である),
+            "★配信の列を読み切る前に一覧を送っている"
+        );
+        let Some(ServerMessage::SessionUpsert { session }) = 届いた.last() else {
+            unreachable!();
+        };
+        assert_eq!(
+            session.effort.as_deref(),
+            Some("high"),
+            "★先に読んだ古い姿を後から送っている"
+        );
+
+        流す(&events, account_id, 番兵(card_id));
+        届いた.extend(条件に合うまで(&mut sent, "番兵が届かない", 番兵である).await);
+        assert_eq!(一覧の数(&届いた), 1, "★一覧を2回以上送っている");
+        assert_eq!(
+            引いた回数.load(Ordering::Relaxed),
+            1,
+            "★取りこぼしのたびに一覧を引いている"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn 取りこぼしが無ければ一覧は送らない() {
+        let account_id = uuid::Uuid::new_v4();
+        let card_id = CardId::new();
+        let (events, receiver) = broadcast::channel::<AccountEvent>(8);
+        let (outbound, mut sent) = mpsc::channel(64);
+        let 姿 = 試験用の姿(card_id);
+        let task = tokio::spawn(pump_events(
+            account_id,
+            receiver,
+            outbound,
+            PendingOps::default(),
+            |_| None,
+            move || vec![姿.clone()],
+        ));
+        let mut 届いた = Vec::new();
+        for _ in 0..3 {
+            流す(&events, account_id, ふだんの知らせ(card_id));
+            流す(&events, account_id, 番兵(card_id));
+            届いた.extend(条件に合うまで(&mut sent, "番兵が届かない", 番兵である).await);
+        }
+        assert_eq!(届いた.len(), 6, "★流した知らせの他に何かを送っている");
+        assert_eq!(
+            一覧の数(&届いた),
+            0,
+            "★取りこぼしが無いのに一覧を送っている"
+        );
+        task.abort();
     }
 
     fn 試験用のノード(id: &str) -> protocol::TreeNode {

@@ -1742,6 +1742,23 @@ mod tests {
     }
 
     #[test]
+    fn 確認への答えの結果の便は種類の名前で始まる() {
+        for (op, ok) in [(Some(OpId::new()), true), (None, false)] {
+            let text = serde_json::to_string(&ServerMessage::PromptResult {
+                card_id: CardId::new(),
+                op,
+                ok,
+                message: String::new(),
+            })
+            .unwrap();
+            assert!(
+                text.starts_with(r#"{"t":"prompt_result""#),
+                "★画面は文字列の先頭で結果の便を見分けている（web/src/stores/ws.ts の onmessage）: {text}"
+            );
+        }
+    }
+
+    #[test]
     fn コンテキスト残量の便は決まった綴りで線に乗る() {
         let card_id = CardId::new();
         let text = serde_json::to_string(&ServerMessage::ContextUsage {
