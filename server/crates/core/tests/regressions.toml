@@ -3143,6 +3143,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "`/命令` を送って読まれた後に次の文を送ったとき、次の文の控えが、前の命令の窓の見張りに捨てられない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "読まれた命令の見張りは、次に送った文の控えを捨てない" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "`/` で始まるパスの文は命令と数えず、中継が出ても断りで戻る" },
+]
+breaks_when = "Composer.tsx の読まれたことにするで見張りを止めないと、入力欄に文が戻らずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "「i」の窓を開いたとき、変更したファイルの入口がその中に居て、押すと窓が閉じて一覧が開き、一覧を閉じると「i」へ焦点が返る"
 gate        = "unit"
 tests       = [
@@ -3208,6 +3219,16 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "もう答えた確認に違う答えが届いたとき、成功と返さず、先に通った答えの名前を言って断る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/prompt.rs", name = "もう答えた確認に違う答えが届いたら断って先に通った答えを言う" },
+]
+breaks_when = "prompt.rs の answer で中身を比べずに Again を返すと、成功になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "やることがあるときは、畳んだ状態でいまの作業と完了の数が出て、押すと全部が出る"
 gate        = "e2e"
 tests       = [
@@ -3246,6 +3267,16 @@ tests       = [
   { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "指やマウスで押した後は、焦点をカードへ戻す" },
 ]
 breaks_when = "CodeSurface.tsx の refocusCard の呼び出しを外すと、焦点がボタンに残って落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "カードの一覧を取り直しているときも、端末の絵と会話の行は止まらない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/ws.test.ts", name = "resync の間も、端末の絵と会話の行は止めずに流す" },
+]
+breaks_when = "ws.ts の waits で全部の便をためると、端末の絵が届かずに落ちる"
 verified    = true
 
 [[entry]]
@@ -3635,6 +3666,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話の途中に親の無い記録（知らせ・機械が入れた文）が来ても、それまでの会話は畳まれない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "会話の途中の親の無い記録を巻き戻しと数えない" },
+]
+breaks_when = "thread.rs の Lineage で、親の無い記録を全部「どの発言の下でもない」と置くと、消えた印が付いて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "低い画面のターミナル表示で確認が出たとき、中身が入り切らない時だけ「ほかの答え方」をたたみ、幅が少し揺れてもたたむ・開くを繰り返さない"
 gate        = "unit"
 tests       = [
@@ -3724,12 +3765,33 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "先に送った答えが通った後に違う答えを送ったとき、通っていない答えを「通った」と言わず、理由の文を出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/promptOutbox.test.ts", name = "確認が消えた後に理由が届いても、理由の文を出して片付ける" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "理由が先に届き、取り直して確認が無ければ、理由の文を残してカードは出し直さない" },
+]
+breaks_when = "promptOutbox.ts で、控えが無い答えの断りを捨てると、理由の文が空で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "入れ子のサブエージェントを親の中身から開いたとき、戻る先は親になり、一覧から開いたときはメインの会話になる"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "親の中身から開いた入れ子は、戻る先が親になる。一覧から開いた時はメインの会話へ" },
 ]
 breaks_when = "SubagentSheet.tsx の backName をいつも undefined にすると、名指しの試験がボタンの名前の違いで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "入れ替わった直後に押して止めたとき、理由の1行が命令の本文を隠さず、選ぶだけのキーは止めない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "1行は、場所を取らずに、本文ではなく決めるボタンの下へ重ねる。弱い面と「動きを抑える」の光の決まりがある" },
+]
+breaks_when = "decisionCard.css の .decision-held を本文の下端へ重ねる形に戻すと落ちる"
 verified    = true
 
 [[entry]]
@@ -3824,6 +3886,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "同じ文を続けて2回送って2つ目を待ちの行から取り戻したとき、返事を待っている1つ目は畳まれない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/withdrawn.test.ts", name = "同じ文の2つ目がまだ待ちの行に在る時は、手前の発言を畳まない" },
+]
+breaks_when = "withdrawn.ts の sentPromptAwaitingReply で、待ちの行に同じ文が在るかを見ないと、1つ目が消えて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "同じ本文の発言を続けて巻き戻すときでも、会話を戻した後は次の発言が届く前に戻した発言とその後ろを巻き戻しの対象から外す"
 gate        = "unit"
 tests       = [
@@ -3891,6 +3963,16 @@ tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "スキルは、名前と説明の文" },
 ]
 breaks_when = "relayPermission.ts の読み分けを外すと、題が「この操作を許可しますか？」になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "始め直した枝の発言が全部畳まれたとき、画面で畳まれている発言は巻き戻し先の一覧に出ない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/rewound.test.ts", name = "始め直した枝の発言が全部畳まれた時に、その発言を巻き戻す先にしない" },
+]
+breaks_when = "rewind.ts の computeRewindTargets で、最新の枝を畳んだ後の番号の最大で決めると、畳んだ発言が一覧に出て落ちる"
 verified    = true
 
 [[entry]]
@@ -4128,6 +4210,26 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "書き換えの許可の窓が出た直後に Shift+Tab を押したとき、「許可して自動へ切り替える」が黙って通らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Shift+Tab を持つ許可の窓では、出た直後の Shift+Tab を止め、その行に札を出す" },
+]
+breaks_when = "RelayPanel.tsx の granting を外すと、shift+tab が送られて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "書き込みを待たずに先に配った状態も、書き込みが追いついたときに記録へ残り、起こし直したときに前の値が残らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "先に配った状態は後からDBにも書かれ_起こし直しの報告は控えた値を消す" },
+]
+breaks_when = "registry.rs の ahead で状態を「済んだ」と返すと、記録に残らずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "最終回答の前に途中の発言（自分の子か、次の利用者の発言より前の後ろの兄弟に、ツール・サブエージェントがある本文）がある場合は、思考・コマンドと一緒に1つの畳みへ入れ、最終回答だけを外に残す。結果待ちのツールを持つ発言は、終わるまで外に残る"
 gate        = "unit"
 tests       = [
@@ -4345,6 +4447,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "知らせを取りこぼした間にカードが外されたとき、送り直しで画面からも消える"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼした中で外されたカードは_外した知らせを送り直す" },
+]
+breaks_when = "ws.rs の pump_events で、消えたカードの知らせを送らないと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "確認が同時に何件か届いたときは、捨てずに届いた順に並べ、1件ずつ答えられる"
 gate        = "unit"
 tests       = [
@@ -4365,6 +4477,18 @@ tests       = [
   { file = "web/src/lib/dockKeys.test.ts", name = "直前に同じ場所の確認が消えていれば、入れ替わりとして 800ms 止める" },
 ]
 breaks_when = "dockKeys.ts の歯止めを押すたびに延ばす形へ戻すと、800ms を過ぎた Enter が送られずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "確認への答えを取り消したとき・通ったのに確認が残ったとき、書いた理由や選んだ答えごとカードへ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "送れていない拒否を取り消すと、書いた理由ごとカードに戻る" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "送れていない質問の答えを取り消すと、選んだ答えごとカードに戻る" },
+  { file = "web/src/stores/promptOutbox.test.ts", name = "8秒たっても同じ確認が残れば、1回取り直し、それでも残れば書きかけごとカードへ戻す" },
+]
+breaks_when = "promptOutbox.ts の cancelAnswer を、控えを捨てるだけの形へ戻すと、理由の欄が見つからずに落ちる"
 verified    = true
 
 [[entry]]
@@ -4433,9 +4557,23 @@ gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "今の行を押しても pick を送る" },
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Enter は、その行へ pick を送り、一覧に入ったら続けて1回だけ切り替える" },
-  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "1.5秒で一覧にならなければ、印だけ残して何も決めない" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "一覧になるのが遅くても6秒までは決め、返事が無ければ、まだ決めていないと出す" },
 ]
 breaks_when = "RelayPanel.tsx の headed を常に false にすると、pick を送らずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の選択画面で、画面の印と端末の印が違う行を指しているときに決めても、違う行や違うキーで決めず、決められなければ理由を出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "操作の段の ↓ は、手元の印ごと次の行へ動かす" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "PageDown を送る時は手元の印を捨て、端末の印に従う" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "値の列がある窓で端末より先の行を決める時は、着いてから、その行の案内で決める" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "一覧になるのが遅くても6秒までは決め、返事が無ければ、まだ決めていないと出す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "入れ替わった直後の行の1回目の押下も、理由を1行出す" },
+]
+breaks_when = "RelayPanel.tsx の offRow を常に false にすると、送った物が2件になって落ちる"
 verified    = true
 
 [[entry]]
@@ -4578,6 +4716,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "表に空の行があるとき・列が多いときでも、行が細い帯に潰れず、1文字ずつ縦に折れない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/prose.test.ts", name = "空のセルにも1行ぶんの高さがある" },
+  { file = "web/src/prose.test.ts", name = "4列以上の表のセルは、5文字ぶんより細くならない" },
+]
+breaks_when = "index.css の td:empty の決まりを外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "表のすぐ下に箇条書きが続くとき、段落どうしの間より狭くならず、表は線ではなく1行おきの薄い面で行を分ける"
 gate        = "e2e"
 tests       = [
@@ -4664,6 +4813,27 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "記録への書き込みが遅れているとき、ターンの終わりの知らせだけは、先に積んだ会話の行より後に届く"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "ターンの終わりの知らせは_先に積んだ報告を書いた後に届き_許可待ちは待たない" },
+]
+breaks_when = "registry.rs の follows_lines を常に false にすると、終わりが先に届いて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "記録への書き込みが遅れているときも、許可・質問の確認が出た・片付いた知らせと状態は待たずに画面へ届き、遅れて書かれた古い報告で戻らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "書き込みを待っている間も確認と状態の知らせは届き_遅れた報告で戻らない" },
+  { file = "server/crates/core/tests/offsets.rs", name = "カードが記録に入る前に出た確認と状態も_入った時の姿に乗る" },
+]
+breaks_when = "local.rs の emit で ahead を呼ばずに全部を列へ積むと、書き込みを止めている間に確認が届かずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "記録への書き込みが遅れているときも、選択画面が閉じた知らせは待たずに届き、遅れて追いついた報告で台が出し直されない"
 gate        = "unit"
 tests       = [
@@ -4718,6 +4888,20 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "質問や端末の選択で、キーボードの焦点を行へ移したとき・行で矢印を押したとき、焦点の輪と印が別の行を指さず、Enter で見ている答えが送られる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "キーで焦点を置いた答えに印が移り、Enter はその答えを送る。押して来た焦点では動かさない" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "複数選択では、Space が切り替えるのは焦点のある行" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "1つ選ぶ質問の Tab は、選んでいる答えにだけ止まり、ほかの答えを通らずに「送る」へ行ける" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "焦点の行へ印を動かし、端末の印も合わせる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "行に焦点がある時に矢印を押すと、焦点の輪を行に残さず、印だけを次の行へ動かす" },
+]
+breaks_when = "OptionRow.tsx の onKeyFocus を外すと、印が動かずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "質問を受けたとき、画面で選んだ答えだけが answer_prompt として出て、要求 ID が違う答えは断られる"
 gate        = "unit"
 tests       = [
@@ -4749,6 +4933,16 @@ tests       = [
   { file = "web/src/components/Composer/Composer.withdraw.test.tsx", name = "入力欄へ戻すのと同時に、履歴では畳む" },
 ]
 breaks_when = "transcript.ts の withdrawSent を空にすると畳まれずに落ち、withdrawn.ts の stillWithdrawn をいつも真にすると戻らずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送ってすぐ次の発言を送って最初の頼みが中断されたとき、間に待ちの行・作業役の行が挟まっても、最初の発言は畳まれず打ち消し線で残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/rewound.test.ts", name = "中断の行との間に待ちの行・作業役の子・知らない記録が挟まっても、取り消し線のまま残す" },
+]
+breaks_when = "rewound.ts の interrupted で、発言でないノードを飛ばさずに止めると、畳んだ物が空でなくなって落ちる"
 verified    = true
 
 [[entry]]
