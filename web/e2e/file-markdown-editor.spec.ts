@@ -495,6 +495,22 @@ test('引用の左の飾りは1本で、入れ子でも段ごとに1本になる
   }
 })
 
+test('表は線で囲まず、1行おきの薄い面で行を分ける', async ({ page }) => {
+  fs.writeFileSync(file, '# 表\n\n| 場所 | 値 |\n|---|---|\n| 一 | 1 |\n| 二 | 2 |\n| 三 | 3 |\n', 'utf8')
+  const editor = await openFile(page)
+  const table = editor.locator('.milkdown-table-block table.children')
+  await expect(table.locator('tr')).toHaveCount(4)
+  const report = await table.evaluate((root) =>
+    [...root.querySelectorAll('tr')].map((row) => {
+      const style = getComputedStyle(row.children[0])
+      return { line: style.borderTopWidth, paint: style.backgroundColor }
+    }),
+  )
+  expect(report.map((row) => row.line)).toEqual(['0px', '0px', '0px', '0px'])
+  const clear = 'rgba(0, 0, 0, 0)'
+  expect(report.map((row) => row.paint === clear)).toEqual([false, true, false, true])
+})
+
 test('表のセルの長い行内コードは、そのセルの中で折り返して全部読める', async ({ page }) => {
   fs.writeFileSync(file, QUOTE_AND_TABLE_SOURCE, 'utf8')
   const editor = await openFile(page)

@@ -232,7 +232,15 @@
   vertical-align: top;
 }
 .markdown-block-editor .milkdown .milkdown-table-block :is(th, td) > p { max-width: clamp(10em, 45cqi, 32em); }
-.markdown-block-editor .milkdown .milkdown-table-block th { background: #ffffff08; }
+.markdown-block-editor .milkdown .milkdown-table-block table.children {
+  --table-stripe: color-mix(in srgb, var(--foreground) 8%, transparent);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 0.5rem;
+}
+.markdown-block-editor .milkdown .milkdown-table-block :is(th, td) { border: 0; padding: .45em .85em; }
+.markdown-block-editor .milkdown .milkdown-table-block th { font-weight: 650; }
+.markdown-block-editor .milkdown .milkdown-table-block table.children tr:nth-child(odd) > :is(th, td) { background: var(--table-stripe); }
 .markdown-block-editor .milkdown .milkdown-table-block .line-handle[data-show='false'] { display: none; }
 .markdown-block-editor .milkdown .ProseMirror img.image-inline {
   max-height: 8em;

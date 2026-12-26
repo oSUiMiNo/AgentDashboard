@@ -830,6 +830,24 @@
 .prose-dashboard ol {
   margin-bottom: calc(var(--prose-gap, 0.6em) * 1.25);
 }
+/*
+  **面を持つ塊（コード・表・引用）は、自分で上下の空きを持つ**（利用者の指摘・2026-12-27
+  「表と、その下の文の間の間隔は狭すぎる」）。
+
+  持っていなかったので、段落が隣に居るときだけ段落の余白で開き、**箇条書きが続くと、上の
+  負の余白だけが残って塊の下へ食い込んでいた**。塊の直後の箇条書きは、負で詰めない
+  ——詰める相手（見出し・段落の余白）が居ない。
+*/
+.prose-dashboard pre,
+.prose-dashboard table,
+.prose-dashboard blockquote {
+  margin: calc(var(--prose-gap, 0.6em) * 1.25) 0;
+}
+.prose-dashboard :is(h1, h2, h3, h4) + :is(pre, table, blockquote) { margin-top: 0; }
+.prose-dashboard :is(pre, table, blockquote, hr) + ul,
+.prose-dashboard :is(pre, table, blockquote, hr) + ol {
+  margin-top: calc(var(--prose-gap, 0.6em) * 1.25);
+}
 
 /*
   **項目と項目のあいだは、行の送りより少しだけ開ける**（利用者の指定・2026-09-08）。
@@ -930,12 +948,31 @@
   overflow-wrap: normal;
 }
 .prose-dashboard :not(pre) > code { box-decoration-break: clone; }
-.prose-dashboard table { border-collapse: collapse; display: block; overflow-x: auto; }
-.prose-dashboard th, .prose-dashboard td {
-  border: 1px solid var(--color-border);
-  padding: 0.3em 0.6em;
-  text-align: left;
+/*
+  **表は罫線で囲まず、1行おきに薄い面を敷く**（利用者の指定・2026-12-27「こういう
+  ゼブラストライプのの方が見やすいかも」）。見出しの行も同じ面にして、太字で分ける。
+
+  面は字の色を薄く混ぜた半透明なので、履歴の地・青い吹き出し・ファイルの面のどれの上でも
+  同じ濃さに見える。幅は中身なりにして、角丸の外へ面を出さない。
+*/
+.prose-dashboard table {
+  --table-stripe: color-mix(in srgb, var(--foreground) 8%, transparent);
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 0.5rem;
 }
+.prose-dashboard th, .prose-dashboard td {
+  padding: 0.45em 0.85em;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-dashboard thead th { background: var(--table-stripe); font-weight: 650; }
+.prose-dashboard tbody tr:nth-child(even) > td { background: var(--table-stripe); }
+.prose-dashboard :is(th, td) code { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
 .prose-dashboard hr { border-top: 1px solid var(--color-border); margin: 1em 0; }
 
 /*
@@ -1172,10 +1209,6 @@
   border-left-color: color-mix(in oklch, var(--bubble-ground) 40%, white 25%);
   /* 引用の文字だけ沈めない。**青の上では、くすんだ灰は読みにくい** */
   color: color-mix(in oklch, var(--color-foreground) 78%, transparent);
-}
-.speech-bubble .prose-dashboard th,
-.speech-bubble .prose-dashboard td {
-  border-color: color-mix(in oklch, var(--bubble-ground) 40%, white 22%);
 }
 .speech-bubble .prose-dashboard hr {
   border-top-color: color-mix(in oklch, var(--bubble-ground) 40%, white 22%);
