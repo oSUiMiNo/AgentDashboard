@@ -64,6 +64,16 @@ if [ -z "$slug" ]; then
   slug="oSUiMiNo/AgentDashboard"
 fi
 
+signs='Could not resolve host[^ ]*|Temporary failure in name resolution|The job was not acquired by Runner|lost communication with the server|The runner has received a shutdown signal|exceeded the maximum execution time|Unable to resolve action|Failed to connect to github.com|Connection timed out|503 Service Unavailable|502 Bad Gateway'
+
+job_notes() {
+  local job
+  for job in $(cd "$repo" && gh run view "$1" --json jobs \
+    --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .databaseId' 2>/dev/null); do
+    gh api "repos/$slug/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null
+  done
+}
+
 begin="$(date +%s)"
 elapsed() { echo $(( $(date +%s) - begin )); }
 
@@ -104,7 +114,10 @@ if [ "$conclusion" != "success" ]; then
     reason="取り消し（作業機が割り当てられない・時間切れの見込み）"
   else
     sig="$(cd "$repo" && gh run view "$run_id" --log-failed 2>/dev/null \
-      | grep -m1 -o -E 'Could not resolve host[^ ]*|Temporary failure in name resolution|The job was not acquired by Runner|lost communication with the server|The runner has received a shutdown signal|exceeded the maximum execution time|Unable to resolve action|Failed to connect to github.com|Connection timed out|503 Service Unavailable|502 Bad Gateway')"
+      | grep -m1 -o -E "$signs")"
+    if [ -z "$sig" ]; then
+      sig="$(job_notes "$run_id" | grep -m1 -o -E "$signs")"
+    fi
     if [ -n "$sig" ]; then
       transient=1
       reason="一時の不調の印：$sig"
