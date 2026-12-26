@@ -185,7 +185,11 @@ function ownerPromptAt(sortedHumans: readonly TreeNode[], ts: number): TreeNode 
 
 export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTargetInfo> {
   const humans: TreeNode[] = []
+  let latestBranch = 0
   for (const item of source.byId.values()) {
+    if (item.parent === null) {
+      latestBranch = Math.max(latestBranch, item.branch)
+    }
     if (isHumanPrompt(item)) {
       humans.push(item)
     }
@@ -196,7 +200,6 @@ export function computeRewindTargets(source: RewindSource): Map<NodeId, RewindTa
   humans.sort((a, b) => a.ts - b.ts)
   const rewound = source.rewound ?? NO_REWOUND
   const branchOf = (item: TreeNode) => effectiveBranch(item, rewound)
-  const latestBranch = humans.reduce((max, item) => Math.max(max, branchOf(item)), 0)
   const pendingRewound = source.pendingRewound ?? NO_REWOUND
   const active = humans.filter(
     (item) => branchOf(item) >= latestBranch && !pendingRewound.has(item.id),

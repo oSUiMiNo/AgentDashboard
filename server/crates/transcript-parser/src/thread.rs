@@ -401,8 +401,8 @@ impl Lineage {
                 .get(&record_key(parent))
                 .copied()
                 .unwrap_or(latest),
-            None if is_compact_boundary(record) => latest,
-            None => NO_PROMPT,
+            None if starts_over(record) => NO_PROMPT,
+            None => latest,
         };
         self.nearest.insert(key, above);
         Some(Placed {
@@ -464,6 +464,19 @@ fn record_key(uuid: &str) -> u128 {
     let mut hasher = DefaultHasher::new();
     uuid.hash(&mut hasher);
     u128::from(hasher.finish())
+}
+
+fn starts_over(record: &Record) -> bool {
+    use protocol::MessageOrigin;
+    record.record_type == "user"
+        && !record.is_meta()
+        && matches!(
+            crate::origin::message_origin(record),
+            MessageOrigin::Human | MessageOrigin::Unmarked | MessageOrigin::Sdk
+        )
+        && normalize::blocks(record)
+            .iter()
+            .any(|block| matches!(block, Block::UserText(_) | Block::SlashCommand { .. }))
 }
 
 fn is_compact_boundary(record: &Record) -> bool {
@@ -936,7 +949,8 @@ impl SessionThreader {
         let mut last_emitted: Option<NodeId> = None;
 
         // 本体ファイルに `parentUuid` を持たないユーザ発言が現れたら、そこが会話の根。
-        // 2件目以降は `/rewind` で分岐した跡なので、枝の番号を進める（設計§16）。
+        // 2件目以降は、打った発言だけを `/rewind` で分岐した跡と数えて枝の番号を進める
+        // （設計§16）。機械が入れた親の無い行は、前の続きと扱う。
         // サブエージェントのファイル（root あり）と sidechain は会話の根ではない
         if root.is_none()
             && record.parent_uuid.is_none()
@@ -948,6 +962,7 @@ impl SessionThreader {
                 // `/pjt_read` のような形は普通に起きるので、ここを外すと
                 // `/rewind` の枝が数えられなくなる
                 .any(|block| matches!(block, Block::UserText(_) | Block::SlashCommand { .. }))
+            && (self.file(source).roots_seen == 0 || starts_over(record))
         {
             let file = self.file(source);
             file.roots_seen += 1;
@@ -3263,6 +3278,38 @@ mod 巻き戻しの分かれ目 {
         let again = feed(&mut threader, &line);
         assert_eq!(印の行き先(&first, "u2"), None);
         assert_eq!(印の行き先(&again, "u2"), None);
+    }
+
+    #[test]
+    fn 会話の途中の親の無い記録を巻き戻しと数えない() {
+        let 親無し = [
+            (
+                "知らせの行",
+                r#"{"type":"system","subtype":"turn_duration","uuid":"x1","parentUuid":null}"#,
+            ),
+            (
+                "機械が入れた文",
+                r#"{"type":"user","uuid":"x1","parentUuid":null,"isMeta":true,"message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+            ),
+            (
+                "裏の作業の知らせ",
+                r#"{"type":"user","uuid":"x1","parentUuid":null,"origin":{"kind":"task-notification"},"message":{"role":"user","content":"終わった"}}"#,
+            ),
+        ];
+        for (名前, 行) in 親無し {
+            let out = 流す(&[
+                根の発言("u1", "最初"),
+                返答("a1", "u1"),
+                ターン終わり("t1", "a1"),
+                行.to_string(),
+                発言("u2", "x1", "続き"),
+            ]);
+            assert_eq!(全部の印(&out), vec![], "{名前}の下の発言で、会話を畳まない");
+            assert!(
+                out.iter().all(|node| node.branch == 0),
+                "{名前}で枝の番号を進めない"
+            );
+        }
     }
 
     #[test]

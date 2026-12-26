@@ -66,6 +66,19 @@ describe('取り消した直後から畳む', () => {
     expect(visible()).toEqual(['u1.0', 'a1.0'])
   })
 
+  it('同じ文の2つ目がまだ待ちの行に在る時は、手前の発言を畳まない', () => {
+    appendNodes(CARD, [
+      human('u1.0', '最初'),
+      reply('a1.0'),
+      human('u2.0', '続けて'),
+      node('queue:s:0', { kind: 'queued_message', text: '続けて', taken: false }),
+    ])
+    withdrawSent(CARD, '続けて')
+
+    expect(visible()).toContain('u2.0')
+    expect(folded()).toBe(0)
+  })
+
   it('返事が始まっていた発言は畳まない', () => {
     appendNodes(CARD, [human('u1.0', 'やめる'), reply('a1.0')])
     withdrawSent(CARD, 'やめる')

@@ -1,5 +1,6 @@
 import { isHumanPrompt } from '@/lib/rewind'
 import type { CardId, NodeId, TreeNode } from '@/lib/protocol'
+import { isReply } from '@/lib/rewound'
 import { sameSentText } from '@/lib/sentText'
 
 export interface Withdrawal {
@@ -9,20 +10,15 @@ export interface Withdrawal {
 
 const marks = new Map<CardId, Withdrawal>()
 
-function answers(item: TreeNode): boolean {
-  if (item.parent !== null) {
-    return false
-  }
-  const kind = item.node.kind
-  return kind === 'assistant_text' || kind === 'thinking' || kind === 'tool_call' || kind === 'subagent'
-}
-
 export function sentPromptAwaitingReply(byId: ReadonlyMap<NodeId, TreeNode>, text: string): NodeId | undefined {
   let found: NodeId | undefined
   for (const item of byId.values()) {
+    if (item.node.kind === 'queued_message' && !item.node.taken && sameSentText(item.node.text, text)) {
+      return undefined
+    }
     if (isHumanPrompt(item) && item.node.kind === 'user_message' && sameSentText(item.node.text, text)) {
       found = item.id
-    } else if (answers(item)) {
+    } else if (isReply(item)) {
       found = undefined
     }
   }
@@ -58,7 +54,7 @@ function stillWithdrawn(byId: ReadonlyMap<NodeId, TreeNode>, mark: Withdrawal): 
       if (isHumanPrompt(item) || item.node.supersedes) {
         return true
       }
-    } else if (answers(item)) {
+    } else if (isReply(item)) {
       return false
     }
   }

@@ -134,6 +134,14 @@ describe('読まれる前に取り消した発言', () => {
     expect(rewoundIdsOf(byId).size).toBe(0)
   })
 
+  it('中断の行との間に待ちの行・作業役の子・知らない記録が挟まっても、取り消し線のまま残す', () => {
+    const queued = node('queue:s:0', null, { kind: 'queued_message', text: '次', taken: true })
+    const child = node('c.0', 'ag.0', { kind: 'tool_call', name: 'Bash', input: {}, status: 'pending' } as unknown as Node)
+    const unknown = node('syn-1', null, { kind: 'unknown', record_type: 'new-thing', raw: {} } as unknown as Node)
+    const byId = mapOf([withdrawnHuman('h.0', '最初の発言'), queued, child, unknown, interrupted('i.0'), human('u2.0', '次')])
+    expect([...rewoundIdsOf(byId)]).toEqual([])
+  })
+
   it('取り消した発言は、巻き戻す先の番号付きの対象から外れる', () => {
     const byId = mapOf([human('u1.0', '最初'), reply('a1.0'), withdrawnHuman('h.0', '取り消した')])
     const targets = computeRewindTargets({ byId, rewound: rewoundIdsOf(byId) })
@@ -142,6 +150,13 @@ describe('読まれる前に取り消した発言', () => {
 })
 
 describe('巻き戻す先の一覧', () => {
+  it('始め直した枝の発言が全部畳まれた時に、その発言を巻き戻す先にしない', () => {
+    const restarted = node('r.0', null, { kind: 'user_message', text: '始め直し', origin: { kind: 'human' } }, 1)
+    const byId = mapOf([human('u1.0', '最初'), reply('a1.0'), restarted])
+    const targets = computeRewindTargets({ byId, rewound: new Set(['r.0']) })
+    expect([...targets.keys()]).toEqual([])
+  })
+
   it('巻き戻した側の発言は、番号付きの対象から外れる', () => {
     const nodes = [
       human('u1.0', '最初'),

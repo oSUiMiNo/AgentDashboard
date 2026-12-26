@@ -1,3 +1,4 @@
+import { isMachine } from '@/lib/messageOrigin'
 import type { NodeId, TreeNode } from '@/lib/protocol'
 
 const NONE: ReadonlySet<NodeId> = new Set()
@@ -76,6 +77,14 @@ export function rewoundIdsOf(
   return rewound
 }
 
+export function isReply(item: TreeNode): boolean {
+  if (item.parent !== null) {
+    return false
+  }
+  const kind = item.node.kind
+  return kind === 'assistant_text' || kind === 'thinking' || kind === 'tool_call' || kind === 'subagent'
+}
+
 function interrupted(
   byId: ReadonlyMap<NodeId, TreeNode>,
   order: readonly NodeId[],
@@ -85,18 +94,23 @@ function interrupted(
   const marked: string[] = []
   for (const key of keys) {
     for (let at = recordStart.get(key) ?? order.length; at < order.length; at += 1) {
-      if (recordKeyOf(order[at]) === key) {
+      const item = byId.get(order[at])
+      if (item === undefined || item.parent !== null || recordKeyOf(item.id) === key) {
         continue
       }
-      const node = byId.get(order[at])?.node
-      const origin = node?.kind === 'user_message' ? node.origin?.kind : undefined
-      if (origin === 'injected') {
+      if (isReply(item)) {
+        break
+      }
+      if (item.node.kind !== 'user_message') {
         continue
       }
-      if (origin === 'interrupted') {
+      if (item.node.origin?.kind === 'interrupted') {
         marked.push(key)
+        break
       }
-      break
+      if (!isMachine(item.node)) {
+        break
+      }
     }
   }
   return marked
