@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ お願いします
+
+  Calling notes…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ notes — List Pages Tool: (MCP)
+
+ About the notes — List Pages Tool:
+ │ List pages in the notes app.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for notes — List Pages commands in ~/work
+   3. No
+
+ tab to amend · esc to cancel

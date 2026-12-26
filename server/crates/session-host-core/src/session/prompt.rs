@@ -296,6 +296,7 @@ impl PromptCell {
     }
 
     /// 窓を1回見た結果を当てる。窓は、中身が合う確認の先頭1件にだけ結び付ける。
+    /// 合う確認の道具か値が互いに違うとき（窓からは見分けられない）は、どれにも結び付けない。
     ///
     /// 一度見た窓が [`WINDOW_GONE_MS`] 続けて無く、作業中の印か、ほかの確認の窓が出ていたら、
     /// その確認の**表示だけ**を下ろす。受け口は残すので、後から答えも届くし、窓がまた見えれば表示を戻す。
@@ -307,11 +308,21 @@ impl PromptCell {
     ) -> WindowVerdict {
         let mut verdict = WindowVerdict::default();
         let mut queue = self.lock();
-        let bound = window.and_then(|window| {
+        let matching: Vec<usize> = window.map_or_else(Vec::new, |window| {
             queue
                 .held
                 .iter()
-                .position(|held| held.agent_id.is_none() && window.matches(&held.prompt))
+                .enumerate()
+                .filter(|(_, held)| held.agent_id.is_none() && window.matches(&held.prompt))
+                .map(|(at, _)| at)
+                .collect()
+        });
+        let bound = matching.first().copied().filter(|first| {
+            let first = &queue.held[*first].prompt;
+            matching.iter().all(|at| {
+                let other = &queue.held[*at].prompt;
+                other.tool_name == first.tool_name && other.tool_input == first.tool_input
+            })
         });
         for (at, held) in queue.held.iter_mut().enumerate() {
             if Some(at) == bound {
@@ -326,11 +337,15 @@ impl PromptCell {
                 }
                 continue;
             }
+            if bound.is_none() && matching.contains(&at) {
+                held.window.missing_since = None;
+                continue;
+            }
             if !held.window.seen || held.window.hidden {
                 continue;
             }
             let since = *held.window.missing_since.get_or_insert(now);
-            if (running || bound.is_some()) && now.saturating_sub(since) >= WINDOW_GONE_MS {
+            if (running || !matching.is_empty()) && now.saturating_sub(since) >= WINDOW_GONE_MS {
                 held.window.hidden = true;
                 verdict.hidden.push(held.prompt.request_id.clone());
             }
@@ -1442,6 +1457,124 @@ mod tests {
         assert_eq!(
             named.agent_type, None,
             "agent_id の無い確認は親の会話のもの"
+        );
+    }
+
+    fn 写しの窓(screen: &str) -> PromptWindow {
+        let lines: Vec<String> = screen.lines().map(|l| l.trim_end().to_string()).collect();
+        prompt_window::read_window(&lines, 120).expect("窓")
+    }
+
+    fn 道具の確認(tool: &str, input: Value) -> PendingPrompt {
+        pending_from_payload(&json!({"tool_name": tool, "tool_input": input})).expect("作れること")
+    }
+
+    fn 端末で答えたら下ろす(screen: &str, tool: &str, input: Value) {
+        let cell = PromptCell::default();
+        let prompt = 道具の確認(tool, input);
+        let id = prompt.request_id.clone();
+        let mut receiver = cell.open(prompt, None);
+        assert!(cell.wants_window(), "{tool}");
+        let shown = 写しの窓(screen);
+        cell.observe_window(Some(&shown), false, 10_000);
+        cell.observe_window(None, true, 11_000);
+        assert_eq!(
+            cell.observe_window(None, true, 12_500).hidden,
+            std::slice::from_ref(&id),
+            "{tool}"
+        );
+        assert!(cell.current().is_none());
+        assert_eq!(cell.len(), 1, "受け口は残す");
+        assert!(receiver.try_recv().is_err(), "返事は返さない");
+        assert_eq!(
+            cell.observe_window(Some(&shown), false, 13_000).restored,
+            std::slice::from_ref(&id)
+        );
+    }
+
+    macro_rules! 写し {
+        ($name:literal) => {
+            include_str!(concat!("../../../../../fixtures/v2.1.358/screens/", $name))
+        };
+    }
+
+    #[test]
+    fn mcpの窓も一度見えて消えて動き出したら下ろす() {
+        端末で答えたら下ろす(
+            写し!("permission-mcp-nested.txt"),
+            "mcp__notes__create_page",
+            json!({"title": "x", "parent": {"type": "page", "id": "p-1"}, "count": 3, "draft": true}),
+        );
+    }
+
+    #[test]
+    fn web検索の窓も一度見えて消えて動き出したら下ろす() {
+        端末で答えたら下ろす(
+            写し!("permission-websearch.txt"),
+            "WebSearch",
+            json!({"query": "Rust axum WebSocket broadcast lagged"}),
+        );
+    }
+
+    #[test]
+    fn 読み取りの窓も一度見えて消えて動き出したら下ろす() {
+        端末で答えたら下ろす(
+            写し!("permission-read.txt"),
+            "Read",
+            json!({"file_path": "/etc/hostname"}),
+        );
+    }
+
+    #[test]
+    fn スキルの窓も一度見えて消えて動き出したら下ろす() {
+        端末で答えたら下ろす(
+            写し!("permission-skill.txt"),
+            "Skill",
+            json!({"skill": "risky"}),
+        );
+    }
+
+    #[test]
+    fn 窓がどちらの確認か決められないときは結び付けず下ろしもしない() {
+        let screen = 写し!("permission-mcp-empty.txt");
+        let cell = PromptCell::default();
+        let first = 道具の確認("mcp__notes__list_pages", json!({}));
+        let first_id = first.request_id.clone();
+        let _a = cell.open(first, None);
+        let shown = 写しの窓(screen);
+        cell.observe_window(Some(&shown), false, 0);
+        let _b = cell.open(道具の確認("mcp__notes__delete_all", json!({})), None);
+        cell.observe_window(Some(&shown), true, 1_000);
+        assert_eq!(
+            cell.observe_window(Some(&shown), true, 5_000),
+            WindowVerdict::default(),
+            "同じサーバの別の道具は窓から見分けられない"
+        );
+        assert_eq!(cell.current().map(|p| p.request_id), Some(first_id));
+
+        let cell = PromptCell::default();
+        let _a = cell.open(道具の確認("mcp__notes__list_pages", json!({})), None);
+        let _b = cell.open(道具の確認("mcp__notes__delete_all", json!({})), None);
+        cell.observe_window(Some(&shown), false, 0);
+        cell.observe_window(None, true, 1_000);
+        assert_eq!(
+            cell.observe_window(None, true, 5_000),
+            WindowVerdict::default(),
+            "どちらに答えたのか分からない窓が消えても、先頭の確認を下ろさない"
+        );
+
+        let cell = PromptCell::default();
+        let other = 道具の確認("mcp__notes__list_pages", json!({"limit": 1}));
+        let same = 道具の確認("mcp__notes__list_pages", json!({}));
+        let same_id = same.request_id.clone();
+        let _a = cell.open(other, None);
+        let _b = cell.open(same, None);
+        cell.observe_window(Some(&shown), false, 0);
+        cell.observe_window(None, true, 1_000);
+        assert_eq!(
+            cell.observe_window(None, true, 3_000).hidden,
+            std::slice::from_ref(&same_id),
+            "値が違えば別の確認には結び付かない"
         );
     }
 }
