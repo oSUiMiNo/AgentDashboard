@@ -70,27 +70,47 @@ async function 撮る(page: Page, name: string) {
 
 async function installRewindTap(page: Page) {
   await page.addInitScript(() => {
-    const box: { rewinds: string[]; relayKeys: string[]; sockets: WebSocket[]; relays: Map<string, unknown> } = {
+    const box: {
+      rewinds: string[]
+      relayKeys: string[]
+      sockets: WebSocket[]
+      relays: Map<string, unknown>
+      prompts: Map<string, unknown>
+    } = {
       rewinds: [],
       relayKeys: [],
       sockets: [],
       relays: new Map(),
+      prompts: new Map(),
     }
     ;(window as unknown as { __rewindTap: typeof box }).__rewindTap = box
     const onmessage = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage')!
     const keepInjected = (raw: string): string => {
-      let message: { t?: string; card_id?: string; relay?: unknown; session?: { card_id?: string; screen_relay?: unknown } }
+      let message: {
+        t?: string
+        card_id?: string
+        relay?: unknown
+        prompt?: unknown
+        session?: { card_id?: string; screen_relay?: unknown; pending_prompt?: unknown }
+      }
       try {
         message = JSON.parse(raw)
       } catch {
         return raw
       }
-      if (message.t === 'session_upsert' && message.session?.card_id && box.relays.has(message.session.card_id)) {
-        message.session.screen_relay = box.relays.get(message.session.card_id)
+      if (message.t === 'session_upsert' && message.session?.card_id) {
+        const id = message.session.card_id
+        if (!box.relays.has(id) && !box.prompts.has(id)) return raw
+        if (box.relays.has(id)) message.session.screen_relay = box.relays.get(id)
+        if (box.prompts.has(id)) message.session.pending_prompt = box.prompts.get(id)
         return JSON.stringify(message)
       }
       if (message.t === 'screen_relay' && message.card_id && box.relays.has(message.card_id)) {
         message.relay = box.relays.get(message.card_id)
+        return JSON.stringify(message)
+      }
+      if (message.t === 'prompt' && message.card_id && box.prompts.has(message.card_id)) {
+        message.prompt = box.prompts.get(message.card_id)
         return JSON.stringify(message)
       }
       return raw
@@ -136,14 +156,19 @@ async function installRewindTap(page: Page) {
 
 async function deliver(page: Page, message: unknown) {
   await page.evaluate((body) => {
-    const box = (window as unknown as { __rewindTap: { sockets: WebSocket[]; relays: Map<string, unknown> } }).__rewindTap
+    const box = (
+      window as unknown as { __rewindTap: { sockets: WebSocket[]; relays: Map<string, unknown>; prompts: Map<string, unknown> } }
+    ).__rewindTap
     const socket = box.sockets.find((entry) => entry.readyState === WebSocket.OPEN)
     if (!socket) {
       throw new Error('開いている線が無い')
     }
-    const sent = body as { t?: string; card_id?: string; relay?: unknown }
+    const sent = body as { t?: string; card_id?: string; relay?: unknown; prompt?: unknown }
     if (sent.t === 'screen_relay' && sent.card_id) {
       box.relays.set(sent.card_id, sent.relay)
+    }
+    if (sent.t === 'prompt' && sent.card_id) {
+      box.prompts.set(sent.card_id, sent.prompt)
     }
     socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(body) }))
   }, message)
