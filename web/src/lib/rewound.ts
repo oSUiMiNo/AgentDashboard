@@ -2,14 +2,23 @@ import type { NodeId, TreeNode } from '@/lib/protocol'
 
 const NONE: ReadonlySet<NodeId> = new Set()
 
-export function rewoundIdsOf(byId: ReadonlyMap<NodeId, TreeNode>): ReadonlySet<NodeId> {
+export function rewoundIdsOf(
+  byId: ReadonlyMap<NodeId, TreeNode>,
+  dropped?: { from: NodeId; to: NodeId },
+): ReadonlySet<NodeId> {
   const marks: { id: NodeId; from: NodeId }[] = []
   for (const item of byId.values()) {
     if (item.node.kind === 'user_message' && item.node.supersedes) {
       marks.push({ id: item.id, from: item.node.supersedes })
     }
   }
-  if (marks.length === 0) {
+  const withdrawn = new Set<string>()
+  for (const item of byId.values()) {
+    if (item.node.kind === 'user_message' && item.node.cancelled) {
+      withdrawn.add(recordKeyOf(item.id))
+    }
+  }
+  if (marks.length === 0 && withdrawn.size === 0 && dropped === undefined) {
     return NONE
   }
 
@@ -39,6 +48,12 @@ export function rewoundIdsOf(byId: ReadonlyMap<NodeId, TreeNode>): ReadonlySet<N
     delta[start] += 1
     delta[end] -= 1
   }
+  const first = dropped === undefined ? undefined : position.get(dropped.from)
+  const last = dropped === undefined ? undefined : position.get(dropped.to)
+  if (first !== undefined && last !== undefined && first <= last) {
+    delta[first] += 1
+    delta[last + 1] -= 1
+  }
 
   const rewound = new Set<NodeId>()
   let depth = 0
@@ -48,7 +63,43 @@ export function rewoundIdsOf(byId: ReadonlyMap<NodeId, TreeNode>): ReadonlySet<N
       rewound.add(order[at])
     }
   }
+  for (const key of interrupted(byId, order, recordStart, withdrawn)) {
+    withdrawn.delete(key)
+  }
+  if (withdrawn.size > 0) {
+    for (const id of order) {
+      if (withdrawn.has(recordKeyOf(id))) {
+        rewound.add(id)
+      }
+    }
+  }
   return rewound
+}
+
+function interrupted(
+  byId: ReadonlyMap<NodeId, TreeNode>,
+  order: readonly NodeId[],
+  recordStart: ReadonlyMap<string, number>,
+  keys: ReadonlySet<string>,
+): string[] {
+  const marked: string[] = []
+  for (const key of keys) {
+    for (let at = recordStart.get(key) ?? order.length; at < order.length; at += 1) {
+      if (recordKeyOf(order[at]) === key) {
+        continue
+      }
+      const node = byId.get(order[at])?.node
+      const origin = node?.kind === 'user_message' ? node.origin?.kind : undefined
+      if (origin === 'injected') {
+        continue
+      }
+      if (origin === 'interrupted') {
+        marked.push(key)
+      }
+      break
+    }
+  }
+  return marked
 }
 
 export function recordKeyOf(id: NodeId): string {

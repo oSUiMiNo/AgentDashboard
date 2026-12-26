@@ -42,7 +42,9 @@ use protocol::{
     Node, NodeId, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus, TreeNode,
 };
 use serde_json::Value;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// `agent-*.meta.json` から読んだ、サブエージェントの素性。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,6 +358,117 @@ struct FileState {
     /// 番号がずれる**。こちらはファイル内に閉じており、読む経路3つ（通常の追尾・再開時の
     /// `catch_up`・`read_range`）が**すべて先頭から食わせる**ので、読み直しても同じ ID になる。
     queue_seq: u64,
+    lineage: Lineage,
+    unread: Option<Unread>,
+}
+
+const NO_PROMPT: u32 = u32::MAX;
+
+#[derive(Debug, Default)]
+struct Lineage {
+    said: Vec<NodeId>,
+    nearest: HashMap<u128, u32>,
+    live: Vec<u32>,
+    marked: HashMap<u128, NodeId>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    key: u128,
+    above: u32,
+    fresh: bool,
+}
+
+impl Lineage {
+    fn place(&mut self, record: &Record) -> Option<Placed> {
+        let key = record_key(record.uuid.as_deref()?);
+        if let Some(&above) = self.nearest.get(&key) {
+            return Some(Placed {
+                key,
+                above,
+                fresh: false,
+            });
+        }
+        let latest = self.live.last().copied().unwrap_or(NO_PROMPT);
+        let parent = record.parent_uuid.as_deref().or_else(|| {
+            is_compact_boundary(record)
+                .then(|| record.raw.get("logicalParentUuid")?.as_str())
+                .flatten()
+        });
+        let above = match parent {
+            Some(parent) => self
+                .nearest
+                .get(&record_key(parent))
+                .copied()
+                .unwrap_or(latest),
+            None if is_compact_boundary(record) => latest,
+            None => NO_PROMPT,
+        };
+        self.nearest.insert(key, above);
+        Some(Placed {
+            key,
+            above,
+            fresh: true,
+        })
+    }
+
+    fn lost_below(&self, above: u32) -> Option<NodeId> {
+        let first = self
+            .live
+            .iter()
+            .find(|&&index| above == NO_PROMPT || index > above)?;
+        self.said.get(*first as usize).cloned()
+    }
+
+    fn mark(&mut self, placed: Placed) -> Option<NodeId> {
+        if !placed.fresh {
+            return self.marked.get(&placed.key).cloned();
+        }
+        let lost = self.lost_below(placed.above)?;
+        self.marked.insert(placed.key, lost.clone());
+        Some(lost)
+    }
+
+    fn settle(&mut self, placed: Placed, spoken: Option<NodeId>) {
+        if !placed.fresh {
+            return;
+        }
+        self.live
+            .retain(|&index| placed.above != NO_PROMPT && index <= placed.above);
+        let Some(node) = spoken else {
+            return;
+        };
+        let Ok(index) = u32::try_from(self.said.len()) else {
+            return;
+        };
+        self.said.push(node);
+        self.live.push(index);
+        self.nearest.insert(placed.key, index);
+    }
+}
+
+#[derive(Debug)]
+struct Unread {
+    prompt: String,
+    node: TreeNode,
+    compacted: bool,
+}
+
+fn record_key(uuid: &str) -> u128 {
+    let hex: String = uuid.chars().filter(|c| *c != '-').collect();
+    if hex.len() == 32 {
+        if let Ok(value) = u128::from_str_radix(&hex, 16) {
+            return value;
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    uuid.hash(&mut hasher);
+    u128::from(hasher.finish())
+}
+
+fn is_compact_boundary(record: &Record) -> bool {
+    record.record_type == "system"
+        && record.raw.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
 }
 
 #[derive(Debug, Default)]
@@ -490,6 +603,10 @@ impl SessionThreader {
         let ts = record.ts.unwrap_or(self.last_ts);
         self.last_ts = ts;
 
+        let placed = (agent_id.is_none() && !record.is_sidechain)
+            .then(|| self.file(source).lineage.place(record))
+            .flatten();
+
         // **引き継ぎを伏せる指示**（0行目に来る）。ノードは作らない——会話ではなく印である
         if record.record_type == "history-suppression" {
             // **`cause` を見る。** 同じ型は `migration` でも飛んでくる（実測で1ファイル68件
@@ -529,12 +646,20 @@ impl SessionThreader {
         match record.kind() {
             Kind::Message => {
                 self.touch_agent(own_file, record.ts);
-                self.feed_message(source, own_file, record, ts)
+                if own_file.is_none() && !record.is_sidechain && record.record_type == "assistant" {
+                    self.file(source).unread = None;
+                }
+                self.feed_message(source, own_file, record, ts, placed)
             }
             Kind::Transparent => {
                 if let Some(prompt) = record.absorbed_prompt() {
                     self.touch_agent(own_file, record.ts);
-                    return self.feed_message(source, own_file, &prompt, ts);
+                    return self.feed_message(source, own_file, &prompt, ts, None);
+                }
+                if is_compact_boundary(record) {
+                    if let Some(unread) = &mut self.file(source).unread {
+                        unread.compacted = true;
+                    }
                 }
                 // 表示はしないが、鎖は繋いでおく。ここで切ると、後続の未知レコードが
                 // 「どのあたりで起きたか」を見失って根に散らばる
@@ -761,12 +886,40 @@ impl SessionThreader {
         Some(node)
     }
 
+    fn withdraw_unread(
+        &mut self,
+        source: &str,
+        record: &Record,
+        origin: &protocol::MessageOrigin,
+    ) -> Option<TreeNode> {
+        if !matches!(
+            origin,
+            protocol::MessageOrigin::Human
+                | protocol::MessageOrigin::Peer { .. }
+                | protocol::MessageOrigin::TaskNotification
+        ) {
+            return None;
+        }
+        let prompt = record.prompt_id()?;
+        let file = self.file(source);
+        let unread = file.unread.as_ref()?;
+        if !unread.compacted || unread.prompt == prompt {
+            return None;
+        }
+        let mut node = file.unread.take()?.node;
+        if let Node::UserMessage { cancelled, .. } = &mut node.node {
+            *cancelled = true;
+        }
+        Some(node)
+    }
+
     fn feed_message(
         &mut self,
         source: &str,
         agent_id: Option<&str>,
         record: &Record,
         ts: i64,
+        placed: Option<Placed>,
     ) -> Vec<TreeNode> {
         let root = self.files.get(source).and_then(|file| file.root.clone());
         let blocks = normalize::blocks(record);
@@ -799,9 +952,29 @@ impl SessionThreader {
             let file = self.file(source);
             file.roots_seen += 1;
             file.branch = file.roots_seen.saturating_sub(1);
+            file.lineage.live.clear();
         }
         let branch = self.branch_of(source);
         let fork = self.human_fork_of(source, record, &origin, &blocks, root.is_none());
+        let speaks = blocks
+            .iter()
+            .any(|block| matches!(block, Block::UserText(_) | Block::SlashCommand { .. }))
+            && !blocks
+                .iter()
+                .any(|block| matches!(block, Block::ToolResult { .. }))
+            && !matches!(
+                origin,
+                protocol::MessageOrigin::Injected
+                    | protocol::MessageOrigin::CompactSummary
+                    | protocol::MessageOrigin::Interrupted
+                    | protocol::MessageOrigin::SubagentPrompt
+            )
+            && (origin == protocol::MessageOrigin::Human || record.prompt_id().is_some());
+        let placed = placed.filter(|_| speaks && !absorbed);
+        let mut lost = match placed {
+            Some(placed) if fork.supersedes.is_none() => self.file(source).lineage.mark(placed),
+            _ => None,
+        };
 
         for (index, block) in blocks.into_iter().enumerate() {
             // 区切りに `#` を使わない。ノードIDは履歴の遡り（`?before=<id>`）で URL に
@@ -824,7 +997,7 @@ impl SessionThreader {
                                 expansion: None,
                             }),
                             cancelled: false,
-                            supersedes: fork.supersedes.clone(),
+                            supersedes: fork.supersedes.clone().or_else(|| lost.take()),
                         },
                         ts,
                         branch,
@@ -854,6 +1027,14 @@ impl SessionThreader {
                     if let Some(node) = self.mark_cancelled(source, record, &origin) {
                         emitted.push(node);
                     }
+                    if agent_id.is_none() && !record.is_sidechain && !absorbed {
+                        if origin == protocol::MessageOrigin::Interrupted {
+                            self.file(source).unread = None;
+                        }
+                        if let Some(node) = self.withdraw_unread(source, record, &origin) {
+                            emitted.push(node);
+                        }
+                    }
                     // 新しい指示が来たらターンが変わる。以後のツールコールは
                     // 次のアシスタント本文にぶら下がる
                     self.file(source).turn_anchor = None;
@@ -872,7 +1053,7 @@ impl SessionThreader {
                             origin: origin.clone(),
                             command: None,
                             cancelled: false,
-                            supersedes: fork.supersedes.clone(),
+                            supersedes: fork.supersedes.clone().or_else(|| lost.take()),
                         },
                         ts,
                         branch,
@@ -882,6 +1063,13 @@ impl SessionThreader {
                     if origin == protocol::MessageOrigin::Human {
                         self.file(source).pending_human =
                             record.uuid.clone().map(|uuid| (uuid, node.clone()));
+                        if agent_id.is_none() && !record.is_sidechain && !absorbed {
+                            self.file(source).unread = record.prompt_id().map(|prompt| Unread {
+                                prompt: prompt.to_string(),
+                                node: node.clone(),
+                                compacted: false,
+                            });
+                        }
                     }
                     emitted.push(node);
                     last_emitted = Some(node_id);
@@ -1033,6 +1221,22 @@ impl SessionThreader {
                     }
                 }
             }
+        }
+
+        if let Some(placed) = placed {
+            let spoken = matches!(
+                origin,
+                protocol::MessageOrigin::Human | protocol::MessageOrigin::Unmarked
+            )
+            .then(|| {
+                let prefix = format!("{uuid}.");
+                emitted
+                    .iter()
+                    .find(|node| node.id.0.starts_with(&prefix))
+                    .map(|node| node.id.clone())
+            })
+            .flatten();
+            self.file(source).lineage.settle(placed, spoken);
         }
 
         if let Some(uuid) = &record.uuid {
@@ -3664,5 +3868,300 @@ mod サブエージェントの状態 {
         );
         台.相手("a1", &道具("t3", 7, "toolu_1"));
         assert_eq!(台.締める(), 1);
+    }
+}
+
+#[cfg(test)]
+mod 取り消した発言 {
+    #![allow(non_snake_case)]
+    use super::*;
+    use crate::parse::parse_line;
+    use serde_json::json;
+
+    fn 流す(lines: &[String]) -> Vec<TreeNode> {
+        let mut threader = SessionThreader::new();
+        let mut out = Vec::new();
+        for line in lines {
+            out.extend(threader.feed_record("/p/s.jsonl", None, &parse_line(line)));
+        }
+        out
+    }
+
+    fn 根(uuid: &str) -> String {
+        json!({"type":"system","subtype":"turn_duration","uuid":uuid,"parentUuid":null}).to_string()
+    }
+
+    fn 人(uuid: &str, parent: &str, prompt: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"promptId":prompt,"origin":{"kind":"human"},
+            "message":{"role":"user","content":format!("発言 {uuid}")}})
+        .to_string()
+    }
+
+    fn 相棒(uuid: &str, parent: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"isMeta":true,"turnCompanion":true,
+            "message":{"role":"user","content":[{"type":"text","text":"[Image: source: /tmp/a.png]"}]}})
+        .to_string()
+    }
+
+    fn 連絡(uuid: &str, parent: &str, prompt: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"promptId":prompt,"isMeta":true,
+            "origin":{"kind":"peer","name":"peer-x"},"message":{"role":"user","content":"連絡"}})
+        .to_string()
+    }
+
+    fn 返答(uuid: &str, parent: &str) -> String {
+        json!({"type":"assistant","uuid":uuid,"parentUuid":parent,
+            "message":{"role":"assistant","content":[{"type":"text","text":format!("返答 {uuid}")}]}})
+        .to_string()
+    }
+
+    fn 道具(uuid: &str, parent: &str, id: &str) -> String {
+        json!({"type":"assistant","uuid":uuid,"parentUuid":parent,
+            "message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":"Read","input":{}}]}})
+        .to_string()
+    }
+
+    fn 結果(uuid: &str, parent: &str, id: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
+        .to_string()
+    }
+
+    fn 添付(uuid: &str, parent: &str) -> String {
+        json!({"type":"attachment","uuid":uuid,"parentUuid":parent,"attachment":{"type":"model"}})
+            .to_string()
+    }
+
+    fn 圧縮(uuid: &str, logical: &str) -> String {
+        json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"parentUuid":null,
+            "logicalParentUuid":logical,"content":"Conversation compacted"})
+        .to_string()
+    }
+
+    fn 要約(uuid: &str, parent: &str, prompt: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"promptId":prompt,"isCompactSummary":true,
+            "message":{"role":"user","content":"This session is being continued"}})
+        .to_string()
+    }
+
+    fn 覚え書き(uuid: &str, parent: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"isMeta":true,
+            "message":{"role":"user","content":"<local-command-caveat>Caveat: x</local-command-caveat>"}})
+        .to_string()
+    }
+
+    fn 命令(uuid: &str, parent: &str, name: &str) -> String {
+        json!({"type":"user","uuid":uuid,"parentUuid":parent,"promptId":format!("cmd-{uuid}"),
+            "message":{"role":"user","content":format!("<command-name>/{name}</command-name>\n<command-message>{name}</command-message>")}})
+        .to_string()
+    }
+
+    fn 印(nodes: &[TreeNode]) -> Vec<(String, String)> {
+        nodes
+            .iter()
+            .filter_map(|node| match &node.node {
+                Node::UserMessage {
+                    supersedes: Some(target),
+                    ..
+                } => Some((node.id.0.clone(), target.0.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn 取り消し(nodes: &[TreeNode]) -> Vec<String> {
+        nodes
+            .iter()
+            .filter(|node| {
+                matches!(
+                    &node.node,
+                    Node::UserMessage {
+                        cancelled: true,
+                        ..
+                    }
+                )
+            })
+            .map(|node| node.id.0.clone())
+            .collect()
+    }
+
+    fn 対(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn 取り消した後に他セッションの連絡が同じ親で始まったら連絡に印を付ける() {
+        let out = 流す(&[
+            根("t0"),
+            人("h1", "t0", "p1"),
+            返答("a1", "h1"),
+            根("t9"),
+            添付("t", "a1"),
+            人("h2", "t", "p2"),
+            相棒("m0", "h2"),
+            連絡("m1", "t", "p3"),
+            返答("a2", "m1"),
+        ]);
+        assert_eq!(印(&out), vec![対("m1.0", "h2.0")]);
+        assert!(取り消し(&out).is_empty());
+    }
+
+    #[test]
+    fn 同じ記録をもう一度読んでも自分を消したことにしない() {
+        let line = 連絡("m1", "t", "p3");
+        let out = 流す(&[根("t"), 人("h1", "t", "p1"), line.clone(), line]);
+        assert_eq!(印(&out), vec![対("m1.0", "h1.0"), 対("m1.0", "h1.0")]);
+    }
+
+    #[test]
+    fn 取り消した後の手元の命令には覚え書きでなく命令に印を付ける() {
+        let out = 流す(&[
+            根("x"),
+            人("h1", "x", "p1"),
+            覚え書き("c1", "x"),
+            命令("n1", "c1", "model"),
+        ]);
+        assert_eq!(印(&out), vec![対("n1.0", "h1.0")]);
+    }
+
+    #[test]
+    fn 要約をまたいで返事の無いまま次の発言が来たら前の発言は取り消された物() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            添付("a1", "h"),
+            圧縮("b", "a1"),
+            添付("a2", "b"),
+            要約("s", "a2", "p1"),
+            人("n", "s", "p2"),
+        ]);
+        assert_eq!(取り消し(&out), vec!["h.0".to_string()]);
+        assert_eq!(
+            印(&out),
+            Vec::<(String, String)>::new(),
+            "間の要約まで畳まない"
+        );
+        let resent: Vec<_> = out.iter().filter(|node| node.id.0 == "h.0").collect();
+        assert_eq!(resent.len(), 2, "同じ ID で送り直す");
+    }
+
+    #[test]
+    fn 要約の途中の発言が返事を得ていたら取り消しにしない() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            圧縮("b", "h"),
+            要約("s", "b", "p1"),
+            返答("r", "s"),
+            人("n", "r", "p2"),
+        ]);
+        assert!(取り消し(&out).is_empty());
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 返事の後の普通の要約と次の発言には何も起きない() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            返答("r", "h"),
+            圧縮("b", "r"),
+            要約("s", "b", "p1"),
+            人("n", "s", "p2"),
+            返答("r2", "n"),
+        ]);
+        assert!(取り消し(&out).is_empty());
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 手で打ったcompactには何も起きない() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            返答("r", "h"),
+            根("t9"),
+            添付("td", "r"),
+            圧縮("b", "td"),
+            要約("s", "b", "p2"),
+            覚え書き("c", "s"),
+            命令("m", "c", "compact"),
+            人("n", "m", "p3"),
+        ]);
+        assert!(取り消し(&out).is_empty());
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 途中で吸収された追加の発言は何も消さない() {
+        let 吸収 = json!({"type":"attachment","uuid":"q","parentUuid":"res",
+            "attachment":{"type":"queued_command","prompt":"追加","origin":{"kind":"human"}}})
+        .to_string();
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            道具("u1", "h", "toolu_1"),
+            結果("res", "u1", "toolu_1"),
+            吸収,
+            返答("r", "q"),
+            人("n", "r", "p2"),
+        ]);
+        assert!(取り消し(&out).is_empty());
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 道具の結果が並列に分かれても同じ発言に当たる() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            道具("u1", "h", "toolu_1"),
+            道具("u2", "u1", "toolu_2"),
+            結果("r1", "u1", "toolu_1"),
+            結果("r2", "u2", "toolu_2"),
+            連絡("m", "r1", "p2"),
+            返答("a", "r2"),
+            人("n", "a", "p3"),
+        ]);
+        assert!(印(&out).is_empty());
+        assert!(取り消し(&out).is_empty());
+    }
+
+    #[test]
+    fn 親が一覧に無い発言は何も消さない() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            返答("a", "h"),
+            人("n", "知らない", "p2"),
+        ]);
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 根から始め直したら一覧は空にする() {
+        let out = 流す(&[
+            根("p0"),
+            人("h", "p0", "p1"),
+            json!({"type":"user","uuid":"r2","parentUuid":null,"origin":{"kind":"human"},
+                "message":{"role":"user","content":"始め直し"}})
+            .to_string(),
+            人("n", "r2", "p2"),
+        ]);
+        assert!(印(&out).is_empty());
+    }
+
+    #[test]
+    fn 消えた発言を指す先は消えた物のうち最初の物() {
+        let out = 流す(&[
+            根("p0"),
+            人("h1", "p0", "p1"),
+            返答("a1", "h1"),
+            添付("t", "a1"),
+            人("h2", "t", "p2"),
+            人("h3", "h2", "p3"),
+            連絡("m", "t", "p4"),
+        ]);
+        assert_eq!(印(&out), vec![対("m.0", "h2.0")]);
     }
 }

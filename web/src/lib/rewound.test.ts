@@ -88,6 +88,59 @@ describe('巻き戻しの跡の範囲', () => {
   })
 })
 
+function withdrawnHuman(id: string, text: string): TreeNode {
+  return node(id, null, { kind: 'user_message', text, origin: { kind: 'human' }, cancelled: true })
+}
+
+function interrupted(id: string): TreeNode {
+  return node(id, null, {
+    kind: 'user_message',
+    text: '[Request interrupted by user]',
+    origin: { kind: 'interrupted' },
+  })
+}
+
+describe('読まれる前に取り消した発言', () => {
+  it('その発言だけを畳み、間の要約と次の発言は残す', () => {
+    const summary = node('s.0', null, {
+      kind: 'user_message',
+      text: '要約',
+      origin: { kind: 'compact_summary' },
+    })
+    const byId = mapOf([
+      human('u1.0', '最初'),
+      reply('a1.0'),
+      withdrawnHuman('h.0', '取り消した'),
+      summary,
+      human('n.0', '次'),
+    ])
+    expect([...rewoundIdsOf(byId)]).toEqual(['h.0'])
+  })
+
+  it('同じ記録の画像も一緒に畳む', () => {
+    const image = node('h.0', null, { kind: 'user_message', text: '', origin: { kind: 'human' } })
+    const byId = mapOf([image, withdrawnHuman('h.1', '本文'), human('n.0', '次')])
+    expect([...rewoundIdsOf(byId)]).toEqual(['h.0', 'h.1'])
+  })
+
+  it('中断の行が直後にある取り消しは、取り消し線のまま残す', () => {
+    const image = node('h.0', null, { kind: 'user_message', text: '', origin: { kind: 'human' } })
+    const companion = node('m.0', null, {
+      kind: 'user_message',
+      text: '[Image: source: /tmp/a.png]',
+      origin: { kind: 'injected' },
+    })
+    const byId = mapOf([image, withdrawnHuman('h.1', '本文'), companion, interrupted('i.0')])
+    expect(rewoundIdsOf(byId).size).toBe(0)
+  })
+
+  it('取り消した発言は、巻き戻す先の番号付きの対象から外れる', () => {
+    const byId = mapOf([human('u1.0', '最初'), reply('a1.0'), withdrawnHuman('h.0', '取り消した')])
+    const targets = computeRewindTargets({ byId, rewound: rewoundIdsOf(byId) })
+    expect([...targets.keys()]).toEqual(['u1.0'])
+  })
+})
+
 describe('巻き戻す先の一覧', () => {
   it('巻き戻した側の発言は、番号付きの対象から外れる', () => {
     const nodes = [

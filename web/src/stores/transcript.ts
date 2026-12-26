@@ -29,7 +29,9 @@ import { isReportRow, readableNodes } from '@/lib/readableNodes'
 import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, recordKeyOf, rewoundIdsOf } from '@/lib/rewound'
+import { sameSentText } from '@/lib/sentText'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
+import { clearWithdrawals, markWithdrawn, sentPromptAwaitingReply, withdrawalOf } from './withdrawn'
 import { hasContextUsageHead } from '@/lib/machineMessage'
 import { isMachine } from '@/lib/messageOrigin'
 import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
@@ -615,7 +617,7 @@ function branchOf(state: CardState, id: string): number {
 
 function latestRootBranch(state: CardState): number {
   const roots = state.children.get(ROOT) ?? []
-  return roots.reduce((max, id) => Math.max(max, branchOf(state, id)), 0)
+  return roots.reduce((max, id) => Math.max(max, state.byId.get(id)?.branch ?? 0), 0)
 }
 
 export function isInRewoundBranch(cardId: CardId, nodeId: NodeId): boolean {
@@ -723,7 +725,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   state.foldOwners.clear()
   state.foldInsides.clear()
   state.foldSpans = []
-  state.rewound = rewoundIdsOf(state.byId)
+  state.rewound = rewoundOf(cardId, state.byId)
 
   const phaseOf = (id: NodeId): FoldPhase => {
     const override = phaseOverrides.get(cardId)
@@ -1362,6 +1364,7 @@ function flush() {
     state.subagents = null
     state.todos = null
     state.rewindTargets = null
+    withdrawalOf(cardId, state.byId)
     promoteRemarks(state)
     resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
@@ -1620,6 +1623,7 @@ export function clearAllTranscripts() {
   for (const id of ids) disposeEpoch(id)
   pending.clear()
   phaseOverrides.clear()
+  clearWithdrawals()
   scheduled = false
 }
 
@@ -1846,7 +1850,7 @@ function rewindTargetsOf(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> 
     }
     const fresh = computeRewindTargets({
       byId: state.byId,
-      rewound: rewoundIdsOf(state.byId),
+      rewound: rewoundOf(cardId, state.byId),
       pendingRewound: pendingRewound.get(cardId)?.hidden,
     })
     const kept = new Map<NodeId, RewindTargetInfo>()
@@ -1873,6 +1877,7 @@ export function markRewoundPending(cardId: CardId, fromNodeId: NodeId) {
     return
   }
   const ids = [...rewindTargetsOf(cardId).keys()]
+  withdrawFrom(cardId, fromNodeId)
   const start = ids.indexOf(fromNodeId)
   if (start < 0) {
     return
@@ -1887,6 +1892,31 @@ export function markRewoundPending(cardId: CardId, fromNodeId: NodeId) {
   pendingRewound.set(cardId, { hidden, seen })
   state.rewindTargets = null
   notify(cardId)
+}
+
+function rewoundOf(cardId: CardId, byId: ReadonlyMap<NodeId, TreeNode>): ReadonlySet<NodeId> {
+  return rewoundIdsOf(byId, withdrawalOf(cardId, byId))
+}
+
+function withdrawFrom(cardId: CardId, from: NodeId) {
+  const state = cards.get(cardId)
+  if (!state || !markWithdrawn(cardId, state.byId, from)) {
+    return
+  }
+  state.flat = null
+  state.rewindTargets = null
+  notify(cardId)
+}
+
+export function withdrawSent(cardId: CardId, text: string) {
+  const state = cards.get(cardId)
+  if (!state) {
+    return
+  }
+  const from = sentPromptAwaitingReply(state.byId, text)
+  if (from !== undefined) {
+    withdrawFrom(cardId, from)
+  }
 }
 
 export function getRewindTargets(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> {
@@ -2175,7 +2205,7 @@ export function watchUserMessage(
   const state = cards.get(cardId)
   if (state) {
     for (const one of state.byId.values()) {
-      if (one.node.kind === 'user_message' && one.node.text === text) {
+      if (one.node.kind === 'user_message' && sameSentText(one.node.text, text)) {
         見張る前から在る.add(one.id)
       }
     }
@@ -2197,7 +2227,7 @@ export function watchUserMessage(
     for (const one of now.byId.values()) {
       if (
         one.node.kind === 'user_message' &&
-        one.node.text === text &&
+        sameSentText(one.node.text, text) &&
         !見張る前から在る.has(one.id)
       ) {
         外す()

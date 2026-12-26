@@ -105,3 +105,17 @@ describe('同じ親からの言い直し（/rewind）の畳み', () => {
     expect(visibleIds()).toEqual(['r2.0', 'b1.0', 'c2.0', 'b3.0'])
   })
 })
+
+describe('読まれる前に取り消した発言の畳み', () => {
+  it('取り消した発言だけが畳まれ、後から届いた取り消しの印でも畳み直す', () => {
+    appendNodes(CARD, [human('u1.0', '最初'), reply('a1.0'), human('h.0', '取り消した'), human('n.0', '次')])
+    expect(visibleIds()).toEqual(['u1.0', 'a1.0', 'h.0', 'n.0'])
+
+    appendNodes(CARD, [
+      node('h.0', null, { kind: 'user_message', text: '取り消した', origin: { kind: 'human' }, cancelled: true }),
+    ])
+
+    expect(getRows(CARD).find((row) => row.kind === 'rewound')).toMatchObject({ count: 1 })
+    expect(visibleIds()).toEqual(['u1.0', 'a1.0', 'n.0'])
+  })
+})

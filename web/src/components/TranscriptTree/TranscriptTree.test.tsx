@@ -1251,9 +1251,10 @@ describe('読まれる前に取り消された発言', () => {
         origin: { kind: 'human' },
         cancelled: true,
       }),
+      node('i1', null, { kind: 'user_message', text: '[Request interrupted by user]', origin: { kind: 'interrupted' } }),
     ])
     renderTree()
-    await waitForRows(1)
+    await waitForRows(2)
     const bubble = within(rowByKind('user_message')).getByTestId('user-bubble')
     expect(bubble.className).toContain('speech-bubble-cancelled')
   })

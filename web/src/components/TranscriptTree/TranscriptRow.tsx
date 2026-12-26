@@ -350,7 +350,7 @@ function QueuedMore({ cardId, row }: { cardId: CardId; row: QueuedMoreRow }) {
 }
 
 /**
- * 巻き戻し前のやりとりをまとめた見出し（設計§16）。
+ * 取り消し・巻き戻し前のやりとりをまとめた見出し（設計§16）。
  *
  * `/rewind` したのに前のやりとりが並んでいると「巻き戻せていないのでは」と読める。
  * かといって消すと、何をやり直したのかが追えなくなる。既定で畳み、開けば読める形にする。
@@ -381,7 +381,7 @@ function RewoundHeader({
           ⟲
         </span>
         <span className="shrink-0 font-medium text-slate-400">
-          巻き戻し前のやりとり {row.count}件
+          取り消し・巻き戻し前のやりとり {row.count}件
         </span>
         <span className="text-fold-muted min-w-0 shrink truncate">
           {row.expanded ? '' : '（クリックで表示）'}

@@ -189,7 +189,7 @@ test('巻き戻し前のやりとりは畳まれ、開けば読める', async ({
 
   const rewound = page.locator('[data-testid="transcript-row"][data-kind="rewound"]')
   await expect(rewound).toBeVisible(届くまで)
-  await expect(rewound).toContainText('巻き戻し前のやりとり 2件')
+  await expect(rewound).toContainText('取り消し・巻き戻し前のやりとり 2件')
 
   // 畳んでいる間は、最新の枝の発言だけが見える
   await expect(
@@ -1304,6 +1304,47 @@ test('表と箇条書きが要素として出る', async ({ page }) => {
     markdownRow(page).locator('button:not([data-testid="copy-message"]):not([data-testid="copy-code"])'),
   ).toHaveCount(0)
   await expect(markdownRow(page).getByTestId('row-body')).toHaveCount(1)
+})
+
+test('表・コード・引用の直後の箇条書きは、段落と同じかそれより広く開き、表は線なしの1行おきの面で分ける', async ({ page }) => {
+  await loadMarkdownBodies(page)
+  const report = await markdownRow(page)
+    .getByTestId('row-body')
+    .evaluate((body) => {
+      const root = body.closest('.prose-dashboard') ?? body.querySelector('.prose-dashboard')!
+      const made = document.createElement('div')
+      made.className = root.className
+      const list = '<ul><li>下の箇条書き</li></ul>'
+      const table =
+        '<table><thead><tr><th>場所</th><th>値</th></tr></thead><tbody>' +
+        '<tr><td>1行目</td><td>1</td></tr><tr><td>2行目</td><td><code>a</code></td></tr><tr><td>3行目</td><td>3</td></tr></tbody></table>'
+      made.innerHTML = `<p>前</p><p>後</p>${table}${list}<pre><code>x</code></pre>${list}<blockquote>引用</blockquote>${list}<h3>題</h3>${table}`
+      root.parentElement!.appendChild(made)
+      const box = (el: Element) => el.getBoundingClientRect()
+      const gap = (el: Element) => box(el).top - box(el.previousElementSibling!).bottom
+      const paint = (el: Element) => getComputedStyle(el).backgroundColor
+      const rows = [...made.querySelector('table')!.querySelectorAll('tr')]
+      const found = {
+        paragraphs: gap(made.children[1]),
+        lists: [...made.querySelectorAll('ul')].map(gap),
+        underHead: gap(made.lastElementChild!),
+        lines: [...made.querySelectorAll('th, td')].map((cell) => getComputedStyle(cell).borderTopWidth),
+        rows: rows.map((row) => paint(row.children[0])),
+        code: paint(made.querySelector('td code')!),
+      }
+      made.remove()
+      return found
+    })
+  expect(report.lists).toHaveLength(3)
+  for (const one of report.lists) expect(one).toBeGreaterThanOrEqual(report.paragraphs)
+  expect(report.underHead).toBeLessThan(report.lists[0])
+  expect(new Set(report.lines)).toEqual(new Set(['0px']))
+  const clear = 'rgba(0, 0, 0, 0)'
+  const [head, first, second, third] = report.rows
+  expect([first, third]).toEqual([clear, clear])
+  expect(head).not.toBe(clear)
+  expect(second).toBe(head)
+  expect(report.code).not.toBe(second)
 })
 
 test('`<br/>` を含む本文でも行が消えない', async ({ page }) => {
