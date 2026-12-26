@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { Activity, useRef } from 'react'
+import { PjtTabScopeProvider, type PjtTabScope } from './pjtTabScope'
 import { useGrip, type GrabWhen } from './useGrip'
 import type { Point } from './reorder'
 
@@ -268,5 +270,45 @@ describe('マウスは主ボタンでしか掴まない', () => {
     })
 
     expect(記録.grabs).toBe(0)
+  })
+})
+
+describe('PJT タブの裏へ回るとき', () => {
+  it('掴んだまま裏へ回っても、指を離した合図で終わり、戻ると掴んでいない', () => {
+    let drops = 0
+    function Harness() {
+      const 掴み = useGrip({
+        when: () => 'move',
+        onGrab: () => {},
+        onMove: () => {},
+        onDrop: () => {
+          drops += 1
+        },
+      })
+      return <div data-testid="body" data-dragging={掴み.dragging ? 'true' : 'false'} {...掴み.handlers} />
+    }
+    function Tab器({ 表 }: { 表: boolean }) {
+      const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+      scope.current.hidden = !表
+      return (
+        <PjtTabScopeProvider value={scope.current}>
+          <Activity mode={表 ? 'visible' : 'hidden'}>
+            <Harness />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(<Tab器 表 />)
+    fireEvent.pointerDown(screen.getByTestId('body'), { pointerId: 1, clientX: 0, clientY: 0 })
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 20, clientY: 0 })
+    expect(document.body.style.userSelect).toBe('none')
+
+    view.rerender(<Tab器 表={false} />)
+    fireEvent.pointerUp(window, { pointerId: 1 })
+    view.rerender(<Tab器 表 />)
+
+    expect(drops).toBe(1)
+    expect(screen.getByTestId('body')).toHaveAttribute('data-dragging', 'false')
+    expect(document.body.style.userSelect).toBe('')
   })
 })

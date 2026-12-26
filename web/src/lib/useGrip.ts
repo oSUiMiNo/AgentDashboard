@@ -62,6 +62,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { useKeptEffect } from './pjtTabScope'
 import { passedThreshold, type Point } from './reorder'
 
 /** いつ掴むか。**押した瞬間に1回だけ決める**（途中で変えない）。 */
@@ -194,7 +195,8 @@ export function useGrip({
   }, [dragging])
 
   // 外れるときに握りを残さない（押したまま画面が消えることがある）
-  useEffect(() => {
+  // 裏に回っただけなら残す。指を離した合図が届かないと `dragging` が降りない
+  useKeptEffect(() => {
     return () => {
       held.current?.detach?.()
       held.current = null

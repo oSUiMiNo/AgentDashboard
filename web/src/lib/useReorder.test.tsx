@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
-import { useRef, type MutableRefObject } from 'react'
+import { Activity, useRef, type MutableRefObject } from 'react'
+import { PjtTabScopeProvider, type PjtTabScope } from './pjtTabScope'
 import { clearReorderingStore, isReordering } from '@/stores/reordering'
 import {
   useReorder,
@@ -232,6 +233,34 @@ describe('印', () => {
       vi.advanceTimersByTime(REORDER_SETTLE_MS)
     })
     expect(isReordering()).toBe(false)
+  })
+
+  it('降ろした直後に裏へ回っても、並べ替え中の印が降りる', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let 口: 器の口 = { current: null }
+    function Tab器({ 表 }: { 表: boolean }) {
+      const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+      scope.current.hidden = !表
+      return (
+        <PjtTabScopeProvider value={scope.current}>
+          <Activity mode={表 ? 'visible' : 'hidden'}>
+            <Outer ids={['a', 'b']} onCommit={() => {}} outRef={(o) => (口 = o)} />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(<Tab器 表 />)
+    act(() => 口.current!.bind('a').onGrab({ x: 100, y: 100 }))
+    act(() => 口.current!.bind('a').onDrop())
+
+    view.rerender(<Tab器 表={false} />)
+    act(() => {
+      vi.advanceTimersByTime(REORDER_SETTLE_MS)
+    })
+    expect(isReordering()).toBe(false)
+
+    view.rerender(<Tab器 表 />)
+    expect(screen.getByTestId('a')).toHaveAttribute('data-reordering', 'false')
   })
 
   it('外れるときに印も書いたものも残さない', () => {

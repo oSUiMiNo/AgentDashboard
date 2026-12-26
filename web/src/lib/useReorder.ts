@@ -62,6 +62,7 @@ import {
   type Seal,
   VELOCITY_WINDOW_MS,
 } from './reorder'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 import { lowerReordering, raiseReordering } from '@/stores/reordering'
 
 /**
@@ -644,7 +645,8 @@ export function useReorder<T extends string>({
   }, [ids])
 
   // 外れるときに予定も印も、書いたものも残さない（掴んだまま画面が消えることがある）
-  useEffect(() => {
+  // 裏に回っただけなら残す。予定を止めると、戻っても並べ替え中のままになる
+  useKeptEffect(() => {
     const 札 = 主.current
     return () => {
       if (降ろす予定.current !== null) {

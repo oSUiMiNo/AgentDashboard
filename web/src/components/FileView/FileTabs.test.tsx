@@ -2,8 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { Activity, useRef, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { FileTabs } from '@/components/FileView/FileTabs'
+import { moveTab } from '@/lib/fileTabs'
+import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 
 /**
  * タブ帯（`サイドバーで開いたファイルを、タブで並べて切り替える` テスト計画フェーズ3・4）。
@@ -361,6 +364,51 @@ describe('タブの並べ替え', () => {
     await waitFor(() => {
       expect(器).toHaveAttribute('data-reordering', 'false')
     })
+  })
+
+  it('離した直後に裏へ回っても並べ替えが確定し、戻った時にずれた見た目が残らない', async () => {
+    const onReorder = vi.fn()
+    const onReorderCommit = vi.fn()
+    function Tab器({ 表 }: { 表: boolean }) {
+      const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+      scope.current.hidden = !表
+      const [tabs, setTabs] = useState(三枚)
+      return (
+        <PjtTabScopeProvider value={scope.current}>
+          <Activity mode={表 ? 'visible' : 'hidden'}>
+            <FileTabs
+              tabs={tabs}
+              current={三枚[2]!}
+              root={ROOT}
+              onSelect={() => {}}
+              onClose={() => {}}
+              onReorder={(path, to) => {
+                onReorder(path, to)
+                setTabs((now) => moveTab(now, now.indexOf(path), to))
+              }}
+              onReorderCommit={onReorderCommit}
+            />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(<Tab器 表 />)
+    const タブ = screen.getAllByTestId('file-tab')[2]!
+    const 帯 = screen.getByTestId('file-tabs')
+    fireEvent.pointerDown(タブ, { pointerType: 'mouse', button: 0, clientX: 300 })
+    fireEvent.pointerMove(帯, { pointerType: 'mouse', buttons: 1, clientX: 100 })
+    fireEvent.pointerUp(帯, { pointerType: 'mouse', clientX: 100 })
+
+    view.rerender(<Tab器 表={false} />)
+    await waitFor(() => expect(onReorder).toHaveBeenCalledTimes(1))
+    expect(onReorderCommit).toHaveBeenCalledTimes(1)
+
+    view.rerender(<Tab器 表 />)
+    for (const 一枚 of screen.getAllByTestId('file-tab')) {
+      const 器の要素 = 一枚.parentElement!
+      expect(器の要素).toHaveAttribute('data-reordering', 'false')
+      expect(器の要素.style.getPropertyValue('--reorder-dx')).toBe('')
+    }
   })
 
   it('少し動いただけでは掴まない', () => {

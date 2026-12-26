@@ -100,6 +100,7 @@ import { EDITS_CHANGED } from '@/lib/fileEdits'
 import { fileIcon } from '@/lib/fileKind'
 import { FileTypeIcon } from '@/components/ui/fileTypeIcon'
 import { dropIndexFor, moveTab, stripScrollFor, tabLabels } from '@/lib/fileTabs'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 import { useSettingsStore } from '@/stores/settings'
 
 /**
@@ -198,7 +199,8 @@ export function FileTabs({
   }, [unsaved])
   /** 滑り終わるのを待っている印。**外れたら止める**（`setTimeout` を残さない） */
   const 落ち着き待ち = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(
+  // 裏に回っただけで止めると、離した並べ替えが確定しない
+  useKeptEffect(
     () => () => {
       if (落ち着き待ち.current !== null) {
         globalThis.clearTimeout(落ち着き待ち.current)
