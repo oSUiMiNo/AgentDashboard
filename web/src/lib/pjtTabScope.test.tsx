@@ -2,7 +2,12 @@ import { render } from '@testing-library/react'
 import { Activity, useEffect, useInsertionEffect, useRef } from 'react'
 import { describe, expect, it } from 'vitest'
 
-import { PjtTabScopeProvider, useKeptEffect, type PjtTabScope } from './pjtTabScope'
+import {
+  PjtTabScopeProvider,
+  useKeptEffect,
+  useKeptLayoutEffect,
+  type PjtTabScope,
+} from './pjtTabScope'
 
 const 記録: string[] = []
 
@@ -47,6 +52,26 @@ function FudaHost({ visible, dep }: { visible: boolean; dep: string }) {
     <Activity mode={visible ? 'visible' : 'hidden'}>
       <Fuda dep={dep} />
     </Activity>
+  )
+}
+
+function KeptProbe({ use }: { use: typeof useKeptEffect }) {
+  use(() => {
+    記録.push('kept')
+    return () => void 記録.push('kept-cleanup')
+  }, [])
+  return null
+}
+
+function KeptHost({ use, visible, alive }: { use: typeof useKeptEffect; visible: boolean; alive: boolean }) {
+  const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+  scope.current.hidden = !visible
+  return (
+    <PjtTabScopeProvider value={scope.current}>
+      <Activity mode={visible ? 'visible' : 'hidden'}>
+        {alive ? <KeptProbe use={use} /> : null}
+      </Activity>
+    </PjtTabScopeProvider>
   )
 }
 
@@ -101,5 +126,31 @@ describe('裏のタブでの effect', () => {
     unmount()
     await 流す()
     expect(記録.sort()).toEqual(['effect-cleanup', 'insertion-cleanup', 'kept-cleanup:a'])
+  })
+})
+
+describe.each([
+  ['useKeptEffect', useKeptEffect],
+  ['useKeptLayoutEffect', useKeptLayoutEffect],
+])('%s：外れるのが表裏の切り替えと同じ確定のとき', (_name, use) => {
+  it('裏から戻るのと同時に外れても、ちょうど1回片付く', async () => {
+    const { rerender, unmount } = render(<KeptHost use={use} visible alive />)
+    rerender(<KeptHost use={use} visible={false} alive />)
+    記録.length = 0
+    rerender(<KeptHost use={use} visible alive={false} />)
+    await 流す()
+    unmount()
+    await 流す()
+    expect(記録).toEqual(['kept-cleanup'])
+  })
+
+  it('表から裏へ回るのと同時に外れても、ちょうど1回片付く', async () => {
+    const { rerender, unmount } = render(<KeptHost use={use} visible alive />)
+    記録.length = 0
+    rerender(<KeptHost use={use} visible={false} alive={false} />)
+    await 流す()
+    unmount()
+    await 流す()
+    expect(記録).toEqual(['kept-cleanup'])
   })
 })

@@ -67,38 +67,62 @@ interface Held {
   cleanup: ReturnType<EffectCallback>
 }
 
+interface Keeper {
+  held: Held | null
+  /** effect がいま張られている。張られていれば、外れた時に React が後片付けを呼ぶ */
+  connected: boolean
+  /** 部品ごと外れた */
+  removed: boolean
+}
+
 function same(a: DependencyList, b: DependencyList): boolean {
   return a.length === b.length && a.every((value, at) => Object.is(value, b[at]))
 }
 
-function release(held: RefObject<Held | null>): void {
-  const now = held.current
-  held.current = null
+function release(keeper: Keeper): void {
+  const now = keeper.held
+  keeper.held = null
   now?.cleanup?.()
 }
 
-function run(held: RefObject<Held | null>, effect: EffectCallback, deps: DependencyList) {
-  if (held.current !== null && same(held.current.deps, deps)) {
+function run(keeper: Keeper, effect: EffectCallback, deps: DependencyList) {
+  if (keeper.held !== null && same(keeper.held.deps, deps)) {
     return
   }
   // 裏に回っている間に依存が変わった場合は、ここで古いほうを畳む
-  release(held)
-  held.current = { deps, cleanup: effect() }
+  release(keeper)
+  keeper.held = { deps, cleanup: effect() }
 }
 
-/** 裏に回ったまま本当に外れたぶんは、passive の後片付けがもう走らないのでここで畳む。 */
-function useReleaseWhenRemovedWhileHidden(held: RefObject<Held | null>) {
-  const scope = useContext(Scope)
-  useInsertionEffect(
-    () => () => {
-      if (scope?.hidden) {
+/**
+ * 部品ごと外れたかを覚える。裏に回ったまま外れると effect の後片付けはもう走らないので、
+ * ここで畳む。**裏かどうかでは決めない**——表に戻る描画と同じ確定で外れることがある。
+ */
+function useKeeper(): RefObject<Keeper> {
+  const keeper = useRef<Keeper>({ held: null, connected: false, removed: false })
+  useInsertionEffect(() => {
+    const now = keeper.current
+    now.removed = false
+    return () => {
+      now.removed = true
+      if (!now.connected) {
         // insertion の中では state を書けないので、1拍置く
-        queueMicrotask(() => release(held))
+        queueMicrotask(() => release(now))
       }
-    },
-    [held, scope],
-  )
-  return scope
+    }
+  }, [])
+  return keeper
+}
+
+function connect(keeper: Keeper, scope: PjtTabScope | null, effect: EffectCallback, deps: DependencyList) {
+  keeper.connected = true
+  run(keeper, effect, deps)
+  return () => {
+    keeper.connected = false
+    if (keeper.removed || !scope?.hidden) {
+      release(keeper)
+    }
+  }
 }
 
 /**
@@ -106,30 +130,22 @@ function useReleaseWhenRemovedWhileHidden(held: RefObject<Held | null>) {
  * と、本当に外れたときは、`useEffect` と同じように畳む。タブの外では `useEffect` と同じ。
  */
 export function useKeptEffect(effect: EffectCallback, deps: DependencyList): void {
-  const held = useRef<Held | null>(null)
-  const scope = useReleaseWhenRemovedWhileHidden(held)
-  useEffect(() => {
-    run(held, effect, deps)
-    return () => {
-      if (!scope?.hidden) {
-        release(held)
-      }
-    }
+  const keeper = useKeeper()
+  const scope = useContext(Scope)
+  useEffect(
+    () => connect(keeper.current, scope, effect, deps),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 依存は呼ぶ側が持つ
-  }, deps)
+    deps,
+  )
 }
 
 /** [`useKeptEffect`] の layout 版。 */
 export function useKeptLayoutEffect(effect: EffectCallback, deps: DependencyList): void {
-  const held = useRef<Held | null>(null)
-  const scope = useReleaseWhenRemovedWhileHidden(held)
-  useLayoutEffect(() => {
-    run(held, effect, deps)
-    return () => {
-      if (!scope?.hidden) {
-        release(held)
-      }
-    }
+  const keeper = useKeeper()
+  const scope = useContext(Scope)
+  useLayoutEffect(
+    () => connect(keeper.current, scope, effect, deps),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 依存は呼ぶ側が持つ
-  }, deps)
+    deps,
+  )
 }
