@@ -191,7 +191,11 @@ export async function 落ち着くまで待つ(page: Page): Promise<void> {
     .toBe(0)
 }
 
-/** これから n フレームぶん、枠の中のカードの並びを標本する。**張ってから離すこと** */
+/**
+ * 離した瞬間から n フレームぶん、枠の中のカードの並びを標本する。**張ってから離すこと**
+ *
+ * 張った瞬間から数えると、離す前のコマ（掴む前の並びで正しい）が混じって落ちる。
+ */
 export async function 並びを標本する(page: Page, group: Locator, frames: number): Promise<void> {
   const selector = await group.evaluate((el) => {
     el.setAttribute('data-sampling', '')
@@ -211,7 +215,7 @@ export async function 並びを標本する(page: Page, group: Locator, frames: 
           if (left > 0) requestAnimationFrame(tick)
           else resolve()
         }
-        requestAnimationFrame(tick)
+        window.addEventListener('pointerup', () => requestAnimationFrame(tick), { capture: true, once: true })
       })
     },
     { selector, frames },
