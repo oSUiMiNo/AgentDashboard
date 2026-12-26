@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Profiler, StrictMode, useState, type ReactNode } from "react";
+import { Activity, Profiler, StrictMode, useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FolderBrowser } from "@/components/FolderBrowser/FolderBrowser";
 import { FolderTree } from "@/components/FolderBrowser/FolderTree";
@@ -11,6 +11,7 @@ import { コピー表示を畳むまで } from "@/components/FolderBrowser/useCo
 import { putExpanded, readExpanded } from "@/lib/filesPlace";
 import { 送り直しを見張る間 } from "@/lib/folderTree";
 import { putListing, readListing, resetListings } from "@/lib/folderListings";
+import { PjtTabScopeProvider, type PjtTabScope } from "@/lib/pjtTabScope";
 import type { OpenInView } from "@/lib/openIn";
 import { 一覧を引き直す間隔 } from "@/lib/poll";
 
@@ -2121,6 +2122,43 @@ describe("開く口と別のタブ", () => {
     await 流す();
 
     expect(見る()).toEqual(前);
+  });
+});
+
+describe("PJT タブの裏から戻る", () => {
+  it("裏に居る間に覚えが変われば開き方を読み直し、覚えが無ければいまの開き方を残す", async () => {
+    偽の口(基本);
+    let 覚え: string[] | null = [`${ROOT}/MyDocs`];
+    const loadExpanded = () => 覚え;
+    const onExpandedChange = vi.fn();
+    function Tab器({ 表 }: { 表: boolean }) {
+      const scope = useRef<PjtTabScope>({ hidden: false, portal: null });
+      scope.current.hidden = !表;
+      return (
+        <PjtTabScopeProvider value={scope.current}>
+          <Activity mode={表 ? "visible" : "hidden"}>
+            <FolderTree host="local" root={ROOT} loadExpanded={loadExpanded} onExpandedChange={onExpandedChange} />
+          </Activity>
+        </PjtTabScopeProvider>
+      );
+    }
+    const view = render(<Tab器 表 />);
+    await 出るまで(`${ROOT}/MyDocs/sub`);
+    const 開き = (path: string) => 要る行(path).getAttribute("aria-expanded");
+
+    view.rerender(<Tab器 表={false} />);
+    覚え = [`${ROOT}/src`];
+    view.rerender(<Tab器 表 />);
+    await 出るまで(`${ROOT}/src/main.ts`);
+    expect(開き(`${ROOT}/MyDocs`)).toBe("false");
+    expect(開き(`${ROOT}/src`)).toBe("true");
+
+    view.rerender(<Tab器 表={false} />);
+    覚え = null;
+    view.rerender(<Tab器 表 />);
+    await 流す();
+    expect(開き(`${ROOT}/src`)).toBe("true");
+    expect(onExpandedChange).not.toHaveBeenCalled();
   });
 });
 

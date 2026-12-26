@@ -1,11 +1,12 @@
 import { render } from '@testing-library/react'
-import { Activity, useEffect, useInsertionEffect, useRef } from 'react'
-import { describe, expect, it } from 'vitest'
+import { Activity, StrictMode, useEffect, useInsertionEffect, useRef } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   PjtTabScopeProvider,
   useKeptEffect,
   useKeptLayoutEffect,
+  useOnReveal,
   type PjtTabScope,
 } from './pjtTabScope'
 
@@ -152,5 +153,48 @@ describe.each([
     unmount()
     await 流す()
     expect(記録).toEqual(['kept-cleanup'])
+  })
+})
+
+describe('useOnReveal', () => {
+  function Reveal({ back }: { back: () => void }) {
+    useOnReveal(back)
+    return null
+  }
+
+  function Host({ visible, back, alive = true }: { visible: boolean; back: () => void; alive?: boolean }) {
+    const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+    scope.current.hidden = !visible
+    return (
+      <PjtTabScopeProvider value={scope.current}>
+        <Activity mode={visible ? 'visible' : 'hidden'}>{alive ? <Reveal back={back} /> : null}</Activity>
+      </PjtTabScopeProvider>
+    )
+  }
+
+  it('最初の組み立てでは呼ばず、裏から戻るたびに1回、最新の手を呼ぶ', () => {
+    const 古い = vi.fn()
+    const 新しい = vi.fn()
+    const view = render(<Host visible back={古い} />, { wrapper: StrictMode })
+    expect(古い).not.toHaveBeenCalled()
+
+    view.rerender(<Host visible={false} back={古い} />)
+    view.rerender(<Host visible={false} back={新しい} />)
+    view.rerender(<Host visible back={新しい} />)
+    expect(新しい).toHaveBeenCalledTimes(1)
+    expect(古い).not.toHaveBeenCalled()
+
+    view.rerender(<Host visible={false} back={新しい} />)
+    view.rerender(<Host visible back={新しい} />)
+    expect(新しい).toHaveBeenCalledTimes(2)
+  })
+
+  it('外れる時は呼ばない', () => {
+    const back = vi.fn()
+    const view = render(<Host visible back={back} />)
+    view.rerender(<Host visible={false} back={back} />)
+    view.rerender(<Host visible={false} back={back} alive={false} />)
+    view.unmount()
+    expect(back).not.toHaveBeenCalled()
   })
 })

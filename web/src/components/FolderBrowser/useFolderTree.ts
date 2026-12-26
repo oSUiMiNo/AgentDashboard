@@ -9,6 +9,7 @@ import {
   type Branch,
 } from '@/lib/folderTree'
 import { HostFsError, isUnder, listDir, sameListing } from '@/lib/hostfs'
+import { useOnReveal } from '@/lib/pjtTabScope'
 import { usePoll, 一覧を引き直す間隔 } from '@/lib/poll'
 
 export const 同時に読む数 = 4
@@ -18,12 +19,13 @@ type 読み方 = '人' | '覚え' | 'ルート'
 interface Options {
   host: string
   root: string
-  loadExpanded: () => string[]
+  /** `null` は「覚えが無い」 */
+  loadExpanded: () => string[] | null
   onExpandedChange: (expanded: string[]) => void
 }
 
-function 初めの形(host: string, root: string, loadExpanded: () => string[]) {
-  const 並び = root === '' ? [] : loadExpanded()
+function 初めの形(host: string, root: string, loadExpanded: () => string[] | null) {
+  const 並び = root === '' ? [] : (loadExpanded() ?? [])
   const 表 = new Map<string, Branch>()
   if (root !== '') {
     for (const path of [root, ...並び]) {
@@ -54,6 +56,16 @@ export function useFolderTree({ host, root, loadExpanded, onExpandedChange }: Op
 
   useEffect(() => {
     覚える.current = onExpandedChange
+  })
+
+  // 裏に居る間に別の画面が開き方を変えうる。読み直すだけで、覚えには書かない
+  useOnReveal(() => {
+    const 覚え = loadExpanded()
+    if (覚え === null) return
+    const 今 = 並びの今.current
+    if (覚え.length === 今.length && 覚え.every((path, i) => path === 今[i])) return
+    並びの今.current = 覚え
+    setExpanded(覚え)
   })
 
   useEffect(() => {

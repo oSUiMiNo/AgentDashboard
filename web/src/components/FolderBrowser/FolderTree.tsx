@@ -44,7 +44,7 @@ import { useKeptLayoutEffect } from '@/lib/pjtTabScope'
 interface Props {
   host: string
   root: string
-  loadExpanded: () => string[]
+  loadExpanded: () => string[] | null
   onExpandedChange: (expanded: string[]) => void
   onPickFile?: (path: string) => void
   current?: string

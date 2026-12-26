@@ -14,7 +14,7 @@ vi.mock('@/lib/filesPlace', async (importOriginal) => {
 
 interface 控えた受け取り物 {
   root: string
-  loadExpanded: () => string[]
+  loadExpanded: () => string[] | null
   onExpandedChange: (expanded: string[]) => void
 }
 
@@ -88,7 +88,7 @@ describe('展開の覚えを読む・書く所', () => {
 
     const 受け取り物 = 控え.at(-1)
     expect(受け取り物).toBeDefined()
-    expect(受け取り物?.loadExpanded()).toEqual([])
+    expect(受け取り物?.loadExpanded()).toBeNull()
     受け取り物?.onExpandedChange(['/home/me/dev/app/MyDocs'])
 
     expect(readExpanded).not.toHaveBeenCalled()

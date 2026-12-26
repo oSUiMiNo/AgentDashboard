@@ -12,10 +12,12 @@
 import { requestOpenFile } from '@/lib/openFile'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Activity, useRef, type ReactElement, type ReactNode } from 'react'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { resetListings } from '@/lib/folderListings'
+import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 
 const ROOT = '/home/me/dev/app'
 
@@ -1556,5 +1558,77 @@ describe('名前が変わったときのタブ（設計§8-6。TP4-5）', () => 
     )
     // 選んでいたタブは消えたので、残った先頭（兄弟のタブ）へ移る
     expect(覚えている().pick).toBe(`${ROOT}/MyDocs2/z.md`)
+  })
+})
+
+describe('PJT タブの裏から戻る', () => {
+  const タブたち = () => screen.queryAllByTestId('file-tab').map((tab) => tab.textContent)
+
+  function Tab器({ 表 }: { 表: boolean }) {
+    const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+    scope.current.hidden = !表
+    return (
+      <PjtTabScopeProvider value={scope.current}>
+        <Activity mode={表 ? 'visible' : 'hidden'}>
+          <Placement host="local" project={ROOT} open={false} onToggle={() => {}} />
+        </Activity>
+      </PjtTabScopeProvider>
+    )
+  }
+
+  it('裏に居る間に別の画面で足したファイルが、戻ると並びに出る', async () => {
+    覚えさせる({ picks: [`${ROOT}/a.md`], pick: `${ROOT}/a.md` })
+    const view = render(<Tab器 表 />)
+    await waitFor(() => expect(タブたち()).toEqual(['a.md']))
+
+    view.rerender(<Tab器 表={false} />)
+    覚えさせる({ picks: [`${ROOT}/a.md`, `${ROOT}/b.md`], pick: `${ROOT}/b.md` })
+    view.rerender(<Tab器 表 />)
+    await waitFor(() => expect(タブたち()).toEqual(['a.md', 'b.md']))
+
+    act(() => requestOpenFile(`${ROOT}/c.md`))
+    expect(覚えている().picks).toEqual([`${ROOT}/a.md`, `${ROOT}/b.md`, `${ROOT}/c.md`])
+  })
+
+  it('覚えの行が無ければ、戻っても並びは消えない', async () => {
+    覚えさせる({ picks: [`${ROOT}/a.md`], pick: `${ROOT}/a.md` })
+    const view = render(<Tab器 表 />)
+    await waitFor(() => expect(タブたち()).toEqual(['a.md']))
+
+    view.rerender(<Tab器 表={false} />)
+    globalThis.localStorage.clear()
+    view.rerender(<Tab器 表 />)
+
+    expect(タブたち()).toEqual(['a.md'])
+  })
+
+  it('同じ並びなら、戻っても押した1枚の印（復元ではない）が保たれる', () => {
+    覚えさせる({ picks: [`${ROOT}/a.md`], pick: `${ROOT}/a.md` })
+    const scope: PjtTabScope = { hidden: false, portal: null }
+    let 表 = true
+    function Wrapper({ children }: { children: ReactNode }) {
+      scope.hidden = !表
+      return (
+        <PjtTabScopeProvider value={scope}>
+          <Activity mode={表 ? 'visible' : 'hidden'}>{children}</Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const { result, rerender } = renderHook(
+      () => useFilesParts({ host: 'local', project: ROOT, open: false, onToggle: () => {} }),
+      { wrapper: Wrapper },
+    )
+    const 読めない時の手 = () =>
+      (result.current.column as ReactElement<{ onUnreadable?: unknown }>).props.onUnreadable
+    expect(読めない時の手()).toBeDefined()
+    act(() => requestOpenFile(`${ROOT}/a.md`))
+    expect(読めない時の手()).toBeUndefined()
+
+    表 = false
+    rerender()
+    表 = true
+    rerender()
+
+    expect(読めない時の手()).toBeUndefined()
   })
 })

@@ -1,4 +1,11 @@
-import { MAX_PLACES, putExpanded, putPicks, readExpanded, readPlace } from '@/lib/filesPlace'
+import {
+  MAX_PLACES,
+  placeKnown,
+  putExpanded,
+  putPicks,
+  readExpanded,
+  readPlace,
+} from '@/lib/filesPlace'
 import { MAX_EXPANDED } from '@/lib/folderTree'
 
 /*
@@ -40,6 +47,14 @@ describe('lib/filesPlace', () => {
   })
 
   describe('鍵と表の形', () => {
+    it('行が在るかは、書いた PC と PJT の組だけが真', () => {
+      expect(placeKnown('local', ROOT)).toBe(false)
+      putPicks('local', ROOT, [], null)
+      expect(placeKnown('local', ROOT)).toBe(true)
+      expect(placeKnown('pc-2', ROOT)).toBe(false)
+      expect(placeKnown('local', OTHER)).toBe(false)
+    })
+
     it('覚えが無ければ、どちらも空', () => {
       expect(readPlace('local', ROOT)).toEqual({ dir: null, pick: null, picks: [] })
     })

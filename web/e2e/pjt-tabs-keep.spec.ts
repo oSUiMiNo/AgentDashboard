@@ -852,3 +852,37 @@ test('14. 裏に居る間に運び終わったメモの画像も、書きかけ�
   await expect.poll(画像の入った書きかけ).toBe(true)
   await expect(タブ(page, b)).toHaveAttribute('data-selected', 'true')
 })
+
+test('15. 添付を付けて裏に残した PJT の画面は、専用画面で開いたファイルを取り込み、消さない', async ({ page }) => {
+  test.slow()
+  const a = 一時の置き場('keep-a-')
+  for (const 名 of ['一.md', '二.md', '三.md']) {
+    fs.writeFileSync(path.join(a, 名), `${名}\n`)
+  }
+  const タブの並び = () => 見えている(page, 'file-tab')
+  await openDashboard(page)
+  await spawnSession(page, a)
+  const cardId = (await (await spawnSession(page, a)).getAttribute('data-card-id'))!
+  await 枠を開く(page, a)
+  await expect(見えている(page, 'session-view')).toHaveCount(2)
+  await サイドバーを開く(page)
+  await ファイルを開く(page, '一.md')
+  await 面(page, cardId).getByTestId('composer-file').setInputFiles(画像)
+  await expect(面(page, cardId).getByTestId('composer-attachment-remove')).toHaveCount(1)
+
+  await 面(page, cardId).getByTestId('zoom-toggle').click()
+  await expect(page).toHaveURL(new RegExp(`/s/${cardId}`))
+  // 住所は画面より先に替わる
+  await expect(見えている(page, 'session-view')).toHaveCount(1)
+  await ファイルを開く(page, '二.md')
+  await expect(タブの並び()).toHaveText(['一.md', '二.md'])
+
+  await page.goBack()
+  await expect(見えている(page, 'session-view')).toHaveCount(2)
+  // 添付が残っていれば、画面は作り直されず裏から戻ったもの
+  await expect(面(page, cardId).getByTestId('composer-attachment-remove')).toHaveCount(1)
+  await expect(タブの並び()).toHaveText(['一.md', '二.md'])
+
+  await ファイルを開く(page, '三.md')
+  await expect(タブの並び()).toHaveText(['一.md', '二.md', '三.md'])
+})

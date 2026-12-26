@@ -40,7 +40,8 @@ import { sidebarTaken } from '@/lib/panelWidth'
 import { moveTab } from '@/lib/fileTabs'
 import { isUnder } from '@/lib/hostfs'
 import { OPEN_FILE } from '@/lib/openFile'
-import { putExpanded, putPicks, readExpanded, readPlace } from '@/lib/filesPlace'
+import { placeKnown, putExpanded, putPicks, readExpanded, readPlace } from '@/lib/filesPlace'
+import { useOnReveal } from '@/lib/pjtTabScope'
 
 /**
  * 開いているタブ1枚。**押した1枚と、覚えていて戻した1枚を1つの型で持つ。**
@@ -231,13 +232,31 @@ export function useFilesParts({
   )
 
   /*
+    裏に居る間に、同じ PJT の別の画面が並びを変えうる。読み直さないと、次の操作で
+    古い並びを覚えに書いてしまう。行が無い時は、忘れたのか覚えられないのか分からないので残す。
+  */
+  useOnReveal(() => {
+    if (project === '' || !placeKnown(host, project)) return
+    const 覚え = 覚えた並び(host, project)
+    const now = 最新.current
+    const paths = now.tabs.map((tab) => tab.path)
+    // `覚える` が書く形に直してから比べる（全部畳んでいると `選択` は `null`）
+    const 選択 = now.選択 ?? paths[0] ?? null
+    const 同じ =
+      選択 === 覚え.選択 &&
+      paths.length === 覚え.tabs.length &&
+      paths.every((path, i) => path === 覚え.tabs[i].path)
+    if (!同じ) set開いている(覚え)
+  })
+
+  /*
     **`useCallback` を外さないこと。** ツリーは受け取った関数を取り付けたときに読み、
     書く側は控えて呼ぶだけなので、いまは渡すたびに新しい関数でも回らない。それでも
     依存に入れる使い手が1つでも増えると、効果が走る → 状態が変わる → また新しい関数、と
     **問い合わせが回り続ける**（設計§5-3・6-4）。
   */
   const 展開を読む = useCallback(
-    () => (project === '' ? [] : readExpanded(host, project)),
+    () => (project === '' || !placeKnown(host, project) ? null : readExpanded(host, project)),
     [host, project],
   )
   const 展開を覚える = useCallback(

@@ -275,6 +275,11 @@ export function putPicks(
   書き換える(host, project, { picks, pick })
 }
 
+/** 覚えの行が在るか。無いのは、覚えられないブラウザか、上限で行が落ちた時もある */
+export function placeKnown(host: string, project: string): boolean {
+  return readTable()[行の鍵(host, project)] !== undefined
+}
+
 export function readExpanded(host: string, project: string): string[] {
   const row = readTable()[行の鍵(host, project)]
   if (row === undefined) {

@@ -115,7 +115,7 @@ interface Props {
    *
    * 値ではなく関数で受けるのが要点で、**読むのはサイドバーを実際に描く1か所だけ**になる。
    */
-  loadExpanded: () => string[]
+  loadExpanded: () => string[] | null
   /** 展開の並びが変わるたびに呼ばれる。**覚えるのは受け取った側**（設計§4） */
   onExpandedChange: (expanded: string[]) => void
   /** 幅（px）。**利用者が縁で決める**ので動的 */

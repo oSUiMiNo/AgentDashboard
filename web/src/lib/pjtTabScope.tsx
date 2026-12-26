@@ -139,6 +139,27 @@ export function useKeptEffect(effect: EffectCallback, deps: DependencyList): voi
   )
 }
 
+/**
+ * 裏から表へ戻った時だけ `back` を呼ぶ（最初の組み立てと、外れる時は呼ばない）。
+ * 裏に居る間に別の画面が書き換えた覚えを、戻った時に読み直すのに使う。
+ */
+export function useOnReveal(back: () => void): void {
+  const latest = useRef(back)
+  latest.current = back
+  const scope = useContext(Scope)
+  const wasHidden = useRef(false)
+  useLayoutEffect(() => {
+    if (wasHidden.current) {
+      wasHidden.current = false
+      latest.current()
+    }
+    return () => {
+      // 開発時の二重の張り直し（StrictMode）を、裏に回ったと数えない
+      wasHidden.current = scope?.hidden ?? false
+    }
+  }, [scope])
+}
+
 /** [`useKeptEffect`] の layout 版。 */
 export function useKeptLayoutEffect(effect: EffectCallback, deps: DependencyList): void {
   const keeper = useKeeper()
