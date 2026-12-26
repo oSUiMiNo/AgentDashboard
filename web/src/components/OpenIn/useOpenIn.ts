@@ -8,6 +8,7 @@ import {
   type OpenApp,
   type OpenInView,
 } from '@/lib/openIn'
+import { useKeptEffect } from '@/lib/pjtTabScope'
 import { usePoll } from '@/lib/poll'
 import { pushReplyNotice } from '@/stores/appNotices'
 
@@ -58,7 +59,8 @@ export function useOpenIn(host: string): OpenInHandle {
   // 押した直後の答えを、その前に出ていた遅い読み直しが上書きしないよう、通し番号で古い答えを捨てる
   const 世代 = useRef(0)
 
-  useEffect(() => {
+  // 裏に回っただけで倒すと、その間に届いた答えで `busy` が降りない
+  useKeptEffect(() => {
     生きている.current = true
     return () => {
       生きている.current = false

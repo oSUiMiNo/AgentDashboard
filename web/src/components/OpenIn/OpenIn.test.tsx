@@ -12,10 +12,12 @@
 
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Activity, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FolderBrowser } from '@/components/FolderBrowser/FolderBrowser'
 import { useOpenIn, 親PCでないときの間引き, 開く口を読み直す間隔 } from '@/components/OpenIn/useOpenIn'
+import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 import type { OpenInView } from '@/lib/openIn'
 
 const pushReplyNotice = vi.hoisted(() => vi.fn())
@@ -258,6 +260,52 @@ describe('useOpenIn の読み直しと押したとき', () => {
     act(() => result.current.open('vscode', ROOT))
     await waitFor(() => expect(pushReplyNotice).toHaveBeenCalledWith(断り))
     expect(result.current.busy).toBe(false)
+  })
+
+  it('答えを待つ間に裏へ回っても、戻るともう一度押せる', async () => {
+    let POSTを解く: (r: Response) => void = () => {}
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return await new Promise<Response>((resolve) => {
+          POSTを解く = resolve
+        })
+      }
+      return new Response(JSON.stringify(様子), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const POSTの数 = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').length
+    let 口: ReturnType<typeof useOpenIn> | undefined
+    function Probe() {
+      口 = useOpenIn('local')
+      return null
+    }
+    function Tab器({ 表 }: { 表: boolean }) {
+      const scope = useRef<PjtTabScope>({ hidden: false, portal: null })
+      scope.current.hidden = !表
+      return (
+        <PjtTabScopeProvider value={scope.current}>
+          <Activity mode={表 ? 'visible' : 'hidden'}>
+            <Probe />
+          </Activity>
+        </PjtTabScopeProvider>
+      )
+    }
+    const view = render(<Tab器 表 />)
+    await 落ち着かせる()
+    act(() => 口!.open('vscode', ROOT))
+    expect(口!.busy).toBe(true)
+
+    view.rerender(<Tab器 表={false} />)
+    await act(async () => {
+      POSTを解く(new Response(JSON.stringify({ outcome: 'opened', view: 様子 }), { status: 200 }))
+    })
+    await 落ち着かせる()
+    view.rerender(<Tab器 表 />)
+    await 落ち着かせる()
+
+    expect(口!.busy).toBe(false)
+    act(() => 口!.open('vscode', ROOT))
+    expect(POSTの数()).toBe(2)
   })
 
   it('遅れて届いた読み直しの答えは、押した直後の答えを上書きしない', async () => {
