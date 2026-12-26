@@ -7,6 +7,7 @@
 
 import { effectiveStatus, type CardId, type SessionMeta } from '@/lib/protocol'
 import { hostOf } from '@/lib/reviveBudget'
+import { accountKey, onAccountKnown } from '@/stores/browserAccount'
 import { tabKey } from '@/stores/pjtTabs'
 import { getSessions, hasSessionSnapshotArrived, subscribeSessionChanges } from '@/stores/sessions'
 
@@ -24,7 +25,7 @@ type Marks = Record<string, Seen>
 
 function readMarks(): Marks | null {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(SEEN_SESSIONS_KEY) ?? 'null')
+    const raw: unknown = JSON.parse(localStorage.getItem(accountKey(SEEN_SESSIONS_KEY)) ?? 'null')
     return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Marks) : null
   } catch {
     return null
@@ -87,7 +88,7 @@ function commit(changes: Map<string, Seen | null>): void {
   }
   marks = next
   try {
-    localStorage.setItem(SEEN_SESSIONS_KEY, JSON.stringify(next))
+    localStorage.setItem(accountKey(SEEN_SESSIONS_KEY), JSON.stringify(next))
   } catch {
     // 覚えられなくても、この画面の印は動かす
   }
@@ -215,11 +216,17 @@ export function resetSeenSessions(): void {
   shownTabs.clear()
 }
 
+onAccountKnown(() => {
+  marks = readMarks()
+  known = null
+  busy.clear()
+  notify()
+})
 subscribeSessionChanges(refresh)
 globalThis.document?.addEventListener('visibilitychange', refresh)
 // ここでは印を進めない。2つの窓が食い違ったまま書き合うと止まらなくなる
 globalThis.addEventListener?.('storage', (event: StorageEvent) => {
-  if (event.key !== SEEN_SESSIONS_KEY) return
+  if (event.key !== accountKey(SEEN_SESSIONS_KEY)) return
   marks = readMarks()
   notify()
 })

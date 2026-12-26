@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useAuthStore, type AuthView } from '@/stores/auth'
 import { tabKey } from '@/stores/pjtTabs'
 import { applySessionSnapshot, clearSessions, getSession } from '@/stores/sessions'
 import { sessionMeta } from '@/test/sessionMeta'
@@ -146,5 +147,26 @@ describe('新着とエラー', () => {
     pane.tell(true)
     expect(Object.keys(stored()).sort()).toEqual(['a', 'z'])
     pane.stop()
+  })
+})
+
+describe('アカウントごとの見た印', () => {
+  const 入る = (account: string | null, mode: AuthView['mode'] = 'account') =>
+    useAuthStore.setState({ auth: { ...useAuthStore.getState().auth, mode, account } })
+
+  afterEach(() => 入る(null, 'open'))
+
+  it('別の人の最初の写しで、前の人の印が消えない', () => {
+    vi.stubGlobal('location', { ...window.location, reload: vi.fn() })
+    const 写し = (account: string, meta: SessionMeta) => {
+      入る(account)
+      clearSessions()
+      receive(meta)
+    }
+    写し('x', idle('a', 'x の返事'))
+    写し('y', idle('b', 'y の返事'))
+    写し('x', idle('a', 'x の返事'))
+    expect(unseen('a')).toBeNull()
+    expect(Object.keys(JSON.parse(localStorage.getItem(`${SEEN_SESSIONS_KEY}.y`)!))).toEqual(['b'])
   })
 })

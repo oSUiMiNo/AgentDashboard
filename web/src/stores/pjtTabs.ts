@@ -8,6 +8,7 @@
 import { create } from 'zustand'
 
 import { composerBusyIn } from '@/lib/composerBusy'
+import { accountKey, onAccountKnown } from '@/stores/browserAccount'
 
 export interface PjtTab {
   host: string
@@ -75,7 +76,7 @@ export function readPjtTabs(): Saved {
   }
   let raw: unknown
   try {
-    raw = JSON.parse(localStorage.getItem(PJT_TABS_KEY) ?? 'null')
+    raw = JSON.parse(localStorage.getItem(accountKey(PJT_TABS_KEY)) ?? 'null')
   } catch {
     return empty
   }
@@ -169,7 +170,7 @@ export const usePjtTabs = create<PjtTabsState>()((set, get) => {
     const saved = latest(get())
     const next = { ...saved, ...change(saved) }
     try {
-      localStorage.setItem(PJT_TABS_KEY, JSON.stringify(next))
+      localStorage.setItem(accountKey(PJT_TABS_KEY), JSON.stringify(next))
       unsaved = false
     } catch {
       // 覚えられなくても、この画面の列は動かす
@@ -228,8 +229,14 @@ export const usePjtTabs = create<PjtTabsState>()((set, get) => {
   }
 })
 
+onAccountKnown(() => {
+  seenPaths.clear()
+  unsaved = false
+  usePjtTabs.setState(readPjtTabs())
+})
+
 globalThis.addEventListener?.('storage', (event: StorageEvent) => {
-  if (event.key !== null && event.key !== PJT_TABS_KEY) return
+  if (event.key !== null && event.key !== accountKey(PJT_TABS_KEY)) return
   const { width, ...saved } = latest(usePjtTabs.getState())
   usePjtTabs.setState(previewing ? saved : { ...saved, width })
 })

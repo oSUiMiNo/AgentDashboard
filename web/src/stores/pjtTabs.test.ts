@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { markComposerBusy } from '@/lib/composerBusy'
+import { useAuthStore, type AuthView } from '@/stores/auth'
 
 import {
   keyOf,
@@ -135,5 +136,27 @@ describe('開く', () => {
     openPjtPage('/p/local/b')
     expect(assign).toHaveBeenCalledWith('/p/local/b')
     expect(go).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('アカウントごとの並び', () => {
+  const 入る = (account: string | null, mode: AuthView['mode'] = 'account') =>
+    useAuthStore.setState({ auth: { ...useAuthStore.getState().auth, mode, account } })
+  const 覚え = (account: string) =>
+    (JSON.parse(localStorage.getItem(`${PJT_TABS_KEY}.${account}`) ?? 'null') as {
+      tabs: PjtTab[]
+    } | null)?.tabs.map((one) => one.project)
+
+  beforeEach(() => vi.stubGlobal('location', { ...window.location, reload: vi.fn() }))
+  afterEach(() => 入る(null, 'open'))
+
+  it('前の人の並びは出ず、別の人が並びを作っても前の人の覚えは残る', () => {
+    入る('x')
+    usePjtTabs.getState().visit(tab('x-only'))
+    入る('y')
+    expect(names()).toEqual([])
+    usePjtTabs.getState().visit(tab('y-only'))
+    expect([覚え('x'), 覚え('y')]).toEqual([['x-only'], ['y-only']])
+    expect(seenPaths.has(keyOf(tab('x-only')))).toBe(false)
   })
 })
