@@ -167,16 +167,20 @@ export function supportsHighlight(): boolean {
   )
 }
 
+/** 最後に塗った人。印は文書に1組しか無いので、ほかの窓が片付けても消えないようにする */
+let 塗った人: object | null = null
+
 /**
  * 印を塗り直す。**いま見ている1つだけを別の名前で塗る**ので、CSS 側で濃さを分けられる。
  *
  * `new Highlight(...ranges)` と展開しない——当たりが数千あるとそのまま引数の数になり、
  * **多いときだけ落ちる**形になる。
  */
-export function paintMatches(ranges: Range[], current: number): void {
+export function paintMatches(ranges: Range[], current: number, owner: object): void {
   if (!supportsHighlight()) {
     return
   }
+  塗った人 = owner
   const 全部 = new Highlight()
   ranges.forEach((range, i) => {
     if (i !== current) {
@@ -194,8 +198,8 @@ export function paintMatches(ranges: Range[], current: number): void {
 }
 
 /** 印を消す。**窓を閉じたときとファイルを切り替えたときに必ず呼ぶ。** */
-export function clearMatches(): void {
-  if (!supportsHighlight()) {
+export function clearMatches(owner: object): void {
+  if (!supportsHighlight() || owner !== 塗った人) {
     return
   }
   CSS.highlights.delete(ALL)

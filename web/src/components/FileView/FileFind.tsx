@@ -127,6 +127,8 @@ export function FileFind({
   const [adapterResult, setAdapterResult] = useState<{ adapter: FileSearchAdapter | null; total: number }>({ adapter: null, total: 0 })
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  /** 印の持ち主の札 */
+  const 持ち主 = useRef({})
 
   // 開いたときと、もう一度押されたとき。**選び直して打ち直せる状態にする**
   useKeptEffect(() => {
@@ -261,7 +263,7 @@ export function FileFind({
     if (!打つ層で示す) {
       return
     }
-    clearMatches()
+    clearMatches(持ち主.current)
     const 当たり = 文字の当たり[index]
     if (当たり !== undefined) editorRef?.current?.setSelectionRange(当たり[0], 当たり[1])
     on打つ層の印?.(探す語 === '' ? null : { 当たり: 文字の当たり, いま: index })
@@ -276,7 +278,7 @@ export function FileFind({
     if (adapterで探す || 箱に頼む || 打つ層で示す) {
       return
     }
-    paintMatches(matches, index)
+    paintMatches(matches, index, 持ち主.current)
     if (送った.current?.matches === matches && 送った.current.index === index) {
       return
     }
@@ -304,8 +306,9 @@ export function FileFind({
   useKeptEffect(() => {
     if (adapterで探す) return
     const frame = frameRef?.current?.contentWindow
+    const 主 = 持ち主.current
     return () => {
-      clearMatches()
+      clearMatches(主)
       frame?.postMessage(
         { __fileFind: 'search', query: '', index: 0 },
         '*',

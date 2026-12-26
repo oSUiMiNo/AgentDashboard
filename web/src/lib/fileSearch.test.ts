@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   clearMatches,
   findMatches,
@@ -86,8 +86,31 @@ describe('lib/fileSearch', () => {
         1本残らず落ちる。**
       */
       expect(supportsHighlight()).toBe(false)
-      expect(() => paintMatches(findMatches(箱('<p>あ</p>'), 'あ'), 0)).not.toThrow()
-      expect(() => clearMatches()).not.toThrow()
+      const 主 = {}
+      expect(() => paintMatches(findMatches(箱('<p>あ</p>'), 'あ'), 0, 主)).not.toThrow()
+      expect(() => clearMatches(主)).not.toThrow()
+    })
+
+    it('別の持ち主が消そうとしても残り、塗った本人が消すと消える', () => {
+      const highlights = new Map<string, unknown>()
+      vi.stubGlobal('CSS', { highlights })
+      vi.stubGlobal(
+        'Highlight',
+        class {
+          add() {}
+        },
+      )
+      try {
+        const [前の人, いまの人] = [{}, {}]
+        paintMatches(findMatches(箱('<p>あ</p>'), 'あ'), 0, 前の人)
+        paintMatches(findMatches(箱('<p>い</p>'), 'い'), 0, いまの人)
+        clearMatches(前の人)
+        expect([...highlights.keys()]).toEqual(['file-find', 'file-find-current'])
+        clearMatches(いまの人)
+        expect(highlights.size).toBe(0)
+      } finally {
+        vi.unstubAllGlobals()
+      }
     })
   })
 
