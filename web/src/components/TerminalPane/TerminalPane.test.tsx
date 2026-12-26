@@ -1594,6 +1594,10 @@ describe('TerminalPane の行数', () => {
       ObserverStub.instances.at(-1)?.fire()
     })
     await new Promise((resolve) => setTimeout(resolve, 400))
+    // 最初の1通は操作中でなくても送られる。混んだ PC では 400ms に収まらず、後の `mockClear` をすり抜ける
+    await waitFor(() => expect(resize.mock.calls.some((call) => call[0] === cardId)).toBe(true), {
+      timeout: 3000,
+    })
     return { pane, term, unmount }
   }
 
