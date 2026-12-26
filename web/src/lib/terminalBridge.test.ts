@@ -360,6 +360,32 @@ describe('解除', () => {
  * 判定はフレームが届いたときにしか走らないが、**選択待ちの画面は静止している**。
  * タブを開き直すと「メニューは出ているのに一度も判定されない」が起きる。
  */
+describe('登録し直した後の解除', () => {
+  it('登録し直された後の古い解除は、選択待ちも送信待ちの列も消さない', () => {
+    vi.useFakeTimers()
+    try {
+      const id = card()
+      const 送られた: TerminalKey[] = []
+      const { result } = renderHook(() => useSelecting(id))
+      const release旧 = registerTerminal(id, () => {})
+      registerTerminal(id, (key) => 送られた.push(key))
+      act(() => setSelecting(id, true))
+      sendTerminalKey(id, 'up')
+      sendTerminalKey(id, 'down')
+
+      act(() => release旧())
+
+      expect(result.current).toBe(true)
+      act(() => {
+        vi.advanceTimersByTime(KEY_GAP_MS)
+      })
+      expect(送られた).toEqual(['up', 'down'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('測る契機', () => {
   it('最初の1人が見に来たら、その場で測る', () => {
     const id = card()

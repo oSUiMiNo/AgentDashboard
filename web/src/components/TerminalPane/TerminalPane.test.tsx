@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { Terminal as TerminalClass } from '@xterm/xterm'
 import { Activity, useLayoutEffect, useRef } from 'react'
 import type { IBufferLine, Terminal } from '@xterm/xterm'
 import { TERMINAL_GRID, TERMINAL_OPTIONS, TerminalPane } from './TerminalPane'
 import { KIND_PTY_OUTPUT, KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import { PjtTabScopeProvider } from '@/lib/pjtTabScope'
-import { hasKeyboard, openKeyboard } from '@/lib/terminalBridge'
+import { HIDE_SETTLE_MS, hasKeyboard, openKeyboard, useSelecting } from '@/lib/terminalBridge'
 import { useWsStore } from '@/stores/ws'
 import { getCardNotices } from '@/stores/sessions'
 import userEvent from '@testing-library/user-event'
@@ -2099,5 +2099,136 @@ describe('同じカードの端末が、裏に残した画面と表の画面の�
     await waitFor(() => expect(hasKeyboard(CARD)).toBe(true))
     view.unmount()
     expect(hasKeyboard(CARD)).toBe(false)
+  })
+
+  async function 表裏の二枚() {
+    const 届け口: Array<(kind: number, payload: Uint8Array) => void> = []
+    const 元 = useWsStore.getState().subscribeTerminal
+    useWsStore.setState({
+      subscribeTerminal: (_cardId, _cols, _rows, listener) => {
+        届け口.push(listener)
+        return () => {}
+      },
+    })
+    const scope = { hidden: false, portal: null }
+    const 描く = (mode: 'visible' | 'hidden', 二枚目: boolean) => {
+      scope.hidden = mode === 'hidden'
+      return (
+        <>
+          <PjtTabScopeProvider value={scope}>
+            <Activity mode={mode}>
+              <TerminalPane cardId={CARD} />
+            </Activity>
+          </PjtTabScopeProvider>
+          {二枚目 && <TerminalPane cardId={CARD} />}
+        </>
+      )
+    }
+    const 選択待ち = renderHook(() => useSelecting(CARD))
+    const view = render(描く('visible', false))
+    view.rerender(描く('hidden', true))
+    const 端末たち = await Promise.all(
+      [...view.container.querySelectorAll<HTMLElement>('[data-testid="terminal"]')].map(描かれた端末),
+    )
+    /** `at` は0が裏に残した端末、1が表の端末 */
+    const 届ける = (at: number, 画面: string) =>
+      act(async () => {
+        届け口[at](KIND_PTY_OUTPUT, new TextEncoder().encode(画面))
+        await new Promise<void>((resolve) => 端末たち[at].write('', resolve))
+      })
+    const 落ち着く = () =>
+      act(() => new Promise<void>((resolve) => setTimeout(resolve, HIDE_SETTLE_MS + 100)))
+    return {
+      選択待ち,
+      届ける,
+      落ち着く,
+      戻る: () => view.rerender(描く('visible', false)),
+      片付ける: () => {
+        view.unmount()
+        選択待ち.unmount()
+        useWsStore.setState({ subscribeTerminal: 元 })
+      },
+    }
+  }
+
+  const 選択の画面 = '❯ 1. はい\r\n  2. いいえ\r\n\r\nEsc to cancel'
+
+  it('表の端末が消えて裏の端末へ戻っても、選択待ちのまま', async () => {
+    const { 選択待ち, 届ける, 落ち着く, 戻る, 片付ける } = await 表裏の二枚()
+    await 届ける(0, 選択の画面)
+    await 届ける(1, 選択の画面)
+    expect(選択待ち.result.current).toBe(true)
+
+    戻る()
+    await 落ち着く()
+
+    expect(選択待ち.result.current).toBe(true)
+    片付ける()
+  })
+
+  it('戻った時に自分の画面を測り直すので、次のフレームが来なくても選択待ちになる', async () => {
+    const { 選択待ち, 届ける, 落ち着く, 戻る, 片付ける } = await 表裏の二枚()
+    await 届ける(0, 選択の画面)
+    await 届ける(1, '\x1b[2J\x1b[H作業中')
+    await 落ち着く()
+    expect(選択待ち.result.current).toBe(false)
+
+    戻る()
+
+    expect(選択待ち.result.current).toBe(true)
+    片付ける()
+  })
+})
+
+describe('外れる端末と、サーバへの「止めて」', () => {
+  const 元 = useWsStore.getState()
+  afterEach(() => {
+    useWsStore.setState({
+      subscribeTerminal: 元.subscribeTerminal,
+      setFlow: 元.setFlow,
+      flowHigh: 元.flowHigh,
+      flowLow: 元.flowLow,
+    })
+  })
+
+  async function 描いて届け口を取る() {
+    let deliver: ((kind: number, payload: Uint8Array) => void) | undefined
+    const setFlow = vi.fn()
+    useWsStore.setState({
+      subscribeTerminal: (_cardId, _cols, _rows, listener) => {
+        deliver = listener
+        return () => {}
+      },
+      setFlow,
+      flowHigh: 100,
+      flowLow: 10,
+    })
+    const view = render(<TerminalPane cardId={CARD} />)
+    await 描かれた端末(view.container.querySelector('[data-testid="terminal"]') as HTMLElement)
+    return { view, setFlow, deliver: deliver as NonNullable<typeof deliver> }
+  }
+
+  it('書き込みが溜まって止めたまま外れるときは、再開を頼む', async () => {
+    const { view, setFlow, deliver } = await 描いて届け口を取る()
+    deliver(KIND_PTY_OUTPUT, new Uint8Array(200).fill(97))
+    expect(setFlow.mock.calls).toEqual([[CARD, 'pause']])
+
+    view.unmount()
+
+    expect(setFlow.mock.calls).toEqual([
+      [CARD, 'pause'],
+      [CARD, 'resume'],
+    ])
+    // 捨てた端末に残った書き込みが、次の試験の見張りへ再開を送らないように掃かせる
+    await new Promise<void>((resolve) => setTimeout(resolve, 100))
+  })
+
+  it('溜まっていなければ、外れるときに何も送らない', async () => {
+    const { view, setFlow, deliver } = await 描いて届け口を取る()
+    deliver(KIND_PTY_OUTPUT, new Uint8Array(5).fill(97))
+
+    view.unmount()
+
+    expect(setFlow).not.toHaveBeenCalled()
   })
 })

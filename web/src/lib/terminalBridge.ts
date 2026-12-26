@@ -318,8 +318,8 @@ export function useSelecting(cardId: CardId, enabled = true): boolean {
  * | 送信待ちの列 | 待っていたキーが、消えたあとに遅れて届く |
  * | 選択待ちの値 | カードが消えたあとも「選択待ちだった」が残る |
  *
- * **登録し直された相手は消さない**（`===` で確かめてから消す）。同じカードで端末が
- * 作り直されたとき、古い解除が新しい受け口を巻き添えにしないため。
+ * **登録し直された後の解除は、何も片付けない**（`===` で確かめる）。同じカードで端末が
+ * 作り直されたとき、古い解除が新しい受け口や選択待ちを巻き添えにしないため。
  */
 export function registerTerminal(
   cardId: CardId,
@@ -327,9 +327,11 @@ export function registerTerminal(
 ): () => void {
   terminals.set(cardId, send)
   return () => {
-    if (terminals.get(cardId) === send) {
-      terminals.delete(cardId)
+    // 登録し直された後は、送信待ちの列も選択待ちの値も、いまの持ち主の物
+    if (terminals.get(cardId) !== send) {
+      return
     }
+    terminals.delete(cardId)
     dropQueue(cardId)
     // **端末が消えるときは待たない。** 待つのは「描き直しの最中に消さない」ためで、
     // 端末そのものが居なくなったなら描き直しも来ない。待たせたままにすると、

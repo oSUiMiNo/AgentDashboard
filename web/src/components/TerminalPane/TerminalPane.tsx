@@ -44,6 +44,7 @@ import { CopyAsk } from './CopyAsk'
 import { visibleLines, visibleRows, visibleScreen } from '@/lib/screen'
 import {
   hasWatcher,
+  measure,
   registerKeyboard,
   registerProbe,
   registerTerminal,
@@ -703,6 +704,8 @@ export function TerminalPane({ cardId }: Props) {
       registerProbe(cardId, 測る)
       registerTerminal(cardId, 送る)
       registerKeyboard(cardId, 開く)
+      // 静止した選択待ちの画面は次のフレームが来ないので、戻った時に測り直す
+      measure(cardId)
     }
 
     // --- タッチで遡る（設計§3・§4・§7）---------------------------------
@@ -1191,6 +1194,8 @@ export function TerminalPane({ cardId }: Props) {
       dataSubscription.dispose()
       resizeSubscription.dispose()
       unprobe()
+      // 同じカードの端末が残ると `unsub_pty` が飛ばず、止めたままになって出力が来なくなる
+      if (flow.paused()) useWsStore.getState().setFlow(cardId, 'resume')
       unsubscribe()
       webgl?.dispose()
       webgl = null
