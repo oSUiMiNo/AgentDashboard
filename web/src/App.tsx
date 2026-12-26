@@ -103,7 +103,11 @@ function App() {
       残る——「止めるのではなく弱める」がそのまま実装される。
     */
     <MotionConfig reducedMotion="user">
-      <BrowserRouter>
+      {/*
+        **画面の移動は後回しにしない。** 既定では React の transition で細切れに描かれ、
+        PC が混むと、押してから最大5秒、前の画面のまま止まる
+      */}
+      <BrowserRouter useTransitions={false}>
         <Shell />
       </BrowserRouter>
     </MotionConfig>

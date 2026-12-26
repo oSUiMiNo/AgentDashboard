@@ -538,16 +538,16 @@ describe('帯の押しボタンは3つとも同じ大きさ', () => {
   })
 })
 
-describe('セッションからセッションへ移る', () => {
+describe('画面を移る', () => {
   // 画面を移る試験なので、本物の `location` が要る（上の差し替えは URL が動かない）
   beforeEach(() => {
     vi.unstubAllGlobals()
     vi.stubGlobal('WebSocket', FakeWebSocket)
-    // 設定は空配列だと形が違って落ちるので、読めなかったことにして既定のままにする
+    // 設定と版は空配列だと形が違って落ちるので、読めなかったことにして既定のままにする
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        url === '/api/settings'
+        url === '/api/settings' || url === '/api/versions'
           ? new Response('', { status: 404 })
           : new Response(url === '/api/me' ? OPEN_MODE : '[]'),
       ),
@@ -596,5 +596,24 @@ describe('セッションからセッションへ移る', () => {
 
     await act(async () => openPjtPage('/s/one'))
     expect(screen.getByTestId('composer-attachment-remove')).toBeVisible()
+  })
+
+  it('押したその場で画面が替わる。描くのを後回しにすると、混んだ PC で一覧のまま止まる', async () => {
+    render(<App />)
+    const 設定 = await screen.findByRole('link', { name: '設定' })
+    await screen.findByText('セッションはまだありません')
+
+    // `act` は後回しの描画まで済ませて差を隠すので、ここだけ外す
+    const 元 = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      設定.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+      // 待つのはマイクロタスクだけ。後回しの描画は、次のタスクまで始まらない
+      for (let i = 0; i < 5; i += 1) await Promise.resolve()
+      expect(screen.queryByText('セッションはまだありません')).toBeNull()
+    } finally {
+      ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = 元
+    }
+    await act(async () => {})
   })
 })
