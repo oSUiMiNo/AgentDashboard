@@ -561,6 +561,16 @@ describe('帯の手触り', () => {
     expect(screen.getAllByTestId('file-tab')[0]).toHaveAttribute('aria-keyshortcuts', 'Delete Backspace')
   })
 
+  it('閉じた直後にほかの所へ移した焦点を、奪い返さない', async () => {
+    置く(三枚, 三枚[1])
+    screen.getAllByTestId('file-tab')[1]!.focus()
+    fireEvent.keyDown(screen.getAllByTestId('file-tab')[1]!, { key: 'Backspace' })
+    const ほか = screen.getAllByTestId('file-tab-close')[2]!
+    ほか.focus()
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(document.activeElement).toBe(ほか)
+  })
+
   it('運んで離したあと、滑り終わるまで運んだタブの地を残す', async () => {
     置く(三枚, `${ROOT}/a.md`)
     const タブ = screen.getAllByTestId('file-tab')[2]!

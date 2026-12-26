@@ -348,8 +348,13 @@ export function FileTabs({
       const 閉じるもの = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-path]')?.dataset.path
       if (閉じるもの === undefined) return
       event.preventDefault()
+      const 元の焦点 = document.activeElement
       onClose(閉じるもの)
-      requestAnimationFrame(() => stripRef.current?.querySelector<HTMLElement>('[data-testid="file-tab"][aria-selected="true"]')?.focus())
+      requestAnimationFrame(() => {
+        const いま = document.activeElement
+        if (いま !== 元の焦点 && いま !== null && いま !== document.body) return
+        stripRef.current?.querySelector<HTMLElement>('[data-testid="file-tab"][aria-selected="true"]')?.focus()
+      })
       return
     }
     const 先 =
