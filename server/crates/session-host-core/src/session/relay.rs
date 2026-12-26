@@ -35,6 +35,8 @@ const SCREEN_RETRY_STEP: Duration = Duration::from_millis(20);
 const SCREEN_RETRIES: usize = 15;
 
 const PICK_STEP_LIMIT: usize = 60;
+const LIST_ENTRY_LIMIT: usize = 2;
+const HEADING_GUIDE: &str = "↓ to navigate";
 const PICK_MISS_LIMIT: usize = 8;
 const PICK_STEP_WAIT: Duration = Duration::from_millis(300);
 const PICK_POLL: Duration = Duration::from_millis(10);
@@ -231,6 +233,16 @@ fn cursor_row(lines: &[&str]) -> Option<usize> {
         .or_else(|| lines.iter().rposition(is_cursor))
 }
 
+fn is_heading_focused<L: AsRef<str>>(lines: &[L]) -> bool {
+    lines
+        .iter()
+        .rev()
+        .map(|line| line.as_ref().trim())
+        .skip_while(|line| line.is_empty())
+        .take_while(|line| !line.is_empty())
+        .any(|line| line.starts_with(HEADING_GUIDE))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum PickStep {
     Arrived,
@@ -269,6 +281,8 @@ struct CursorState {
     index: usize,
     label: String,
     below: String,
+    guide: String,
+    on_heading: bool,
 }
 
 fn cursor_state(lines: &[String]) -> Option<CursorState> {
@@ -280,6 +294,12 @@ fn cursor_state(lines: &[String]) -> Option<CursorState> {
         below: borrowed
             .get(index + 1)
             .map_or_else(String::new, |line| line.to_string()),
+        guide: borrowed
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map_or_else(String::new, |line| line.to_string()),
+        on_heading: is_heading_focused(&borrowed),
     })
 }
 
@@ -1145,33 +1165,46 @@ impl Session {
         requested_at: Timestamp,
         seen: u64,
     ) -> Result<(), String> {
-        let mut heading = None;
+        let mut toward = None;
         let mut steps = 0;
         let mut misses = 0;
+        let mut heading_rounds = 0;
         loop {
             let lines = self.pick_lines(requested_at).await?;
             let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
             let arrow = match plan_pick(&borrowed, target) {
-                PickStep::Arrived => {
-                    let Some(then) = then else {
-                        return Ok(());
-                    };
-                    return self
-                        .send_queued_key(then.bytes(), requested_at, seen, Some(target))
-                        .await;
-                }
-                PickStep::Up => UP,
-                PickStep::Down => DOWN,
+                PickStep::Arrived => None,
+                PickStep::Up => Some(UP),
+                PickStep::Down => Some(DOWN),
                 PickStep::Duplicated => return Err(PICK_DUPLICATED.to_string()),
                 PickStep::Ambiguous => return Err(PICK_AMBIGUOUS.to_string()),
-                PickStep::Missing => heading.ok_or_else(|| PICK_FAILED.to_string())?,
+                PickStep::Missing => Some(toward.ok_or_else(|| PICK_FAILED.to_string())?),
                 PickStep::NoCursor => return Err(PICK_FAILED.to_string()),
+            };
+            let before = cursor_state(&lines);
+            if is_heading_focused(&borrowed) {
+                if heading_rounds >= PICK_MISS_LIMIT {
+                    return Err(PICK_FAILED.to_string());
+                }
+                if heading_rounds < LIST_ENTRY_LIMIT {
+                    self.send_queued_key(DOWN, requested_at, seen, None).await?;
+                }
+                heading_rounds += 1;
+                self.cursor_moved_from(before).await;
+                continue;
+            }
+            let Some(arrow) = arrow else {
+                let Some(then) = then else {
+                    return Ok(());
+                };
+                return self
+                    .send_queued_key(then.bytes(), requested_at, seen, Some(target))
+                    .await;
             };
             if steps >= PICK_STEP_LIMIT || misses >= PICK_MISS_LIMIT {
                 return Err(PICK_FAILED.to_string());
             }
-            heading = Some(arrow);
-            let before = cursor_state(&lines);
+            toward = Some(arrow);
             self.send_queued_key(arrow, requested_at, seen, None)
                 .await?;
             steps += 1;
@@ -1254,6 +1287,92 @@ mod tests {
         include_str!("../../../../../fixtures/v2.1.353/screens/rewind-summarized.txt");
     const SUMMARIZING: &str =
         include_str!("../../../../../fixtures/v2.1.353/screens/rewind-summarizing.txt");
+
+    fn fixture(name: &str) -> String {
+        let path = format!("{}/../../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    fn dialog_of(name: &str) -> Vec<String> {
+        relay_content(&ScreenFrame::from(fixture(name)))
+            .unwrap_or_else(|| panic!("{name} を中継しない"))
+            .cursor_lines()
+    }
+
+    #[test]
+    fn 見出しに焦点がある窓は見本のうち案内が下矢印だけで始まる物だけ() {
+        let mut found = Vec::new();
+        for version in ["v2.1.353", "v2.1.354", "v2.1.358"] {
+            let dir = format!(
+                "{}/../../../fixtures/{version}/screens",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            for entry in std::fs::read_dir(&dir).expect("見本がある") {
+                let file = entry.expect("読める").file_name();
+                let name = format!("{version}/screens/{}", file.to_string_lossy());
+                let screen = fixture(&name);
+                let lines: Vec<&str> = screen.split('\n').collect();
+                if is_heading_focused(&lines) {
+                    found.push(name);
+                }
+            }
+        }
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "v2.1.354/screens/permissions.txt",
+                "v2.1.354/screens/settings-config.txt",
+                "v2.1.358/screens/permissions-heading.txt",
+                "v2.1.358/screens/sandbox.txt",
+            ]
+        );
+        for name in &found {
+            assert!(is_heading_focused(&dialog_of(name)), "{name}");
+        }
+        for name in [
+            "v2.1.358/screens/permissions-list.txt",
+            "v2.1.358/screens/sandbox-list.txt",
+            "v2.1.358/screens/settings-config-toggle.txt",
+            "v2.1.358/screens/settings-config-open.txt",
+        ] {
+            assert!(!is_heading_focused(&dialog_of(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn 案内が折り返しても見出しの状態を見分ける() {
+        let heading = |text: &str| {
+            let lines: Vec<&str> = text.split('\n').collect();
+            is_heading_focused(&lines)
+        };
+        assert!(heading(
+            "  ❯ Add a new rule…\n\n  ↓ to navigate · ←/→ to switch · / to\n  search · esc to close\n\n"
+        ));
+        assert!(!heading(
+            "  ❯ Add a new rule…\n\n  ↑/↓ to navigate · ←/→ to switch ·\n  enter to select · esc to close"
+        ));
+        assert!(!heading(
+            "  ❯ one\n    ↓ 7 more\n\n  ↑/↓ to navigate · esc to close"
+        ));
+        assert!(!heading(
+            "  ↓ to navigate · esc to close\n\n  ❯ one\n  enter to select · esc to close"
+        ));
+    }
+
+    #[test]
+    fn 案内の行が変わっただけでもカーソルは動いたと数える() {
+        for (before, after) in [
+            ("permissions-heading", "permissions-list"),
+            ("sandbox", "sandbox-list"),
+        ] {
+            let state = |name: &str| {
+                cursor_state(&dialog_of(&format!("v2.1.358/screens/{name}.txt")))
+                    .expect("カーソルがある")
+            };
+            assert_ne!(state(before), state(after), "{before} → {after}");
+        }
+    }
 
     #[test]
     fn 選択のダイアログが出ている画面だけが中継の対象になる() {

@@ -1,0 +1,20 @@
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Auto-compact window
+  Auto-compact is off, so the window has no effect. Applies to Opus 5.6. Larger sizes use more tokens, especially when
+  resuming long sessions.
+
+  ❯ ✔ auto
+      100k tokens
+      200k tokens
+      300k tokens
+      400k tokens
+      500k tokens
+      600k tokens
+      700k tokens
+      800k tokens
+      900k tokens
+      1m tokens
+
+  ↑/↓ to navigate · enter to select · esc to go back
