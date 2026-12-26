@@ -728,3 +728,127 @@ test('11. タブが2枚ある時、ホイールの横送りは見えている方
   await page.waitForTimeout(500)
   expect(await 横(固定B), '裏の PJT は動いていない').toBe(200)
 })
+
+/** このタブがサーバへ名乗った端末の大きさを集める。**開く前に**仕掛ける */
+function 大きさの便りを集める(page: Page) {
+  const sent: { t: string; card_id: string; rows: number }[] = []
+  page.on('websocket', (socket) => {
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return
+      const one = JSON.parse(payload) as (typeof sent)[number]
+      if (one.t === 'resize' || one.t === 'sub_pty') sent.push(one)
+    })
+  })
+  return {
+    消す: () => void sent.splice(0),
+    最後の行: (cardId: string) => sent.filter((one) => one.card_id === cardId).at(-1)?.rows,
+  }
+}
+
+const 面 = (page: Page, cardId: string) => page.locator(`[data-testid="session-view"][data-card-id="${cardId}"]`).filter({ visible: true })
+const 行数 = async (page: Page, cardId: string) =>
+  Number(await 面(page, cardId).getByTestId('terminal').getAttribute('data-rows'))
+
+test('12. 端末を操作中のまま移り、窓の高さが変わってから戻ると、行数が送られる', async ({ page }) => {
+  const a = 一時の置き場('keep-a-')
+  const b = 一時の置き場('keep-b-')
+  const 便り = 大きさの便りを集める(page)
+  await openDashboard(page)
+  // 移る先は、端末に焦点を置いて離れる（戻った時に焦点が端末へ戻る）
+  await openSession(page, await spawnSession(page, b))
+  await 見えている(page, 'terminal').click()
+  await page.getByTestId('pjt-tabs-home').click()
+  const tile = await spawnSession(page, a)
+  const cardId = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
+  // こちらは端末を触ってから、焦点を指示の入力欄へ置く（端末は操作中のまま）
+  await 見えている(page, 'terminal').click()
+  await 見えている(page, 'composer-input').click()
+  await page.waitForTimeout(600)
+  const 前 = await 行数(page, cardId)
+
+  await 移る(page, b)
+  await page.setViewportSize({ width: 1280, height: 540 })
+  await page.waitForTimeout(600)
+  便り.消す()
+  await 移る(page, a)
+
+  await expect.poll(() => 行数(page, cardId)).toBeLessThan(前)
+  await expect.poll(async () => 便り.最後の行(cardId) === (await 行数(page, cardId))).toBe(true)
+})
+
+test('13. 添付を付けたまま専用画面へ移って戻ると、PJT の画面の端末の大きさで取り直す', async ({ page }) => {
+  test.slow()
+  const a = 一時の置き場('keep-a-')
+  const 便り = 大きさの便りを集める(page)
+  await openDashboard(page)
+  const 一本目 = (await (await spawnSession(page, a)).getAttribute('data-card-id'))!
+  const cardId = (await (await spawnSession(page, a)).getAttribute('data-card-id'))!
+  await 枠を開く(page, a)
+  await expect(見えている(page, 'session-view')).toHaveCount(2)
+  for (const id of [一本目, cardId]) {
+    await setTerminalView(面(page, id), true)
+    await expect(面(page, id).getByTestId('terminal')).toHaveAttribute('data-rows', /\d+/)
+  }
+  // 操作中でない方の面から専用画面へ行く（操作中の面は、戻れば必ず行数を送る）
+  await 面(page, 一本目).getByTestId('terminal').click()
+  await 面(page, cardId).getByTestId('composer-file').setInputFiles(画像)
+  await expect(面(page, cardId).getByTestId('composer-attachment-remove')).toHaveCount(1)
+  await page.waitForTimeout(600)
+  const 前 = await 行数(page, cardId)
+
+  await 面(page, cardId).getByTestId('zoom-toggle').click()
+  await expect(page).toHaveURL(new RegExp(`/s/${cardId}`))
+  // 住所は画面より先に替わる
+  await expect(見えている(page, 'session-view')).toHaveCount(1)
+  await showTerminal(page)
+  await expect.poll(() => 便り.最後の行(cardId), '専用画面は別の行数を名乗る').not.toBe(前)
+
+  await page.goBack()
+  await expect(見えている(page, 'session-view')).toHaveCount(2)
+  await expect(面(page, cardId).getByTestId('composer-attachment-remove')).toHaveCount(1)
+
+  await expect.poll(async () => 便り.最後の行(cardId) === (await 行数(page, cardId))).toBe(true)
+})
+
+test('14. 裏に居る間に運び終わったメモの画像も、書きかけに残る', async ({ page }) => {
+  const a = 一時の置き場('keep-a-')
+  const b = 一時の置き場('keep-b-')
+  await openDashboard(page)
+  await 行き先を用意する(page, b)
+  await openSession(page, await spawnSession(page, a))
+  let 答える: () => void = () => {}
+  const 待ち = new Promise<void>((resolve) => (答える = resolve))
+  let 届いた = false
+  await page.route('**/attachments?card=*', async (route) => {
+    届いた = true
+    await 待ち
+    await route.continue()
+  })
+  await 見えている(page, 'memo-toggle').click()
+  const 欄 = 見えている(page, 'memo-compose').locator('[contenteditable="true"]').first()
+  await 欄.click()
+  await 欄.evaluate((element, base64) => {
+    const data = new DataTransfer()
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    data.items.add(new File([bytes], 'a.png', { type: 'image/png' }))
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, 画像.buffer.toString('base64'))
+  await expect.poll(() => 届いた).toBe(true)
+  const 画像の入った書きかけ = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage).some(
+        ([key, value]) => key.startsWith('agentdashboard.drafts.') && String(value).includes('as=raw'),
+      ),
+    )
+  expect(await 画像の入った書きかけ()).toBe(false)
+
+  await 移る(page, b)
+  const 運び終わり = page.waitForResponse('**/attachments?card=*')
+  答える()
+  await 運び終わり
+
+  // **裏のまま**確かめる
+  await expect.poll(画像の入った書きかけ).toBe(true)
+  await expect(タブ(page, b)).toHaveAttribute('data-selected', 'true')
+})
