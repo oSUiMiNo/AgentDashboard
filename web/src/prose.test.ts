@@ -470,10 +470,10 @@ describe("畳まれた行の要約を沈める（細かい修正 項目8）", ()
     expect(素).toContain("--muted-foreground: oklch(0.745 0.010 286)");
   });
 
-  it("3種の折りたたみ行が、そろって同じトークンを読む", () => {
+  it("要約を持つ2種の折りたたみ行が、そろって同じトークンを読む", () => {
     // 1つだけ沈めると、隣り合う行で濃さが食い違う
     const 要約 = ROW.match(/className="text-fold-muted min-w-0 shrink truncate"/g) ?? [];
-    expect(要約).toHaveLength(3);
+    expect(要約).toHaveLength(2);
   });
 
   it("記号は据え置く", () => {
@@ -485,7 +485,7 @@ describe("畳まれた行の要約を沈める（細かい修正 項目8）", ()
 
   it("要約以外へ広げていない", () => {
     // ツールの状態ラベル・思考の行・入力/結果の pre は本文であって要約ではない
-    expect((ROW.match(/text-fold-muted/g) ?? []).length).toBe(3);
+    expect((ROW.match(/text-fold-muted/g) ?? []).length).toBe(2);
   });
 });
 
@@ -590,3 +590,13 @@ describe("要望73：構造化ビューとファイルビュアの既定の大�
     expect(器![2]).toContain("--file-shrink: 0.9");
   });
 });
+
+describe('会話の表の空の行と狭い画面', () => {
+  it('空のセルにも1行ぶんの高さがある', () => {
+    expect(素).toMatch(/\.prose-dashboard td:empty::before[^{]*\{[^}]*content:\s*'\\00a0'/u)
+  })
+
+  it('4列以上の表のセルは、5文字ぶんより細くならない', () => {
+    expect(素).toMatch(/\.prose-dashboard tr > :first-child:nth-last-child\(n \+ 4\) ~ \*::after[^{]*\{[^}]*width:\s*4\.5em/u)
+  })
+})

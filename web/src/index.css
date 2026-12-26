@@ -973,6 +973,10 @@
 .prose-dashboard thead th { background: var(--table-stripe); font-weight: 650; }
 .prose-dashboard tbody tr:nth-child(even) > td { background: var(--table-stripe); }
 .prose-dashboard :is(th, td) code { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
+.prose-dashboard td:empty::before,
+.prose-dashboard th:empty::before { content: '\00a0'; }
+.prose-dashboard tr > :first-child:nth-last-child(n + 4)::after,
+.prose-dashboard tr > :first-child:nth-last-child(n + 4) ~ *::after { content: ''; display: block; width: 4.5em; }
 .prose-dashboard hr { border-top: 1px solid var(--color-border); margin: 1em 0; }
 
 /*

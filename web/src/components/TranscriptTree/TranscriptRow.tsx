@@ -373,6 +373,7 @@ function RewoundHeader({
       <button
         type="button"
         data-testid="rewound-toggle"
+        aria-expanded={row.expanded}
         onClick={onToggle}
         className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
       >
@@ -382,9 +383,6 @@ function RewoundHeader({
         </span>
         <span className="shrink-0 font-medium text-slate-400">
           取り消し・巻き戻し前のやりとり {row.count}件
-        </span>
-        <span className="text-fold-muted min-w-0 shrink truncate">
-          {row.expanded ? '' : '（クリックで表示）'}
         </span>
         <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
           {chevron(row.expanded)}
