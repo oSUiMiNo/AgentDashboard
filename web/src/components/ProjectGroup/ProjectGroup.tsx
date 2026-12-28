@@ -310,7 +310,7 @@ export function ProjectGroup({
           : 'bg-frame hover:bg-frame-hover'
       }`}
     >
-      <header className="mb-2 flex items-baseline gap-2">
+      <header className="mb-2 flex items-baseline gap-2 has-data-[testid=spawn-panel]:flex-wrap">
         {/*
           **PJT 専用画面と同じ関数で、フォルダ名だけを出す**（細かい修正 要件14・設計§4-3）。
           同じ規則で同じ番号が付くことが「揃える」の中身で、**別々に実装すると、同じ PJT が
@@ -336,7 +336,8 @@ export function ProjectGroup({
           **押しても掴まない。** `click` を止めるだけでは `pointerdown` が素通りする
         */}
         <div
-          className="shrink-0"
+          // 開いた起動の欄は箱より広いので、次の行に箱の幅で置く。横へはみ出すと隣の箱の下に隠れる
+          className="shrink-0 has-data-[testid=spawn-panel]:order-last has-data-[testid=spawn-panel]:w-full"
           data-no-grab=""
           onClick={(event) => event.stopPropagation()}
         >
@@ -388,7 +389,16 @@ export function ProjectGroup({
           セッションはまだありません。開いて「+」で起こせます。
         </p>
       ) : (
-        <div data-testid="pjt-box-cards" className={開いた ? OPEN_CARDS : 'flex flex-col gap-3'}>
+        <div
+          data-testid="pjt-box-cards"
+          /*
+            畳んだ箱で出す2枚が入れ替わると、抜ける側が消える動きの間だけ DOM に残り、
+            箱が3枚ぶんに伸びて下の箱が一度ずれる。3枚目からは描かない
+          */
+          className={
+            開いた ? OPEN_CARDS : `flex flex-col gap-3${掴める ? '' : ' [&>*:nth-child(n+3)]:hidden'}`
+          }
+        >
           {/* 起動と削除が分かるように出入りだけ動かす（増減はめったに起きない） */}
           <AnimatePresence initial={false}>
             {shown.map((cardId) => (

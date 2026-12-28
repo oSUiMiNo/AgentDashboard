@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { addProject, openDashboard, 一時の置き場 } from './helpers'
+import { addProject, archiveAll, openDashboard, 一時の置き場 } from './helpers'
 
 /**
  * 一覧の PJT のグループと、箱の形。位置から落とし先が決まることと、箱の幅は
@@ -76,6 +76,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.afterEach(async ({ page }) => {
+  await archiveAll(page)
   await 後片付け(page)
 })
 
@@ -88,6 +89,43 @@ test('カードが1枚だけの枠は、窓の幅いっぱいに伸びない', a
   const width = (await box.boundingBox())!.width
   expect(width).toBeLessThan(500)
   expect(width).toBeGreaterThanOrEqual(318)
+})
+
+test('箱で開いた起動の欄は、箱からはみ出さない', async ({ page }) => {
+  const box = await addProject(page, 一時の置き場('pjt-groups-panel-'))
+  await box.getByTestId('spawn-open').click()
+  const outer = (await box.boundingBox())!
+  const panel = (await box.getByTestId('spawn-panel').boundingBox())!
+  expect(panel.x).toBeGreaterThanOrEqual(outer.x)
+  expect(panel.x + panel.width).toBeLessThanOrEqual(outer.x + outer.width + 0.5)
+})
+
+test('畳んだ箱は、出すカードが入れ替わる間も2枚ぶんから伸びない', async ({ page }) => {
+  const box = await addProject(page, 一時の置き場('pjt-groups-swap-'))
+  const spawn = async () => {
+    await box.getByTestId('spawn-open').click()
+    await box.getByTestId('spawn-button').click()
+  }
+  await spawn()
+  await expect(box.getByTestId('session-tile')).toHaveCount(1)
+  await spawn()
+  await expect(box.getByTestId('session-tile')).toHaveCount(2)
+  await page.evaluate(() => {
+    const w = window as unknown as { __most: number }
+    w.__most = 0
+    const look = () => {
+      for (const tiles of document.querySelectorAll('[data-testid="pjt-box-cards"]')) {
+        const shown = [...tiles.children].filter((child) => (child as HTMLElement).offsetParent)
+        w.__most = Math.max(w.__most, shown.length)
+      }
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await spawn()
+  await expect(box.getByTestId('pjt-box-more')).toHaveText('ほか 1')
+  await page.waitForTimeout(600)
+  expect(await page.evaluate(() => (window as unknown as { __most: number }).__most)).toBe(2)
 })
 
 test('枠を掴んで別のグループへ運ぶと入り、読み込み直しても残る', async ({ page }) => {
