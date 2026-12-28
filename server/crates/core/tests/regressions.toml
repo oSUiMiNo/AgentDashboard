@@ -4150,9 +4150,10 @@ gate        = "e2e"
 tests       = [
   { file = "web/e2e/sent-echo.spec.ts", name = "押した瞬間に未読の吹き出しが出て、記録が届くと同じ場所で読まれた色になる" },
   { file = "web/e2e/sent-echo.spec.ts", name = "画像つきは押した瞬間に入力欄が空になり、絵は読み込み中に戻らない" },
+  { file = "web/e2e/sent-echo.spec.ts", name = "吹き出しより上に続きが届いても、末尾を見ていれば末尾のまま" },
 ]
-breaks_when = "控えの行を足す処理を外すと最初のコマの吹き出しが0個になり、lib/sharedBlob.ts の先に置く写しを外すと読み込み中の札が数えられる"
-verified    = false
+breaks_when = "stores/transcript.ts の flatten の末尾で控えの行を足す行（sentEchoesOf の for）を外すと、3本とも落ちる（吹き出しが見つからない・最初のコマが0個）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
