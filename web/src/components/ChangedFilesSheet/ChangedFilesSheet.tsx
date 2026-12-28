@@ -215,7 +215,7 @@ function FileChanges({
       data-testid="changed-files-detail"
       data-viewer-surface=""
       data-edge-fade-y=""
-      className="viewer-body viewer-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+      className="viewer-body viewer-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2"
     >
       {notFound && (
         <p
