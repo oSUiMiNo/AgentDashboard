@@ -93,6 +93,7 @@ const OPS_KEPT: usize = 256;
 /// **短すぎると洪水が戻り、長すぎると本当の再発を隠す。** 段階が変われば別の種類として
 /// 通るので、進展は落ちない。
 const SELFHEAL_NOTICE_DEDUPE_MS: i64 = 10 * 60 * 1_000;
+const QUEUED_LINES_WAIT: Duration = Duration::from_secs(2);
 
 /// 畳む単位。**待ち（cooldown）は段階だけで畳む**——文が版ごとに揺れるため。
 /// ほかの段階は本文まで見て、理由の違う知らせを落とさない。
@@ -566,6 +567,13 @@ async fn wait_written(
     }
     tracing::warn!(%card_id, "会話の行の書き込みを待ちきれませんでした");
     Err(PageError::Unavailable)
+}
+
+async fn wait_queued_briefly(lane: &Lane) {
+    if let Some(seq) = lane.unwritten() {
+        lane.written_through(seq, tokio::time::Instant::now() + QUEUED_LINES_WAIT)
+            .await;
+    }
 }
 
 /// 書き終えていない作り直しがある間は読まない（消えるはずの古い行を返してしまう）。
@@ -2933,6 +2941,7 @@ impl SessionRegistry {
         if let Some(lane) = self.existing_lane(card_id) {
             let deadline = tokio::time::Instant::now() + LINES_WAIT_MAX;
             wait_resets_written(&lane, card_id, deadline).await?;
+            wait_queued_briefly(&lane).await;
         }
         match db_transcript::subagents(&self.db, card_id).await {
             Ok(nodes) => Ok(SubagentRoster { nodes }),
@@ -2956,6 +2965,7 @@ impl SessionRegistry {
         let deadline = tokio::time::Instant::now() + LINES_WAIT_MAX;
         if let Some(lane) = &lane {
             wait_resets_written(lane, card_id, deadline).await?;
+            wait_queued_briefly(lane).await;
         }
         let unwritten = lane.as_ref().and_then(|lane| lane.unwritten());
         let mut read =
