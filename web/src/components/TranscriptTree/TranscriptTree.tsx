@@ -14,7 +14,13 @@
  * 引き戻すと「読んでいる途中で勝手に飛ぶ」という、いちばん困る挙動になる。
  */
 
-import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
+import {
+  defaultRangeExtractor,
+  measureElement as measureRow,
+  useVirtualizer,
+  type Range,
+  type Virtualizer,
+} from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
 import {
@@ -132,6 +138,22 @@ function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 
   }
   const level = spans.filter(({ from, to }) => from < index && index <= to).length
   return level % 2 === 0 ? 'outer' : 'inner'
+}
+
+/**
+ * 隠れている間は、前に測った高さを使い続ける。ターミナルへ切り替えると箱ごと `display: none` に
+ * なり、行の高さが全部 0 と届く。それを覚えると、戻った瞬間に 0 から積み直して読んでいた位置を失う。
+ */
+function measureShownRow(
+  element: Element,
+  entry: ResizeObserverEntry | undefined,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): number {
+  if (entry && instance.scrollElement?.clientHeight === 0) {
+    const index = instance.indexFromElement(element)
+    return instance.measurementsCache[index]?.size ?? ESTIMATED_ROW
+  }
+  return measureRow(element, entry, instance)
 }
 
 export function TranscriptTree({
@@ -282,6 +304,7 @@ export function TranscriptTree({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ESTIMATED_ROW,
+    measureElement: measureShownRow,
     // 並び替えや開け閉めで位置がずれるため、添字ではなくノードIDで同一性を見る。
     // 添字にすると、上に行が増えるたびに実測した高さが誤って捨てられる
     getItemKey: itemKey,

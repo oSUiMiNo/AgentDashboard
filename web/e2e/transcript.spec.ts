@@ -1643,6 +1643,36 @@ test('横並びでは、構造化ビューへ切り替えたときに末尾か�
   await expect(view.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'true')
 })
 
+test('ターミナルへ切り替えて戻っても、読んでいた位置のまま', async ({ page }) => {
+  await loadMarkdownBodies(page)
+  const view = page.getByTestId('session-view').first()
+  const tree = view.getByTestId('transcript-tree')
+  const 位置 = () => tree.evaluate((el) => Math.round(el.scrollTop))
+  const 行って戻る = async () => {
+    await setTerminalView(view, true)
+    await expect(view).toHaveAttribute('data-view', 'terminal')
+    await page.waitForTimeout(300)
+    await setTerminalView(view, false)
+    await expect(view).toHaveAttribute('data-view', 'transcript')
+    await page.waitForTimeout(300)
+  }
+  await expect(view.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'true')
+  await page.waitForTimeout(800)
+
+  const 末尾 = await 位置()
+  await 行って戻る()
+  expect(Math.abs((await 位置()) - 末尾), '末尾のまま').toBeLessThanOrEqual(2)
+  await expect(view.getByTestId('transcript-status')).toHaveAttribute('data-at-end', 'true')
+
+  await tree.hover()
+  await page.mouse.wheel(0, -900)
+  await expect.poll(位置).toBeLessThan(末尾 - 600)
+  await page.waitForTimeout(300)
+  const 途中 = await 位置()
+  await 行って戻る()
+  expect(Math.abs((await 位置()) - 途中), '途中を読んでいたなら、その位置のまま').toBeLessThanOrEqual(2)
+})
+
 /**
  * まだ読まれていない追加メッセージ（作業中に送った追加メッセージ テスト計画フェーズ5）。
  *

@@ -3666,6 +3666,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話の末尾または途中を読んでいるときにターミナルへ切り替えて戻っても、読んでいた位置のまま動かない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "ターミナルへ切り替えて戻っても、読んでいた位置のまま" },
+  { file = "web/e2e/transcript.spec.ts", name = "横並びでは、構造化ビューへ切り替えたときに末尾から見える" },
+]
+breaks_when = "TranscriptTree.tsx の measureShownRow を渡さない版では、隠れた間に行の高さが0と覚えられ、「横並びでは…」が13回中9回落ちた（末尾から1627px 上に取り残される）。「ターミナルへ…」は直した後に足した試験で、直す前の版では流していない"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "会話の自動の要約が始まった後に発言を取り消したとき、要約と次の発言を残して、その発言だけを畳む"
 gate        = "unit"
 tests       = [
