@@ -9,6 +9,7 @@ import { PickList, ViewerPicker, type PickControls, type PickItem } from '@/comp
 import type { CardId, NodeId, TreeNode } from '@/lib/protocol'
 import { fetchSubagentDetail, type SubagentDetail } from '@/lib/subagentApi'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
+import { runningModelName } from '@/lib/models'
 import { useNow } from '@/lib/sessions'
 import { useStableCallback } from '@/lib/useStableCallback'
 import {
@@ -21,11 +22,14 @@ import {
 } from '@/lib/subagents'
 import {
   mountSubagentView,
+  ownerCardOf,
   subagentViewId,
   useSubagentNeedsDetail,
   useSubagents,
   useTranscriptBirth,
 } from '@/stores/transcript'
+import { useSessionCard } from '@/stores/sessions'
+import { modelTableFor, useSettingsStore } from '@/stores/settings'
 import { useKeptEffect } from '@/lib/pjtTabScope'
 
 const NO_ROWS: readonly TreeNode[] = []
@@ -69,6 +73,13 @@ function entryTitle(entry: SubagentEntry): string {
   return entry.name ?? entry.agentType
 }
 
+function useModelNames(cardId: CardId): (entry: SubagentEntry) => string | null {
+  const agentId = useSessionCard(ownerCardOf(cardId))?.agent_id ?? null
+  const tables = useSettingsStore((state) => state.settings.model_tables)
+  const table = modelTableFor(tables, agentId)
+  return (entry) => (entry.model === null ? null : runningModelName(entry.model, null, table))
+}
+
 function RunningElapsed({ entry }: { entry: SubagentEntry }) {
   const now = useNow()
   return formatElapsedShort(elapsedMs(entry, now))
@@ -77,10 +88,12 @@ function RunningElapsed({ entry }: { entry: SubagentEntry }) {
 function Facts({
   entry,
   parent,
+  model,
   spread,
 }: {
   entry: SubagentEntry
   parent: SubagentEntry | undefined
+  model: string | null
   spread?: boolean
 }) {
   return (
@@ -88,6 +101,16 @@ function Facts({
       <span data-testid="subagent-kind" className={`min-w-0 wrap-anywhere ${spread ? 'mr-auto' : ''}`}>
         {entry.agentType}
       </span>
+      {model !== null && (
+        <span
+          data-testid="subagent-model"
+          data-model={entry.model}
+          title={entry.effort === null ? 'モデル' : 'モデルとエフォート'}
+          className="text-foreground shrink-0"
+        >
+          {entry.effort === null ? model : `${model} ${entry.effort}`}
+        </span>
+      )}
       {parent && (
         <span data-testid="subagent-parent" className="min-w-0 max-w-full truncate">
           「{entryTitle(parent)}」の中
@@ -103,10 +126,18 @@ function Facts({
   )
 }
 
-function SubagentList({ entries, controls }: { entries: SubagentEntry[]; controls: PickControls }) {
+function SubagentList({
+  entries,
+  modelOf,
+  controls,
+}: {
+  entries: SubagentEntry[]
+  modelOf: (entry: SubagentEntry) => string | null
+  controls: PickControls
+}) {
   const items: PickItem[] = orderSubagents(entries).map((entry) => ({
     key: entry.id,
-    search: `${entryTitle(entry)} ${entry.agentType}`,
+    search: [entryTitle(entry), entry.agentType, modelOf(entry), entry.effort].filter(Boolean).join(' '),
     testId: 'subagent-entry',
     title: entryTitle(entry),
     attrs: { 'data-running': entry.running ? 'true' : 'false', 'data-outcome': entry.outcome },
@@ -117,7 +148,12 @@ function SubagentList({ entries, controls }: { entries: SubagentEntry[]; control
           <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere">{entryTitle(entry)}</span>
         </span>
         <span className="text-muted-foreground flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
-          <Facts entry={entry} parent={entries.find((one) => one.id === entry.parentId)} spread />
+          <Facts
+            entry={entry}
+            parent={entries.find((one) => one.id === entry.parentId)}
+            model={modelOf(entry)}
+            spread
+          />
         </span>
       </>
     ),
@@ -127,7 +163,7 @@ function SubagentList({ entries, controls }: { entries: SubagentEntry[]; control
       testId="subagent-list"
       items={items}
       controls={controls}
-      filterLabel="サブエージェントを名前・種類で絞り込む"
+      filterLabel="サブエージェントを名前・種類・モデルで絞り込む"
       empty={
         <p data-testid="subagent-empty" className="text-muted-foreground px-2 py-3 text-sm">
           このセッションのサブエージェントは、まだありません
@@ -155,6 +191,7 @@ export function SubagentPicker({
   quiet?: string
 }) {
   const entries = useSubagents(cardId)
+  const modelOf = useModelNames(cardId)
   return (
     <ViewerPicker
       kind="subagent"
@@ -166,7 +203,7 @@ export function SubagentPicker({
       trigger={trigger}
       quiet={quiet}
     >
-      {(controls) => <SubagentList entries={entries} controls={controls} />}
+      {(controls) => <SubagentList entries={entries} modelOf={modelOf} controls={controls} />}
     </ViewerPicker>
   )
 }
@@ -354,6 +391,7 @@ export function SubagentViewer({
   const current = index < 0 ? undefined : ordered[index]
   const detail = useSubagentDetail(cardId, current?.id ?? null)
   const prompt = current ? (current.prompt ?? promptOfSubagent(detail.rows, current.id)) : null
+  const modelOf = useModelNames(cardId)
   const [listOpen, setListOpen] = useState(false)
   const areaRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -396,6 +434,7 @@ export function SubagentViewer({
             <StateBadge outcome={current.outcome} />
             <Facts
               entry={current}
+              model={modelOf(current)}
               parent={current.parentId === returnTo ? undefined : entries.find((one) => one.id === current.parentId)}
             />
           </>

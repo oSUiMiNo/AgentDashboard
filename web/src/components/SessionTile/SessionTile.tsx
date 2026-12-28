@@ -41,7 +41,7 @@
  * `data-quiet` の印だけで、**止める分岐を JavaScript 側へ散らさない**（§9-5-3）。
  */
 
-import { modelLabel } from '@/lib/models'
+import { runningModelName } from '@/lib/models'
 import { usePress } from '@/lib/usePress'
 import { useOpsReserve } from '@/lib/useOpsReserve'
 import { useGrip } from '@/lib/useGrip'
@@ -80,7 +80,7 @@ import { measureField } from '@/lib/roam'
 import { useNow } from '@/lib/sessions'
 import { ROAM_ACCENT, ROAM_INK, scheduleRoam } from '@/stores/roam'
 import { useCardError, useCardNotices, useReviving, useSessionCard } from '@/stores/sessions'
-import { agentName, agentOf, useSettingsStore } from '@/stores/settings'
+import { agentName, agentOf, modelTableFor, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { openPjtPage } from '@/stores/pjtTabs'
 
@@ -249,6 +249,8 @@ export function SessionTile({
 }: Props) {
   const session = useSessionCard(cardId)
   const agents = useSettingsStore((state) => state.settings.agents)
+  const tables = useSettingsStore((state) => state.settings.model_tables)
+  const models = modelTableFor(tables, session?.agent_id ?? null)
   const quiet = useSettingsStore((state) => state.settings.motion_quiet)
   const frameRef = useRef<HTMLDivElement>(null)
   const headRef = useRef<HTMLDivElement>(null)
@@ -694,7 +696,7 @@ export function SessionTile({
                   className={`${CHIP} border-border ${CHIP_GROUND} text-foreground/80 max-w-28 truncate`}
                   title={session.model}
                 >
-                  {modelLabel(session.model, session.model_label)}
+                  {runningModelName(session.model, session.model_label, models)}
                 </span>
               )}
               {/*

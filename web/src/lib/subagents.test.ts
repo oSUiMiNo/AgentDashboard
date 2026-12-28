@@ -183,7 +183,7 @@ describe('閲覧の一覧で使う欄と順', () => {
 
 describe('経過の表示', () => {
   it('実行中は今まで、終わったものは最後の動きまで', () => {
-    const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0, prompt: null, parentId: null }
+    const base = { id: 'a', agentType: 'x', name: null, depth: 1, startedAt: 1_000, lastAt: 6_000, toolCount: 0, model: null, effort: null, prompt: null, parentId: null }
     expect(elapsedMs({ ...base, running: true, outcome: 'running' }, 11_000)).toBe(10_000)
     expect(elapsedMs({ ...base, running: false, outcome: 'completed' }, 11_000)).toBe(5_000)
   })

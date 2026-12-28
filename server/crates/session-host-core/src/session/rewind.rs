@@ -554,6 +554,10 @@ pub async fn leave_one_input_row<T: Terminal>(
             }
         }
         if rows <= 1 {
+            if key == KEY_CLEAR_AFTER {
+                terminal.press(key)?;
+                tokio::time::sleep(step).await;
+            }
             return Ok(true);
         }
     }

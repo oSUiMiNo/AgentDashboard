@@ -44,11 +44,13 @@ import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
-import type { CardId, Node, TreeNode } from '@/lib/protocol'
+import type { CardId, Node, SubagentProgress, TreeNode } from '@/lib/protocol'
+import { runningModelName } from '@/lib/models'
 import { useSharedBlob } from '@/lib/sharedBlob'
 import { INLINE_THUMB, hasSentMarks, sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
+import { modelTableFor, useSettingsStore } from '@/stores/settings'
 import { diffForTool } from '@/lib/diff'
 import { AskAnswerBody } from '@/components/PromptDock/AskAnswerBody'
 import { askSummary } from '@/components/PromptDock/askAnswer'
@@ -236,8 +238,9 @@ function summary(node: Node): string {
       return ''
     case 'tool_call':
       return node.name === 'AskUserQuestion' ? askSummary(node) : summarizeInput(node.input)
+    // モデルの名前は PC ごとの表から引くので、[`SubagentModel`] が描く
     case 'subagent':
-      return `深さ ${node.spawn_depth}`
+      return ''
     case 'image':
       // **元の名前を出す**（画像添付 設計§10-1）。ディスク上は採番した名前なので、
       // それを出しても押した人には何のことか分からない
@@ -442,6 +445,16 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
   )
 }
 
+function SubagentModel({ cardId, progress }: { cardId: CardId; progress?: SubagentProgress | null }) {
+  const agentId = useSessionCard(ownerCardOf(cardId))?.agent_id ?? null
+  const tables = useSettingsStore((state) => state.settings.model_tables)
+  if (!progress?.model) {
+    return null
+  }
+  const name = runningModelName(progress.model, null, modelTableFor(tables, agentId))
+  return progress.effort === undefined ? name : `${name} ${progress.effort}`
+}
+
 function NodeRowView({
   cardId,
   row,
@@ -479,7 +492,9 @@ function NodeRowView({
           {mark}
         </span>
       )}
-      <span className="text-fold-muted min-w-0 shrink truncate">{summary(row.node)}</span>
+      <span className="text-fold-muted min-w-0 shrink truncate">
+        {row.node.kind === 'subagent' ? <SubagentModel cardId={cardId} progress={row.node.progress} /> : summary(row.node)}
+      </span>
       {/* 記号は**テキストのすぐ後ろ**。右端へ寄せない（設計§5-2） */}
       {row.expandable && (
         <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
@@ -713,6 +728,16 @@ function imageItemsOf(nodes: readonly (TreeNode | undefined)[]): { id: string; n
   return nodes.flatMap((item) => (item?.node.kind === 'image' ? [{ id: item.id, node: item.node }] : []))
 }
 
+function queuedImageItemsOf(id: string, node: Node): { id: string; node: ImageNode }[] {
+  if (node.kind !== 'queued_message') {
+    return []
+  }
+  return (node.images ?? []).map(({ path, number }, at) => ({
+    id: `${id}:image:${at}`,
+    node: { kind: 'image', path, media_type: null, file_name: null, number },
+  }))
+}
+
 const INLINE_SHAPE = `${INLINE_THUMB} mx-[0.12em] align-[-0.125em]`
 
 function InlineImage({ node, cardId }: { node: ImageNode; cardId: CardId }) {
@@ -800,13 +825,10 @@ const ImageMarksContext = createContext<ImageMarks | null>(null)
 
 function ImageMark({ node, children }: ComponentProps<'span'> & ExtraProps) {
   const marks = useContext(ImageMarksContext)
-  if (marks?.pending) {
-    return <PendingImageMark />
-  }
   const at = marks?.numbers.get(Number(node?.properties.dataNumber))
   const item = at === undefined ? undefined : marks?.items[at]
   if (!marks || !item) {
-    return <>{children}</>
+    return marks?.pending ? <PendingImageMark /> : <>{children}</>
   }
   return <InlineImage key={item.id} node={item.node} cardId={marks.cardId} />
 }
@@ -855,7 +877,7 @@ function RowBody({
       // **器は種別で分ける**（フェーズ11・設計§6-7-2）。利用者は吹き出し、アシスタントは
       // 平たい器。**アシスタントにも器を用意する**のは、帯を器そのものへ敷くようになった
       // ためで、無いと帯がページの地へ直に透ける（要望③の実体）。**片方だけ直さないこと**
-      const items = imageItemsOf(row.images ?? [])
+      const items = [...imageItemsOf(row.images ?? []), ...queuedImageItemsOf(row.id, node)]
       const text = bodyTextOf(node)
       const numbers = sentMarkImages(
         text,
@@ -892,7 +914,7 @@ function RowBody({
           }
           error={isApiError(node)}
           images={
-            row.images ? (
+            items.length > 0 ? (
               <ImageBody items={items} cardId={cardId} className="mt-1 mb-2" />
             ) : undefined
           }
