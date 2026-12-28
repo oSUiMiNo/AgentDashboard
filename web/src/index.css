@@ -953,17 +953,23 @@
   ゼブラストライプのの方が見やすいかも」）。見出しの行も同じ面にして、太字で分ける。
 
   面は字の色を薄く混ぜた半透明なので、履歴の地・青い吹き出し・ファイルの面のどれの上でも
-  同じ濃さに見える。幅は中身なりにして、角丸の外へ面を出さない。
+  同じ濃さに見える。幅は中身なり。
+
+  **暗い方の行にも薄い面を敷き、角は丸めない**（利用者の指定・2026-12-28「表の角を丸く
+  しないで。また、暗い方の行を少しだけ明るくして。明るい方の行はわずかに暗く」）。
+  濃さは2つともここだけに置き、md の編集画面（`editor.css`）も同じ値を読む。
 */
+:root {
+  --table-row: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  --table-stripe: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
 .prose-dashboard table {
-  --table-stripe: color-mix(in srgb, var(--foreground) 8%, transparent);
   display: block;
   width: fit-content;
   max-width: 100%;
   overflow-x: auto;
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 0.5rem;
 }
 .prose-dashboard th, .prose-dashboard td {
   padding: 0.45em 0.85em;
@@ -971,6 +977,7 @@
   vertical-align: top;
 }
 .prose-dashboard thead th { background: var(--table-stripe); font-weight: 650; }
+.prose-dashboard tbody tr > td { background: var(--table-row); }
 .prose-dashboard tbody tr:nth-child(even) > td { background: var(--table-stripe); }
 .prose-dashboard :is(th, td) code { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
 .prose-dashboard td:empty::before,

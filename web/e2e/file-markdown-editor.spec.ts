@@ -508,7 +508,12 @@ test('表は線で囲まず、1行おきの薄い面で行を分ける', async (
   )
   expect(report.map((row) => row.line)).toEqual(['0px', '0px', '0px', '0px'])
   const clear = 'rgba(0, 0, 0, 0)'
-  expect(report.map((row) => row.paint === clear)).toEqual([false, true, false, true])
+  const [head, first, second, third] = report.map((row) => row.paint)
+  expect(second).toBe(head)
+  expect(third).toBe(first)
+  expect([clear, head]).not.toContain(first)
+  expect(head).not.toBe(clear)
+  await expect(table).toHaveCSS('border-radius', '0px')
 })
 
 test('表のセルの長い行内コードは、そのセルの中で折り返して全部読める', async ({ page }) => {

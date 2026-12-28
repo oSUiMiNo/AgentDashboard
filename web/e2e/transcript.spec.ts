@@ -1330,6 +1330,7 @@ test('表・コード・引用の直後の箇条書きは、段落と同じか�
         underHead: gap(made.lastElementChild!),
         lines: [...made.querySelectorAll('th, td')].map((cell) => getComputedStyle(cell).borderTopWidth),
         rows: rows.map((row) => paint(row.children[0])),
+        corner: getComputedStyle(made.querySelector('table')!).borderRadius,
         code: paint(made.querySelector('td code')!),
       }
       made.remove()
@@ -1341,9 +1342,11 @@ test('表・コード・引用の直後の箇条書きは、段落と同じか�
   expect(new Set(report.lines)).toEqual(new Set(['0px']))
   const clear = 'rgba(0, 0, 0, 0)'
   const [head, first, second, third] = report.rows
-  expect([first, third]).toEqual([clear, clear])
-  expect(head).not.toBe(clear)
+  expect(third).toBe(first)
   expect(second).toBe(head)
+  expect([clear, head]).not.toContain(first)
+  expect(head).not.toBe(clear)
+  expect(report.corner).toBe('0px')
   expect(report.code).not.toBe(second)
 })
 
