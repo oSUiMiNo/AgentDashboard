@@ -69,8 +69,9 @@ describe('セッション専用画面のレール', () => {
   })
 
   it('横並び（compact）のときだけ、区画そのものが面になる', () => {
-    expect(SESSION).toMatch(/data-rail-pane=\{compact \? '' : undefined\}/)
-    expect(SESSION).toMatch(/data-rail-title=\{compact \? 名前 : undefined\}/)
+    // 中身のある区画と無い区画で同じ属性を渡すので、まとめて1つの物に書いてある
+    expect(SESSION).toMatch(/'data-rail-pane': compact \? '' : undefined/)
+    expect(SESSION).toMatch(/'data-rail-title': compact \? 名前 : undefined/)
   })
 
   it('レールの直接の子のセッションの面に印を付ける', () => {
