@@ -25,6 +25,7 @@ import {
 } from '@/components/FolderBrowser/parts'
 import { useCopyAnswer } from '@/components/FolderBrowser/useCopyAnswer'
 import { useFolderTree } from '@/components/FolderBrowser/useFolderTree'
+import { moveInTree } from '@/lib/arrowFocus'
 import { branchesSettled, listingOf, rowScrollFor, 送り直しを見張る間, type Branch } from '@/lib/folderTree'
 import { dropListing } from '@/lib/folderListings'
 import {
@@ -1252,6 +1253,7 @@ function Tree({
           data-path={root}
           data-edge-fade-y=""
           className="flex min-h-0 flex-1 flex-col overflow-y-auto text-sm"
+          onKeyDown={(event) => moveInTree(event.currentTarget, event.nativeEvent)}
           // **一覧の余白は、その一覧のフォルダへ落とす。** 行の上は行が止めるので、
           // ここへ来るのは行と行の間・下の空き・空のフォルダの知らせの行
           onDragOver={(event) => 上に乗った(root, 根の書けるか, event)}

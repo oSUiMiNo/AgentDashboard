@@ -91,15 +91,19 @@ export function NameInput({
             return
           }
           if (event.key === 'Escape') {
+            event.preventDefault()
             確定した.current = true
             onCancel()
           }
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           if (確定した.current) {
             return
           }
-          onCancel()
+          確定した.current = true
+          const v = event.currentTarget.value.trim()
+          if (v === '' || v === initial) onCancel()
+          else onCommit(v)
         }}
       />
       {error !== undefined && (

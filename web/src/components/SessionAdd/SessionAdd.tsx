@@ -18,7 +18,7 @@
  * - 起動したら選択を捨てるので、**前回の選択が残って意図しないモードで起こす**ことがない
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PlusGlyph } from '@/components/ui/glyphs'
 import {
@@ -27,6 +27,7 @@ import {
   type PermissionMode,
 } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
+import { isImeKey } from '@/lib/useDialog'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 
@@ -73,6 +74,17 @@ const BYPASS_VALUE = 'bypassPermissions'
 
 export function SessionAdd({ host, project, compact = false }: Props) {
   const [open, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const starter = useRef<HTMLButtonElement>(null)
+  const toggled = useRef(false)
+  useLayoutEffect(() => {
+    if (toggled.current) (open ? starter : opener).current?.focus({ preventScroll: true })
+    toggled.current = false
+  }, [open])
+  const toggle = (next: boolean) => {
+    toggled.current = true
+    setOpen(next)
+  }
   const spawn = useWsStore((state) => state.spawn)
   const recall = useWsStore((state) => state.recall)
   const status = useWsStore((state) => state.status)
@@ -159,12 +171,21 @@ export function SessionAdd({ host, project, compact = false }: Props) {
     // 選択を捨てて既定へ戻す。次の1本を前回のモードで起こさないため
     setPicked(undefined)
     setPickedSession(FRESH)
-    setOpen(false)
+    toggle(false)
+  }
+  const cancel = () => {
+    setPicked(undefined)
+    // **選んだ会話も捨てる。** 残すと、次に開いたときに一覧が入れ替わっていても
+    // 前の選択が生きたままになる——その会話の履歴が消えていれば、選べない項目に
+    // したはずのものを「呼び戻す」で送れてしまう
+    setPickedSession(FRESH)
+    toggle(false)
   }
 
   if (!open) {
     return (
       <Button
+        ref={opener}
         type="button"
         data-testid="spawn-open"
         variant={compact ? 'ghost' : 'default'}
@@ -176,7 +197,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
         onClick={(event) => {
           // 枠の余白のクリック（＝画面を開く）と取り違えない
           event.stopPropagation()
-          setOpen(true)
+          toggle(true)
         }}
       >
         {/*
@@ -194,6 +215,13 @@ export function SessionAdd({ host, project, compact = false }: Props) {
   return (
     <div
       data-testid="spawn-panel"
+      data-arrows=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event.nativeEvent)) return
+        event.preventDefault()
+        event.stopPropagation()
+        cancel()
+      }}
       className="flex flex-wrap items-center gap-2"
       onClick={(event) => event.stopPropagation()}
     >
@@ -266,6 +294,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
         </label>
       )}
       <Button
+        ref={starter}
         type="button"
         data-testid="spawn-button"
         disabled={status !== 'open'}
@@ -280,14 +309,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
         variant="ghost"
         data-testid="spawn-cancel"
         className="px-2 py-0.5 text-xs"
-        onClick={() => {
-          setPicked(undefined)
-          // **選んだ会話も捨てる。** 残すと、次に開いたときに一覧が入れ替わっていても
-          // 前の選択が生きたままになる——その会話の履歴が消えていれば、選べない項目に
-          // したはずのものを「呼び戻す」で送れてしまう
-          setPickedSession(FRESH)
-          setOpen(false)
-        }}
+        onClick={cancel}
       >
         やめる
       </Button>

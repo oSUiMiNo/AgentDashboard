@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import { usePortalContainer } from '@/lib/pjtTabScope'
+import { useDialog } from '@/lib/useDialog'
 
 /**
  * 添付した画像を大きく見る窓。**入力欄と履歴で同じものを使う**
@@ -25,6 +26,8 @@ export function ImagePreview({
 }) {
   const [答え, set答え] = useState<string | null>(null)
   const 出し先 = usePortalContainer()
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialog(dialog, onClose)
 
   const コピーできる =
     typeof navigator !== 'undefined' &&
@@ -63,9 +66,11 @@ export function ImagePreview({
       />
       <div
         data-testid={testId}
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-label={`${name} を大きく見る`}
-        className="bg-background fixed inset-4 z-50 flex flex-col gap-2 rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:inset-y-10 sm:left-1/2 sm:w-[min(48rem,92vw)] sm:-translate-x-1/2"
+        className="bg-background fixed inset-4 z-50 outline-none flex flex-col gap-2 rounded-xl border p-3 shadow-xl sm:inset-x-auto sm:inset-y-10 sm:left-1/2 sm:w-[min(48rem,92vw)] sm:-translate-x-1/2"
       >
         <header className="flex shrink-0 items-center justify-between gap-2">
           <span className="min-w-0 truncate text-sm font-semibold">{name}</span>

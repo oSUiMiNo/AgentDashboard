@@ -12,6 +12,7 @@
  * 作らない。**
  */
 
+import { useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ago,
@@ -21,6 +22,7 @@ import {
   type RevivePlan,
 } from '@/lib/reviveBudget'
 import { LOCAL_HOST } from '@/lib/routes'
+import { useDialog } from '@/lib/useDialog'
 import { agentName, useSettingsStore } from '@/stores/settings'
 
 interface Props {
@@ -235,6 +237,8 @@ export function ReviveBudgetDialog({
   /** その宛先の呼び名。**引けなければ綴りをそのまま出す**（嘘をつかない） */
   const pc名 = (host: string): string =>
     agentName(agents, host === LOCAL_HOST ? null : host) ?? host
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialog(dialog, onCancel, '[data-testid="revive-budget-cancel"]')
   const 入る枚数 = plan.fitting.length
   const 題 = 見出し(plan)
   const 確かめられていない = plan.hosts.some((host) => host.unconfirmed !== null)
@@ -265,6 +269,8 @@ export function ReviveBudgetDialog({
       <div aria-hidden className="fixed inset-0 z-40 bg-black/60" />
       <div
         data-testid="revive-budget-dialog"
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-label={題}
         className="bg-background fixed inset-0 z-50 flex flex-col gap-3 overflow-y-auto p-4 sm:inset-x-auto sm:inset-y-16 sm:left-1/2 sm:w-[min(34rem,90vw)] sm:-translate-x-1/2 sm:rounded-xl sm:border sm:shadow-xl"

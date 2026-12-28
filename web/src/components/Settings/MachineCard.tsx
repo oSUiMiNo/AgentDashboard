@@ -25,10 +25,11 @@
  * 失敗として出すと嘘になるので、**分からないときは分からないと出す**（§10-2）。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { LOCAL_HOST } from '@/lib/routes'
 import { formatDateTime } from '@/lib/time'
+import { useDialog } from '@/lib/useDialog'
 import {
   fetchCompactView,
   gib,
@@ -56,12 +57,16 @@ interface ConfirmProps {
  * 数で見せる。
  */
 function CompactConfirm({ view, onCancel, onRun }: ConfirmProps) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialog(dialog, onCancel, '[data-testid="machine-compact-cancel"]')
   return (
     <>
       {/* 暗い幕。**押しても閉じない**——取り違えて落とすほうが痛い */}
       <div aria-hidden className="fixed inset-0 z-40 bg-black/60" />
       <div
         data-testid="machine-compact-confirm"
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-label="縮めると、走っている claude が全部落ちます"
         className="bg-background fixed inset-0 z-50 flex flex-col gap-3 overflow-y-auto p-4 sm:inset-x-auto sm:inset-y-16 sm:left-1/2 sm:w-[min(34rem,90vw)] sm:-translate-x-1/2 sm:rounded-xl sm:border sm:shadow-xl"

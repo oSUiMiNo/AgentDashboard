@@ -200,6 +200,29 @@ describe('列の中身', () => {
     expect(document.activeElement).toBe(行('gamma'))
   })
 
+  it('キーで入った行は、Delete で閉じて次の行へ焦点が移り、Ctrl+Shift+↑↓ で並びを変え、Home と End で端へ行く', async () => {
+    await 三つ開く()
+    const names = () => screen.getAllByTestId('pjt-tab').map((tab) => tab.querySelector('.pjt-name')?.textContent)
+    const before = names()
+    const last = before.at(-1)!
+    act(() => 行(last).focus())
+    await act(async () => void fireEvent.keyDown(行(last), { key: 'ArrowUp', ctrlKey: true, shiftKey: true }))
+    expect(names()).toEqual([before[0], last, before[1]])
+    expect(document.activeElement).toBe(行(last))
+    fireEvent.keyDown(行(last), { key: 'End' })
+    expect(document.activeElement).toBe(行(before[1]!))
+    fireEvent.keyDown(行(before[1]!), { key: 'Home' })
+    expect(document.activeElement).toBe(screen.getByTestId('pjt-tabs-home'))
+    act(() => 行(before[0]!).focus())
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      return selector === ':focus-visible' ? this === document.activeElement : this.webkitMatchesSelector(selector)
+    })
+    await act(async () => void fireEvent.keyDown(行(before[0]!), { key: 'Delete' }))
+    vi.mocked(Element.prototype.matches).mockRestore()
+    expect(names()).toEqual([last, before[1]])
+    expect(document.activeElement).toBe(行(last))
+  })
+
   it('指の長押しのあと離しても移らない。短く叩けば移る', async () => {
     await 三つ開く()
     vi.useFakeTimers()

@@ -119,7 +119,7 @@ describe.each(宛先たち)('メモの面（%s宛て）', (名, target) => {
     expect(screen.getAllByTestId('memo-bubble')).toHaveLength(2)
   })
 
-  it('3つのボタンは onMouseDown で押す（onClick では効かない）', () => {
+  it('3つのボタンは、マウスは押した瞬間に1回だけ、キーと読み上げの押しでも効く', () => {
     const memoCheck = 送れた()
     useWsStore.setState({ memoCheck })
     replaceMemos(target, [memo('あ')])
@@ -129,18 +129,16 @@ describe.each(宛先たち)('メモの面（%s宛て）', (名, target) => {
 
     const 片付ける = screen.getByTestId('memo-check')
 
-    /*
-      **`onClick` で押しても何も起きないことを、先に見る。**
+    // マウスは押した瞬間（焦点が外れて面が閉じる前）に効き、続く click では効かない
+    expect(fireEvent.mouseDown(片付ける)).toBe(false)
+    expect(memoCheck).toHaveBeenCalledTimes(1)
+    fireEvent.click(片付ける, { detail: 1 })
+    expect(memoCheck).toHaveBeenCalledTimes(1)
 
-      これが「`onMouseDown` で拾っている」ことの担保である。`onClick` に直すと
-      **この行が落ちる**——重ねた面では、押す前に焦点が外れて面が閉じ、
-      押したはずのボタンが消えるため（`SlashMenu` の先例）。
-    */
-    fireEvent.click(片付ける)
-    expect(memoCheck).not.toHaveBeenCalled()
-
-    fireEvent.mouseDown(片付ける)
-    expect(memoCheck).toHaveBeenCalledWith('あ', true)
+    // キー（Enter・Space）と読み上げの押しは、mousedown なしの click で来る
+    fireEvent.click(片付ける, { detail: 0 })
+    expect(memoCheck).toHaveBeenCalledTimes(2)
+    expect(memoCheck).toHaveBeenLastCalledWith('あ', true)
   })
 
   it('チェック済みを押すと、外す側で送る', () => {

@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './inlineImages.css'
 import App from './App.tsx'
+import { installArrowFocus } from '@/lib/arrowFocus'
+import { installImeGuard } from '@/lib/imeGuard'
 import { installClientLogs, reactErrorHandlers } from '@/lib/clientLogs'
 import { installEdgeFades } from '@/lib/edgeFade'
 import { installOverlayScroll } from '@/lib/overlayScroll'
@@ -19,6 +21,8 @@ const root = document.getElementById('root')!
 */
 installEdgeFades(document.body)
 installOverlayScroll()
+installArrowFocus()
+installImeGuard()
 
 createRoot(root, reactErrorHandlers()).render(
   <StrictMode>

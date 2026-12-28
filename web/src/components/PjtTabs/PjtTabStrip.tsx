@@ -9,6 +9,8 @@ import { Link, useLocation, useNavigate } from 'react-router'
 
 import { GridGlyph } from '@/components/ui/glyphs'
 import { projectDisplayName } from '@/lib/path'
+import { composerBusyIn } from '@/lib/composerBusy'
+import { moveItem } from '@/lib/reorder'
 import { cardIdFromPath, HARNESS, HOME, projectPath } from '@/lib/routes'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useReorder } from '@/lib/useReorder'
@@ -123,6 +125,13 @@ function Column({ overlay }: { overlay: boolean }) {
     row.scrollIntoView?.({ block: 'nearest' })
   }, [activeKey, tabs.length])
 
+  const moved = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const key = moved.current
+    moved.current = null
+    if (key !== null) list.current?.querySelector<HTMLElement>(`[data-pjt-key="${CSS.escape(key)}"] [data-pjt-row]`)?.focus()
+  }, [tabs])
+
   const select = useStableCallback((key: string) => {
     const tab = byKey.get(key)
     usePjtTabs.getState().setDrawer(false)
@@ -151,13 +160,32 @@ function Column({ overlay }: { overlay: boolean }) {
     else if (keyOf(tab) !== activeKey) openPjtPage(pathOf(tab))
   }
 
-  const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+  const onKeys = (event: KeyboardEvent<HTMLElement>) => {
     const row = (event.target as Element).closest<HTMLElement>('[data-pjt-row]')
-    if (step === 0 || row === null) return
-    event.preventDefault()
+    if (row === null || event.altKey || event.metaKey) return
     const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-pjt-row]')]
-    rows[rows.indexOf(row) + step]?.focus()
+    const at = rows.indexOf(row)
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    const key = row.closest<HTMLElement>('[data-pjt-key]')?.dataset.pjtKey
+    if (event.ctrlKey && event.shiftKey) {
+      const from = key === undefined ? -1 : reorder.order.indexOf(key)
+      if (step === 0 || from < 0) return
+      event.preventDefault()
+      usePjtTabs.getState().reorder(moveItem(reorder.order, from, from + step))
+      moved.current = key ?? null
+      return
+    }
+    if (event.ctrlKey || event.shiftKey) return
+    if ((event.key === 'Delete' || event.key === 'Backspace') && key !== undefined && row.matches(':focus-visible')) {
+      event.preventDefault()
+      if (composerBusyIn(key) === 0) rows[at + 1]?.focus()
+      row.parentElement?.querySelector<HTMLElement>('[data-testid="pjt-tab-close"]')?.click()
+      return
+    }
+    const to = step !== 0 ? rows[at + step] : event.key === 'Home' ? rows[0] : event.key === 'End' ? rows.at(-1) : undefined
+    if (step === 0 && to === undefined) return
+    event.preventDefault()
+    to?.focus()
   }
 
   return (
@@ -169,7 +197,7 @@ function Column({ overlay }: { overlay: boolean }) {
       data-next={sidebar ? 'raised' : undefined}
       className="pjt-col"
       style={{ '--pjt-col-w': `${width}px` } as CSSProperties}
-      onKeyDown={moveFocus}
+      onKeyDown={onKeys}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
       }}

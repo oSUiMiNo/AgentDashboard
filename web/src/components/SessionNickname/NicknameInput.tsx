@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+
 import { NICKNAME_MAX_CHARS } from '@/lib/protocol'
 
 /**
@@ -6,7 +8,7 @@ import { NICKNAME_MAX_CHARS } from '@/lib/protocol'
  * # なぜ部品にするのか
  *
  * 名前は**カードの小窓**と**セッションの帯**の両方から付けられる。打ち込みの決まり
- * ——上限・改行を弾く・Escape でやめる・外れたらやめる・キーを外へ漏らさない——を
+ * ——上限・改行を弾く・Escape でやめる・外れたら確定する（空か、変えていなければやめる）・キーを外へ漏らさない——を
  * 2箇所に書くと、片方だけ直したときに**同じ操作が場所によって違う振る舞い**になる。
  *
  * **置き場所は各自に残す。** 小窓は器そのものが `<button>` なので絶対配置の兄弟に
@@ -26,10 +28,12 @@ export function NicknameInput({
 }: {
   value: string
   onChange: (next: string) => void
-  /** やめる（Escape ／ 欄から外れる）。呼ぶ側は下書きを捨てる */
+  /** やめる（Escape ／ 変えずに欄から外れる）。呼ぶ側は下書きを捨てる */
   onCancel: () => void
   className?: string
 }) {
+  const first = useRef(value)
+  const done = useRef(false)
   return (
     <input
       data-testid="nickname-input"
@@ -43,9 +47,18 @@ export function NicknameInput({
         // **キーを外へ漏らさない。** 帯の下には端末が居るので、漏らすと
         // 打った文字がそのまま claude へ飛ぶ
         event.stopPropagation()
-        if (event.key === 'Escape') onCancel()
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing) done.current = true
+        if (event.key !== 'Escape') return
+        done.current = true
+        onCancel()
       }}
-      onBlur={onCancel}
+      onBlur={(event) => {
+        if (done.current) return
+        done.current = true
+        const next = value.trim()
+        if (next === '' || next === first.current.trim()) onCancel()
+        else event.currentTarget.form?.requestSubmit()
+      }}
       className={
         className ??
         'border-border bg-card text-foreground w-full rounded-[3px] border px-1 py-0.5 text-xs'

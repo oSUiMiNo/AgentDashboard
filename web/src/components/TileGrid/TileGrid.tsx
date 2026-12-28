@@ -9,7 +9,7 @@
  * まとまりの組み立てと並びの安定は [`@/stores/sessions`] が持つ。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { useReorder, type Scroller } from '@/lib/useReorder'
 
@@ -48,8 +48,9 @@ import {
   useReviveTargets,
   useTomlAccounts,
 } from '@/stores/sessions'
+import { moveFocusByArrow } from '@/lib/arrowFocus'
 import { saveProjectOrder } from '@/stores/projects'
-import { clearSelection, getSelection, unselect, useSelection } from '@/stores/selection'
+import { clearSelection, getSelection, isSelected, restoreSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
 import { PJTを消す, 枠のセッション } from '@/lib/projectRemove'
@@ -105,6 +106,18 @@ export function 移動の文言(名前: string, 並び: readonly string[], 添�
     return `「${名前}」を末尾へ移動しました（「${前}」の後ろ）`
   }
   return `「${名前}」を移動しました`
+}
+
+const TILE = '[data-testid="session-tile"]'
+
+function moveBetweenTiles(event: ReactKeyboardEvent) {
+  const from = event.target
+  if (!moveFocusByArrow(event.nativeEvent) || !(from instanceof HTMLElement)) return
+  const left = from.dataset.cardId
+  const next = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.cardId : undefined
+  if (left !== undefined && next !== undefined && getSelection().ids.length === 1 && isSelected('card', left)) {
+    restoreSelection({ kind: 'card', ids: [next] })
+  }
 }
 
 export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
@@ -935,7 +948,12 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
           {filter === null ? text.emptyList : text.emptyFiltered(filter)}
         </p>
       ) : (
-        <div data-testid="tile-grid" className="flex flex-col gap-4">
+        <div
+          data-testid="tile-grid"
+          data-arrows={TILE}
+          onKeyDown={moveBetweenTiles}
+          className="flex flex-col gap-4"
+        >
           {並び.map((group) => (
             <ProjectGroup
               // 鍵は（PC, パス）の組（設計§13）。パスだけだと別の PC の同名 PJT と衝突する

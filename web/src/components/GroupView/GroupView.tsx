@@ -33,7 +33,7 @@
  * 完結する。配置を選んだ理由そのものなので、右側の横並びには手を入れていない。
  */
 
-import { memo, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
@@ -43,6 +43,7 @@ import { useFilesPanel } from '@/lib/filesPanel'
 import { useSnapToFile } from '@/lib/snapToFile'
 import { projectDisplayName } from '@/lib/path'
 import { saveCardOrder, useProjectCards } from '@/stores/sessions'
+import { moveItem } from '@/lib/reorder'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
 import { useRailPanes } from '@/lib/useRailPanes'
@@ -68,6 +69,7 @@ const GroupPane = memo(function GroupPane({
   body,
   bind,
   itemRef,
+  onStep,
   dragging,
   reordering,
 }: {
@@ -75,6 +77,7 @@ const GroupPane = memo(function GroupPane({
   body: boolean
   bind: ReturnType<typeof useReorder<string>>['bind']
   itemRef: ReturnType<typeof useReorder<string>>['itemRef']
+  onStep: (cardId: string, delta: -1 | 1) => void
   dragging: boolean
   reordering: boolean
 }) {
@@ -92,10 +95,11 @@ const GroupPane = memo(function GroupPane({
       handle={
         <ReorderHandle
           kind="card"
-          label="このセッションを掴んで並べ替える"
+          label="このセッションを掴んで並べ替える（矢印キーでも動く）"
           {...bind(cardId)}
           // 掴まずに離したら選ぶ（設計§4-4 の保険）
           onTap={() => toggleSelect('card', cardId)}
+          onStep={(delta) => onStep(cardId, delta)}
         />
       }
       rootRef={rootRef}
@@ -135,6 +139,26 @@ export function GroupView({ host, project }: Props) {
       return reason
     }),
   })
+  const stepped = useRef<string | null>(null)
+  const step = useStableCallback((cardId: string, delta: -1 | 1) => {
+    const at = cards.indexOf(cardId)
+    const next = moveItem(cards, at, at + delta)
+    if (next === cards) {
+      return
+    }
+    stepped.current = cardId
+    void saveCardOrder(host, project, next).then(setOrderError)
+  })
+  useLayoutEffect(() => {
+    const id = stepped.current
+    stepped.current = null
+    if (id === null) {
+      return
+    }
+    const pane = railRef.current?.querySelector(`[data-card-id="${CSS.escape(id)}"]`)
+    pane?.querySelector<HTMLElement>('[data-testid="reorder-handle"]')?.focus({ preventScroll: true })
+    pane?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [cards])
   /*
     **端末の上のホイールも、このレールへ渡す**（`lib/useRailPan.ts`）。端末を包む箱は
     自前で `overflowX: auto` を持つので、手渡しが無いと**端末の中身だけが横へ動く**。
@@ -336,6 +360,7 @@ export function GroupView({ host, project }: Props) {
                 body={built(cardId)}
                 bind={bind}
                 itemRef={itemRef}
+                onStep={step}
                 dragging={dragging === cardId}
                 reordering={reordering}
               />

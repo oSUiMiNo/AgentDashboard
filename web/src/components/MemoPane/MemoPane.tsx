@@ -56,6 +56,7 @@ import { splitMemos, useMemos } from '@/stores/memos'
 import { useWsStore } from '@/stores/ws'
 import { MemoEditor } from './MemoEditor'
 import { useKeptEffect, usePjtScreenKey } from '@/lib/pjtTabScope'
+import { pressable } from '@/lib/pressable'
 
 /**
  * 掃く先。**全体メモは `null`（サーバの記録）、セッションメモはその PC。**
@@ -621,7 +622,8 @@ export function MemoPane({
 /**
  * 吹き出し1つ。
  *
- * **3つのボタンは `onMouseDown` ＋ `preventDefault()` で押す**（設計§6-6）。
+ * **3つのボタンは `pressable`（マウスは `onMouseDown` ＋ `preventDefault()`、キーと
+ * 読み上げは `onClick`）で押す**（設計§6-6）。
  * `onClick` だと、その前に入力欄から焦点が外れて面が閉じ、**押したはずのボタンが
  * 消える**——`Composer/SlashMenu.tsx` に理由付きの先例がある。
  *
@@ -744,11 +746,10 @@ function MemoBubble({
               <button
                 type="button"
                 data-testid="memo-outside-take"
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   // **書きかけを捨てて閉じる。** 閉じれば外の内容がそのまま出る
                   on閉じる()
-                }}
+                })}
                 className="text-muted-foreground hover:text-foreground text-xs underline"
               >
                 {外を取る札(知らせ)}
@@ -756,11 +757,10 @@ function MemoBubble({
               <button
                 type="button"
                 data-testid="memo-outside-keep"
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   // **断りだけを消す。** 直しているものには触らない（後勝ち＝§7-7）
                   set見送った印(直している.外の印)
-                }}
+                })}
                 className="text-muted-foreground hover:text-foreground text-xs underline"
               >
                 書きかけを残す
@@ -801,8 +801,7 @@ function MemoBubble({
               <button
                 type="button"
                 data-testid="memo-remove-confirm"
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   if (!memoRemove(memo.id)) {
                     set送れなかった(送れていない文言)
                     return
@@ -817,17 +816,16 @@ function MemoBubble({
                     言い出す。** E2E で踏んだ。
                   */
                   on閉じる()
-                }}
+                })}
                 className="text-destructive text-xs"
               >
                 消す
               </button>
               <button
                 type="button"
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   set消す確認(false)
-                }}
+                })}
                 className="text-muted-foreground text-xs"
               >
                 やめる
@@ -837,10 +835,9 @@ function MemoBubble({
             <button
               type="button"
               data-testid="memo-remove"
-              onMouseDown={(event) => {
-                event.preventDefault()
+              {...pressable(() => {
                 set消す確認(true)
-              }}
+              })}
               className="text-muted-foreground hover:text-destructive text-xs"
             >
               消す
@@ -853,10 +850,9 @@ function MemoBubble({
               ——付けないと、確認が開いている間は文字で指せない（E2E で踏んだ）
             */
             data-testid="memo-edit-cancel"
-            onMouseDown={(event) => {
-              event.preventDefault()
+            {...pressable(() => {
               on閉じる()
-            }}
+            })}
             className="text-muted-foreground ml-auto text-xs"
           >
             やめる
@@ -938,10 +934,9 @@ function MemoBubble({
             data-testid="memo-copy"
             title="この吹き出しをコピー"
             aria-label="この吹き出しをコピー"
-            onMouseDown={(event) => {
-              event.preventDefault()
+            {...pressable(() => {
               void 写す(body.markdown)
-            }}
+            })}
             className="text-muted-foreground hover:text-foreground text-xs"
           >
             コピー
@@ -953,13 +948,12 @@ function MemoBubble({
                 data-testid="memo-edit"
                 title="この吹き出しを直す"
                 aria-label="この吹き出しを直す"
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   // **前に見送った印を持ち越さない。** 持ち越すと、開き直した
                   // ときに同じ変化を二度と知らせない
                   set見送った印(null)
                   on直す()
-                }}
+                })}
                 className="text-muted-foreground hover:text-foreground text-xs"
               >
                 直す
@@ -969,14 +963,13 @@ function MemoBubble({
                 data-testid="memo-check"
                 title={チェック済み ? '戻す' : '片付ける'}
                 aria-label={チェック済み ? '戻す' : '片付ける'}
-                onMouseDown={(event) => {
-                  event.preventDefault()
+                {...pressable(() => {
                   if (!memoCheck(memo.id, !チェック済み)) {
                     set送れなかった(送れていない文言)
                     return
                   }
                   set送れなかった(null)
-                }}
+                })}
                 className="text-muted-foreground hover:text-foreground text-xs"
               >
                 {チェック済み ? '戻す' : '片付ける'}
@@ -1020,10 +1013,9 @@ function MemoBubble({
           <button
             type="button"
             aria-label="閉じる"
-            onMouseDown={(event) => {
-              event.preventDefault()
+            {...pressable(() => {
               set写せなかった値(null)
-            }}
+            })}
             className="text-muted-foreground shrink-0"
           >
             ✕

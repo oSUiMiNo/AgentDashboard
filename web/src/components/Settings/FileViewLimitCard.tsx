@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { useDialog } from '@/lib/useDialog'
 import {
   FILE_VIEW_LIMIT_HASH,
   formatLimit,
@@ -265,8 +266,8 @@ function 本体({
  * 上限を上げる前の確認（設計§9-2）。
  *
  * 器は `MachineCard.tsx` の `CompactConfirm`（＝`ReviveBudgetDialog` の写し。このアプリで
- * 唯一のダイアログの形）を写した。**新しい部品の型を作らない。** 写し元が持たない
- * Esc の取り消しと、取り消しへの焦点だけを足した。
+ * 唯一のダイアログの形）を写した。**新しい部品の型を作らない。** Esc・焦点・Tab の
+ * 閉じ込めは、どの窓も `lib/useDialog.ts` が持つ。
  */
 function FileViewLimitConfirm({
   候補,
@@ -279,15 +280,8 @@ function FileViewLimitConfirm({
   取り消す: () => void
   進む: () => void
 }) {
-  useEffect(() => {
-    const 押した = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        取り消す()
-      }
-    }
-    globalThis.addEventListener('keydown', 押した)
-    return () => globalThis.removeEventListener('keydown', 押した)
-  }, [取り消す])
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialog(dialog, 取り消す, '[data-testid="file-view-limit-confirm-cancel"]')
 
   const 段 = 候補.段[候補.何段目]
   const 最後 = 候補.何段目 + 1 >= 候補.段.length
@@ -304,6 +298,8 @@ function FileViewLimitConfirm({
       <div
         data-testid="file-view-limit-confirm"
         data-step={段}
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-label={見出し}
         className="bg-background fixed inset-0 z-50 flex flex-col gap-3 overflow-y-auto p-4 sm:inset-x-auto sm:top-16 sm:bottom-auto sm:max-h-[calc(100dvh-8rem)] sm:left-1/2 sm:w-[min(34rem,90vw)] sm:-translate-x-1/2 sm:rounded-xl sm:border sm:shadow-xl"
@@ -337,7 +333,6 @@ function FileViewLimitConfirm({
             size="sm"
             variant="ghost"
             data-testid="file-view-limit-confirm-cancel"
-            autoFocus
             onClick={取り消す}
           >
             やめる

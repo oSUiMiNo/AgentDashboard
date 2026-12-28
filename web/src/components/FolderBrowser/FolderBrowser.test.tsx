@@ -1835,6 +1835,29 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       );
     });
 
+    it("打ちかけで欄を離れたら、その名前で作る。空のまま離れたら、何も作らずに消える", async () => {
+      口([{ name: "MyDocs", kind: "dir", writable: true }]);
+      置く();
+      const 作成の数 = () => 問い.filter((each) => each.method === "POST").length;
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-dir"));
+      fireEvent.blur(await screen.findByTestId("folder-name-input"));
+      await waitFor(() =>
+        expect(screen.queryByTestId("folder-name-input")).toBeNull(),
+      );
+      expect(作成の数()).toBe(0);
+
+      await メニューを開く(await 行の名("MyDocs"));
+      await userEvent.click(screen.getByTestId("folder-menu-new-dir"));
+      const 入力 = await screen.findByTestId("folder-name-input");
+      await userEvent.type(入力, "打ちかけ");
+      fireEvent.blur(入力);
+      await waitFor(() => expect(作成の数()).toBe(1));
+      const 送った = 問い.find((each) => each.method === "POST");
+      expect(new URL(送った!.url, "http://x").searchParams.get("name")).toBe("打ちかけ");
+    });
+
     it("余白から作るときは、見えている最後の行のフォルダの中に作る（利用者の指摘 2026-12-01）", async () => {
       口([{ name: "docs", kind: "dir", writable: true }], true, {
         [`${ROOT}/docs`]: [{ name: "a.md", kind: "file", writable: true }],

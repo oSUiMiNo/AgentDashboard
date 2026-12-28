@@ -285,3 +285,20 @@ describe('落とし先をホバーで検出していない', () => {
     expect(moves).toEqual([])
   })
 })
+
+describe('キーで動かす', () => {
+  it('つまみに焦点があるとき、矢印で1つずつ動き、修飾キーつきでは動かない。押すと選ぶ', () => {
+    const steps: number[] = []
+    let taps = 0
+    render(
+      <ReorderHandle label="つまみ" kind="card" onGrab={() => {}} onMove={() => {}} onDrop={() => {}} onStep={(delta) => steps.push(delta)} onTap={() => taps++} />,
+    )
+    const handle = screen.getByTestId('reorder-handle')
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) fireEvent.keyDown(handle, { key })
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true })
+    expect(steps).toEqual([1, 1, -1, -1])
+    fireEvent.click(handle, { detail: 0 })
+    fireEvent.click(handle, { detail: 1 })
+    expect(taps).toBe(1)
+  })
+})

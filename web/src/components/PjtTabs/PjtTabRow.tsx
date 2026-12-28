@@ -106,8 +106,9 @@ export const PjtTabRow = memo(function PjtTabRow({
         className="pjt-tab-main"
         data-pjt-row=""
         tabIndex={tabIndex}
-        title={[name, project, pc, state && STATE_WORD[state]].filter(Boolean).join('\n')}
+        title={[name, project, pc, state && STATE_WORD[state], '並べ替え：Ctrl+Shift+↑ ↓　閉じる：Delete'].filter(Boolean).join('\n')}
         aria-current={selected ? 'page' : undefined}
+        aria-keyshortcuts="Delete Backspace Control+Shift+ArrowUp Control+Shift+ArrowDown"
         onFocus={() => onFocus(tabKey)}
         onClick={(event) => {
           if (wantsNewTab(event)) openNewTab(path(tabKey))

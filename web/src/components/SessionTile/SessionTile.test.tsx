@@ -1637,6 +1637,24 @@ describe('SessionTile の名前（利用者が付けたもの）', () => {
     expect(setNickname).not.toHaveBeenCalled()
     expect(screen.queryByTestId('nickname-input')).toBeNull()
   })
+
+  it('打ちかけで欄を離れても、打った名前は消えずに付く。変えていなければ何も送らない', async () => {
+    const setNickname = vi.fn()
+    useWsStore.setState({ setNickname })
+    renderTile(meta({ nickname: 'もとの名前' }))
+
+    await userEvent.click(screen.getByTestId('nickname-edit'))
+    fireEvent.blur(screen.getByTestId('nickname-input'))
+    expect(setNickname).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('nickname-input')).toBeNull()
+
+    await userEvent.click(screen.getByTestId('nickname-edit'))
+    await userEvent.clear(screen.getByTestId('nickname-input'))
+    await userEvent.type(screen.getByTestId('nickname-input'), '打ちかけ')
+    fireEvent.blur(screen.getByTestId('nickname-input'))
+    expect(setNickname).toHaveBeenCalledExactlyOnceWith(CARD, '打ちかけ')
+    expect(screen.queryByTestId('nickname-input')).toBeNull()
+  })
 })
 
 /**

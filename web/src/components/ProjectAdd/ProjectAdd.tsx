@@ -42,6 +42,7 @@ import { mouseMoved } from '@/lib/pointer'
 import type { ProjectKind } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
 import { sectionText } from '@/lib/sectionText'
+import { useDialog } from '@/lib/useDialog'
 import { getSessions } from '@/stores/sessions'
 import { hasProject, useProjects } from '@/stores/projects'
 import { useSettingsStore } from '@/stores/settings'
@@ -93,6 +94,8 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
   const isHarness = kind === 'harness'
   const agents = useSettingsStore((state) => state.settings.agents)
   const projects = useProjects()
+  const dialog = useRef<HTMLDivElement>(null)
+  useDialog(dialog, onClose, '[data-testid="project-add-path"]')
   const [typed, setTyped] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -395,6 +398,12 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
       return
     }
+    if (event.key === 'Escape' && typed !== '') {
+      event.preventDefault()
+      setTyped('')
+      setSelectedPath(null)
+      return
+    }
     if (event.key === 'ArrowDown' && results.length > 0) {
       event.preventDefault()
       // 既定は先頭が選ばれている。↓は「1つ下」へ（消えたときは先頭へ戻す）
@@ -488,6 +497,8 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
       <div aria-hidden className="fixed inset-0 z-40 bg-black/60" />
       <div
         data-testid="project-add-sheet"
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-label={text.addTitle}
         /*

@@ -360,6 +360,17 @@ describe('過去のセッションから起こす', () => {
     expect(picker.textContent).toContain('2本目')
   })
 
+  it('開くと起動のボタンに焦点が入り、Esc で閉じて元のボタンへ戻る', async () => {
+    過去を返す([])
+    render(<SessionAdd host="local" project={PROJECT} />)
+    await userEvent.click(screen.getByTestId('spawn-open'))
+    expect(screen.getByTestId('spawn-button')).toHaveFocus()
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('spawn-panel')).toBeNull()
+    expect(screen.getByTestId('spawn-open')).toHaveFocus()
+  })
+
   it('過去が1本も無ければ、選ぶところ自体を出さない', async () => {
     過去を返す([])
     render(<SessionAdd host="local" project={PROJECT} />)

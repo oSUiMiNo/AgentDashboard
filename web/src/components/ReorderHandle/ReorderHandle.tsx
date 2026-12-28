@@ -93,9 +93,13 @@ interface Props {
    * ここは端末と取り合わない。
    */
   onTap?: () => void
+  /** キーで1つ隣へ動かす。**つまみに焦点があるときの ← → ↑ ↓** */
+  onStep?: (delta: -1 | 1) => void
 }
 
-export function ReorderHandle({ label, kind, onGrab, onMove, onDrop, onTap }: Props) {
+const STEP: Record<string, -1 | 1> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }
+
+export function ReorderHandle({ label, kind, onGrab, onMove, onDrop, onTap, onStep }: Props) {
   // **幅では判定しない**（`lib/pointer.ts` 冒頭）。タッチ対応 PC も折りたたみもある
   const coarse = useCoarsePointer()
   const [dragging, setDragging] = useState(false)
@@ -145,6 +149,22 @@ export function ReorderHandle({ label, kind, onGrab, onMove, onDrop, onTap }: Pr
       className="grid shrink-0 cursor-grab place-items-center rounded text-slate-500 hover:text-slate-200 active:cursor-grabbing"
       // 当たり判定は指かマウスかで変わるので、クラスではなく素のスタイルで渡す
       style={{ ...GRIP_STYLE, minWidth: `${hit}px`, minHeight: `${hit}px` }}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+          return
+        }
+        const delta = STEP[event.key]
+        if (delta !== undefined && onStep !== undefined) {
+          event.preventDefault()
+          event.stopPropagation()
+          onStep(delta)
+        }
+      }}
+      onClick={(event) => {
+        if (event.detail === 0) {
+          onTap?.()
+        }
+      }}
       onPointerDown={(event) => {
         /*
           **マウスは主ボタンでしか掴まない。**

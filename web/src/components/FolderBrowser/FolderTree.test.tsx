@@ -359,7 +359,7 @@ describe("展開と畳み", () => {
     }
   });
 
-  it("キーボードでは、フォルダの行は Enter と Space で展開・畳みをし、ファイルの行は Enter で開いて Space では開かない", async () => {
+  it("キーボードでは、フォルダの行は Enter と Space で展開・畳みをし、ファイルの行は Enter でも Space でも開く", async () => {
     偽の口(基本);
     const { onPickFile } = 置く();
     const MyDocs = await 出るまで(`${ROOT}/MyDocs`);
@@ -379,9 +379,9 @@ describe("展開と畳み", () => {
     const ファイル = 要る行(`${ROOT}/計画.md`);
     ファイル.focus();
     await userEvent.keyboard(" ");
-    expect(onPickFile).not.toHaveBeenCalled();
-    await userEvent.keyboard("{Enter}");
     expect(onPickFile).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Enter}");
+    expect(onPickFile).toHaveBeenCalledTimes(2);
     expect(onPickFile).toHaveBeenCalledWith(`${ROOT}/計画.md`);
   });
 
