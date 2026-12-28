@@ -287,7 +287,8 @@ pub enum ClientMessage {
     /// `backspace`・`delete`・`home`・`end`・`pageup`・`pagedown`・`1`〜`9`・`ctrl+a`〜`ctrl+z`
     /// （`c`・`d`・`g`・`z` は断る）・`text:<1〜64文字。制御文字は断る>`・`pick:<行の文>`・
     /// `pick@<配った text の何行目か（0始まり）>:<行の文>`・`decide@<行>:<行の文>`（着いたら
-    /// Enter まで押す）・`toggle@<行>:<行の文>`（着いたら Space まで押す）のどれか。
+    /// Enter まで押す）・`toggle@<行>:<行の文>`（着いたら Space まで押す）・`stop@<行>:<行の文>`
+    /// （着いたら x まで押す）・`session@<行>:<行の文>`（着いたら s まで押す）のどれか。
     RelayKey {
         card_id: CardId,
         key: String,

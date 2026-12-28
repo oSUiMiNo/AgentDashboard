@@ -46,8 +46,14 @@ export function toolOutputOf(result: unknown): ToolOutput | null {
   }
 }
 
-export function toolInputCopyOf(input: unknown): string {
+const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookRead', 'NotebookEdit'])
+
+export function toolInputCopyOf(name: string, input: unknown): string {
   if (isRecord(input) && typeof input.command === 'string') return input.command
+  if (isRecord(input) && FILE_TOOLS.has(name)) {
+    const path = input.file_path ?? input.notebook_path
+    if (typeof path === 'string') return path
+  }
   return typeof input === 'string' ? input : JSON.stringify(input, null, 2)
 }
 

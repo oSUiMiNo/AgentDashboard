@@ -3,8 +3,18 @@ import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurfac
 import { RunningRing } from '@/components/ui/RunningRing'
 import type { RelaySpan } from '@/lib/protocol'
 import { CHECKED, spansOfLine, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
-import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
-import { isSettings, labelOf, settingNameOf, settingValueOf, sourceWordsOf, wordsOf, type Label } from './relayWords'
+import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, RelayTaskDetail, isPlainText, pairsOf, qrOf } from './RelayScreenText'
+import {
+  isSettings,
+  isTaskDetail,
+  labelOf,
+  settingNameOf,
+  settingValueOf,
+  sourceWordsOf,
+  stateWordsOf,
+  wordsOf,
+  type Label,
+} from './relayWords'
 
 export interface LineRows {
   lines: ReadonlySet<number>
@@ -59,10 +69,10 @@ const ANY_TOOL = /^\*(?= · |$)/u
 const PLAIN_COMMAND = /(?:^| · )command$/u
 
 
-function cellsOf(line: string): [Label, Label] {
+function cellsOf(line: string, userNamed: boolean): [Label, Label] {
   const marked = line.replace(CURSOR_MARK, '').trim()
   if (CHECKED.test(marked)) {
-    const [name, value] = cellsOf(marked.replace(CHECKED, ''))
+    const [name, value] = cellsOf(marked.replace(CHECKED, ''), userNamed)
     return [{ ...name, badge: '選択中' }, value]
   }
   const text = marked.replace(UNCHECKED, '')
@@ -75,8 +85,11 @@ function cellsOf(line: string): [Label, Label] {
   const [name, ...rest] = text.split(/\s{2,}/u)
   const earlier = /^Earlier in this session \((\d+)\)$/u.exec(name)
   if (earlier) return [{ name: 'この会話の前の作業', badge: earlier[1] }, { name: '' }]
-  const values = TASK.test(line.trimEnd()) ? rest.map((value) => value.replace(/ \((\w+)\)$/u, ' $1')) : rest
-  return [labelOf(wordsOf(name)), labelOf(values.map(valueWordsOf).join(' '))]
+  if (TASK.test(line.trimEnd())) {
+    const values = rest.map((value) => stateWordsOf(value.replace(/ \((\w+)\)$/u, ' $1')))
+    return [{ name }, labelOf(values.map(valueWordsOf).join(' '))]
+  }
+  return [userNamed ? { name } : labelOf(wordsOf(name)), labelOf(rest.map(valueWordsOf).join(' '))]
 }
 
 const SERVER = /^([\u2718\u2714\u25EF\u26A0])\s+(.*)$/u
@@ -88,7 +101,7 @@ function serverOf(glyph: string, value: string): { state: 'up' | 'down' | 'signi
   return { state: 'up', words: value === '' ? 'つながっています' : value }
 }
 
-type Marked = 'servers' | 'skills' | 'settings' | null
+type Marked = 'servers' | 'skills' | 'plugins' | 'settings' | null
 
 function settingCells(line: string): [Label, Label] {
   const [name, ...rest] = line.replace(CURSOR_MARK, '').trim().split(/\s{2,}/u)
@@ -101,10 +114,10 @@ function originalOf(line: string): string | undefined {
 }
 
 function Cells({ line, marked, detail }: { line: string; marked: Marked; detail: string }) {
-  const [name, value] = marked === 'settings' ? settingCells(line) : cellsOf(line)
+  const [name, value] = marked === 'settings' ? settingCells(line) : cellsOf(line, marked !== null)
   const running = RUNNING.test(line.trimEnd())
   const task = TASK.test(line.trimEnd())
-  const server = marked ? SERVER.exec(name.name) : null
+  const server = marked === 'servers' || marked === 'skills' ? SERVER.exec(name.name) : null
   const status = server && marked === 'servers' ? serverOf(server[1], value.name) : null
   const off = server !== null && marked === 'skills' && server[1] !== '\u2714'
   const badge = off ? 'オフ' : (name.badge ?? value.badge)
@@ -143,7 +156,15 @@ function ListBlock({
 }) {
   const shown: React.ReactNode[] = []
   const marked: Marked =
-    screen.title === 'MCP servers' ? 'servers' : screen.title === 'Skills' ? 'skills' : isSettings(screen) ? 'settings' : null
+    screen.title === 'MCP servers'
+      ? 'servers'
+      : screen.title === 'Skills'
+        ? 'skills'
+        : screen.title === 'Plugins'
+          ? 'plugins'
+          : isSettings(screen)
+            ? 'settings'
+            : null
   let gap = false
   for (let at = start; at < end; at += 1) {
     const raw = screen.lines[at].replace(SIDES, '')
@@ -196,7 +217,7 @@ function ListBlock({
     while (row && at + 1 < end && detailOf(screen.lines[at + 1], raw) && !rows.lines.has(at + 1)) {
       described.push(screen.lines[(at += 1)].replace(SIDES, '').trim())
     }
-    const detail = wordsOf(described.join(' '))
+    const detail = marked === 'skills' || marked === 'plugins' ? described.join(' ') : wordsOf(described.join(' '))
     const body = cursor ? (
       <span data-testid="relay-cursor-line" className="relay-cursor-line">
         <Cells line={raw} marked={marked} detail={detail} />
@@ -373,6 +394,9 @@ export function RelayBlocks({
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
     const qr = qrOf(lines)
     if (qr) return <RelayQr key={index} rows={qr} />
+    if (isTaskDetail(screen) && lines.some((line) => /^\s*Status:/u.test(line))) {
+      return <RelayTaskDetail key={index} screen={screen} styled={styled} start={block.start} end={block.end} />
+    }
     const lead = leadOf(lines)
     const table = pairsOf(lines.slice(lead))
     if (table) {

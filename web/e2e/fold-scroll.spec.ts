@@ -34,11 +34,29 @@ const 中の量 = (box: Locator) => box.evaluate(el => ({ top: el.scrollTop, 全
 
 test('長い畳みを開くと、カード全体が見えている高さの2/3までになり、超えた分はカードの中で送る。見出しは動かない', async ({ page }, info) => {
   await 畳みを開く(page, info, (input, past) => 長い作業(input, past))
+  await 三分の二に収まる(page)
+})
+
+test('低い画面（高さ390px）で長い畳みを開いても、カード全体が見えている高さの2/3を超えない', async ({ page }, info) => {
+  await 畳みを開く(page, info, (input, past) => 長い作業(input, past))
+  await page.setViewportSize({ width: 1100, height: 390 })
+  let 直前 = -1
+  await expect.poll(async () => {
+    const y = Math.round((await page.locator(`${fold} [data-fold-target]`).boundingBox())!.y)
+    const 止まった = y === 直前
+    直前 = y
+    return 止まった
+  }, { ...arrived, intervals: [300] }).toBe(true)
+  await 三分の二に収まる(page)
+})
+
+async function 三分の二に収まる(page: Page) {
   const 要約 = page.locator(`${fold} [data-fold-target]`)
   const 前 = (await 要約.boundingBox())!
   await page.locator(fold).getByRole('button').click()
   const 箱 = page.locator(scroller)
   await expect.poll(async () => (await 中の量(箱)).全体 - (await 中の量(箱)).見える, arrived).toBeGreaterThan(200)
+  expect((await 中の量(箱)).見える, '中を送れる場所を残す').toBeGreaterThan(30)
   const 高さ = (await 見えている高さ(page)) * 2 / 3
   const カード = (await page.locator('[data-fold-plane="outer"]').boundingBox())!
   expect(カード.height).toBeLessThanOrEqual(高さ + 1)
@@ -49,7 +67,7 @@ test('長い畳みを開くと、カード全体が見えている高さの2/3�
   await expect(page.locator('[data-kind="fold-end"]')).toBeInViewport()
   await page.locator('[data-kind="fold-end"]').getByRole('button').click()
   await expect(箱).toHaveCount(0)
-})
+}
 
 test('短い畳みは、開いても中で送らない', async ({ page }, info) => {
   await 畳みを開く(page, info, (input, past) => {

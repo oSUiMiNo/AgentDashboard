@@ -76,7 +76,7 @@ let highlighter: Promise<Highlighter | null> | null = null
 /** 拡張子から言語を決める。分からなければ色付けしない。 */
 export function languageOf(filePath: string): string | null {
   const extension = filePath.split('.').pop()?.toLowerCase() ?? ''
-  return EXTENSIONS[extension] ?? null
+  return Object.hasOwn(EXTENSIONS, extension) ? EXTENSIONS[extension] : null
 }
 
 /**

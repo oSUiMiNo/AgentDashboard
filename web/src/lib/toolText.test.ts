@@ -30,9 +30,16 @@ describe('ツールの結果から、読む字だけを取り出す', () => {
 })
 
 describe('写す字', () => {
+  it('ファイルを1つ指す道具の入力は、中身や置き換えの字があってもパスだけを写す', () => {
+    expect(toolInputCopyOf('Read', { file_path: '/a.ts', limit: 5 })).toBe('/a.ts')
+    expect(toolInputCopyOf('Write', { file_path: '/a.ts', content: '中身' })).toBe('/a.ts')
+    expect(toolInputCopyOf('Edit', { file_path: '/a.ts', old_string: 'x', new_string: 'y' })).toBe('/a.ts')
+    expect(toolInputCopyOf('NotebookEdit', { notebook_path: '/n.ipynb', new_source: 'y' })).toBe('/n.ipynb')
+  })
+
   it('コマンドはそのまま貼って流せる形、ほかの入力と知らない形の結果は JSON', () => {
-    expect(toolInputCopyOf({ command: 'npm test', description: '試験' })).toBe('npm test')
-    expect(JSON.parse(toolInputCopyOf({ file_path: '/a' }))).toEqual({ file_path: '/a' })
+    expect(toolInputCopyOf('Bash', { command: 'npm test', description: '試験' })).toBe('npm test')
+    expect(JSON.parse(toolInputCopyOf('Grep', { pattern: 'x', path: '/a' }))).toEqual({ pattern: 'x', path: '/a' })
     expect(JSON.parse(toolResultCopyOf({ task: { id: '1' } }))).toEqual({ task: { id: '1' } })
     expect(toolResultCopyOf('字')).toBe('字')
   })

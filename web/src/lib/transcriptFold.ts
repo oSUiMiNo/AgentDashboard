@@ -320,7 +320,7 @@ export function projectFoldRun(
 }
 
 export function isFoldedBubble(node: Node): boolean {
-  if (node.kind !== 'user_message' || node.command) {
+  if (node.kind !== 'user_message' || node.command || node.printed !== undefined) {
     return false
   }
   const kind = originOf(node).kind

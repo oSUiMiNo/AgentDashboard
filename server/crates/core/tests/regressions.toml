@@ -3395,6 +3395,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "「!」の出力に機械の包みに似た字や続く空行があるときも、読み解かず原文のまま持つ"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "「!」の出力に包みの字が混ざっていても、読み解かずに原文のまま残す" },
+]
+breaks_when = "messageOrigin.ts の bodyTextOf で printed の分岐を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "「i」の窓を開いたとき、変更したファイルの入口がその中に居て、押すと窓が閉じて一覧が開き、一覧を閉じると「i」へ焦点が返る"
 gate        = "unit"
 tests       = [
@@ -3403,6 +3413,17 @@ tests       = [
   { file = "web/src/components/SessionView/SessionView.test.tsx", name = "変更したファイルの一覧を開いたまま「i」を押すと、一覧が閉じて窓が開いたままになる" },
 ]
 breaks_when = "SessionInfo の窓から ChangedFilesEntry を外して操作の列へ戻す、または ChangedFilesPicker の anchor を外す（一覧の出る場所と、閉じた後の焦点の戻り先を失う）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "「裏で動いている作業」の窓で行を選んですぐ止めるときは、選んだ行に着いてから x を押し、着けなければ何も送らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "stopとsessionは項目に着いてから1文字を送り_着けなければ何も送らない" },
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業の一覧で行を選んですぐ止めるときは、行に着いてから x を押す stop@ だけを送る" },
+]
+breaks_when = "relayScreen.ts／RelayPanel.tsx の onRow を通さず x をそのまま送る形にすると vitest の名指しが落ち、relay.rs の stop@ で行を合わせずに x を送る形にすると Rust の名指しが落ちる"
 verified    = true
 
 [[entry]]
@@ -3730,6 +3751,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サブエージェントへの指示が constructor のように表の名前と同じ語だけのときでも、例外にせず本文のまま出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "サブエージェントへの指示が普通の表の名前と同じ語でも、そのまま本文にする" },
+]
+breaks_when = "readableNodes.ts の stoppedOf の Object.hasOwn を外して words[said] を直に引く形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サーバーが黙ったままのときでも、カードの矢印で印がその場で動き、空の入力欄からでも Enter で決まる"
 gate        = "unit"
 tests       = [
@@ -3779,6 +3810,17 @@ tests       = [
   { file = "web/src/lib/foldReveal.test.ts", name = "ストリームで届いた機械の吹き出しは控えを作り、直接の子のツールが結果待ちの間は保護され、人の吹き出しには作らない" },
 ]
 breaks_when = "transcript.ts の promoteRemarks で、控えを作るときの `entered: shown` を `entered: false` にすると、transcript.test.ts の「先に届いた発言に後からツールが届くと…」が「expected { Object (phase, remainingMs, ...) } to match object { phase: 'held', remark: true, …(2) }」で落ちる（先に出していた発言にもう一度入場の動きが付く）。foldReveal.ts の held で子のツールの保護を外すと、「吹き出しの子のツールが結果待ちの間は…」が「expected 'showing' to be 'held'」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "セッションが止まっているときや質問の回答待ちのときは、結果待ちの道具にもまとめ行にも回る輪を付けない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "止まっているセッションと回答待ちの結果待ちには、まとめの行にも中の行にも輪を付けない" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "質問の回答待ちのとき、動いているセッションでも輪を付けない" },
+]
+breaks_when = "stores/transcript.ts の isRunningNow をいつも true にすると2本とも落ちる"
 verified    = true
 
 [[entry]]
@@ -4102,6 +4144,16 @@ tests       = [
   { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "たたむとスクロールバーが消えて幅が少し変わっても、たたむ・開くを繰り返さない" },
 ]
 breaks_when = "DecisionPair.tsx の SAME_WIDTH_PX を 0 にすると、描き直しが止まらずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "低い画面（高さ390px）で長い畳みを開いたときでも、カード全体が見えている高さの2/3を超えない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "低い画面（高さ390px）で長い畳みを開いても、カード全体が見えている高さの2/3を超えない" },
+]
+breaks_when = "index.css の [data-fold-body] に max(8rem, …) の下限を戻すとカードの高さの確かめで落ちる"
 verified    = true
 
 [[entry]]
@@ -4620,6 +4672,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "差分から実際のファイルを開き、表示の途中で動きの設定を変えても収納できる" },
 ]
 breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、名指しの「幅で切れた1行も全文を開ける。新規書き込みの16行は…」が「expect(second.locator('[data-line-kind=\"insert\"]')).toHaveCount(16)」で落ちる（Expected: 16・Received: 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "待ちの行に画像の番号が届いているときは、番号の合わない [Image #N] を打った字のまま残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "待ちの行に画像の番号が届いているときは、番号の合わない [Image #N] は打った字のまま残す" },
+]
+breaks_when = "TranscriptRow.tsx の pending から items.length === 0 の条件を外すと落ちる"
 verified    = true
 
 [[entry]]
@@ -5494,6 +5556,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "裏の作業の1件の窓で、コマンドや出力に状態や時間に似た字があるときも、訳さず改行と字下げのまま出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業のコマンドと出力は、状態や時間に似た字があっても訳さず、改行と字下げのまま出す" },
+]
+breaks_when = "RelayRows.tsx の isTaskDetail の分岐を外して組の表で出す形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "裏の作業を待つ報告がいくつもある依頼のときも、パソコンの幅とスマホの幅で、画面に残るのは畳み1つと最終回答だけになる"
 gate        = "e2e"
 tests       = [
@@ -5659,6 +5731,17 @@ tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "一覧の下の「決める」「戻る」も ←→ で移り、Enter は印の付いた方を押す。↑↓ で一覧へ戻ると「決める」に戻る" },
 ]
 breaks_when = "pairWalk.ts の並びを `[choice.side]` だけ（今いる側の中だけ動く前の形）にする・`&& below()` を `&& false` にする・RelayPanel.tsx の `if (yesNo !== null && (key === 'left'` や `if (footWalks &&` を効かなくする、のどれでも、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "詰めが効かないブラウザで改行の直後が太字やリンクの中の括弧のときも、行の頭へ寄せる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/leadBracket.test.ts", name = "改行の後が太字やリンクで始まるときも、中の最初の括弧を包む" },
+  { file = "web/src/lib/leadBracket.test.ts", name = "ファイルの編集側は、行の中の改行の直後が括弧のときも印を付ける" },
+]
+breaks_when = "leadBracket.ts で行内の要素へ broke を渡さない形へ戻すと前の1本が、leadBracketPlugin.ts の hardbreak の後の印を外すと後の1本が落ちる"
 verified    = true
 
 [[entry]]
@@ -6083,6 +6166,16 @@ tests       = [
   { file = "web/e2e/fold-scroll.spec.ts", name = "開いた見出しの明るい帯と焦点の枠は、外の畳みも中の小さい畳みもまとめ行も、面の左右と上の端にそろう" },
 ]
 breaks_when = "index.css の [data-fold-face] の button::after を外すと、帯がボタンの箱のままになって面とずれ、落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "開いた道具の入力を写すとき、ファイルを1つ指す道具ならパスだけを写す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/toolText.test.ts", name = "ファイルを1つ指す道具の入力は、中身や置き換えの字があってもパスだけを写す" },
+]
+breaks_when = "toolText.ts の FILE_TOOLS の分岐を外すと落ちる"
 verified    = true
 
 [[entry]]

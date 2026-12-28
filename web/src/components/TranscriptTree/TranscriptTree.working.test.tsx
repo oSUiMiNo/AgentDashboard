@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionMeta, SessionStatus, TreeNode } from '@/lib/protocol'
 import { applySessionSnapshot, clearSessions, upsertSession } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
-import { appendNodes, clearAllTranscripts, updateFoldStatus } from '@/stores/transcript'
+import {
+  appendNodes,
+  clearAllTranscripts,
+  mountSubagentView,
+  subagentViewId,
+  updateFoldStatus,
+} from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
 import { TranscriptTree } from './TranscriptTree'
@@ -159,5 +165,51 @@ describe('実行中の物に付く、回る輪', () => {
     act(() => document.querySelector<HTMLElement>('[data-kind="fold"] button')!.click())
     await waitFor(() => expect(document.querySelector('[data-kind="activity"]')).toHaveTextContent('実行済み'))
     expect(document.querySelector('.running-ring')).toBeNull()
+  })
+
+  async function 開いて輪を数える() {
+    await waitFor(() => expect(document.querySelector('[data-kind="activity"]')).not.toBeNull())
+    const まとめ = document.querySelector<HTMLElement>('[data-kind="activity"]')!
+    act(() => まとめ.querySelector('button')!.click())
+    await waitFor(() => expect(document.querySelector('[data-kind="tool_call"]')).not.toBeNull())
+    return document.querySelectorAll('.running-ring').length
+  }
+
+  it('止まっているセッションと回答待ちの結果待ちには、まとめの行にも中の行にも輪を付けない', async () => {
+    await 道具を置く({ kind: 'waiting_input' }, 'pending')
+    expect(await 開いて輪を数える()).toBe(0)
+  })
+
+  it('質問の回答待ちのとき、動いているセッションでも輪を付けない', async () => {
+    const 質問 = ツール('pending')
+    applySessionSnapshot([meta({ kind: 'working' })])
+    appendNodes(CARD, [行('a1'), { ...質問, node: { ...質問.node, kind: 'tool_call', name: 'AskUserQuestion' } as never }])
+    updateFoldStatus(CARD, { kind: 'working' }, 0)
+    render(<TranscriptTree cardId={CARD} />)
+    expect(await 開いて輪を数える()).toBe(0)
+  })
+
+  it.each([
+    ['stopped', 0],
+    ['running', 2],
+  ] as const)('サブエージェントの中の結果待ちは、本人が %s のときの状態で輪を決める', async (outcome, rings) => {
+    const 子: TreeNode = {
+      id: 'agent:x',
+      parent: null,
+      node: {
+        kind: 'subagent',
+        agent_type: 'general-purpose',
+        spawn_depth: 1,
+        progress: { outcome, tool_count: 1, started_at: NOW, last_at: NOW },
+      },
+      ts: NOW,
+      branch: 0,
+    }
+    applySessionSnapshot([meta({ kind: 'working' })])
+    appendNodes(CARD, [子, { ...ツール('pending'), parent: 'agent:x' }])
+    const unmount = mountSubagentView(CARD, 'agent:x')
+    render(<TranscriptTree cardId={subagentViewId(CARD, 'agent:x')} running={outcome === 'running'} />)
+    expect(await 開いて輪を数える()).toBe(rings)
+    unmount()
   })
 })

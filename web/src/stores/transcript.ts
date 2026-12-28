@@ -164,7 +164,7 @@ export interface ActivityRow {
   counts: ActivitySummaryInput
   failed: number
   waiting?: string
-  running?: boolean
+  runningIds?: readonly NodeId[]
   /** 子の差分の合計（設計§3-2）。編集を1つも含まなければ `null` */
   diff: { added: number; removed: number } | null
   /** どの畳みに属するか（設計§10）。畳みの中に出す行だけが持つ */
@@ -896,6 +896,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       let edits = false
       let failed = 0
       const waiting = new Map<string, number>()
+      const runningIds: NodeId[] = []
       for (const memberId of members) {
         const child = state.byId.get(memberId)
         if (!child) {
@@ -906,6 +907,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
             : state.reveal.status?.kind === 'waiting_permission' || (child.node.kind === 'tool_call' && child.node.name === 'ExitPlanMode')
               ? '承認待ち' : '実行中'
           waiting.set(label, (waiting.get(label) ?? 0) + 1)
+          if (label === '実行中') runningIds.push(memberId)
         } else {
           tally(counts, child.node)
           if (child.node.kind === 'tool_call' && child.node.status === 'error') {
@@ -927,7 +929,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         expanded,
         counts,
         failed,
-        ...(waiting.has('実行中') ? { running: true } : {}),
+        ...(runningIds.length ? { runningIds } : {}),
         ...(waiting.size ? { waiting: [...waiting].map(([label, count]) => `${label} ${count}件`).join('・') } : {}),
         diff: edits ? { added, removed } : null,
         fold: { foldId, ownerIds: [...members] },
@@ -1831,6 +1833,65 @@ export function useSubagentNeedsDetail(cardId: CardId, nodeId: NodeId | null): b
   return useSyncExternalStore(
     (listener) => subscribe(cardId, listener),
     () => nodeId !== null && subagentNeedsDetail(cardId, nodeId),
+    () => false,
+  )
+}
+
+const MOVING: ReadonlySet<SessionStatus['kind']> = new Set(['working', 'waiting_subagents'])
+const ASKING: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
+function subagentAround(cardId: CardId, item: TreeNode): NodeId | null {
+  const state = cards.get(cardId)
+  const seen = new Set<NodeId>()
+  let parent = item.parent
+  while (parent !== null && state && !seen.has(parent)) {
+    seen.add(parent)
+    const up = state.byId.get(parent)
+    if (!up) break
+    if (up.node.kind === 'subagent') return up.id
+    parent = up.parent
+  }
+  return isSubagentView(cardId) ? cardId.slice(cardId.indexOf('|') + 1) : null
+}
+
+/** 結果待ちの道具・走っている子が、いま本当に動いているか。サブエージェントの中は本人の状態で決める。 */
+function isRunningNow(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] | undefined): boolean {
+  const item = cards.get(cardId)?.byId.get(nodeId)
+  if (!item || kind === undefined || kind === 'waiting_permission' || kind === 'ended') return false
+  const running = (id: NodeId) => subagentsOf(ownerCardOf(cardId)).some((entry) => entry.id === id && entry.running)
+  if (item.node.kind === 'subagent') return MOVING.has(kind) && running(item.id)
+  if (item.node.kind !== 'tool_call' || item.node.status !== 'pending' || ASKING.has(item.node.name)) return false
+  const around = subagentAround(cardId, item)
+  return around === null ? MOVING.has(kind) : running(around)
+}
+
+function runsWithin(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] | undefined): boolean {
+  const state = cards.get(cardId)
+  const stack = [nodeId]
+  const seen = new Set<NodeId>()
+  while (stack.length > 0) {
+    const id = stack.pop() as NodeId
+    if (seen.has(id)) continue
+    seen.add(id)
+    if (isRunningNow(cardId, id, kind)) return true
+    stack.push(...(state?.children.get(id) ?? []))
+  }
+  return false
+}
+
+export function useRunningNow(
+  cardId: CardId,
+  ids: readonly NodeId[],
+  kind: SessionStatus['kind'] | undefined,
+  within = false,
+): boolean {
+  const owner = ownerCardOf(cardId)
+  return useSyncExternalStore(
+    (listener) => {
+      const stops = [subscribe(cardId, listener), ...(owner === cardId ? [] : [subscribe(owner, listener)])]
+      return () => stops.forEach((stop) => stop())
+    },
+    () => ids.some((id) => (within ? runsWithin : isRunningNow)(cardId, id, kind)),
     () => false,
   )
 }

@@ -1,7 +1,7 @@
 import type { Element, Root, RootContent } from 'hast'
 
 export const STARTS_WITH_BRACKET = /^\s*[「『（【［〈《〔｛〘〖]/u
-const LEAD = /^(\s*)([「『（【［〈《〔｛〘〖])/u
+export const LEAD = /^(\s*)([「『（【［〈《〔｛〘〖])/u
 export const LEAD_BRACKET_MARK = 'data-lead-bracket'
 const NEEDED = 'data-lead-marks'
 const SKIP =
@@ -96,9 +96,10 @@ export function rehypeLeadBrackets() {
   }
 }
 
-function wrapAfterBreaks(node: Root | Element): void {
+const INLINE_TAGS = new Set(['a', 'b', 'del', 'em', 'i', 'mark', 's', 'span', 'strong', 'sub', 'sup', 'u'])
+
+function wrapAfterBreaks(node: Root | Element, broke = false): boolean {
   const next: RootContent[] = []
-  let broke = false
   for (const child of node.children as RootContent[]) {
     if (child.type === 'text') {
       const lead = broke ? LEAD.exec(child.value) : null
@@ -117,12 +118,19 @@ function wrapAfterBreaks(node: Root | Element): void {
       }
       broke = broke && child.value.trim() === ''
     } else if (child.type === 'element') {
-      if (child.tagName !== 'pre' && child.tagName !== 'code') {
-        wrapAfterBreaks(child)
+      if (child.tagName === 'br') {
+        broke = true
+      } else if (INLINE_TAGS.has(child.tagName)) {
+        broke = wrapAfterBreaks(child, broke)
+      } else {
+        if (child.tagName !== 'pre' && child.tagName !== 'code') {
+          wrapAfterBreaks(child)
+        }
+        broke = false
       }
-      broke = child.tagName === 'br'
     }
     next.push(child)
   }
   ;(node as { children: RootContent[] }).children = next
+  return broke
 }

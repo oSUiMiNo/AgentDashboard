@@ -1,8 +1,10 @@
 import { globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { Schema } from '@milkdown/kit/prose/model'
 import type { Element, Root } from 'hast'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installLeadBrackets, needsLeadBracketMarks, rehypeLeadBrackets, watchLeadBrackets } from './leadBracket'
+import { leadBracketMarks } from '@/components/FileView/markdown/leadBracketPlugin'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -63,6 +65,42 @@ describe('行の頭の開き括弧', () => {
       { type: 'element', tagName: 'span', properties: { className: ['lead-bracket'] }, children: [{ type: 'text', value: '「' }] },
       { type: 'text', value: '二行目」' },
     ])
+  })
+
+  it('改行の後が太字やリンクで始まるときも、中の最初の括弧を包む', () => {
+    括弧の幅(100)
+    installLeadBrackets(document.body)
+    const 要素 = (tagName: string, ...children: Element['children']): Element => ({ type: 'element', tagName, properties: {}, children })
+    const 字 = (value: string) => ({ type: 'text' as const, value })
+    const 包んだ = (value: string): Element => ({ type: 'element', tagName: 'span', properties: { className: ['lead-bracket'] }, children: [字(value)] })
+    const 段落 = 要素('p', 字('一行目'), 要素('br'), 字('\n'), 要素('strong', 要素('a', 字('「太字」'))), 字('「続き」'))
+    rehypeLeadBrackets()({ type: 'root', children: [段落] })
+    expect(段落.children).toEqual([
+      字('一行目'),
+      要素('br'),
+      字('\n'),
+      要素('strong', 要素('a', 包んだ('「'), 字('太字」'))),
+      字('「続き」'),
+    ])
+  })
+
+  it('ファイルの編集側は、行の中の改行の直後が括弧のときも印を付ける', () => {
+    const schema = new Schema({
+      nodes: {
+        doc: { content: 'paragraph+' },
+        paragraph: { content: 'inline*' },
+        hardbreak: { group: 'inline', inline: true },
+        text: { group: 'inline' },
+      },
+      marks: { strong: {} },
+    })
+    const 段落 = schema.node('paragraph', null, [
+      schema.text('一行目'),
+      schema.node('hardbreak'),
+      schema.text('「太字」', [schema.mark('strong')]),
+      schema.text('「続き」'),
+    ])
+    expect(leadBracketMarks(schema.node('doc', null, [段落])).map(({ from, to }) => [from, to])).toEqual([[5, 6]])
   })
 
   it('括弧で始まる箱にだけ印を付け、字が変わったら外し、桁をそろえる所と行の途中には付けない', async () => {

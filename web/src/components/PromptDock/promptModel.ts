@@ -339,7 +339,7 @@ function rulesView(rules: Rule[]): { code: string | null; tail: string | null } 
 export function suggestionView(suggestion: unknown): SuggestionView {
   const record = asRecord(suggestion)
   const destination = asString(record?.destination)
-  const scope = destination === null ? null : (DESTINATIONS[destination] ?? destination)
+  const scope = destination === null ? null : (Object.hasOwn(DESTINATIONS, destination) ? DESTINATIONS[destination] : destination)
   if (record === null) {
     return { label: '候補のとおりに許可', code: summarizeJson(suggestion), tail: scope }
   }
@@ -424,10 +424,10 @@ const KNOWN_TOOLS: Record<string, KnownTool> = {
 }
 
 export function argsWithoutHead(prompt: PendingPrompt, head: CardHead, entries: readonly ArgEntry[]): ArgEntry[] {
-  const known = KNOWN_TOOLS[prompt.tool_name]
+  const known = Object.hasOwn(KNOWN_TOOLS, prompt.tool_name) ? KNOWN_TOOLS[prompt.tool_name] : undefined
   return entries
     .filter(({ name }) => name !== head.shown && (head.shown === null || name !== known?.detail))
-    .map((entry) => ({ ...entry, name: known?.names?.[entry.name] ?? entry.name }))
+    .map((entry) => ({ ...entry, name: known?.names && Object.hasOwn(known.names, entry.name) ? known.names[entry.name] : entry.name }))
 }
 
 function baseName(path: string): string {
@@ -477,7 +477,7 @@ export function cardHead(prompt: PendingPrompt): CardHead {
   if (name === 'WebSearch' && query !== null) {
     return done('search', 'ウェブ検索', query, null, 'query')
   }
-  const known = KNOWN_TOOLS[name]
+  const known = Object.hasOwn(KNOWN_TOOLS, name) ? KNOWN_TOOLS[name] : undefined
   const title = known && asString(input?.[known.title])
   if (known && title) {
     const extra = known.detail ? asString(input?.[known.detail]) : null

@@ -129,7 +129,7 @@ export function originLabel(origin: MessageOrigin): string {
     case 'interrupted':
       return '中断'
     case 'other':
-      return OTHER_LABELS[origin.name] ?? origin.name
+      return (Object.hasOwn(OTHER_LABELS, origin.name) ? OTHER_LABELS[origin.name] : undefined) ?? origin.name
     default:
       return ''
   }
@@ -162,6 +162,10 @@ export function originLabel(origin: MessageOrigin): string {
  * **人が打ったものには触らない。** 包みは機械が付けるものなので、人の側で
  * 剥がす相手が出てくることは無い。
  */
+export function printedOf(node: Node): string | undefined {
+  return node.kind === 'user_message' ? node.printed : undefined
+}
+
 export function bodyTextOf(node: Node): string {
   // **待ちも同じ道を通す**（設計§17）。機械が積んだものは包みを剥がしてから返す
   if (node.kind !== 'user_message' && node.kind !== 'queued_message') {
@@ -169,6 +173,9 @@ export function bodyTextOf(node: Node): string {
   }
   if (node.kind === 'user_message' && node.command) {
     return node.command.expansion ?? ''
+  }
+  if (printedOf(node) !== undefined) {
+    return node.text
   }
   return isMachine(node) ? formatMachineBody(node.text) : node.text
 }

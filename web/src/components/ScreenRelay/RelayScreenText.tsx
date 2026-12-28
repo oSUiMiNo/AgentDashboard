@@ -244,3 +244,69 @@ export function RelayPairs({
     </dl>
   )
 }
+
+const STATUS_FIELD = /^\s*Status:/u
+
+export function RelayTaskDetail({
+  screen,
+  styled,
+  start,
+  end,
+}: {
+  screen: ParsedRelay
+  styled?: RelaySpan[][] | null
+  start: number
+  end: number
+}) {
+  const lines = screen.lines
+  const status = start + lines.slice(start, end).findIndex((line) => STATUS_FIELD.test(line))
+  const heading = lines.findIndex(
+    (line, at) => at > status && at < end && lines[at - 1].trim() === '' && /^\s*(?:Output|No output yet)\s*$/u.test(line),
+  )
+  const indent = lines[status].length - lines[status].trimStart().length
+  const fields: { name: string; at: number; from: number; rows: string[] }[] = []
+  for (let at = status; at < (heading < 0 ? end : heading); at += 1) {
+    const found = PAIR.exec(lines[at])
+    if (found && found[1].length === indent) {
+      const from = lines[at].length - found[4].length
+      fields.push({ name: found[2], at, from, rows: [found[4]] })
+      continue
+    }
+    const last = fields[fields.length - 1]
+    last.rows.push(lines[at].slice(Math.min(lines[at].length - lines[at].trimStart().length, last.from)))
+  }
+  let outputFrom = heading < 0 ? end : lines[heading].trim() === 'Output' ? heading + 1 : heading
+  let outputTo = end
+  while (outputFrom < outputTo && lines[outputFrom].trim() === '') outputFrom += 1
+  while (outputTo > outputFrom && lines[outputTo - 1].trim() === '') outputTo -= 1
+  const head = lines.slice(start, status)
+  return (
+    <>
+      {!head.every((line) => /^(?:shell)?$/u.test(line.trim())) && (
+        <RelayNotes screen={screen} styled={styled} start={start} end={status} />
+      )}
+      <dl data-testid="relay-pairs" className="decision-plane decision-kv relay-pairs">
+        {fields.map((field) => (
+          <div key={field.at} className="contents">
+            <PairName name={field.name} />
+            <dd>
+              {field.name === 'Command' ? (
+                <pre data-testid="relay-command" data-edge-fade="" className="relay-mono">
+                  {field.rows.join('\n').trimEnd()}
+                </pre>
+              ) : (
+                <PairValue name={field.name} screen={screen} styled={styled} at={field.at} from={field.from} />
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {heading >= 0 && lines[heading].trim() === 'Output' && <p className="decision-note">出力</p>}
+      {outputTo - outputFrom === 1 && lines[outputFrom].trim() === 'No output yet' ? (
+        <p className="decision-note">{wordsOf('No output yet')}</p>
+      ) : (
+        outputFrom < outputTo && <RelayScreenText screen={screen} styled={styled} start={outputFrom} end={outputTo} />
+      )}
+    </>
+  )
+}

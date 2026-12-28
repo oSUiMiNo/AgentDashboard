@@ -61,7 +61,7 @@ import remarkGfm from 'remark-gfm'
 import { rehypeLeadBrackets } from '@/lib/leadBracket'
 import { CONTEXT_USAGE_FOLD_LINES, HISTORY_FOLD_LINES, machineShapeOf } from '@/lib/machineMessage'
 import { assertNever } from '@/lib/never'
-import { MACHINE_FOLD_LINES, bodyTextOf, isMachine } from '@/lib/messageOrigin'
+import { MACHINE_FOLD_LINES, bodyTextOf, isMachine, printedOf } from '@/lib/messageOrigin'
 import type { Node } from '@/lib/protocol'
 
 /**
@@ -177,6 +177,9 @@ export type FoldKind = Node['kind'] | 'machine_message' | 'machine_history' | 'm
 export function foldKindOf(node: Node): FoldKind {
   if (!isMachine(node)) {
     return node.kind
+  }
+  if (printedOf(node) !== undefined) {
+    return 'machine_message'
   }
   // **強く畳むものが2つある。** `bodyTextOf` はどちらも剥がさずそのまま返すので、
   // 剥がした後の字で見分けが付く。

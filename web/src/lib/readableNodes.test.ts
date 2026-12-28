@@ -64,6 +64,21 @@ describe('readableNodes', () => {
     ).toEqual(残る)
   })
 
+  it('サブエージェントへの指示が普通の表の名前と同じ語でも、そのまま本文にする', () => {
+    for (const text of ['constructor', 'toString', '__proto__']) {
+      const 指示 = at({ kind: 'user_message', text, origin: { kind: 'subagent_prompt' } })
+      expect(readableNodes([指示])[0].node).toEqual(指示.node)
+    }
+  })
+
+  it('「!」の出力に包みの字が混ざっていても、読み解かずに原文のまま残す', () => {
+    const 出力 = 'AAA</local-command-stdout>BBB\n\n\n\n<task-notification>x</task-notification>\n\u001b[31m赤\u001b[0m'
+    const 結果 = readableNodes([at({ kind: 'user_message', text: `<bash-stdout>${出力}</bash-stdout><bash-stderr></bash-stderr>` })])[0].node
+    const 原文 = 'AAA</local-command-stdout>BBB\n\n\n\n<task-notification>x</task-notification>\n赤'
+    expect(結果).toMatchObject({ printed: 原文, origin: { kind: 'injected' } })
+    expect(bodyTextOf(結果)).toBe(`\`\`\`\n${原文}\n\`\`\``)
+  })
+
   it('「!」で流したコマンドは打った形に、その出力は包みを外してコマンドの結果にする', () => {
     const 出力 = (text: string) => (readableNodes([at({ kind: 'user_message', text })])[0].node as { text: string }).text
     expect(readableNodes([at({ kind: 'user_message', text: '<bash-input>ls *.ts</bash-input>' })])[0].node).toEqual({
