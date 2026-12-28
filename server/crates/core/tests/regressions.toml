@@ -3427,7 +3427,7 @@ tests       = [
   { file = "server/crates/transcript-parser/src/thread.rs", name = "動いているモデルは相手の最後の返答から取り_本体のモデルや内部の印は混ぜない" },
 ]
 breaks_when = "thread.rs の note_model の `!model.starts_with('<')` を外す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3824,6 +3824,14 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_key.rs", name = "ダイアログが消えたら消えかけの間もキーを送らない" },
 ]
 breaks_when = "（未検証）session/mod.rs の press_relay_key で、配っている中継との照合と画面の読み直しを外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "人が打っていない吹き出しに題（サブエージェントの報告・他セッションから など）を出すとき、題を太字で描く"
+gate        = "unit"
+tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "サブエージェントの報告は、どの作業の報告かを名札に出す" }]
+breaks_when = "TranscriptRow.tsx の origin-label の font-bold を font-medium へ戻す"
 verified    = false
 
 [[entry]]
@@ -4624,7 +4632,7 @@ tests       = [
   { file = "server/crates/session-host-core/src/session/sent_images.rs", name = "貼り付けの印で挟まれて記録された文にも付く" },
 ]
 breaks_when = "sent_images.rs の words_of で without_paste_marks を通さず、text をそのまま読む"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4812,7 +4820,7 @@ tests       = [
   { file = "server/crates/session-host-core/src/session/input.rs", name = "位置のある画像か改行のある文なら画像と文を分けて送る" },
 ]
 breaks_when = "input.rs の sends_in_pieces から `(!attachments.is_empty() && sanitize(text).contains('\\n'))` の側を外す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5557,6 +5565,14 @@ tests       = [
 ]
 breaks_when = "asking.rs の is_asking から closes_below_rule を外すと、上の2本が落ちる（2026-12-25 に実測）。窓が見えないまま残り、次に送った命令がその窓に吸い込まれる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "青い吹き出しの中にスラッシュコマンドがあるとき、その字を、シアンそのものより少し暗く、白へ寄せた色で描く"
+gate        = "unit"
+tests       = [{ file = "web/src/index.css.test.ts", name = "シアンそのものより暗く、色味を落とした色で描く" }]
+breaks_when = "index.css の .slash-command の color を #3dd9e6 へ戻す"
+verified    = false
 
 [[entry]]
 issue       = "止まっていて入力待ちのはずのセッションがが停滞ステータスになっている"

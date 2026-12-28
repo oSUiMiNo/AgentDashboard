@@ -1088,6 +1088,7 @@ describe('誰が入れたか', () => {
         { kind: 'peer', name: 'general-purpose' },
       ),
     )
+    expect(row.getByTestId('origin-label')).toHaveClass('font-bold')
     expect(row.getByTestId('origin-label').textContent).toBe('サブエージェントの報告「見出しを読む」')
     expect(row.getByTestId('user-bubble')).toHaveTextContent('2件です')
     expect(row.getByTestId('user-bubble')).not.toHaveTextContent('hand-back')

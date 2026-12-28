@@ -1321,7 +1321,7 @@ function MarkdownBody({
           {/* **色はここに書かない。** 地が種別ごとに変わるので、琥珀を直に書くと
               朱やオレンジの上で濁る。`index.css` が `--bubble-ground` から作る（設計§16-2） */}
           {label !== '' && (
-            <div data-testid="origin-label" className="mb-1 text-[11px] font-medium">
+            <div data-testid="origin-label" className="mb-1 text-[11px] font-bold">
               {label}
               {reporter !== null && <ReporterName cardId={cardId} agent={reporter} />}
             </div>

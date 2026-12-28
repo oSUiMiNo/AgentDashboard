@@ -23,3 +23,16 @@ describe('角丸の土台', () => {
     }
   })
 })
+
+describe('吹き出しの中のスラッシュコマンドの字', () => {
+  it('シアンそのものより暗く、色味を落とした色で描く', () => {
+    const 色 = /\.slash-command\s*\{[^}]*?\bcolor:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/.exec(INDEX)
+    expect(色, '.slash-command の字の色が oklch(…) で書かれている').not.toBeNull()
+    const [明るさ, 色味, 色相] = 色!.slice(1).map(Number)
+    expect(明るさ).toBeGreaterThan(0.74)
+    expect(明るさ).toBeLessThan(0.8)
+    expect(色味).toBeLessThan(0.08)
+    expect(色相).toBeGreaterThan(195)
+    expect(色相).toBeLessThan(225)
+  })
+})
