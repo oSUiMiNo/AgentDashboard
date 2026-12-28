@@ -187,7 +187,7 @@ describe('押した瞬間の吹き出し', () => {
     送る('画像の文')
     expect(欄().value).toBe('')
     expect(screen.queryByTestId('composer-attachment')).toBeNull()
-    expect(sentEchoesOf(CARD)).toMatchObject([{ text: '画像の文', images: [{ number: 1 }] }])
+    expect(sentEchoesOf(CARD)).toMatchObject([{ text: '[Image #1] 画像の文', images: [{ number: 1 }] }])
     expect(sendInput).not.toHaveBeenCalled()
 
     fireEvent.change(欄(), { target: { value: '次の文' } })

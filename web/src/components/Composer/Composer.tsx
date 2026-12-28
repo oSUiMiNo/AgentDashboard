@@ -199,14 +199,15 @@ function isEchoed(平文: string, images: number): boolean {
   return 平文.trim() !== '' || images > 0
 }
 
-/** 控えの吹き出しに出す文。文の中へ置いた画像は、記録と同じ `[Image #N]` にする */
+/** 控えの吹き出しに出す文。画像は記録と同じ `[Image #N]` にする（文の中へ置いていない画像は、文の頭に並ぶ） */
 function echoTextOf(平文: string, 位置: readonly (number | null)[]): string {
   const chars = [...平文]
   const placed = 位置.flatMap((at, index) => (at === null ? [] : [{ at, index }]))
   for (const { at, index } of placed.sort((a, b) => b.at - a.at || b.index - a.index)) {
     chars.splice(at, 0, `[Image #${index + 1}]`)
   }
-  return chars.join('')
+  const loose = 位置.flatMap((at, index) => (at === null ? [`[Image #${index + 1}] `] : []))
+  return loose.join('') + chars.join('')
 }
 
 /**
