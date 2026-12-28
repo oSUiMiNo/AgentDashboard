@@ -29,7 +29,7 @@
 
 use crate::{
     bus::{self, Bus},
-    db::{self, entity, transcript as db_transcript},
+    db::{self, Connections, entity, transcript as db_transcript},
     lane::{LINES_WAIT_MAX, Lane, QueuedTranscript},
     transcript::{TranscriptWindow, screen_message},
 };
@@ -454,7 +454,7 @@ pub(crate) const MEMO_NOT_FOUND: &str = "そのメモは見つかりません";
 
 /// 全カードの記録と、その配信。
 pub struct SessionRegistry {
-    db: DatabaseConnection,
+    db: Connections,
     records: Mutex<HashMap<CardId, Arc<SessionRecord>>>,
     /// 一覧から外したカードの印（実装レビュー第5回 Astra 1）。**`records` のロックを握ったまま
     /// 見る・立てる**（[`Self::drop_record`]・[`Self::record_for`]）。
@@ -985,12 +985,16 @@ impl SessionRegistry {
     /// **知らせの上限を引数で取るのは、掃除を起こし忘れないためである**（トーストと
     /// ベル設計§5-3）。掃除を起こす行は、忘れても何も起きない——だから忘れる。
     /// ここで受け取って内部で起こせば、**渡し忘れた時点でコンパイルが通らない**。
+    ///
+    /// 起動の時の読み込みは書く側で読む（番号の続きを求める読みがある）。
     pub async fn load(
-        db: DatabaseConnection,
+        db: impl Into<Connections>,
         window_nodes: usize,
         bus: Option<Arc<dyn Bus>>,
         notice_limits: NoticeLimits,
     ) -> Result<Arc<Self>, anyhow::Error> {
+        let connections = db.into();
+        let db = connections.write().clone();
         let rows = entity::sessions::Entity::find()
             .filter(entity::sessions::Column::Archived.eq(false))
             .order_by_asc(entity::sessions::Column::CreatedAt)
@@ -1065,7 +1069,7 @@ impl SessionRegistry {
         db::memo_blobs::start_sweeper(db.clone(), db::settings::DEFAULT_MEMO_RETENTION_DAYS);
 
         Ok(Arc::new_cyclic(|me| Self {
-            db,
+            db: connections,
             records: Mutex::new(records),
             removed: Mutex::new(RemovedCards::default()),
             reconcile_fail_once: AtomicBool::new(false),
@@ -1112,7 +1116,12 @@ impl SessionRegistry {
     /// カードの読み書きはこの型のメソッド越しに行うこと——**外から直に触ると
     /// 「手元の写しと DB」の順序を守る場所が増える**（設計§9-1 の配線）。
     pub fn db(&self) -> &DatabaseConnection {
-        &self.db
+        self.db.write()
+    }
+
+    /// 画面へ答えを返すだけの読みに使う接続（[`Connections`]）。
+    pub fn reader(&self) -> &DatabaseConnection {
+        self.db.read()
     }
 
     /// カード以外の知らせを、そのアカウントのブラウザへ配る（設計§11）。
@@ -1215,7 +1224,7 @@ impl SessionRegistry {
                 .col_expr(entity::sessions::Column::Position, position.into())
                 .filter(entity::sessions::Column::CardId.eq(card_id.0))
                 .filter(entity::sessions::Column::AccountId.eq(account_id))
-                .exec(&self.db)
+                .exec(self.db.write())
                 .await?;
 
             // **手元の写しも直して配る。** 直さないと、次の報告が来るまで一覧が古い並びの
@@ -1346,14 +1355,14 @@ impl SessionRegistry {
         let rows = entity::sessions::Entity::find()
             .filter(entity::sessions::Column::AccountId.eq(account_id))
             .filter(entity::sessions::Column::ClaudeSessionId.eq(claude_session_id.0))
-            .all(&self.db)
+            .all(self.db.read())
             .await
             .unwrap_or_default();
         for row in rows {
             if row.last_assistant_message.is_some() {
                 return true;
             }
-            if db_transcript::next_seq(&self.db, CardId(row.card_id))
+            if db_transcript::next_seq(self.db.read(), CardId(row.card_id))
                 .await
                 .is_ok_and(|seq| seq > 0)
             {
@@ -1399,7 +1408,7 @@ impl SessionRegistry {
                 ])
                 .to_owned(),
             )
-            .exec(&self.db)
+            .exec(self.db.write())
             .await
             .map_err(|err| format!("枝の印を保存できませんでした：{err}"))?;
 
@@ -1508,10 +1517,10 @@ impl SessionRegistry {
                     .add(entity::sessions::Column::ResumedFrom.is_not_null()),
             )
             .order_by_desc(entity::sessions::Column::LastActivityAt)
-            .all(&self.db)
+            .all(self.db.read())
             .await?;
 
-        let nicknames = load_nicknames(&self.db, Some(account_id))
+        let nicknames = load_nicknames(self.db.read(), Some(account_id))
             .await
             .unwrap_or_default();
 
@@ -1716,7 +1725,7 @@ impl SessionRegistry {
             .filter(entity::sessions::Column::AccountId.eq(account_id))
             .filter(entity::sessions::Column::ClaudeSessionId.eq(claude_session_id.0))
             .order_by_desc(entity::sessions::Column::LastActivityAt)
-            .one(&self.db)
+            .one(self.db.read())
             .await?;
         Ok(row.map(|row| protocol::PastSession {
             claude_session_id,
@@ -1762,9 +1771,17 @@ impl SessionRegistry {
     ///
     /// 1件ずつ差分で配らないのは、**1件の編集でその1件が段をまたいで動く**ため
     /// （§7-1）。差分にすると受け手が並べ直すことになり、並びを決める場所が2つに割れる。
-    async fn memo_fanout(&self, account_id: Uuid, target: AnnotationTarget) -> Result<(), String> {
+    ///
+    /// 読む接続は呼ぶ側が渡す。**書いた後に配るときは書く側**——読む側で読むと、
+    /// 重なった書き込みの古い一覧が、新しい一覧より後から配られうる。
+    async fn memo_fanout(
+        &self,
+        db: &DatabaseConnection,
+        account_id: Uuid,
+        target: AnnotationTarget,
+    ) -> Result<(), String> {
         let (kind, session) = Self::memo_target(&target);
-        let rows = db::memos::list(&self.db, account_id, kind, session)
+        let rows = db::memos::list(db, account_id, kind, session)
             .await
             .map_err(|err| format!("メモを読めませんでした：{err}"))?;
         let memos = rows.iter().map(Self::memo_view).collect();
@@ -1788,7 +1805,7 @@ impl SessionRegistry {
         account_id: Uuid,
         target: AnnotationTarget,
     ) -> Result<(), String> {
-        self.memo_fanout(account_id, target).await
+        self.memo_fanout(self.db.read(), account_id, target).await
     }
 
     /// 1行積んで配る。**時刻は記録層が打つ**（端末から受け取らない・§7-2）。
@@ -1799,10 +1816,10 @@ impl SessionRegistry {
         body: serde_json::Value,
     ) -> Result<(), String> {
         let (kind, session) = Self::memo_target(&target);
-        db::memos::add(&self.db, account_id, kind, session, body)
+        db::memos::add(self.db.write(), account_id, kind, session, body)
             .await
             .map_err(|err| format!("メモを保存できませんでした：{err}"))?;
-        self.memo_fanout(account_id, target).await
+        self.memo_fanout(self.db.write(), account_id, target).await
     }
 
     /// 本文を書き換えて配る。**内容が変わったときだけ時刻が動く**（§7-3）。
@@ -1815,14 +1832,14 @@ impl SessionRegistry {
         id: MemoId,
         body: serde_json::Value,
     ) -> Result<(), String> {
-        let updated = db::memos::edit(&self.db, account_id, id.0, body)
+        let updated = db::memos::edit(self.db.write(), account_id, id.0, body)
             .await
             .map_err(|err| format!("メモを保存できませんでした：{err}"))?;
         // 見つからないのと他人のものを指したのは**同じ答え**になる（存在を当てさせない）
         let Some(row) = updated else {
             return Err(MEMO_NOT_FOUND.to_string());
         };
-        self.memo_fanout(account_id, Self::memo_annotation(&row))
+        self.memo_fanout(self.db.write(), account_id, Self::memo_annotation(&row))
             .await
     }
 
@@ -1833,13 +1850,13 @@ impl SessionRegistry {
         id: MemoId,
         checked: bool,
     ) -> Result<(), String> {
-        let updated = db::memos::check(&self.db, account_id, id.0, checked)
+        let updated = db::memos::check(self.db.write(), account_id, id.0, checked)
             .await
             .map_err(|err| format!("メモを保存できませんでした：{err}"))?;
         let Some(row) = updated else {
             return Err(MEMO_NOT_FOUND.to_string());
         };
-        self.memo_fanout(account_id, Self::memo_annotation(&row))
+        self.memo_fanout(self.db.write(), account_id, Self::memo_annotation(&row))
             .await
     }
 
@@ -1847,17 +1864,17 @@ impl SessionRegistry {
     ///
     /// **消す前に宛先を引く。** 消してからでは、どの宛先を配り直せばよいか分からない。
     pub async fn memo_remove(&self, account_id: Uuid, id: MemoId) -> Result<(), String> {
-        let found = db::memos::find(&self.db, account_id, id.0)
+        let found = db::memos::find(self.db.write(), account_id, id.0)
             .await
             .map_err(|err| format!("メモを読めませんでした：{err}"))?;
         let Some(row) = found else {
             return Err(MEMO_NOT_FOUND.to_string());
         };
         let target = Self::memo_annotation(&row);
-        db::memos::remove(&self.db, account_id, id.0)
+        db::memos::remove(self.db.write(), account_id, id.0)
             .await
             .map_err(|err| format!("メモを消せませんでした：{err}"))?;
-        self.memo_fanout(account_id, target).await
+        self.memo_fanout(self.db.write(), account_id, target).await
     }
 
     /// 記録の2列から宛先へ畳み直す。
@@ -1928,7 +1945,7 @@ impl SessionRegistry {
                         ])
                         .to_owned(),
                     )
-                    .exec(&self.db)
+                    .exec(self.db.write())
                     .await
                     .map_err(|err| format!("名前を保存できませんでした：{err}"))?;
             }
@@ -1938,7 +1955,7 @@ impl SessionRegistry {
                     .filter(
                         entity::session_nicknames::Column::ClaudeSessionId.eq(claude_session_id.0),
                     )
-                    .exec(&self.db)
+                    .exec(self.db.write())
                     .await
                     .map_err(|err| format!("名前を消せませんでした：{err}"))?;
             }
@@ -2077,7 +2094,7 @@ impl SessionRegistry {
             return;
         }
         let row = match db::notices::push(
-            &self.db,
+            self.db.write(),
             origin.account_id,
             card_id,
             source,
@@ -2102,7 +2119,8 @@ impl SessionRegistry {
 
         // **未読の数を同梱する。** そうしないと、1件届くたびにバッジのために
         // 数えに行くことになる（設計§6-1）
-        let unread = db::notices::unread_count(&self.db, origin.account_id)
+        // 書いた後に配る数なので書く側（[`Self::memo_fanout`] と同じ理由）
+        let unread = db::notices::unread_count(self.db.write(), origin.account_id)
             .await
             .unwrap_or_default();
 
@@ -2779,10 +2797,10 @@ impl SessionRegistry {
             .filter(entity::sessions::Column::AccountId.eq(account_id))
             .filter(entity::sessions::Column::Archived.eq(false))
             .order_by_asc(entity::sessions::Column::CreatedAt)
-            .all(&self.db)
+            .all(self.db.write())
             .await?;
         let account_name = entity::accounts::Entity::find_by_id(account_id)
-            .one(&self.db)
+            .one(self.db.write())
             .await?
             .map(|row| row.name);
 
@@ -2917,7 +2935,7 @@ impl SessionRegistry {
             let unwritten = lane.unwritten();
             if let Some(seq) = unwritten {
                 let 待つ = match &before {
-                    Some(before) => !db_transcript::holds(&self.db, card_id, before)
+                    Some(before) => !db_transcript::holds(self.db.read(), card_id, before)
                         .await
                         .map_err(|err| {
                             tracing::error!(%card_id, "履歴を読めません: {err}");
@@ -2930,7 +2948,7 @@ impl SessionRegistry {
                 }
             }
         }
-        match db_transcript::page(&self.db, card_id, before.as_ref(), limit).await {
+        match db_transcript::page(self.db.read(), card_id, before.as_ref(), limit).await {
             Ok((nodes, has_more)) => Ok(TranscriptPage { nodes, has_more }),
             Err(err) => {
                 tracing::error!(%card_id, "履歴を読めません: {err}");
@@ -2952,7 +2970,7 @@ impl SessionRegistry {
             wait_resets_written(&lane, card_id, deadline).await?;
             wait_queued_briefly(&lane).await;
         }
-        match db_transcript::subagents(&self.db, card_id).await {
+        match db_transcript::subagents(self.db.read(), card_id).await {
             Ok(nodes) => Ok(SubagentRoster { nodes }),
             Err(err) => {
                 tracing::error!(%card_id, "サブエージェントの一覧を読めません: {err}");
@@ -2978,11 +2996,11 @@ impl SessionRegistry {
         }
         let unwritten = lane.as_ref().and_then(|lane| lane.unwritten());
         let mut read =
-            db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await;
+            db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes).await;
         if let (Ok(None), Some(lane), Some(seq)) = (&read, &lane, unwritten) {
             wait_written(lane, card_id, seq, deadline).await?;
             read =
-                db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await;
+                db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes).await;
         }
         match read {
             Ok(Some((nodes, truncated))) => Ok(SubagentTree { nodes, truncated }),
@@ -3373,7 +3391,7 @@ impl SessionRegistry {
             Some(並び) => 並び,
             None => {
                 next_card_position(
-                    &self.db,
+                    self.db.write(),
                     origin.account_id,
                     meta.agent_id.map(|id| id.0),
                     &meta.project.0,
@@ -3687,7 +3705,7 @@ impl SessionRegistry {
             )
             .filter(entity::sessions::Column::CardId.eq(card_id.0))
             .filter(entity::sessions::Column::AccountId.eq(origin.account_id))
-            .exec(&self.db)
+            .exec(self.db.write())
             .await?;
         // **書けなかったなら、誰のカードかを DB で確かめる**（実装レビュー第9回 Astra 1）。手元に
         // 記録の無い他のアカウントのカードを名指しされると、上の条件で1行も書けないのに、以前は
@@ -3733,7 +3751,7 @@ impl SessionRegistry {
                 sea_orm::sea_query::Expr::value(last_activity_at),
             )
             .filter(entity::sessions::Column::CardId.eq(card_id.0))
-            .exec(&self.db)
+            .exec(self.db.write())
             .await?;
 
         // **先に配ってあるカードは、手元も配信も触らない。** 書くのを待っている間に
@@ -4126,7 +4144,7 @@ impl SessionRegistry {
         };
         {
             let mut next = record.next_seq.lock().await;
-            db_transcript::append(&self.db, card_id, &nodes, &mut next).await?;
+            db_transcript::append(self.db.write(), card_id, &nodes, &mut next).await?;
         }
         // 先に配ってあるものは、手元の写しも配信も二度触らない
         if !shown {
@@ -4164,7 +4182,7 @@ impl SessionRegistry {
         };
         {
             let mut next = record.next_seq.lock().await;
-            db_transcript::reset(&self.db, card_id).await?;
+            db_transcript::reset(self.db.write(), card_id).await?;
             // 全部消したので番号も最初から。残すと、次のノードが遠い番号から始まる
             *next = 0;
         }
@@ -4266,7 +4284,7 @@ impl SessionRegistry {
                     ))
                     .to_owned(),
             )
-            .exec_without_returning(&self.db)
+            .exec_without_returning(self.db.write())
             .await?;
         Ok(written > 0)
     }
@@ -4368,7 +4386,7 @@ impl SessionRegistry {
         card_id: CardId,
     ) -> Result<Option<(Uuid, bool, i32, Option<ClaudeSessionId>)>, DbErr> {
         Ok(entity::sessions::Entity::find_by_id(card_id.0)
-            .one(&self.db)
+            .one(self.db.write())
             .await?
             .map(|row| {
                 (
@@ -4391,8 +4409,8 @@ impl SessionRegistry {
             return Ok(Some(record));
         }
         // 作るには DB を読むので、ロックの外で用意してから入れ直す
-        let next_seq = db_transcript::next_seq(&self.db, card_id).await?;
-        let latest = db_transcript::latest(&self.db, card_id, self.window_nodes).await?;
+        let next_seq = db_transcript::next_seq(self.db.write(), card_id).await?;
+        let latest = db_transcript::latest(self.db.write(), card_id, self.window_nodes).await?;
 
         let mut records = self.records.lock().expect("ロックが壊れていない");
         // 待っている間に別の報告が作っていることがある

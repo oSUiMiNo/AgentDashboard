@@ -2114,6 +2114,27 @@ verified    = false
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "書き込みがディスクで詰まっている間でも、PJT・グループ・お知らせ・設定などの読み込みは待たされずに返る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/stalled_write.rs", name = "書き込みが詰まっている間でも画面の読み込みは返る" },
+  { file = "server/crates/server-core/tests/db.rs", name = "書き込みが終わらない間でも読むだけの口は返る" },
+]
+breaks_when = "db/mod.rs の open が、読む側にも書く側の接続を返す形へ戻すと2本とも落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "書く処理を間違えて読むだけの接続へ回したときは、黙って書かずにその場で断られる"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/tests/db.rs", name = "読む側の接続で書こうとしても断られる" },
+]
+breaks_when = "db/mod.rs の open が、読む側にも書く側の接続を返す形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "枠の一覧を読んでいる間にグループの知らせが届いたときも、古い一覧で上書きしない"
 gate        = "unit"
 tests       = [

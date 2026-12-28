@@ -325,7 +325,7 @@ async fn api_server_settings(
     // 出すと、選んでから「繋がっていません」と断られる
     let online = hub.online_of(identity.account_id).await;
     let capabilities: Vec<server_core::gateway::Capabilities> =
-        db::pairing::capabilities_of(hub.db(), identity.account_id)
+        db::pairing::capabilities_of(hub.reader(), identity.account_id)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -347,14 +347,14 @@ async fn api_server_settings(
 
     // **他のアカウントの PC の表は含めない**（§8-6 の REST の行）
     let mut model_tables = BTreeMap::new();
-    for (agent_id, table) in db::pairing::model_tables(hub.db(), identity.account_id)
+    for (agent_id, table) in db::pairing::model_tables(hub.reader(), identity.account_id)
         .await
         .unwrap_or_default()
     {
         model_tables.insert(agent_id.to_string(), table);
     }
 
-    let intervals = db::settings::intervals(hub.db(), identity.account_id)
+    let intervals = db::settings::intervals(hub.reader(), identity.account_id)
         .await
         .unwrap_or_default();
 
@@ -362,7 +362,7 @@ async fn api_server_settings(
         // 記録が正。**まだ画面から触っていなければ、名乗った値を初期値にする**
         // （持ち出し設計§3）。1台でも「既定はスキップ」なら画面もそれに従う
         always_bypass_permissions: db::settings::always_bypass_or(
-            hub.db(),
+            hub.reader(),
             identity.account_id,
             capabilities
                 .iter()
@@ -370,22 +370,22 @@ async fn api_server_settings(
         )
         .await,
         project_autostart_session: db::settings::project_autostart_session(
-            hub.db(),
+            hub.reader(),
             identity.account_id,
         )
         .await,
-        light_sessions: db::settings::light_sessions(hub.db(), identity.account_id).await,
-        motion_quiet: db::settings::motion_quiet(hub.db(), identity.account_id).await,
+        light_sessions: db::settings::light_sessions(hub.reader(), identity.account_id).await,
+        motion_quiet: db::settings::motion_quiet(hub.reader(), identity.account_id).await,
         available_modes,
         model_tables,
         agents: server_core::account::agents_of(&hub, identity.account_id).await?,
         intervals: intervals.into(),
-        memo_limits: db::settings::memo_limits(hub.db(), identity.account_id)
+        memo_limits: db::settings::memo_limits(hub.reader(), identity.account_id)
             .await
             .unwrap_or_default()
             .into(),
-        writable_roots: db::settings::writable_roots(hub.db(), identity.account_id).await,
-        file_modes: db::settings::file_modes(hub.db(), identity.account_id).await,
+        writable_roots: db::settings::writable_roots(hub.reader(), identity.account_id).await,
+        file_modes: db::settings::file_modes(hub.reader(), identity.account_id).await,
         // **サーバモードに「この機械」は無い。** claude が走るのは繋いできた PC の
         // 側だけなので、使用上限は1つ残らず上の `agents` の各行に乗る（`agents_of`
         // がかぶせている）。**ここを埋めると、同じ数字が2箇所に並ぶ**
@@ -399,12 +399,12 @@ async fn api_server_settings(
         // サーバモードの入口は常にアカウント（`AuthContext::server`）
         file_view: file_view_view(
             &policy,
-            server_core::file_view::limit_state(hub.db(), &policy).await,
+            server_core::file_view::limit_state(hub.reader(), &policy).await,
             crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity),
         ),
         image_upload: image_upload_view(
             &policy,
-            server_core::image_upload::limit_state(hub.db(), &policy).await,
+            server_core::image_upload::limit_state(hub.reader(), &policy).await,
             crate::versions_api::may_operate_server_wide(AuthMode::Account, &identity),
         ),
     }))
@@ -609,25 +609,26 @@ pub async fn api_settings(
         .store
         .as_ref()
         .ok_or((StatusCode::NOT_FOUND, "設定を扱えません".to_string()))?;
-    let intervals = db::settings::intervals(state.auth.db(), identity.account_id)
+    let intervals = db::settings::intervals(state.auth.reader(), identity.account_id)
         .await
         .unwrap_or_default();
 
     Ok(Json(SettingsView {
         // 記録が正。**まだ画面から触っていなければ `config.toml` の値**（同§3）
         always_bypass_permissions: db::settings::always_bypass_or(
-            state.auth.db(),
+            state.auth.reader(),
             identity.account_id,
             store.always_bypass_permissions(),
         )
         .await,
         project_autostart_session: db::settings::project_autostart_session(
-            state.auth.db(),
+            state.auth.reader(),
             identity.account_id,
         )
         .await,
-        light_sessions: db::settings::light_sessions(state.auth.db(), identity.account_id).await,
-        motion_quiet: db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
+        light_sessions: db::settings::light_sessions(state.auth.reader(), identity.account_id)
+            .await,
+        motion_quiet: db::settings::motion_quiet(state.auth.reader(), identity.account_id).await,
         available_modes: store.available_modes().to_vec(),
         model_tables: store.local_model_tables(&state.manager.aliases().all()),
         // ローカルモードに PC という単位は無い（`"local"` を1台として並べない）。
@@ -637,12 +638,13 @@ pub async fn api_settings(
         agents: server_core::account::no_agents(),
         intervals: intervals.into(),
         lan_password: lan_password_view(&state.auth, &identity).await,
-        memo_limits: db::settings::memo_limits(state.auth.db(), identity.account_id)
+        memo_limits: db::settings::memo_limits(state.auth.reader(), identity.account_id)
             .await
             .unwrap_or_default()
             .into(),
-        writable_roots: db::settings::writable_roots(state.auth.db(), identity.account_id).await,
-        file_modes: db::settings::file_modes(state.auth.db(), identity.account_id).await,
+        writable_roots: db::settings::writable_roots(state.auth.reader(), identity.account_id)
+            .await,
+        file_modes: db::settings::file_modes(state.auth.reader(), identity.account_id).await,
         // **手元の保管からかぶせる**（DB には無い）。`agents_of` が
         // `Some(AgentId(..))` で引くのと対で、ローカルは `None` が鍵である。
         // 届いていなければ `None` のまま——画面は「まだ分からない」と「0%」を
@@ -650,12 +652,12 @@ pub async fn api_settings(
         machine_rate_limits: state.registry.rate_limits_of(identity.account_id, None),
         file_view: file_view_view(
             &state.file_view,
-            server_core::file_view::limit_state(state.auth.db(), &state.file_view).await,
+            server_core::file_view::limit_state(state.auth.reader(), &state.file_view).await,
             crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
         ),
         image_upload: image_upload_view(
             &state.file_view,
-            server_core::image_upload::limit_state(state.auth.db(), &state.file_view).await,
+            server_core::image_upload::limit_state(state.auth.reader(), &state.file_view).await,
             crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
         ),
     }))
@@ -793,45 +795,46 @@ pub async fn api_update_settings(
     // 404 を返すと、保存されたのに失敗したように見える（統合テストは画面を立てずに
     // セッションだけを確かめることがある）
     if state.store.is_none() {
-        let intervals = db::settings::intervals(state.auth.db(), identity.account_id)
+        let intervals = db::settings::intervals(state.auth.reader(), identity.account_id)
             .await
             .unwrap_or_default();
         return Ok(Json(SettingsView {
             always_bypass_permissions: db::settings::always_bypass_or(
-                state.auth.db(),
+                state.auth.reader(),
                 identity.account_id,
                 false,
             )
             .await,
             project_autostart_session: db::settings::project_autostart_session(
-                state.auth.db(),
+                state.auth.reader(),
                 identity.account_id,
             )
             .await,
-            light_sessions: db::settings::light_sessions(state.auth.db(), identity.account_id)
+            light_sessions: db::settings::light_sessions(state.auth.reader(), identity.account_id)
                 .await,
-            motion_quiet: db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
+            motion_quiet: db::settings::motion_quiet(state.auth.reader(), identity.account_id)
+                .await,
             available_modes: Vec::new(),
             model_tables: BTreeMap::new(),
             agents: server_core::account::no_agents(),
             intervals: intervals.into(),
             lan_password: lan_password_view(&state.auth, &identity).await,
-            memo_limits: db::settings::memo_limits(state.auth.db(), identity.account_id)
+            memo_limits: db::settings::memo_limits(state.auth.reader(), identity.account_id)
                 .await
                 .unwrap_or_default()
                 .into(),
-            writable_roots: db::settings::writable_roots(state.auth.db(), identity.account_id)
+            writable_roots: db::settings::writable_roots(state.auth.reader(), identity.account_id)
                 .await,
-            file_modes: db::settings::file_modes(state.auth.db(), identity.account_id).await,
+            file_modes: db::settings::file_modes(state.auth.reader(), identity.account_id).await,
             machine_rate_limits: state.registry.rate_limits_of(identity.account_id, None),
             file_view: file_view_view(
                 &state.file_view,
-                server_core::file_view::limit_state(state.auth.db(), &state.file_view).await,
+                server_core::file_view::limit_state(state.auth.reader(), &state.file_view).await,
                 crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
             ),
             image_upload: image_upload_view(
                 &state.file_view,
-                server_core::image_upload::limit_state(state.auth.db(), &state.file_view).await,
+                server_core::image_upload::limit_state(state.auth.reader(), &state.file_view).await,
                 crate::versions_api::may_operate_server_wide(state.auth.mode, &identity),
             ),
         }));
@@ -1002,12 +1005,12 @@ async fn api_export(
     State(state): State<SettingsState>,
     Extension(identity): Extension<Identity>,
 ) -> Result<Response, (StatusCode, String)> {
-    let intervals = db::settings::intervals(state.auth.db(), identity.account_id)
+    let intervals = db::settings::intervals(state.auth.reader(), identity.account_id)
         .await
         .unwrap_or_default();
     // **画面に出ている値を書き出す**（同§7）。行が無いものは初期値で埋まる
     let always_bypass = db::settings::always_bypass_or(
-        state.auth.db(),
+        state.auth.reader(),
         identity.account_id,
         state
             .store
@@ -1015,17 +1018,17 @@ async fn api_export(
             .is_some_and(|store| store.always_bypass_permissions()),
     )
     .await;
-    let memo_limits = db::settings::memo_limits(state.auth.db(), identity.account_id)
+    let memo_limits = db::settings::memo_limits(state.auth.reader(), identity.account_id)
         .await
         .unwrap_or_default();
     download(server_core::portable::exported(
         intervals,
         memo_limits,
         always_bypass,
-        db::settings::project_autostart_session(state.auth.db(), identity.account_id).await,
-        db::settings::light_sessions(state.auth.db(), identity.account_id).await,
-        &db::settings::motion_quiet(state.auth.db(), identity.account_id).await,
-        &db::settings::file_modes(state.auth.db(), identity.account_id).await,
+        db::settings::project_autostart_session(state.auth.reader(), identity.account_id).await,
+        db::settings::light_sessions(state.auth.reader(), identity.account_id).await,
+        &db::settings::motion_quiet(state.auth.reader(), identity.account_id).await,
+        &db::settings::file_modes(state.auth.reader(), identity.account_id).await,
         env!("CARGO_PKG_VERSION"),
     ))
 }
@@ -1099,21 +1102,22 @@ async fn api_server_export(
     State(hub): State<Arc<server_core::gateway::SessionHostHub>>,
     Extension(identity): Extension<Identity>,
 ) -> Result<Response, (StatusCode, String)> {
-    let intervals = db::settings::intervals(hub.db(), identity.account_id)
+    let intervals = db::settings::intervals(hub.reader(), identity.account_id)
         .await
         .unwrap_or_default();
-    let always_bypass = db::settings::always_bypass_or(hub.db(), identity.account_id, false).await;
-    let memo_limits = db::settings::memo_limits(hub.db(), identity.account_id)
+    let always_bypass =
+        db::settings::always_bypass_or(hub.reader(), identity.account_id, false).await;
+    let memo_limits = db::settings::memo_limits(hub.reader(), identity.account_id)
         .await
         .unwrap_or_default();
     download(server_core::portable::exported(
         intervals,
         memo_limits,
         always_bypass,
-        db::settings::project_autostart_session(hub.db(), identity.account_id).await,
-        db::settings::light_sessions(hub.db(), identity.account_id).await,
-        &db::settings::motion_quiet(hub.db(), identity.account_id).await,
-        &db::settings::file_modes(hub.db(), identity.account_id).await,
+        db::settings::project_autostart_session(hub.reader(), identity.account_id).await,
+        db::settings::light_sessions(hub.reader(), identity.account_id).await,
+        &db::settings::motion_quiet(hub.reader(), identity.account_id).await,
+        &db::settings::file_modes(hub.reader(), identity.account_id).await,
         env!("CARGO_PKG_VERSION"),
     ))
 }
@@ -1359,7 +1363,7 @@ async fn lan_password_view(auth: &Arc<AuthContext>, identity: &Identity) -> LanP
     let supported = matches!(auth.mode, AuthMode::Open | AuthMode::LanPassword);
     LanPasswordView {
         supported,
-        configured: supported && server_core::auth::lan_password_set(auth.db()).await,
+        configured: supported && server_core::auth::lan_password_set(auth.reader()).await,
         editable: supported && identity.from_loopback,
     }
 }

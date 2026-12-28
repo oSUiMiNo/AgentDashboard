@@ -326,7 +326,7 @@ pub async fn serve_server(
 ) -> anyhow::Result<()> {
     let server_config = Arc::new(config.server());
 
-    let db = server_core::db::connect(&config.resolved_database_url()).await?;
+    let db = server_core::db::open(&config.resolved_database_url()).await?;
 
     // インスタンスを跨ぐ連絡係（設計§9）。**無ければプロセスの中で完結する**——
     // インスタンスが1台なら本当にそれで足りるので、必須にはしない
@@ -352,8 +352,8 @@ pub async fn serve_server(
     )
     .await?;
     let auth = AuthContext::server(db.clone(), &server_config);
-    let update_db = db.clone();
-    let gate_db = db.clone();
+    let update_db = db.write().clone();
+    let gate_db = db.write().clone();
     let hub = SessionHostHub::new(db, Arc::clone(&registry));
 
     if let Some(bus) = &bus {
@@ -563,15 +563,15 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
     // 話で、起動時の検査とは別に扱う——ここで失敗するのはたいてい設定の打ち間違いで、
     // そのときに黙って動くほうが害が大きい
     let database_url = config.resolved_database_url();
-    let db = server_core::db::connect(&database_url).await?;
+    let db = server_core::db::open(&database_url).await?;
 
     // **鍵なしで開ける事故を仕組みで防ぐ**（要件1-1・設計§8-3）。待ち受けを広げて
     // いるのに LAN のパスワードが無いなら、警告ではなく起動そのものを止める——
     // 警告は読まれないことがあるし、読まれたときには既に開いている
-    server_core::auth::ensure_lan_password(&db, &server_config).await?;
+    server_core::auth::ensure_lan_password(db.write(), &server_config).await?;
     let auth = server_core::auth::AuthContext::local(db.clone(), &server_config);
-    let update_db = db.clone();
-    let gate_db = db.clone();
+    let update_db = db.write().clone();
+    let gate_db = db.write().clone();
 
     let registry = SessionRegistry::load(
         db,

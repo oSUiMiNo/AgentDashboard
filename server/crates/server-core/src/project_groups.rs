@@ -42,7 +42,7 @@ pub async fn api_list(
     State(state): State<AppState>,
     axum::Extension(identity): axum::Extension<Identity>,
 ) -> Result<Json<Vec<ProjectGroupView>>, (StatusCode, String)> {
-    let rows = db::project_groups::list(state.registry.db(), identity.account_id)
+    let rows = db::project_groups::list(state.registry.reader(), identity.account_id)
         .await
         .map_err(unavailable)?;
     Ok(Json(rows.iter().map(group_view).collect()))

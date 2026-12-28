@@ -122,7 +122,7 @@ async fn list_tokens(
     let rows = entity::pairing_tokens::Entity::find()
         .filter(entity::pairing_tokens::Column::AccountId.eq(identity.account_id))
         .order_by_asc(entity::pairing_tokens::Column::CreatedAt)
-        .all(hub.db())
+        .all(hub.reader())
         .await
         .map_err(unavailable)?;
 
@@ -246,7 +246,7 @@ pub async fn agents_of(
     let rows = entity::agents::Entity::find()
         .filter(entity::agents::Column::AccountId.eq(account_id))
         .order_by_asc(entity::agents::Column::CreatedAt)
-        .all(hub.db())
+        .all(hub.reader())
         .await
         .map_err(unavailable)?;
 

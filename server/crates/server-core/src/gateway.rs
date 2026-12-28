@@ -21,7 +21,7 @@
 
 use crate::{
     bus::{self, BusState},
-    db::{self, pairing},
+    db::{self, Connections, pairing},
     registry::{ReportOrigin, SessionRegistry},
     session_host::SendOutcome,
 };
@@ -613,7 +613,7 @@ const SCREEN_QUEUE_FRAMES: usize = 64;
 /// **接続は DB に持たない**（§3-2）。ここに居るかどうかがそのまま「いま繋がっているか」で、
 /// プロセスが落ちれば全部消える——落ちた瞬間の値が残らないのが、この置き方の狙い。
 pub struct SessionHostHub {
-    db: sea_orm::DatabaseConnection,
+    db: Connections,
     registry: Arc<SessionRegistry>,
     conns: Mutex<HashMap<AgentId, Arc<SessionHostConn>>>,
     /// カードごとの画面の中継。**接続と同じくメモリだけに持つ**（誰が見ているかは
@@ -683,9 +683,9 @@ impl Default for LaneDepths {
 }
 
 impl SessionHostHub {
-    pub fn new(db: sea_orm::DatabaseConnection, registry: Arc<SessionRegistry>) -> Arc<Self> {
+    pub fn new(db: impl Into<Connections>, registry: Arc<SessionRegistry>) -> Arc<Self> {
         Arc::new(Self {
-            db,
+            db: db.into(),
             registry,
             conns: Mutex::new(HashMap::new()),
             screens: Mutex::new(HashMap::new()),
@@ -809,8 +809,14 @@ impl SessionHostHub {
         &self.registry
     }
 
+    /// 書く側の接続。
     pub fn db(&self) -> &sea_orm::DatabaseConnection {
-        &self.db
+        self.db.write()
+    }
+
+    /// 画面へ答えを返すだけの読みに使う接続（[`Connections`]）。
+    pub fn reader(&self) -> &sea_orm::DatabaseConnection {
+        self.db.read()
     }
 
     /// **どこかのインスタンスに**繋がっている PC を全部（設計§9-4）。
@@ -848,7 +854,7 @@ impl SessionHostHub {
     /// （§8-6 の絞り込みは DB 側で効かせる）。
     pub async fn online_of(&self, account_id: Uuid) -> Vec<AgentId> {
         let online = self.online().await;
-        let mine = pairing::agent_names(&self.db, account_id)
+        let mine = pairing::agent_names(self.db.read(), account_id)
             .await
             .unwrap_or_default();
         mine.into_iter()
@@ -1020,7 +1026,7 @@ impl SessionHostHub {
         account_id: Uuid,
         intervals: db::settings::Intervals,
     ) -> Result<(), sea_orm::DbErr> {
-        db::settings::put_intervals(&self.db, account_id, intervals).await?;
+        db::settings::put_intervals(self.db.write(), account_id, intervals).await?;
 
         let message = ServerToAgent::SetIntervals {
             intervals: to_protocol(intervals),
@@ -2849,7 +2855,7 @@ impl RemoteSessionHost {
     /// 連絡係が切れていて数えられないときに、「知らない PC」と「届けられない PC」を
     /// 分けるためだけに使う。他人の PC はここで偽になるので、存在は漏れない（設計§18）。
     async fn mine(&self, account_id: Uuid, target: AgentId) -> bool {
-        pairing::agent_names(&self.hub.db, account_id)
+        pairing::agent_names(self.hub.db.read(), account_id)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -2872,13 +2878,14 @@ impl RemoteSessionHost {
     /// （`read_file_within`）は、分からないのに「古い」と言うと、新しい PC の利用者に
     /// 要らない更新を頼むことになる。
     async fn advertised(&self, need: Need, account_id: Uuid, target: AgentId) -> Option<bool> {
-        let capabilities = match capabilities_of_agent(&self.hub.db, account_id, target).await {
-            Ok(capabilities) => capabilities,
-            Err(err) => {
-                tracing::warn!("PC の名乗りを読めません: {err}");
-                return None;
-            }
-        };
+        let capabilities =
+            match capabilities_of_agent(self.hub.db.write(), account_id, target).await {
+                Ok(capabilities) => capabilities,
+                Err(err) => {
+                    tracing::warn!("PC の名乗りを読めません: {err}");
+                    return None;
+                }
+            };
         Some(capabilities.is_some_and(|capabilities| match need {
             Need::HostFs => capabilities.supports_host_fs,
             Need::LogRead => capabilities.supports_log_read,
@@ -2956,20 +2963,21 @@ pub async fn agent_ws_handler(
     let Some(token) = crate::auth::bearer_token(&headers) else {
         return (StatusCode::UNAUTHORIZED, "ペアリングトークンが要ります").into_response();
     };
-    let owner = match pairing::resolve_token(&hub.db, &token, pairing::TokenKind::Agent).await {
-        Ok(Some(owner)) => owner,
-        Ok(None) => {
-            tracing::warn!("認められないペアリングトークンで接続を試みられました");
-            return (StatusCode::UNAUTHORIZED, "ペアリングトークンが不正です").into_response();
-        }
-        Err(err) => {
-            tracing::error!("トークンを照合できません: {err}");
-            return (StatusCode::SERVICE_UNAVAILABLE, "記録を読めません").into_response();
-        }
-    };
+    let owner =
+        match pairing::resolve_token(hub.db.write(), &token, pairing::TokenKind::Agent).await {
+            Ok(Some(owner)) => owner,
+            Ok(None) => {
+                tracing::warn!("認められないペアリングトークンで接続を試みられました");
+                return (StatusCode::UNAUTHORIZED, "ペアリングトークンが不正です").into_response();
+            }
+            Err(err) => {
+                tracing::error!("トークンを照合できません: {err}");
+                return (StatusCode::SERVICE_UNAVAILABLE, "記録を読めません").into_response();
+            }
+        };
 
     let account = match db::entity::accounts::Entity::find_by_id(owner.account_id)
-        .one(&hub.db)
+        .one(hub.db.write())
         .await
     {
         Ok(Some(row)) => row.name,
@@ -3086,7 +3094,7 @@ async fn agent_loop(
         return;
     }
 
-    let agent_id = match pairing::ensure_agent(&hub.db, account_id, &agent_name).await {
+    let agent_id = match pairing::ensure_agent(hub.db.write(), account_id, &agent_name).await {
         Ok(agent_id) => agent_id,
         Err(err) => {
             tracing::error!("PC を登録できません: {err}");
@@ -3124,7 +3132,7 @@ async fn agent_loop(
     };
     match serde_json::to_value(&capabilities) {
         Ok(value) => {
-            if let Err(err) = pairing::save_capabilities(&hub.db, agent_id, value).await {
+            if let Err(err) = pairing::save_capabilities(hub.db.write(), agent_id, value).await {
                 tracing::warn!(%agent_id, "PC の名乗りを保存できません: {err}");
             }
         }
@@ -3746,7 +3754,8 @@ async fn handle_report(
                 "aliases": aliases,
                 "picker": picker,
             });
-            if let Err(err) = pairing::save_model_table(&hub.db, conn.agent_id, table).await {
+            if let Err(err) = pairing::save_model_table(hub.db.write(), conn.agent_id, table).await
+            {
                 tracing::error!("モデルの表を保存できません: {err}");
             }
         }
@@ -3759,7 +3768,7 @@ async fn handle_report(
 /// ここで諦めて接続ごと断らないのは、**間隔は動作の本質ではない**ため。読めなかった
 /// ときに繋がらないより、既定で動いて設定変更を待つほうが害が小さい。
 pub async fn intervals_for(hub: &Arc<SessionHostHub>, account_id: Uuid) -> Intervals {
-    let stored = db::settings::intervals(&hub.db, account_id)
+    let stored = db::settings::intervals(hub.db.write(), account_id)
         .await
         .unwrap_or_else(|err| {
             tracing::warn!("設定を読めないので既定で進めます: {err}");

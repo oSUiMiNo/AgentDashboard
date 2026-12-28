@@ -32,7 +32,7 @@ pub mod web_session_store;
 use sea_orm::{
     ActiveValue::Set,
     ConnectOptions, Database, DatabaseConnection, EntityTrait,
-    sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous},
+    sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
 };
 use sea_orm_migration::MigratorTrait as _;
 use std::path::Path;
@@ -52,6 +52,44 @@ pub const LOCAL_ACCOUNT_NAME: &str = "local";
 /// 設計§3-2 は NULL でこれを表すとしているが、**PostgreSQL は主キーに NULL を許さない**。
 /// nil UUID を「サーバ全体」の印として使う。
 pub const SERVER_SCOPE_ID: Uuid = Uuid::nil();
+
+/// 読むだけの接続の本数。
+const READ_CONNECTIONS: u32 = 4;
+
+/// 書く側と読む側の接続。
+///
+/// SQLite の書く接続は1本なので、書き込みがディスクで詰まると、読むだけの処理まで
+/// その後ろに並ぶ（WAL でも、接続が1本なら読み手は待つ）。書く接続は1本のまま順番を変えず、
+/// 読むだけの接続を別に持つ。
+///
+/// **読む側へ回してよいのは、画面へ答えを返すだけの読み。** 読んで直して書き戻す読みや、
+/// 番号の続きを求める読みは書く側で読む——読む側には、まだ書き終わっていないぶんが
+/// 見えないので、古い値を土台に書いてしまう。
+#[derive(Debug, Clone)]
+pub struct Connections {
+    write: DatabaseConnection,
+    read: DatabaseConnection,
+}
+
+impl Connections {
+    pub fn write(&self) -> &DatabaseConnection {
+        &self.write
+    }
+
+    pub fn read(&self) -> &DatabaseConnection {
+        &self.read
+    }
+}
+
+/// 読む側を分けない形。試験・PostgreSQL・メモリの上だけの SQLite はこれで足りる。
+impl From<DatabaseConnection> for Connections {
+    fn from(db: DatabaseConnection) -> Self {
+        Self {
+            read: db.clone(),
+            write: db,
+        }
+    }
+}
 
 /// DB へ繋いでスキーマを揃える。
 ///
@@ -74,11 +112,7 @@ pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
     // 個人の手元とはいえ、既定で出すものではない
     options.sqlx_logging(false);
     if is_sqlite_file(&url) {
-        options.map_sqlx_sqlite_opts(|sqlite| {
-            sqlite
-                .journal_mode(SqliteJournalMode::Wal)
-                .synchronous(SqliteSynchronous::Normal)
-        });
+        options.map_sqlx_sqlite_opts(write_ahead_log);
     }
 
     let db = Database::connect(options)
@@ -88,6 +122,35 @@ pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
     migrate(&db).await?;
     ensure_local_account(&db).await?;
     Ok(db)
+}
+
+/// [`connect`] に加えて、ファイルに置いた SQLite では読むだけの接続を別に開く。
+///
+/// 読む側は `query_only` で開く。書く処理を間違えて読む側へ回したら、その場で失敗する。
+/// スキーマは書く側が揃え終えているので、ここでは触らない。
+pub async fn open(url: &str) -> anyhow::Result<Connections> {
+    let write = connect(url).await?;
+    let url = prepare_sqlite(url)?;
+    if !is_sqlite_file(&url) {
+        return Ok(write.into());
+    }
+
+    let mut options = ConnectOptions::new(url.clone());
+    options
+        .sqlx_logging(false)
+        .max_connections(READ_CONNECTIONS);
+    options.map_sqlx_sqlite_opts(|sqlite| write_ahead_log(sqlite).pragma("query_only", "ON"));
+    let read = Database::connect(options)
+        .await
+        .map_err(|err| anyhow::anyhow!("DB の読む側を開けません（{}）: {err}", masked(&url)))?;
+    Ok(Connections { write, read })
+}
+
+/// ファイルに置いた SQLite の開き方。書く側と読む側で揃える。
+fn write_ahead_log(sqlite: SqliteConnectOptions) -> SqliteConnectOptions {
+    sqlite
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
 }
 
 /// スキーマを揃える。**インスタンスが同時に起動しても1台ずつ通す。**

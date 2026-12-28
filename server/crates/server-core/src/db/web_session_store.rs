@@ -13,7 +13,7 @@
 //! というフェーズ2 の趣旨（テスト計画F2）に沿っている。認証を入れる回に、置き場所の
 //! バグまで一緒に踏まないようにするための順序。
 
-use super::entity::web_sessions;
+use super::{Connections, entity::web_sessions};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter};
 use std::time::Duration;
@@ -26,12 +26,12 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone)]
 pub struct DbSessionStore {
-    db: DatabaseConnection,
+    db: Connections,
 }
 
 impl DbSessionStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: impl Into<Connections>) -> Self {
+        Self { db: db.into() }
     }
 
     /// 期限切れを1時間ごとに掃除する常駐タスクを立てる。
@@ -96,7 +96,7 @@ impl SessionStore for DbSessionStore {
                         .do_nothing()
                         .to_owned(),
                 )
-                .exec(&self.db)
+                .exec(self.db.write())
                 .await;
 
             match inserted {
@@ -118,7 +118,7 @@ impl SessionStore for DbSessionStore {
                     .update_columns([web_sessions::Column::Data, web_sessions::Column::ExpiryDate])
                     .to_owned(),
             )
-            .exec(&self.db)
+            .exec(self.db.write())
             .await
             .map_err(|err| Error::Backend(err.to_string()))?;
         Ok(())
@@ -127,7 +127,7 @@ impl SessionStore for DbSessionStore {
     async fn load(&self, session_id: &Id) -> Result<Option<Record>> {
         let found = web_sessions::Entity::find_by_id(session_id.to_string())
             .filter(web_sessions::Column::ExpiryDate.gt(OffsetDateTime::now_utc().unix_timestamp()))
-            .one(&self.db)
+            .one(self.db.read())
             .await
             .map_err(|err| Error::Backend(err.to_string()))?;
 
@@ -138,7 +138,7 @@ impl SessionStore for DbSessionStore {
 
     async fn delete(&self, session_id: &Id) -> Result<()> {
         web_sessions::Entity::delete_by_id(session_id.to_string())
-            .exec(&self.db)
+            .exec(self.db.write())
             .await
             .map_err(|err| Error::Backend(err.to_string()))?;
         Ok(())
@@ -150,7 +150,7 @@ impl ExpiredDeletion for DbSessionStore {
     async fn delete_expired(&self) -> Result<()> {
         web_sessions::Entity::delete_many()
             .filter(web_sessions::Column::ExpiryDate.lt(OffsetDateTime::now_utc().unix_timestamp()))
-            .exec(&self.db)
+            .exec(self.db.write())
             .await
             .map_err(|err| Error::Backend(err.to_string()))?;
         Ok(())

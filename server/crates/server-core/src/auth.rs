@@ -28,7 +28,7 @@
 
 use crate::{
     config::ServerConfig,
-    db::{self, entity, pairing, web_session_store::DbSessionStore},
+    db::{self, Connections, entity, pairing, web_session_store::DbSessionStore},
 };
 use axum::{
     Json, Router,
@@ -84,7 +84,7 @@ pub struct Identity {
 /// 鍵の持ち主。ルータと middleware が共有する。
 pub struct AuthContext {
     pub mode: AuthMode,
-    db: DatabaseConnection,
+    db: Connections,
     lan_session_ttl_hours: u64,
     /// Cookie セッションの層。**ここで1つだけ作る**——組み立てのたびに作ると、
     /// 期限切れの掃除タスクがルータの数だけ立つ
@@ -93,22 +93,22 @@ pub struct AuthContext {
 
 impl AuthContext {
     /// ローカルモードの鍵。**待ち受けの広さでモードが決まる**（§8-3）。
-    pub fn local(db: DatabaseConnection, config: &ServerConfig) -> Arc<Self> {
+    pub fn local(db: impl Into<Connections>, config: &ServerConfig) -> Arc<Self> {
         let mode = if config.reachable_from_lan() {
             AuthMode::LanPassword
         } else {
             AuthMode::Open
         };
-        Self::build(mode, db, config)
+        Self::build(mode, db.into(), config)
     }
 
     /// セルフホストの鍵。**待ち受けの広さでは変わらない**——0.0.0.0 が正常形で、
     /// 鍵はアカウントのほうが持つ（§8-3 が LAN の検査から除外している理由）。
-    pub fn server(db: DatabaseConnection, config: &ServerConfig) -> Arc<Self> {
-        Self::build(AuthMode::Account, db, config)
+    pub fn server(db: impl Into<Connections>, config: &ServerConfig) -> Arc<Self> {
+        Self::build(AuthMode::Account, db.into(), config)
     }
 
-    fn build(mode: AuthMode, db: DatabaseConnection, config: &ServerConfig) -> Arc<Self> {
+    fn build(mode: AuthMode, db: Connections, config: &ServerConfig) -> Arc<Self> {
         Arc::new(Self {
             mode,
             sessions: session_layer(db.clone(), config),
@@ -117,8 +117,14 @@ impl AuthContext {
         })
     }
 
+    /// 書く側の接続。
     pub fn db(&self) -> &DatabaseConnection {
-        &self.db
+        self.db.write()
+    }
+
+    /// 画面へ答えを返すだけの読みに使う接続（[`Connections`]）。
+    pub fn reader(&self) -> &DatabaseConnection {
+        self.db.read()
     }
 
     /// この接続を誰として扱うか。通っていなければ `None`。
@@ -179,7 +185,7 @@ impl AuthContext {
                 // **毎回 DB を引く。** 消された・パスワードを外されたアカウントの
                 // 入館証が、Cookie の期限まで生き残ってはいけない
                 let Some(row) = entity::accounts::Entity::find_by_id(account_id)
-                    .one(&self.db)
+                    .one(self.db.read())
                     .await?
                 else {
                     return Ok(None);
@@ -209,12 +215,14 @@ impl AuthContext {
         token: &str,
         from_loopback: bool,
     ) -> Result<Option<Identity>, sea_orm::DbErr> {
-        let Some(owner) = pairing::resolve_token(&self.db, token, pairing::TokenKind::Cli).await?
+        // 札の照合は使った日時を書くことがあるので、書く側
+        let Some(owner) =
+            pairing::resolve_token(self.db.write(), token, pairing::TokenKind::Cli).await?
         else {
             return Ok(None);
         };
         let Some(row) = entity::accounts::Entity::find_by_id(owner.account_id)
-            .one(&self.db)
+            .one(self.db.read())
             .await?
         else {
             return Ok(None);
@@ -244,10 +252,13 @@ impl AuthContext {
     /// 「accounts が空」ではなく「**パスワードを持つアカウントが無い**」で判定する。
     /// トークン発行の CLI がアカウント行を作るので、空で判定すると `/setup` が
     /// 永久に閉じる（`password_hash` が `None` ＝ログインできない、が §20 読み替え3）。
-    async fn setup_open(&self) -> bool {
+    ///
+    /// `db` は呼ぶ側が選ぶ。画面へ答えるだけなら読む側、**管理者を作る前の門は書く側**
+    /// ——読む側には書き終わっていない管理者が見えず、詰まっている間に2人目が通る。
+    async fn setup_open(&self, db: &DatabaseConnection) -> bool {
         entity::accounts::Entity::find()
             .filter(entity::accounts::Column::PasswordHash.is_not_null())
-            .count(&self.db)
+            .count(db)
             .await
             .map(|count| count == 0)
             // 読めないときは閉じておく。開く側に倒すと、DB が不調なだけで
@@ -268,10 +279,7 @@ pub fn with_sessions(router: Router, auth: &Arc<AuthContext>) -> Router {
 ///
 /// `SameSite=Lax` と `HttpOnly` は固定。`Secure` だけ設定にしてあるのは、平文で動かす
 /// 手元と LAN では**付けた瞬間に Cookie が送られなくなる**ため（§13-2 の `cookie_secure`）。
-fn session_layer(
-    db: DatabaseConnection,
-    config: &ServerConfig,
-) -> SessionManagerLayer<DbSessionStore> {
+fn session_layer(db: Connections, config: &ServerConfig) -> SessionManagerLayer<DbSessionStore> {
     let store = DbSessionStore::new(db);
     // 期限切れの掃除（フェーズ2 で作って呼び出していなかったもの）。ログインを
     // 結線するここが呼び出し場所になる——掃除しないと行が増え続ける
@@ -411,7 +419,7 @@ async fn api_me(
             .filter(|_| auth.mode == AuthMode::Account)
             .map(|identity| identity.name.clone()),
         is_admin: identity.as_ref().is_some_and(|identity| identity.is_admin),
-        setup_open: auth.mode == AuthMode::Account && auth.setup_open().await,
+        setup_open: auth.mode == AuthMode::Account && auth.setup_open(auth.reader()).await,
         from_loopback,
         version: running_version(),
     }))
@@ -459,7 +467,7 @@ async fn login_lan(
     session: &Session,
     password: &str,
 ) -> Result<Json<AuthView>, (StatusCode, String)> {
-    let Some(hash) = db::settings::lan_password_hash(&auth.db)
+    let Some(hash) = db::settings::lan_password_hash(auth.db.write())
         .await
         .map_err(backend_error)?
     else {
@@ -505,7 +513,7 @@ async fn login_account(
 ) -> Result<Json<AuthView>, (StatusCode, String)> {
     let row = entity::accounts::Entity::find()
         .filter(entity::accounts::Column::Name.eq(name))
-        .one(&auth.db)
+        .one(auth.db.write())
         .await
         .map_err(backend_error)?;
 
@@ -551,7 +559,7 @@ async fn api_logout(
         authenticated: false,
         account: None,
         is_admin: false,
-        setup_open: auth.mode == AuthMode::Account && auth.setup_open().await,
+        setup_open: auth.mode == AuthMode::Account && auth.setup_open(auth.reader()).await,
         from_loopback: false,
         version: running_version(),
     }))
@@ -579,7 +587,7 @@ async fn api_setup(
             "この構成にアカウントはありません".to_string(),
         ));
     }
-    if !auth.setup_open().await {
+    if !auth.setup_open(auth.db()).await {
         // 閉じたことを隠さない。閉じているのに 404 を返すと、URL を間違えたのかと
         // 探し回ることになる
         return Err((
@@ -599,7 +607,7 @@ async fn api_setup(
     // 別の行を作ると、そのトークンで繋いだ PC のカードが管理者から見えなくなる
     let existing = entity::accounts::Entity::find()
         .filter(entity::accounts::Column::Name.eq(name))
-        .one(&auth.db)
+        .one(auth.db.write())
         .await
         .map_err(backend_error)?;
 
@@ -615,7 +623,7 @@ async fn api_setup(
                     sea_orm::sea_query::Expr::value(true),
                 )
                 .filter(entity::accounts::Column::Id.eq(row.id))
-                .exec(&auth.db)
+                .exec(auth.db.write())
                 .await
                 .map_err(backend_error)?;
             row.id
@@ -629,7 +637,7 @@ async fn api_setup(
                 is_admin: Set(true),
                 created_at: Set(db::now_ms()),
             })
-            .exec(&auth.db)
+            .exec(auth.db.write())
             .await
             .map_err(backend_error)?;
             id

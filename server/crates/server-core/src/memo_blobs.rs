@@ -55,7 +55,8 @@ pub async fn api_put(
         )
     })?;
     // **設定の上限と比べる。** 入力欄と同じ「画像を貼る」なので、同じ1つの設定に従う
-    let limit = crate::image_upload::effective_limit(state.registry.db(), &state.file_view).await;
+    let limit =
+        crate::image_upload::effective_limit(state.registry.reader(), &state.file_view).await;
     if body.len() as u64 > limit {
         return Err(crate::body_limit::設定を超えた画像の断り(
             body.len(),
@@ -149,7 +150,7 @@ pub async fn api_get(
         .parse::<uuid::Uuid>()
         .map_err(|_| (StatusCode::BAD_REQUEST, "画像のIDが読めません".to_string()))?;
 
-    let row = crate::db::memo_blobs::get(state.registry.db(), identity.account_id, id)
+    let row = crate::db::memo_blobs::get(state.registry.reader(), identity.account_id, id)
         .await
         .map_err(|err| {
             tracing::error!("メモの画像を引けません: {err}");

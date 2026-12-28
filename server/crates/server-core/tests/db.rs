@@ -2873,3 +2873,119 @@ async fn グループの順と枠の順の要求を同時に流しても_番号�
         backend.finish().await;
     }
 }
+
+/// 書く側と読む側の接続（[`db::Connections`]）。**ファイルの SQLite だけの性質**なので、
+/// `common::backends` は使わず、ここで自分のファイルを開く。
+mod 読む側の接続 {
+    use super::*;
+    use protocol::AnnotationTarget;
+    use sea_orm::TransactionTrait as _;
+    use server_core::registry::{NoticeLimits, SessionRegistry};
+    use std::{path::PathBuf, time::Duration};
+    use uuid::Uuid;
+
+    /// 読むだけの口が全部返るまでに許す時間。待たされる形だと、接続の取り合いで30秒掛かる。
+    const DEADLINE: Duration = Duration::from_secs(2);
+
+    async fn open_file(label: &str) -> (PathBuf, db::Connections) {
+        let dir = std::env::temp_dir().join(format!(
+            "agentdashboard-test-readers-{label}-{}",
+            Uuid::new_v4().simple()
+        ));
+        let url = format!("sqlite://{}", dir.join("dashboard.db").display());
+        let connections = db::open(&url).await.expect("開けること");
+        (dir, connections)
+    }
+
+    #[tokio::test]
+    async fn 書き込みが終わらない間でも読むだけの口は返る() {
+        let (dir, connections) = open_file("stall").await;
+        let account = db::LOCAL_ACCOUNT_ID;
+        let card_id = CardId::new();
+        seed_session(connections.write(), card_id).await;
+        let registry =
+            SessionRegistry::load(connections.clone(), 10, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること");
+
+        // 書く側の接続を握ったまま、1件書いて終わらせない（ディスクで詰まった書き込みの代わり）
+        let held = connections.write().begin().await.expect("握れること");
+        entity::project_groups::Entity::insert(entity::project_groups::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            account_id: Set(account),
+            name: Set("書きかけ".to_string()),
+            position: Set(0),
+            created_at: Set(1),
+        })
+        .exec(&held)
+        .await
+        .expect("書けること");
+
+        let groups = tokio::time::timeout(DEADLINE, async {
+            let reader = registry.reader();
+            db::projects::list(reader, account)
+                .await
+                .expect("PJT の一覧を読めること");
+            db::notices::list_page(reader, account, None, 10)
+                .await
+                .expect("お知らせの一覧を読めること");
+            db::notices::unread_count(reader, account)
+                .await
+                .expect("未読の数を読めること");
+            registry
+                .memo_list(account, AnnotationTarget::Global)
+                .await
+                .expect("メモの一覧を読めること");
+            assert!(
+                registry
+                    .transcript_page(account, card_id, None, 10)
+                    .await
+                    .is_ok(),
+                "会話のページを読めること"
+            );
+            settings::intervals(reader, account)
+                .await
+                .expect("設定を読めること");
+            db::project_groups::list(reader, account)
+                .await
+                .expect("グループの一覧を読めること")
+        })
+        .await
+        .expect("★書き込みを待たせている間に、読むだけの口が返っていない");
+        assert!(groups.is_empty(), "書き終わっていないぶんが見えている");
+
+        held.commit().await.expect("書き終えられること");
+        let groups = db::project_groups::list(registry.reader(), account)
+            .await
+            .expect("読めること");
+        assert_eq!(groups.len(), 1, "書き終わったぶんが読む側に見えていない");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn 読む側の接続で書こうとしても断られる() {
+        let (dir, connections) = open_file("query-only").await;
+        let key = "読む側の試し";
+
+        let refused = settings::put(
+            connections.read(),
+            db::LOCAL_ACCOUNT_ID,
+            key,
+            serde_json::json!(1),
+        )
+        .await
+        .expect_err("★読む側の接続で書けてしまった");
+        assert!(refused.to_string().contains("readonly"), "実際: {refused}");
+
+        // 同じ書き方が書く側では通る（断られた理由が、書き方の誤りではないことを見る）
+        settings::put(
+            connections.write(),
+            db::LOCAL_ACCOUNT_ID,
+            key,
+            serde_json::json!(1),
+        )
+        .await
+        .expect("書く側では書けること");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

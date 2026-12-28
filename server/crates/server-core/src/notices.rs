@@ -59,7 +59,7 @@ pub async fn api_list(
     axum::Extension(identity): axum::Extension<Identity>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<NoticePage>, (StatusCode, String)> {
-    let db = state.registry.db();
+    let db = state.registry.reader();
     let limit = query.limit.unwrap_or(db::notices::DEFAULT_PAGE_LIMIT);
     let (rows, has_more) = db::notices::list_page(db, identity.account_id, query.before, limit)
         .await

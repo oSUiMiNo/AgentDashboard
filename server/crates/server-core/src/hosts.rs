@@ -313,7 +313,7 @@ async fn fs_edit_for(state: &AppState, identity: &Identity, host: &str) -> bool 
         Ok(None) => true,
         Ok(Some(target)) => {
             match crate::gateway::capabilities_of_agent(
-                state.registry.db(),
+                state.registry.reader(),
                 identity.account_id,
                 target,
             )
@@ -402,7 +402,7 @@ pub async fn api_file(
             "`offset`・`length`・`align` は `as=range` のときだけ使えます".to_string(),
         )));
     }
-    let limit = crate::file_view::effective_limit(state.registry.db(), &state.file_view).await;
+    let limit = crate::file_view::effective_limit(state.registry.reader(), &state.file_view).await;
     let refused = |err: HostAskError| {
         note_refused(&err, limit, &host, identity.account_id);
         refuse(err)
@@ -965,7 +965,7 @@ async fn writable_roots_for(
     identity: &Identity,
     host: &str,
 ) -> Result<Vec<String>, (StatusCode, String)> {
-    let db = state.registry.db();
+    let db = state.registry.reader();
     let configured = crate::db::settings::writable_roots(db, identity.account_id).await;
     let rows = project_rows_of(state, identity).await?;
     let projects: Vec<String> = rows
@@ -980,7 +980,7 @@ async fn project_rows_of(
     state: &AppState,
     identity: &Identity,
 ) -> Result<Vec<crate::db::entity::projects::Model>, (StatusCode, String)> {
-    crate::db::projects::list(state.registry.db(), identity.account_id)
+    crate::db::projects::list(state.registry.reader(), identity.account_id)
         .await
         .map_err(|err| {
             (
@@ -1113,7 +1113,8 @@ pub async fn api_attachment(
     })?;
 
     // **設定の上限と比べる。** 本文の上限は天井（100 MiB）で、設定は DB にあるのでここで見る
-    let limit = crate::image_upload::effective_limit(state.registry.db(), &state.file_view).await;
+    let limit =
+        crate::image_upload::effective_limit(state.registry.reader(), &state.file_view).await;
     if body.len() as u64 > limit {
         return Err(crate::body_limit::設定を超えた画像の断り(
             body.len(),
