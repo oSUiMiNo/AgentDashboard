@@ -974,6 +974,7 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
                                 card_id,
                                 nodes,
                                 snapshot: None,
+                                more: None,
                             },
                         )
                         .await

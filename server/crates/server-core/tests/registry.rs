@@ -366,6 +366,7 @@ async fn 再起動しても履歴は残り接続していない印が付く() {
                         card_id,
                         nodes: vec![text_node("n1"), text_node("n2")],
                         snapshot: None,
+                        more: None,
                     },
                 )
                 .await;
@@ -424,6 +425,7 @@ async fn 巻き戻りのあとも番号は最初から振り直される() {
                     card_id,
                     nodes: vec![text_node("a"), text_node("b")],
                     snapshot: None,
+                    more: None,
                 },
             )
             .await;
@@ -443,6 +445,7 @@ async fn 巻き戻りのあとも番号は最初から振り直される() {
                     card_id,
                     nodes: vec![text_node("c")],
                     snapshot: None,
+                    more: None,
                 },
             )
             .await;
@@ -475,6 +478,7 @@ async fn 知らないカードの履歴は捨てる() {
                     card_id,
                     nodes: vec![text_node("x")],
                     snapshot: None,
+                    more: None,
                 },
             )
             .await;

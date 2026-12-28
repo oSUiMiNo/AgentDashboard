@@ -60,6 +60,7 @@ import type {
   RewindTarget,
   ServerMessage,
   SessionMeta,
+  TreeNode,
   SessionStatus,
 } from '@/lib/protocol'
 import { useAuthStore } from '@/stores/auth'
@@ -348,6 +349,8 @@ interface TranscriptFeed {
   activity: number
   status?: SessionStatus
   active: number
+  /** 分けて届いている写しの、まだ取り込んでいないぶん */
+  partial?: TreeNode[]
 }
 const feeds = new Map<CardId, TranscriptFeed>()
 
@@ -1081,14 +1084,24 @@ function handleJson(raw: string, set: SetState) {
     case 'transcript_append': {
       const feed = feeds.get(message.card_id)
       if (feed?.epoch === undefined || !message.nodes.length) break
+      // 分けて届く写しは、揃ってから1度に取り込む。途中の姿で取り込むと、親や後の行が
+      // 欠けたまま「取り下げた発言」などの判断が走る
+      if (message.more) {
+        const partial = (feed.partial ??= [])
+        for (const item of message.nodes) partial.push(item)
+        break
+      }
+      const nodes = feed.partial ? feed.partial.concat(message.nodes) : message.nodes
+      feed.partial = undefined
       const source = message.snapshot ? 'snapshot' : feed.legacy ? 'legacy-first' : 'stream'
       feed.legacy = false
-      appendNodes(message.card_id, message.nodes, { source, epoch: feed.epoch })
+      appendNodes(message.card_id, nodes, { source, epoch: feed.epoch })
       break
     }
     case 'transcript_reset': {
       const feed = feeds.get(message.card_id)
       if (!feed) break
+      feed.partial = undefined
       feed.resetAhead = feed.epoch !== undefined
       feed.epoch = beginTranscriptEpoch(message.card_id, message.history_through_ms,
         feed.resetAhead || feed.switching, feed.activity)

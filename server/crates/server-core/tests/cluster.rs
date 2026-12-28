@@ -417,6 +417,7 @@ async fn 履歴は跨いでも作り直しが追い越されない() {
                 card_id,
                 nodes: vec![text_node("1")],
                 snapshot: None,
+                more: None,
             },
         )
         .await;
@@ -434,6 +435,7 @@ async fn 履歴は跨いでも作り直しが追い越されない() {
                 card_id,
                 nodes: vec![text_node("2")],
                 snapshot: None,
+                more: None,
             },
         )
         .await;
@@ -1672,6 +1674,7 @@ async fn 知らせは_7_種類とも跨ぐ() {
                 card_id,
                 nodes: vec![text_node("1")],
                 snapshot: None,
+                more: None,
             },
         )
         .await;

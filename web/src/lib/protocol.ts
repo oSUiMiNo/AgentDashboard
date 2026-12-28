@@ -964,6 +964,8 @@ export type ServerMessage =
       card_id: CardId
       nodes: TreeNode[]
       snapshot?: boolean
+      /** 1つの写しを分けて送るときの「続きがある」の印。無い便が来るまで溜める */
+      more?: boolean
     }
   | { t: 'transcript_reset'; card_id: CardId; history_through_ms?: number }
   | { t: 'parser_status'; state: 'ok' | 'degraded'; detail: string | null }

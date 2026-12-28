@@ -1869,6 +1869,8 @@ pub async fn send_keys(
 pub struct Follow {
     ws: ws::Ws,
     card: CardId,
+    /// 分けて届いている写しの、まだ出していないぶん
+    partial: Vec<protocol::TreeNode>,
 }
 
 /// 追いかけている間に届くもの。
@@ -1888,7 +1890,11 @@ pub async fn follow(target: &Target, prefix: &str) -> Result<Follow, ClientError
     let mut ws = ws::Ws::connect(target).await?;
     ws.send(&ClientMessage::SubTranscript { card_id: card })
         .await?;
-    Ok(Follow { ws, card })
+    Ok(Follow {
+        ws,
+        card,
+        partial: Vec::new(),
+    })
 }
 
 impl Follow {
@@ -1897,33 +1903,58 @@ impl Follow {
     pub async fn next(&mut self) -> Result<FollowEvent, ClientError> {
         loop {
             let message = self.ws.next_event().await?;
-            match &message {
-                ServerMessage::TranscriptAppend { card_id, nodes, .. } if *card_id == self.card => {
-                    let raw = serde_json::to_string(&message)
-                        .expect("受け取れた知らせは必ず JSON へ戻せる");
-                    return Ok(FollowEvent::Append {
-                        nodes: nodes.clone(),
-                        raw,
-                    });
-                }
-                ServerMessage::TranscriptReset { card_id, .. } if *card_id == self.card => {
-                    return Ok(FollowEvent::Reset);
-                }
-                ServerMessage::Error {
-                    card_id, message, ..
-                } if card_id.is_none() || *card_id == Some(self.card) => {
-                    return Err(ClientError::Refused {
-                        status: 400,
-                        message: message.clone(),
-                    });
-                }
-                _ => {}
+            if let Some(event) = follow_event(&mut self.partial, self.card, message) {
+                return event;
             }
         }
     }
 
     pub async fn close(self) {
         self.ws.close().await;
+    }
+}
+
+/// 届いた便1つを、追いかけている側の出来事へ写す。出すものがまだ無ければ `None`。
+///
+/// **分けて届く写し（`more`）は溜めて、1つの追記にする。** 出力（とくに `--json` の
+/// 「1追記＝1行」）が、サーバの分け方で変わらないようにする。
+fn follow_event(
+    partial: &mut Vec<protocol::TreeNode>,
+    card: CardId,
+    message: ServerMessage,
+) -> Option<Result<FollowEvent, ClientError>> {
+    match message {
+        ServerMessage::TranscriptAppend {
+            card_id,
+            nodes,
+            snapshot,
+            more,
+        } if card_id == card => {
+            partial.extend(nodes);
+            if more == Some(true) {
+                return None;
+            }
+            let nodes = std::mem::take(partial);
+            let raw = serde_json::to_string(&ServerMessage::TranscriptAppend {
+                card_id,
+                nodes: nodes.clone(),
+                snapshot,
+                more: None,
+            })
+            .expect("受け取れた知らせは必ず JSON へ戻せる");
+            Some(Ok(FollowEvent::Append { nodes, raw }))
+        }
+        ServerMessage::TranscriptReset { card_id, .. } if card_id == card => {
+            partial.clear();
+            Some(Ok(FollowEvent::Reset))
+        }
+        ServerMessage::Error {
+            card_id, message, ..
+        } if card_id.is_none() || card_id == Some(card) => Some(Err(ClientError::Refused {
+            status: 400,
+            message,
+        })),
+        _ => None,
     }
 }
 
@@ -2602,6 +2633,52 @@ fn resolve_card(prefix: &str, ids: &[String]) -> Result<String, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 分けて届いた写しは1つの追記にまとまる() {
+        let card = CardId::new();
+        let node = |id: &str| protocol::TreeNode {
+            id: protocol::NodeId(id.to_string()),
+            parent: None,
+            node: protocol::Node::AssistantText {
+                text: id.to_string(),
+                error: false,
+            },
+            ts: 1,
+            branch: 0,
+        };
+        let part = |ids: &[&str], more: Option<bool>| ServerMessage::TranscriptAppend {
+            card_id: card,
+            nodes: ids.iter().map(|id| node(id)).collect(),
+            snapshot: Some(true),
+            more,
+        };
+        let mut partial = Vec::new();
+
+        // 作り直しは、溜めかけを捨てる
+        assert!(follow_event(&mut partial, card, part(&["古い"], Some(true))).is_none());
+        let reset = ServerMessage::TranscriptReset {
+            card_id: card,
+            history_through_ms: None,
+        };
+        assert!(matches!(
+            follow_event(&mut partial, card, reset),
+            Some(Ok(FollowEvent::Reset))
+        ));
+
+        assert!(follow_event(&mut partial, card, part(&["a", "b"], Some(true))).is_none());
+        let Some(Ok(FollowEvent::Append { nodes, raw })) =
+            follow_event(&mut partial, card, part(&["c"], None))
+        else {
+            panic!("最後の便で追記が出ること");
+        };
+        assert_eq!(nodes, [node("a"), node("b"), node("c")]);
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&raw).unwrap(),
+            part(&["a", "b", "c"], None),
+            "--json の1行は、分けずに届いたときと同じ形"
+        );
+    }
 
     // --- 接続先の解決（テスト計画F2「接続先の解決」） ---
 

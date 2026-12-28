@@ -726,6 +726,10 @@ pub enum ServerMessage {
         nodes: Vec<TreeNode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snapshot: Option<bool>,
+        /// 1つの写しを分けて送るときの「続きがある」の印。受け手はこの印の無い便が来るまで
+        /// 溜め、まとめて1回で取り込む——途中の姿は、親や後の行が欠けていて判断を誤る。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<bool>,
     },
     /// トランスクリプトの巻き戻り検知。
     ///
@@ -1432,6 +1436,7 @@ mod tests {
                     branch: 0,
                 }],
                 snapshot: Some(true),
+                more: None,
             },
             ServerMessage::TranscriptReset {
                 card_id,
@@ -2274,6 +2279,7 @@ mod tests {
             card_id,
             nodes: Vec::new(),
             snapshot: Some(true),
+            more: None,
         };
         assert_eq!(
             serde_json::to_string(&with_snapshot).unwrap(),
@@ -2284,10 +2290,26 @@ mod tests {
         );
         assert_eq!(roundtrip(&with_snapshot), with_snapshot);
 
+        let partial = ServerMessage::TranscriptAppend {
+            card_id,
+            nodes: Vec::new(),
+            snapshot: Some(true),
+            more: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_string(&partial).unwrap(),
+            format!(
+                r#"{{"t":"transcript_append","card_id":"{}","nodes":[],"snapshot":true,"more":true}}"#,
+                card_id.0
+            )
+        );
+        assert_eq!(roundtrip(&partial), partial);
+
         let plain = ServerMessage::TranscriptAppend {
             card_id,
             nodes: Vec::new(),
             snapshot: None,
+            more: None,
         };
         let text = serde_json::to_string(&plain).unwrap();
         assert!(!text.contains("snapshot"), "{text}");
@@ -2329,6 +2351,7 @@ mod tests {
                 card_id,
                 nodes: Vec::new(),
                 snapshot: None,
+                more: None,
             }
         );
         let reset: ServerMessage = serde_json::from_str(&format!(

@@ -903,6 +903,16 @@ describe('構造化ビューのノード', () => {
     const snapshot = JSON.parse(snapshotRaw) as ServerMessage
     if (snapshot.t === 'transcript_append') {
       expect(snapshot.snapshot).toBe(true)
+      expect(snapshot.more).toBeUndefined()
+    } else {
+      throw new Error('transcript_append として読めていない')
+    }
+
+    const partRaw =
+      '{"t":"transcript_append","card_id":"' + CARD_ID + '","nodes":[],"snapshot":true,"more":true}'
+    const part = JSON.parse(partRaw) as ServerMessage
+    if (part.t === 'transcript_append') {
+      expect(part.more).toBe(true)
     } else {
       throw new Error('transcript_append として読めていない')
     }

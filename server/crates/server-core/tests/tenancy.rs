@@ -966,6 +966,7 @@ async fn 正当な相手には同じ操作が通る() {
                         branch: 0,
                     }],
                     snapshot: None,
+                    more: None,
                 },
             )
             .await;

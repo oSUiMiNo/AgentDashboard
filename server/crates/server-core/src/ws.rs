@@ -32,6 +32,7 @@ use crate::{
         SubagentTree, TranscriptPage,
     },
     session_host::SessionHost,
+    transcript::history_messages,
 };
 use axum::{
     Extension, Json,
@@ -45,7 +46,7 @@ use axum::{
 use bytes::Bytes;
 use futures_util::{SinkExt as _, StreamExt as _};
 use protocol::{
-    CardId, NodeId, SessionMeta,
+    CardId, NodeId, SessionMeta, TreeNode,
     frame::{self, FrameKind},
     ws::{ClientMessage, ErrorKind, FlowState, OpId, ServerMessage},
 };
@@ -65,11 +66,21 @@ use tokio::{
 /// クライアント1接続あたりの送信待ち行列（メッセージ数）。
 const OUTBOUND_QUEUE_MESSAGES: usize = 64;
 
+/// 履歴の送信待ち行列（メッセージ数）。**ほかの便と別に持つ**（[`write_queues`]）。
+/// 短くしておくと、購読をやめたあとに出てしまう残りが少なく済む。
+const HISTORY_QUEUE_MESSAGES: usize = 4;
+
 /// この見出しに [`RECORDS_FULL`] を載せて繋いだ接続には、履歴の記録を中身ごと送る
 /// （[`RecordsView::Full`]）。**載せない接続は画面とみなす**——ブラウザの WebSocket は
 /// 見出しを足せないので、中身を読む CLI の側が名乗る。
 pub const RECORDS_HEADER: &str = "x-agentdashboard-records";
 pub const RECORDS_FULL: &str = "full";
+
+/// この接続で履歴を送る口。
+struct HistoryLine {
+    sender: mpsc::Sender<Message>,
+    view: RecordsView,
+}
 
 /// 1つの接続が、答えを待っている番号付きの頼みとして覚えておく数（[`PendingOps`]）。
 ///
@@ -514,17 +525,16 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
         account_id = %identity.account_id,
         "ブラウザが繋がりました"
     );
-    let (mut sink, mut stream) = socket.split();
-    let (outbound, mut outbound_rx) = mpsc::channel::<Message>(OUTBOUND_QUEUE_MESSAGES);
+    let (sink, mut stream) = socket.split();
+    let (outbound, outbound_rx) = mpsc::channel::<Message>(OUTBOUND_QUEUE_MESSAGES);
+    let (history_tx, history_rx) = mpsc::channel::<Message>(HISTORY_QUEUE_MESSAGES);
+    let history = HistoryLine {
+        sender: history_tx,
+        view,
+    };
 
     // WebSocket への書き込み口はこのタスクだけ。複数箇所から同時に書かないための集約
-    let writer = tokio::spawn(async move {
-        while let Some(message) = outbound_rx.recv().await {
-            if sink.send(message).await.is_err() {
-                break;
-            }
-        }
-    });
+    let writer = tokio::spawn(write_queues(sink, outbound_rx, history_rx));
 
     // 一覧の購読を先に始めてから現在の一覧を送る。逆順にすると、その隙間に起動した
     // セッションを取りこぼす。順序を守れば重複するだけで、upsert は重複しても害がない
@@ -631,7 +641,7 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
                     client_id,
                     request,
                     &outbound,
-                    view,
+                    &history,
                     &pending,
                     &mut terminals,
                     &mut transcripts,
@@ -662,12 +672,48 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
     // 知らせを受け取り続ける**
     state.registry.detach_browser(identity.account_id);
     drop(outbound);
+    drop(history);
     let _ = writer.await;
     tracing::info!(
         client_id,
         account_id = %identity.account_id,
         "ブラウザが離れました"
     );
+}
+
+/// 書き込み口の本体。**履歴とそれ以外を別の待ち行列にし、交互に汲む**——大きい履歴を
+/// 送っている間も、状態や知らせは履歴を1通待つだけで出る。どちらも飢えない。
+///
+/// 履歴の作り直し・写し・続きの追記は、すべて履歴の側を通る。順番の約束はその中で守られる。
+async fn write_queues<S>(
+    mut sink: S,
+    mut outbound: mpsc::Receiver<Message>,
+    mut history: mpsc::Receiver<Message>,
+) where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let mut history_turn = false;
+    loop {
+        let (message, was_history) = if history_turn {
+            tokio::select! {
+                biased;
+                Some(message) = history.recv() => (message, true),
+                Some(message) = outbound.recv() => (message, false),
+                else => break,
+            }
+        } else {
+            tokio::select! {
+                biased;
+                Some(message) = outbound.recv() => (message, false),
+                Some(message) = history.recv() => (message, true),
+                else => break,
+            }
+        };
+        history_turn = !was_history;
+        if sink.send(message).await.is_err() {
+            break;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -677,7 +723,7 @@ async fn handle_request(
     client_id: u64,
     request: ClientMessage,
     outbound: &mpsc::Sender<Message>,
-    view: RecordsView,
+    history: &HistoryLine,
     pending: &PendingOps,
     terminals: &mut HashMap<CardId, JoinHandle<()>>,
     transcripts: &mut HashMap<CardId, JoinHandle<()>>,
@@ -1294,10 +1340,9 @@ async fn handle_request(
         ClientMessage::SubTranscript { card_id } => {
             // **生きているかではなく、記録があるかで判断する。** 前回の起動が残した
             // カードは PTY を持たないが、履歴は DB に残っていて読める（設計§3-2）
-            // 二重購読を防ぐ。同じカードを開き直したときは古い方を畳む
-            if let Some(previous) = transcripts.remove(&card_id) {
-                previous.abort();
-            }
+            // 二重購読を防ぐ。**古い送り手が止まりきってから**新しい方を起こす——止まる前に
+            // 作り直しを送ると、古い写しの残りがその後ろへ混ざる
+            stop_transcript(transcripts, card_id).await;
             let Some(record) = state.registry.owned(identity.account_id, card_id) else {
                 send_error(
                     outbound,
@@ -1314,28 +1359,7 @@ async fn handle_request(
             } else {
                 Some(crate::db::now_ms())
             };
-            let (snapshot, receiver) = record.subscribe_transcript(view);
-            // まず作り直しを指示してから中身を送る。こうすると再購読が冪等になり、
-            // 開き直しても順序や展開状態が混ざらない
-            send_json(
-                outbound,
-                ServerMessage::TranscriptReset {
-                    card_id,
-                    history_through_ms,
-                },
-            )
-            .await;
-            if !snapshot.is_empty() {
-                send_json(
-                    outbound,
-                    ServerMessage::TranscriptAppend {
-                        card_id,
-                        nodes: snapshot,
-                        snapshot: Some(true),
-                    },
-                )
-                .await;
-            }
+            let (snapshot, receiver) = record.subscribe_transcript(history.view);
             // パーサが縮退しているならその旨も伝える（開いた直後に分かるように）
             if let Some(parser_state) = state.agent.parser_state() {
                 send_json(
@@ -1348,14 +1372,21 @@ async fn handle_request(
                 .await;
             }
 
-            let task = tokio::spawn(pump_transcript(record, view, receiver, outbound.clone()));
+            // **中身を送るのは別のタスク。** 長い履歴を送り終えるまでここで待つと、同じ
+            // 接続の次の指示（打鍵・購読の取り下げ）が読まれない
+            let task = tokio::spawn(feed_transcript(
+                record,
+                history.view,
+                history_through_ms,
+                snapshot,
+                receiver,
+                history.sender.clone(),
+            ));
             transcripts.insert(card_id, task);
         }
 
         ClientMessage::UnsubTranscript { card_id } => {
-            if let Some(task) = transcripts.remove(&card_id) {
-                task.abort();
-            }
+            stop_transcript(transcripts, card_id).await;
         }
 
         // Composer からの指示送信（設計§6）。実体は PTY への書き込みなので、
@@ -1649,7 +1680,60 @@ async fn pump_terminal(
     }
 }
 
-/// 1つのセッションの履歴をクライアントへ流す。
+/// 履歴の購読を畳み、**送り手が止まりきるまで待つ**。戻ったあとは、そのカードの古い
+/// 便が新しく積まれることは無い。
+async fn stop_transcript(transcripts: &mut HashMap<CardId, JoinHandle<()>>, card_id: CardId) {
+    let Some(task) = transcripts.remove(&card_id) else {
+        return;
+    };
+    task.abort();
+    if let Err(err) = task.await
+        && !err.is_cancelled()
+    {
+        tracing::error!("履歴の送り手が異常終了しました: {err}");
+    }
+}
+
+/// 購読を始めた1カードの履歴を、順に送る。**作り直し → 写し → 続き。**
+///
+/// まず作り直しを指示してから中身を送る。こうすると再購読が冪等になり、開き直しても
+/// 順序や展開状態が混ざらない。続きの追記は写しを送り終えてから汲むので、追い越さない。
+async fn feed_transcript(
+    record: Arc<SessionRecord>,
+    view: RecordsView,
+    history_through_ms: Option<i64>,
+    snapshot: Vec<TreeNode>,
+    nodes: broadcast::Receiver<Arc<String>>,
+    history: mpsc::Sender<Message>,
+) {
+    let reset = ServerMessage::TranscriptReset {
+        card_id: record.card_id,
+        history_through_ms,
+    };
+    if send_json(&history, reset).await && send_history(&history, record.card_id, snapshot).await {
+        pump_transcript(record, view, nodes, history).await;
+    }
+}
+
+/// 写しを分けて送る（[`history_messages`]）。1通ずつ手放すので、送っている途中で購読を
+/// やめれば残りは出ない。送れなければ `false`（相手が畳まれている）。
+async fn send_history(
+    history: &mpsc::Sender<Message>,
+    card_id: CardId,
+    snapshot: Vec<TreeNode>,
+) -> bool {
+    for message in history_messages(card_id, snapshot) {
+        if history.send(Message::text(message)).await.is_err() {
+            return false;
+        }
+        // 待ち行列に空きがある間は止まらずに作り続けてしまう。1通ごとに譲り、
+        // 取り下げをすぐ効かせる
+        tokio::task::yield_now().await;
+    }
+    true
+}
+
+/// 写しの後の追記をクライアントへ流し続ける。
 ///
 /// [`pump_terminal`] と対称。違いは復帰の仕方で、履歴は**同じIDのノードは上書き**という
 /// 約束（設計§4）があるため、取りこぼしたらウィンドウ全体を送り直せば収束する。
@@ -1658,12 +1742,12 @@ async fn pump_transcript(
     record: Arc<SessionRecord>,
     view: RecordsView,
     mut nodes: broadcast::Receiver<Arc<String>>,
-    outbound: mpsc::Sender<Message>,
+    history: mpsc::Sender<Message>,
 ) {
     loop {
         match nodes.recv().await {
             Ok(text) => {
-                if outbound
+                if history
                     .send(Message::text(text.as_str().to_string()))
                     .await
                     .is_err()
@@ -1673,19 +1757,7 @@ async fn pump_transcript(
             }
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 let snapshot = record.snapshot_for(view);
-                if snapshot.is_empty() {
-                    continue;
-                }
-                if !send_json(
-                    &outbound,
-                    ServerMessage::TranscriptAppend {
-                        card_id: record.card_id,
-                        nodes: snapshot,
-                        snapshot: Some(true),
-                    },
-                )
-                .await
-                {
+                if !send_history(&history, record.card_id, snapshot).await {
                     break;
                 }
             }
@@ -2486,6 +2558,7 @@ mod tests {
             card_id: record.card_id,
             nodes,
             snapshot: None,
+            more: None,
         });
     }
 
@@ -2531,6 +2604,15 @@ mod tests {
         task.abort();
     }
 
+    fn 大きいノード(id: &str) -> protocol::TreeNode {
+        let mut node = 試験用のノード(id);
+        node.node = protocol::Node::AssistantText {
+            text: "x".repeat(200 * 1024),
+            error: false,
+        };
+        node
+    }
+
     fn 控えの記録(id: &str) -> protocol::TreeNode {
         let mut node = 試験用のノード(id);
         node.node = protocol::Node::Unknown {
@@ -2540,11 +2622,141 @@ mod tests {
         node
     }
 
+    fn 読む(message: Message) -> ServerMessage {
+        let Message::Text(text) = message else {
+            panic!("文字の便ではない");
+        };
+        serde_json::from_str(text.as_str()).expect("読めること")
+    }
+
+    async fn 次の便(sent: &mut mpsc::Receiver<Message>) -> ServerMessage {
+        let message = tokio::time::timeout(Duration::from_secs(10), sent.recv())
+            .await
+            .expect("便が届かない")
+            .expect("送り口が閉じていない");
+        読む(message)
+    }
+
     fn 中身(node: &protocol::TreeNode) -> &serde_json::Value {
         match &node.node {
             protocol::Node::Unknown { raw, .. } => raw,
             other => panic!("記録ではない: {other:?}"),
         }
+    }
+
+    /// 窓いっぱいの大きい履歴を持つ記録と、購読を始めた送り手。待ち行列は1通ぶんで、
+    /// 読み出さない限り送り手は先へ進めない。
+    fn 大きい履歴を送り始める() -> (Arc<SessionRecord>, mpsc::Receiver<Message>, JoinHandle<()>) {
+        let record = 試験用の記録(CardId::new());
+        記録へ積む(
+            &record,
+            (0..12).map(|i| 大きいノード(&format!("big{i}"))).collect(),
+        );
+        let (snapshot, receiver) = record.subscribe_transcript(RecordsView::Screen);
+        let (history, sent) = mpsc::channel(1);
+        let task = tokio::spawn(feed_transcript(
+            Arc::clone(&record),
+            RecordsView::Screen,
+            Some(1),
+            snapshot,
+            receiver,
+            history,
+        ));
+        (record, sent, task)
+    }
+
+    #[tokio::test]
+    async fn 写しは作り直しの後に分けて届き続きの追記は追い越さない() {
+        let (record, mut sent, task) = 大きい履歴を送り始める();
+        assert!(matches!(
+            次の便(&mut sent).await,
+            ServerMessage::TranscriptReset { .. }
+        ));
+        // 写しを送り終える前に続きが届く
+        記録へ積む(&record, vec![試験用のノード("live")]);
+
+        let mut ids = Vec::new();
+        let mut parts = 0;
+        loop {
+            let ServerMessage::TranscriptAppend {
+                nodes,
+                snapshot,
+                more,
+                ..
+            } = 次の便(&mut sent).await
+            else {
+                panic!("追記ではない");
+            };
+            assert_eq!(snapshot, Some(true), "写しより先に続きが着いた");
+            parts += 1;
+            ids.extend(nodes.into_iter().map(|node| node.id.0));
+            if more.is_none() {
+                break;
+            }
+        }
+        assert!(parts > 1, "分かれていない");
+        let 並び: Vec<String> = (0..12).map(|i| format!("big{i}")).collect();
+        assert_eq!(ids, 並び);
+        let ServerMessage::TranscriptAppend {
+            nodes, snapshot, ..
+        } = 次の便(&mut sent).await
+        else {
+            panic!("続きが届かない");
+        };
+        assert_eq!(snapshot, None);
+        assert_eq!(nodes[0].id.0, "live");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn 購読をやめると写しの残りは送られない() {
+        let (record, mut sent, task) = 大きい履歴を送り始める();
+        次の便(&mut sent).await;
+        次の便(&mut sent).await;
+
+        let mut transcripts = HashMap::from([(record.card_id, task)]);
+        stop_transcript(&mut transcripts, record.card_id).await;
+
+        // 止まる前に待ち行列へ入っていたぶん（1通）の後は、送り口が閉じる
+        let mut 残り = 0;
+        while let Ok(Some(_)) = tokio::time::timeout(Duration::from_secs(10), sent.recv()).await {
+            残り += 1;
+        }
+        assert!(sent.is_closed(), "送り手が止まっていない");
+        assert!(残り <= 1, "やめた後に {残り} 通届いた");
+    }
+
+    #[tokio::test]
+    async fn 履歴が並んでいてもほかの便は1通待つだけで出る() {
+        let (outbound, outbound_rx) = mpsc::channel(8);
+        let (history, history_rx) = mpsc::channel(8);
+        for text in ["履歴1", "履歴2", "履歴3"] {
+            history.send(Message::text(text)).await.expect("積める");
+        }
+        for text in ["知らせ1", "知らせ2"] {
+            outbound.send(Message::text(text)).await.expect("積める");
+        }
+        drop((outbound, history));
+
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Box::pin(futures_util::sink::unfold(
+            Arc::clone(&written),
+            |written, message: Message| async move {
+                if let Message::Text(text) = &message {
+                    written
+                        .lock()
+                        .expect("ロックが壊れていない")
+                        .push(text.to_string());
+                }
+                Ok::<_, std::convert::Infallible>(written)
+            },
+        ));
+        write_queues(sink, outbound_rx, history_rx).await;
+
+        assert_eq!(
+            *written.lock().expect("ロックが壊れていない"),
+            ["知らせ1", "履歴1", "知らせ2", "履歴2", "履歴3"]
+        );
     }
 
     #[tokio::test]

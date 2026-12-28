@@ -17,7 +17,7 @@ import { clearMemos, memosFor } from './memos'
 import { terminalSize, useWsStore } from './ws'
 import { resetPromptOutbox, submitAnswer, usePromptOutbox } from './promptOutbox'
 import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
-import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold } from './transcript'
+import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold, withdrawSent } from './transcript'
 import type { TreeNode } from '@/lib/protocol'
 import { agentOf, useSettingsStore, type Settings } from './settings'
 import { remoteAgent, settingsFixture } from '@/test/fixtures'
@@ -2047,6 +2047,38 @@ describe('構造化ビューで履歴と新着を混ぜない', () => {
     latest().accept()
     return useWsStore.getState().subscribeTranscript(CARD)
   }
+  function part(nodes: TreeNode[], more?: boolean) {
+    latest().deliver({ t: 'transcript_append', card_id: CARD, nodes, snapshot: true, more })
+  }
+  it('分けて届く写しは揃ってから取り込み、作り直しで溜めかけを捨てる', async () => {
+    await start()
+    reset(10)
+    part([item('古い', 1)], true)
+    expect(getNode(CARD, '古い')).toBeUndefined()
+    reset(10)
+    part([item('a', 2)], true)
+    part([item('b', 3)], true)
+    expect(getNode(CARD, 'a')).toBeUndefined()
+    part([item('c', 4)])
+    for (const id of ['a', 'b', 'c']) expect(getNode(CARD, id)).toBeDefined()
+    expect(getNode(CARD, '古い')).toBeUndefined()
+  })
+  it('取り下げた発言の印は、分けて届く写しの途中で消えない', async () => {
+    await start()
+    const said = (id: string, ts: number): TreeNode => ({
+      ...item(id, ts), node: { kind: 'user_message', text: id, origin: { kind: 'human' } },
+    })
+    const history = [said('前の指示', 1), said('やめる指示', 2)]
+    reset(10)
+    part(history)
+    withdrawSent(CARD, 'やめる指示')
+    const folded = () => getRows(CARD).some(row => row.kind === 'rewound')
+    expect(folded()).toBe(true)
+    latest().deliver({ t: 'transcript_reset', card_id: CARD, history_through_ms: 10 })
+    part([history[0]], true)
+    part([history[1]])
+    expect(folded()).toBe(true)
+  })
   it('同じ描画で写し・境界・新着2件を混ぜず、再送・古い予約・解除後の返信を無視', async () => {
     const stop = await start()
     const queue: FrameRequestCallback[] = []

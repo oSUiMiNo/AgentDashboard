@@ -1546,6 +1546,7 @@ async fn 起動中の元からの枝分かれは起こす頼みを出さない�
                     branch: 0,
                 }],
                 snapshot: None,
+                more: None,
             },
         )
         .await;

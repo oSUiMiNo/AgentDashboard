@@ -18,7 +18,7 @@
 //! クライアントには同じものが届く。
 
 use protocol::ws::ServerMessage;
-use protocol::{Node, TreeNode};
+use protocol::{CardId, Node, TreeNode};
 use std::collections::VecDeque;
 
 /// 画面が受け取った直後に捨てる記録の種類。**送る前に中身（`raw`）を空にする**——
@@ -43,6 +43,12 @@ pub const BACKSTAGE_RECORDS: &[&str] = &[
     "custom-title",
     "agent-name",
 ];
+
+/// 履歴の写しを分けて送るときの、1通の JSON の上限の目安（バイト）。
+///
+/// 画面は1通を丸ごと読んでから次のことができるので、大きい1通はその間ずっと固まる。
+/// **1件でこれを超える行は、1件で1通**にする（行は割れない）。
+pub const HISTORY_MESSAGE_BYTES: usize = 512 * 1024;
 
 fn is_backstage(node: &Node) -> bool {
     matches!(node, Node::Unknown { record_type, .. } if BACKSTAGE_RECORDS.contains(&record_type.as_str()))
@@ -73,15 +79,58 @@ pub(crate) fn screen_message(message: &ServerMessage) -> Option<ServerMessage> {
             card_id,
             nodes,
             snapshot,
+            more,
         } if nodes.iter().any(|node| is_backstage(&node.node)) => {
             Some(ServerMessage::TranscriptAppend {
                 card_id: *card_id,
                 nodes: nodes.iter().map(for_screen).collect(),
                 snapshot: *snapshot,
+                more: *more,
             })
         }
         _ => None,
     }
+}
+
+/// 履歴の写しを、[`HISTORY_MESSAGE_BYTES`] を超えない追記の便（JSON）へ分ける。
+///
+/// 並びは変えない。最後の便以外に `more` を立てる。**取り出した行はその場で JSON にして
+/// 手放す**ので、写しと JSON を丸ごと二重には持たない。
+pub fn history_messages(
+    card_id: CardId,
+    nodes: Vec<TreeNode>,
+) -> impl Iterator<Item = String> + Send {
+    // 便の外側は型から作る。欄の名前や並びを手で書くと、型を変えたときにずれる
+    let envelope = move |more: Option<bool>, items: &str| {
+        let empty = serde_json::to_string(&ServerMessage::TranscriptAppend {
+            card_id,
+            nodes: Vec::new(),
+            snapshot: Some(true),
+            more,
+        })
+        .expect("自分の型は必ず JSON へ直せる");
+        empty.replacen("\"nodes\":[]", &format!("\"nodes\":[{items}]"), 1)
+    };
+    // 中身の無い便の長さぶんを、行に使える量から引く
+    let room = HISTORY_MESSAGE_BYTES.saturating_sub(envelope(Some(true), "").len());
+    let mut rest = nodes.into_iter().filter_map(|node| {
+        serde_json::to_string(&node)
+            .map_err(|err| tracing::error!("履歴の行をシリアライズできません: {err}"))
+            .ok()
+    });
+    let mut carried: Option<String> = None;
+    std::iter::from_fn(move || {
+        let mut items = carried.take().or_else(|| rest.next())?;
+        for next in rest.by_ref() {
+            if items.len() + 1 + next.len() > room {
+                carried = Some(next);
+                return Some(envelope(Some(true), &items));
+            }
+            items.push(',');
+            items.push_str(&next);
+        }
+        Some(envelope(None, &items))
+    })
 }
 
 /// 直近ぶんだけを持つ窓。
@@ -222,6 +271,67 @@ mod tests {
         };
         assert_eq!(sent, [text_node("a"), emptied, kept]);
         assert_ne!(window.snapshot(), sent, "手元の記録は変えない");
+    }
+
+    fn parse(card_id: CardId, message: &str) -> (Vec<TreeNode>, Option<bool>) {
+        match serde_json::from_str(message).expect("読めること") {
+            ServerMessage::TranscriptAppend {
+                card_id: got,
+                nodes,
+                snapshot,
+                more,
+            } => {
+                assert_eq!(got, card_id);
+                assert_eq!(snapshot, Some(true));
+                (nodes, more)
+            }
+            other => panic!("追記ではない: {other:?}"),
+        }
+    }
+
+    fn sized_node(id: &str, bytes: usize) -> TreeNode {
+        let mut node = text_node(id);
+        node.node = Node::AssistantText {
+            text: "あ".repeat(bytes / 3),
+            error: false,
+        };
+        node
+    }
+
+    #[test]
+    fn 大きい写しは上限を超えない便へ並び順のまま分ける() {
+        let card_id = CardId::new();
+        let mut nodes: Vec<TreeNode> = (0..40)
+            .map(|i| sized_node(&format!("n{i}"), 100 * 1024))
+            .collect();
+        // 1件で上限を超える行は、1件で1通になる
+        nodes.insert(20, sized_node("huge", HISTORY_MESSAGE_BYTES * 2));
+        let messages: Vec<String> = history_messages(card_id, nodes.clone()).collect();
+
+        assert!(messages.len() > 5, "分かれていない: {}", messages.len());
+        let mut joined = Vec::new();
+        for (at, message) in messages.iter().enumerate() {
+            let (part, more) = parse(card_id, message);
+            assert!(
+                message.len() <= HISTORY_MESSAGE_BYTES || part.len() == 1,
+                "上限を超えた便に {} 件（{} バイト）",
+                part.len(),
+                message.len()
+            );
+            assert_eq!(more, (at + 1 < messages.len()).then_some(true), "{at} 通目");
+            joined.extend(part);
+        }
+        assert_eq!(joined, nodes);
+    }
+
+    #[test]
+    fn 小さい写しは1通で空の写しは送らない() {
+        let card_id = CardId::new();
+        let nodes = vec![text_node("a"), text_node("b")];
+        let messages: Vec<String> = history_messages(card_id, nodes.clone()).collect();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(parse(card_id, &messages[0]), (nodes, None));
+        assert_eq!(history_messages(card_id, Vec::new()).count(), 0);
     }
 
     #[test]

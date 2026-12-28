@@ -174,6 +174,7 @@ impl EventSink for LocalEventBus {
             card_id: report.card_id,
             nodes: report.nodes,
             snapshot: None,
+            more: None,
         });
     }
 
@@ -245,6 +246,7 @@ mod tests {
                     card_id: report.card_id,
                     nodes: report.nodes,
                     snapshot: None,
+                    more: None,
                 });
         }
 

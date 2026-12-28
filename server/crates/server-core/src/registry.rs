@@ -2446,6 +2446,7 @@ impl SessionRegistry {
                 card_id,
                 nodes,
                 snapshot,
+                more,
             } => {
                 let Some(record) = self.owned(account_id, card_id) else {
                     return;
@@ -2459,6 +2460,7 @@ impl SessionRegistry {
                     card_id,
                     nodes,
                     snapshot,
+                    more,
                 });
             }
 
@@ -3912,6 +3914,7 @@ impl SessionRegistry {
             card_id,
             nodes,
             snapshot: None,
+            more: None,
         };
         self.publish_bus(record.account_id, &message);
         record.fanout(&message);

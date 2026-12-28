@@ -3611,6 +3611,7 @@ async fn handle_report(
                         card_id,
                         nodes,
                         snapshot: None,
+                        more: None,
                     },
                 )
                 .await
