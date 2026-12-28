@@ -1509,6 +1509,7 @@ tests       = [
 ]
 breaks_when = "TranscriptWorking.tsx の showsWorking の `return motion === 'spin-fast' || motion === 'spin-slow'` を `return false` にすると、4本（「作業中は…」「停滞はゆっくり走る」「作業が終わると消える」ほか）が「expected null not to be null」などで落ちる"
 verified    = true
+retired     = { by = "構造化ビュー強化", on = "2026-12-28" }
 
 [[entry]]
 issue       = "クローズ/修正ラッシュ_2026-1206-0342"
@@ -3182,6 +3183,28 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "Esc ボタンは入力欄の箱の外に離れて並び、入力欄が何行に伸びたときも下の縁がそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/composer.spec.ts", name = "Esc は入力欄の箱の外に離れて、1行の箱と同じ高さで並び、箱が伸びても下の縁がそろう" },
+]
+breaks_when = "InputDock.tsx で EscHoldButton を Composer の `leading`（箱の中）へ戻すと落ちるはず（壊しては確かめていない）"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "Esc ボタンを短く2回続けて押したとき、Esc は送らずに、巻き戻す発言の一覧を開く。間が空いた2回・長押しでは開かず、作業中なら理由を1行で出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/InputDock/EscHoldButton.test.tsx", name = "2回目を離した時に1回だけ開き、短く鳴らす。Esc は送らない" },
+  { file = "web/src/components/InputDock/EscHoldButton.test.tsx", name = "間が空いた2回・ずらしてやめた1回・長押しの直後の1回では、開かない" },
+  { file = "web/src/components/InputDock/InputDock.test.tsx", name = "Esc を短く2回続けて押すと、戻す発言の一覧を開く。作業中は送らずに理由を出す" },
+]
+breaks_when = "EscHoldButton.tsx の `if (now - tappedAt.current > ESC_DOUBLE_MS)` を `if (true)` にすると、名指しの「2回目を離した時に…」が落ちる。InputDock.tsx の `onDoubleTap={openRewindList}` を空の関数にすると、名指しの「Esc を短く2回続けて押すと…」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "MultiEdit の許可のカードで編集が2つ以上あるときでも、編集ごとに自分の差分を見せ、色付けの後も2つ目が1つ目の中身にならない"
 gate        = "unit"
 tests       = [
@@ -3340,6 +3363,16 @@ tests       = [
   { file = "web/src/stores/ws.test.ts", name = "resync の間も、端末の絵と会話の行は止めずに流す" },
 ]
 breaks_when = "ws.ts の waits で全部の便をためると、端末の絵が届かずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "キーで焦点を置いたとき、輪は部品の内側に描かれ、入れ物の縁で切れない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/FolderBrowser/FolderTree.test.tsx", name = "焦点の輪は、どの部品でも内側に描く指定がある（入れ物の縁で切れるのを防ぐ。書く欄は除く）" },
+]
+breaks_when = "index.css の `--tw-ring-inset: inset` を消すと、名指しの試験が落ちる"
 verified    = true
 
 [[entry]]
@@ -3529,6 +3562,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "セッションやフォルダの名前を打っている途中で欄を離れたとき、打った名前が消えずに付く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "打ちかけで欄を離れても、打った名前は消えずに付く。変えていなければ何も送らない" },
+  { file = "web/src/components/FolderBrowser/FolderBrowser.test.tsx", name = "打ちかけで欄を離れたら、その名前で作る。空のまま離れたら、何も作らずに消える" },
+]
+breaks_when = "NicknameInput.tsx と FolderBrowser/parts.tsx で、欄を離れたときに確定する行を `onCancel()` へ戻すと、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "ターミナルで答えられたとき・次の確認の窓に替わったときは、カードの表示を下ろし、窓がまた見えれば戻す"
 gate        = "unit"
 tests       = [
@@ -3546,6 +3590,20 @@ tests       = [
   { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "ターミナルで拒否して画面にダイアログが無ければ権限確認待ちを下ろす" },
 ]
 breaks_when = "session/mod.rs でフックが閉じたときに権限確認待ちの持ち主を画面へ渡す処理を外すと、名指しの試験が落ちる（直す係が外して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "ターミナルの一覧（Esc の2回押し・/rewind）から会話を戻したときも、選んだ発言から後ろがその場で消え、本文が入力欄へ戻り、戻したことを知らせる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/rewind.test.ts", name = "窓が消えたら、選んだ発言から後ろを外し、本文を入力欄へ戻して知らせる" },
+  { file = "web/src/stores/rewind.test.ts", name = "同じ文の発言がいくつもあれば、窓に出ていた「◯分前」に合う物を選ぶ" },
+  { file = "web/src/stores/ws.test.ts", name = "巻き戻しを選んだ後に中継が消えたら、巻き戻しの結果を出す" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "「会話だけを戻す」を決めて窓が消えたら、戻したことを知らせる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "「ここから先を要約する」を決めて窓が消えても、戻したとは言わない" },
+]
+breaks_when = "ws.ts の `if (message.relay === null) settleRelayRewind(message.card_id)` を消す・RelayPanel.tsx の `if (action && confirm) noteRelayRewind` を効かなくする・rewind.ts で対象の発言を渡さない・transcript.ts の `off(info) <= off(found)` を見ない、のどれでも、名指しの試験がそれぞれ落ちる"
 verified    = true
 
 [[entry]]
@@ -3591,6 +3649,19 @@ tests       = [
   { file = "server/crates/core/tests/compression.rs", name = "一覧の応答は頼まれた形式で縮めて返す" },
 ]
 breaks_when = "core/src/lib.rs の compressed を外すと、23536 バイトが圧縮なしで返って落ちる（作業役が外して見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "メモのボタン・並べ替えのつまみ・PJT タブ・幅を変える縁に焦点があるとき、マウスを使わずキーだけで同じ操作ができる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/MemoPane/MemoPane.test.tsx", name = "3つのボタンは、マウスは押した瞬間に1回だけ、キーと読み上げの押しでも効く" },
+  { file = "web/src/components/ReorderHandle/ReorderHandle.test.tsx", name = "つまみに焦点があるとき、矢印で1つずつ動き、修飾キーつきでは動かない。押すと選ぶ" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "キーで入った行は、Delete で閉じて次の行へ焦点が移り、Ctrl+Shift+↑↓ で並びを変え、Home と End で端へ行く" },
+  { file = "web/src/components/ProjectFiles/FilesResizer.test.tsx", name = "焦点を置いて ←→ を押すと、16px ずつ変わって、その場で覚える" },
+]
+breaks_when = "pressable.ts のキーの押しの分岐・ReorderHandle.tsx の ArrowRight と ArrowDown・PjtTabStrip.tsx の ArrowUp と ArrowDown・FilesResizer.tsx の ArrowRight を、それぞれ効かなくすると、名指しの試験がそれぞれ落ちる"
 verified    = true
 
 [[entry]]
@@ -3802,6 +3873,18 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "未完了を残し、新着の思考も編集差分も、同じ4秒だけ見せてから一度だけしまう" },
 ]
 breaks_when = "（2026-12-28 に normalMs は showMs へ改名し、試験の名前も替えた。以下は前の名前で当てた記録）foldReveal.ts の REVEAL_DEFAULTS.normalMs を 4000 から 8000 へ変えると、名指しの試験が「expect(page.locator(thinking)).toHaveCount(0)」で落ちる（Expected: 0・Received: 1・Timeout: 3000ms。4秒で畳むはずの思考が残る）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "作業中のセッションの構造化ビューには、履歴のいちばん下に走る人だけを出して言葉は読み上げにだけ渡し、作業が終わったときと履歴が1件も無いときは出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "作業中は、履歴のいちばん下に走る人だけが出る。言葉は読み上げにだけ渡す" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "作業が終わると消える" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "履歴が1件も無いときは出さない（「まだ履歴がありません」と並べない）" },
+]
+breaks_when = "TranscriptWorking.tsx の言葉から sr-only を外すと1本目が、showsWorking の `return motion === 'spin-fast' || motion === 'spin-slow'` を `return true` にすると2本目が落ちる"
 verified    = true
 
 [[entry]]
@@ -4111,6 +4194,16 @@ tests       = [
 ]
 breaks_when = "（未検証）same_text_after を使わず nth_from_latest で歩く旧い経路へ戻すと、コマンドの行の分だけずれて名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "巻き戻しの一覧の最後に1行だけの「いまの状態」があるときも、「コードの変更なし」を別の行にせず、発言の説明として読む"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/relayScreen.test.ts", name = "巻き戻し：1行だけの「いまの状態」があっても、変更の有無は説明として読む" },
+]
+breaks_when = "relayScreen.ts の plainOptions で、まとまりの条件から `|| pickOf(range.lines[lines[0]]) === '(current)'` を外すと、名指しの試験が落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4637,6 +4730,17 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "窓を開いたときは中へ焦点が入り、Esc で閉じて元のボタンへ戻る。日本語の変換をやめる Esc では閉じない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/useDialog.test.tsx", name = "開いたら中へ入り、閉じたら開いた所へ戻る" },
+  { file = "web/src/lib/imeGuard.test.ts", name = "変換中の Esc と、Safari の「変換が終わった後の Enter」は、どの部品にも届かない。ふつうの Enter と端末には届く" },
+]
+breaks_when = "useDialog.ts の中へ焦点を移す行を消す・imeGuard.ts の `event.stopImmediatePropagation()` を消す、のどちらでも、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "窓を開く命令（/model など）を送って選択画面が出た後に断りが届いたとき、打った命令を入力欄へ戻さない"
 gate        = "unit"
 tests       = [
@@ -4644,6 +4748,19 @@ tests       = [
   { file = "web/src/components/Composer/Composer.test.tsx", name = "中継が出ないまま断りが届いたら、今までどおり戻る" },
 ]
 breaks_when = "Composer.tsx の窓の見張りを外すと、入力欄に命令が戻って落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "窓・カードの一覧・フォルダの一覧で矢印を押したとき、見えている並びでいちばん近い物へ焦点が動く。探す欄からは ↓ で一覧へ抜ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/arrowFocus.test.ts", name = "小窓では、矢印で隣の押せる物へ焦点が動く。押せない物は飛ばす" },
+  { file = "web/src/lib/arrowFocus.test.ts", name = "一覧の上に在る探す欄からは、↓ で一覧へ抜けて ↑ で戻れる。←→ は字の中に残す" },
+  { file = "web/src/lib/arrowFocus.test.ts", name = "↑↓ は見えている行を1つずつ、Home と End は端へ動く" },
+  { file = "web/src/components/TileGrid/TileGrid.test.tsx", name = "1枚だけ選んでいる時に矢印で隣へ移ると、選ぶ相手もいっしょに移る。2枚以上なら、焦点だけが動く" },
+]
+breaks_when = "arrowFocus.ts で、いまの位置の代わりに画面の左上を起点にする・探す欄を抜ける条件を外す・木の一覧の ↓ を効かなくする、TileGrid.tsx の選ぶ相手を移す行を消す、のどれでも、名指しの試験がそれぞれ落ちる"
 verified    = true
 
 [[entry]]
@@ -4682,6 +4799,17 @@ tests       = [
   { file = "server/crates/session-host-core/src/session/prompt.rs", name = "窓がどちらの確認か決められないときは結び付けず下ろしもしない" },
 ]
 breaks_when = "prompt.rs の observe_window を最初に合った確認へ結び付ける形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の許可の窓で「一言そえて答える」を選んだとき、字は手元の入力欄に出て、送るまで端末へは何も送らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "Tab でも押しても、端末へは送らずに入力欄へ。Esc と「戻る」は元のカードへ、書いた字は残る" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "許可に一言：tab → 名前が変わったら字 → 打った字が出たら enter" },
+]
+breaks_when = "RelayPanel.tsx の strike で `if (key === 'tab' && amendable)` を効かなくすると、Tab が端末へ送られて、名指しの「Tab でも押しても…」が落ちる"
 verified    = true
 
 [[entry]]
@@ -4846,6 +4974,17 @@ tests       = [
   { file = "web/src/lib/relayAsk.test.ts", name = "/ で始まる指示を送ったカードだけを、しばらくの間、自分で開いたと見る" },
 ]
 breaks_when = "useRelayKeyboard.ts の canTakeFocus で、入力欄に居るときも必ず奪う形にすると「expected <textarea …(8)></textarea> to be <textarea …(1)></textarea>」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "自分の指示の後ろにサブエージェントの完了の知らせが待っているときも、「取消」「今送る」は自分の指示のすぐ下に付き、待ちが多くて畳むときも自分の指示を先に残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.queuedActions.test.tsx", name = "自分の指示の後ろに完了の知らせが待っていても、操作は自分の指示のすぐ下に付く" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.queuedActions.test.tsx", name = "知らせが上限を超えて待っていても、自分の指示は「ほか N 件」に隠れず、操作はその下に付く" },
+]
+breaks_when = "transcript.ts の queuedTailIdOf で `if (!isMachine(row.node)) return row.id` を `return row.id` にする・flatten で出す待ちを `queued.slice(0, MAX_QUEUED_ROWS)` にする、のどちらでも、名指しの試験がそれぞれ落ちる"
 verified    = true
 
 [[entry]]
@@ -5024,6 +5163,30 @@ tests       = [
   { file = "server/crates/session-host-core/tests/hook_prompt.rs", name = "要求idが違う答えは断られ確認も受け口も動かない" },
 ]
 breaks_when = "prompt.rs の denial_text が理由だけを返す形に戻すと、2本とも落ちる（2026-12-25 に実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "許可・計画・信用の確認のカードで矢印を押したとき、見えている並びのとおりに印が動く（←→ は左右の大きいボタン、↑↓ は下の小さい物まで順に。狭い幅で小さい物が下に並ぶときは、どちらのボタンからも ↓ で移る）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/DecisionCard/pairWalk.test.ts", name = "小さい選択肢が2つのボタンの下に並ぶ幅では、どちらのボタンからも ↓ で下へ、↑ で上のボタンへ戻る" },
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "↓ は 許可 → 許可の下 → 拒否 → 拒否の下。↑ は逆で、端は止まる" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "信用の窓は、端末の並びと逆でも → が右の「やめて終わる」、← が左の「信用して進む」" },
+  { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "一覧の下の「決める」「戻る」も ←→ で移り、Enter は印の付いた方を押す。↑↓ で一覧へ戻ると「決める」に戻る" },
+]
+breaks_when = "pairWalk.ts の並びを `[choice.side]` だけ（今いる側の中だけ動く前の形）にする・`&& below()` を `&& false` にする・RelayPanel.tsx の `if (yesNo !== null && (key === 'left'` や `if (footWalks &&` を効かなくする、のどれでも、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "質問のまとめの画面で ↑↓ を押したとき、質問の行と「送る」の間を印が動き、Enter は印の付いた物を決める。「自分で書く」へ矢印で来たときは、そのまま打てる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/QuestionCard.test.tsx", name = "全部答えてあれば最初の印は「送る」。↑↓ で行と行き来し、Enter は印の物を決める" },
+  { file = "web/src/components/PromptDock/QuestionCard.test.tsx", name = "1つだけ選ぶ質問は、矢印で来たら入力欄へ焦点。↑ で上へ戻り、書いた字は残る" },
+]
+breaks_when = "QuestionCard.tsx の `if (onSummary && (key === 'up' || key === 'down'))` を効かなくすると名指しの「全部答えてあれば…」が、`chooseFree(true)` を `chooseFree(false)` にすると名指しの「1つだけ選ぶ質問は…」が落ちる"
 verified    = true
 
 [[entry]]
@@ -5265,6 +5428,16 @@ tests       = [
 ]
 breaks_when = "ws.rs の pump_events で behind を立てないと「★取りこぼした後に一覧を送り直していない」で落ちる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "長い文を打ったとき、入力欄は15行で止まり、16行目からは欄の中で送る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/composer.spec.ts", name = "高い窓でも、入力欄は15行で止まり、16行目からは中でスクロールする" },
+]
+breaks_when = "Composer.tsx の欄の高さの上限を `max-h-[40dvh]` へ戻すと、高い窓で15行を超えて落ちるはず（壊しては確かめていない）"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
