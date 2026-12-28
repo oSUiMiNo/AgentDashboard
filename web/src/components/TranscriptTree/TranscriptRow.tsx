@@ -853,7 +853,10 @@ function RowBody({
       // ためで、無いと帯がページの地へ直に透ける（要望③の実体）。**片方だけ直さないこと**
       const items = imageItemsOf(row.images ?? [])
       const text = bodyTextOf(node)
-      const numbers = sentMarkImages(text, items.length)
+      const numbers = sentMarkImages(
+        text,
+        items.map((item) => item.node),
+      )
       const full = node.kind === 'queued_message' ? undefined : copyTextOf(node)
       const copy = full === undefined || numbers.size === 0 ? full : withoutSentMarks(full, numbers)
       const pending = node.kind === 'queued_message' && hasSentMarks(text)

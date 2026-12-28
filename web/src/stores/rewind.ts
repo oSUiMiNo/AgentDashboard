@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { requestRewoundTextRestore } from '@/lib/composerBridge'
+import { withoutSentMarks } from '@/lib/inlineImages'
 import type { CardId, NodeId, RewindAction, RewindOutcome } from '@/lib/protocol'
-import { markRewoundPending } from '@/stores/transcript'
+import { markRewoundPending, sentImageNumbers } from '@/stores/transcript'
 
 export const REWIND_RESULT_WAIT_MS = 210_000
 
@@ -132,9 +133,12 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome, answe
   let rewoundText: RewoundTextState = 'none'
   let shown = outcome
   if (outcome.ok && outcome.restored_text !== null && outcome.restored_text !== '') {
-    const text = exactRestoredText(outcome.restored_text, exact)
+    const whole = exactRestoredText(outcome.restored_text, exact)
+    const text = scope === undefined ? whole : withoutSentMarks(whole, sentImageNumbers(cardId, scope.nodeId))
     shown = { ...outcome, restored_text: text }
-    rewoundText = requestRewoundTextRestore(cardId, text) === 'restored' ? 'restored' : 'kept'
+    if (text !== '') {
+      rewoundText = requestRewoundTextRestore(cardId, text) === 'restored' ? 'restored' : 'kept'
+    }
   }
   if (outcome.ok && scope !== undefined && CONVERSATION_ACTIONS.has(scope.action)) {
     markRewoundPending(cardId, scope.nodeId)

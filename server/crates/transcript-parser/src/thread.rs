@@ -944,6 +944,14 @@ impl SessionThreader {
         let api_error = record.is_api_error();
         let absorbed = record.is_absorbed_prompt();
         let mut image_paths = record.image_paths().into_iter();
+        let image_count = blocks
+            .iter()
+            .filter(|block| matches!(block, Block::Image { .. }))
+            .count();
+        let mut image_numbers = record
+            .image_numbers(image_count)
+            .unwrap_or_default()
+            .into_iter();
         let uuid = record.uuid.clone().unwrap_or_else(|| self.synthetic_id());
         let mut emitted = Vec::new();
         let mut last_emitted: Option<NodeId> = None;
@@ -1117,6 +1125,7 @@ impl SessionThreader {
                                 .map(str::to_string),
                             media_type,
                             file_name: None,
+                            number: image_numbers.next(),
                         },
                         ts,
                         branch,
@@ -2025,6 +2034,7 @@ mod tests {
             .collect();
         assert_eq!(nodes.len(), 3);
         assert_eq!(paths, [Some("/tmp/a.png"), Some("/tmp/b.png")]);
+        assert_eq!(番号(&nodes), [Some(1), Some(2)]);
     }
 
     #[test]
@@ -2546,6 +2556,41 @@ mod tests {
         let 本体のID: Vec<&NodeId> = body[1..].iter().map(|n| &n.id).collect();
         let 相棒のID: Vec<&NodeId> = companion.iter().map(|n| &n.id).collect();
         assert_eq!(本体のID, 相棒のID);
+    }
+
+    fn 番号(nodes: &[TreeNode]) -> Vec<Option<u32>> {
+        nodes
+            .iter()
+            .filter_map(|node| match &node.node {
+                Node::Image { number, .. } => Some(*number),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn 画像の番号は記録のimagePasteIdsから順に取り_置き場所が届いても残る() {
+        let mut threader = SessionThreader::new();
+        let body = feed(
+            &mut threader,
+            &本体("p4", 2).replace(r#""imagePasteIds":[1,2]"#, r#""imagePasteIds":[44,45]"#),
+        );
+        assert_eq!(番号(&body), [Some(44), Some(45)]);
+        let companion = feed(
+            &mut threader,
+            &相棒("p4", &["/state/a.png", "/state/b.png"]),
+        );
+        assert_eq!(番号(&companion), [Some(44), Some(45)]);
+    }
+
+    #[test]
+    fn 画像の番号は_数が画像と合わなければ付けない() {
+        let mut threader = SessionThreader::new();
+        let body = feed(
+            &mut threader,
+            &本体("p5", 2).replace(r#""imagePasteIds":[1,2]"#, r#""imagePasteIds":[7]"#),
+        );
+        assert_eq!(番号(&body), [None, None]);
     }
 
     #[test]

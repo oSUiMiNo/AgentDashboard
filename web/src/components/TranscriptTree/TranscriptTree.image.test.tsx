@@ -444,7 +444,7 @@ describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
     絵がある()
     appendNodes(CARD, [
       発言('ここの[Image #4] を「[Image #1]」にして'),
-      { ...画像ノード(), id: 'a.1' },
+      { ...画像ノード({ number: 4 }), id: 'a.1' },
     ])
     render(<TranscriptTree cardId={CARD} />)
     fireEvent.click(await screen.findByTestId('copy-message'))

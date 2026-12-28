@@ -41,22 +41,32 @@ describe('入力欄の中の画像の印', () => {
 })
 
 describe('送った文の [Image #N]', () => {
-  it('番号の小さい順に、画像の並びと対応させる', () => {
-    expect([...sentMarkImages('ここの[Image #8] と[Image #7] だ', 2)]).toEqual([[7, 0], [8, 1]])
+  const 番号なし = (count: number) => Array.from({ length: count }, () => ({}))
+  const 番号つき = (...numbers: number[]) => numbers.map((number) => ({ number }))
+
+  it('画像の番号が記録に在れば、その番号だけを画像の並びと対応させる', () => {
+    expect([...sentMarkImages('[Image #1] を例に、ここ[Image #6] を直す', 番号つき(6))]).toEqual([[6, 0]])
+    expect([...sentMarkImages('前の「[Image #99]」とこの[Image #7] を比較', 番号つき(7))]).toEqual([[7, 0]])
+    expect([...sentMarkImages('[Image #45] と[Image #44] だ', 番号つき(44, 45))]).toEqual([[44, 0], [45, 1]])
+    expect([...sentMarkImages('番号が出てこない', 番号つき(3))]).toEqual([])
   })
 
-  it('人が字として打った番号は、画像と見なさない', () => {
-    expect([...sentMarkImages('[Image #40] 「[Image #1]」みたいなのは', 1)]).toEqual([[40, 0]])
-    expect([...sentMarkImages('これは「[Image #1]」の続き [Image #5]', 1)]).toEqual([[5, 0]])
-    expect([...sentMarkImages('[Image #1] と書いただけ', 0)]).toEqual([])
+  it('番号の無い古い記録は、違う番号の数が画像と同じなら、小さい順に対応させる', () => {
+    expect([...sentMarkImages('ここの[Image #8] と[Image #7] だ', 番号なし(2))]).toEqual([[7, 0], [8, 1]])
+    expect([...sentMarkImages('[Image #1] と書いただけ', 番号なし(0))]).toEqual([])
   })
 
-  it('画像より番号が少ないときは、取り違えないように対応させない', () => {
-    expect([...sentMarkImages('[Image #1] 2枚', 2)]).toEqual([])
+  it('番号の無い古い記録は、文の頭に画像と同じ数の番号が並んでいれば、それを対応させる', () => {
+    expect([...sentMarkImages('[Image #40] 「[Image #1]」みたいなのは', 番号なし(1))]).toEqual([[40, 0]])
+  })
+
+  it('番号の無い古い記録は、どちらでもなければ字のまま残す', () => {
+    expect([...sentMarkImages('これは「[Image #1]」の続き [Image #5]', 番号なし(1))]).toEqual([])
+    expect([...sentMarkImages('[Image #1] 2枚', 番号なし(2))]).toEqual([])
   })
 
   it('写す文からは、画像に対応する番号だけを外す', () => {
-    const own = sentMarkImages('[Image #40] 「[Image #1]」みたい', 1)
+    const own = sentMarkImages('[Image #40] 「[Image #1]」みたい', 番号つき(40))
     expect(withoutSentMarks('[Image #40] 「[Image #1]」みたい', own)).toBe('「[Image #1]」みたい')
   })
 })

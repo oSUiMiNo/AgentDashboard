@@ -69,10 +69,7 @@ fn 画像パス(name: &str) -> String {
 ///
 /// # なぜ本文を空にするのか
 ///
-/// 擬似 claude は**貼り付けの中の改行も行の区切りとして扱う**（複数行の指示が行ごとに
-/// 届く、という既存の振る舞い）。本文を付けると、その改行の時点で `received:` が出て
-/// しまい、**確定より前に出た `received:`** と区別が付かない。本文を空にすれば断片は
-/// パス1つだけになり、`received:` は**確定の CR でしか出ない**。
+/// 本文を空にすれば貼る中身はパス1つだけになり、`received: <パス>` をそのまま待てる。
 #[tokio::test]
 async fn 添付を付けた指示は印が出てから確定される() {
     let manager = common::manager();
@@ -109,11 +106,7 @@ async fn 添付の枚数ぶん印が出るまで待つ() {
         .await
         .expect("印が出るので送れること");
 
-    // **最後の断片**が届くのを待つ。擬似 claude は貼り付けの中の改行でも行を出すので、
-    // 本文で待つと**確定より前**に返ってしまい、印がまだ出ていない時点で数えることになる
-    watcher
-        .wait_for(&format!("received: {}", 画像パス("c")))
-        .await;
+    watcher.wait_for("received: 3枚見て").await;
 
     let seen = watcher.seen();
     let 印の数 = seen.matches("[Image #").count();
@@ -219,7 +212,9 @@ async fn 本文が印の綴りを含むと数を多く見る() {
         .await
         .expect("送れること");
 
-    watcher.wait_for(&format!("received: {path}")).await;
+    watcher
+        .wait_for(&format!("received: [Image #1] これを見て\r\n{path}"))
+        .await;
     let seen = watcher.seen();
     assert_eq!(
         seen.matches("[Image #").count(),
@@ -349,4 +344,25 @@ async fn 文の途中の画像が読めなければ確定を送らない() {
         "断ったのに確定が送られている:\n{}",
         watcher.seen()
     );
+}
+
+#[tokio::test]
+async fn 改行のある文の途中へ入れた画像は改行ごと届く() {
+    let manager = common::manager();
+    let (session, mut watcher) = common::start_session(&manager).await;
+    let 前 = "1行目\n2行目の";
+    let 本文 = format!("{前}を見て\n3行目");
+
+    位置つき(
+        &session,
+        &本文,
+        &["/tmp/a.png"],
+        &[前.chars().count() as u32],
+    )
+    .await
+    .expect("印が出るので送れること");
+
+    watcher
+        .wait_for("received: 1行目\r\n2行目の[Image #1] を見て\r\n3行目")
+        .await;
 }

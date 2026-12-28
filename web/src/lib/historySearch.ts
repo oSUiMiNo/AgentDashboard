@@ -19,7 +19,8 @@
  * ノードが差し替わったときだけ作り直され、入力のたびに全部を平らにし直さない。
  */
 
-import { withoutAnySentMarks } from '@/lib/inlineImages'
+import { sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
+import { imageNodesOf, imagesByMessage, type ImageNode } from '@/lib/messageImages'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
 
 export interface SearchEntry {
@@ -76,18 +77,25 @@ function collectLeaves(value: unknown, skipKeys: ReadonlySet<string>, out: strin
 
 const NO_KEYS: ReadonlySet<string> = new Set()
 
-export function searchableTextOf(node: Node): string {
+const NO_IMAGES: readonly ImageNode[] = []
+const imagesOfNode = new WeakMap<Node, readonly ImageNode[]>()
+
+function withoutAttachedMarks(text: string, images: readonly ImageNode[]): string {
+  return withoutSentMarks(text, sentMarkImages(text, images), ' ')
+}
+
+export function searchableTextOf(node: Node, images = imagesOfNode.get(node) ?? NO_IMAGES): string {
   switch (node.kind) {
     case 'user_message': {
       const typed = node.command?.typed
-      const text = withoutAnySentMarks(node.text)
-      return typed ? `${typed}\n${text}` : text
+      const text = withoutAttachedMarks(node.text, images)
+      return typed ? `${withoutAttachedMarks(typed, images)}\n${text}` : text
     }
     case 'assistant_text':
     case 'thinking':
       return node.text
     case 'queued_message':
-      return node.taken ? '' : withoutAnySentMarks(node.text)
+      return node.taken ? '' : node.text
     case 'tool_call': {
       const parts: string[] = [node.name]
       collectLeaves(node.input, NO_KEYS, parts, 0)
@@ -100,22 +108,26 @@ export function searchableTextOf(node: Node): string {
   }
 }
 
-const foldedByNode = new WeakMap<TreeNode, string>()
+const foldedByNode = new WeakMap<TreeNode, { key: string; folded: string }>()
 
-function foldedTextOf(item: TreeNode): string {
+function foldedTextOf(item: TreeNode, images: readonly ImageNode[]): string {
+  const key = images.map((image) => image.number ?? '?').join(',')
   const known = foldedByNode.get(item)
-  if (known !== undefined) {
-    return known
+  if (known?.key === key) {
+    return known.folded
   }
-  const folded = foldCase(searchableTextOf(item.node))
-  foldedByNode.set(item, folded)
+  const folded = foldCase(searchableTextOf(item.node, images))
+  foldedByNode.set(item, { key, folded })
   return folded
 }
 
 export function buildSearchEntries(nodes: ReadonlyMap<NodeId, TreeNode>): SearchEntry[] {
   const entries: SearchEntry[] = []
+  const owned = imagesByMessage([...nodes.keys()], nodes)
   for (const item of nodes.values()) {
-    const folded = foldedTextOf(item)
+    const images = imageNodesOf(owned?.get(item.id), nodes)
+    imagesOfNode.set(item.node, images)
+    const folded = foldedTextOf(item, images)
     if (folded !== '') {
       entries.push({ id: item.id, ts: Number.isFinite(item.ts) ? item.ts : 0, folded })
     }

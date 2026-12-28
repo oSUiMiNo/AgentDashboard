@@ -80,21 +80,28 @@ export function hasSentMarks(text: string): boolean {
   return text.search(SENT_MARK) >= 0
 }
 
-export function sentMarkImages(text: string, count: number): ReadonlyMap<number, number> {
-  const numbers = [...new Set([...text.matchAll(SENT_MARK)].map((found) => Number(found[1])))]
-  if (count === 0 || numbers.length < count) return new Map()
+export function sentMarkImages(
+  text: string,
+  images: readonly { number?: number | null }[],
+): ReadonlyMap<number, number> {
+  if (images.length === 0) return new Map()
+  const numbersIn = (part: string) => [...new Set([...part.matchAll(SENT_MARK)].map((found) => Number(found[1])))]
+  const written = numbersIn(text)
+  if (images.every((image) => typeof image.number === 'number')) {
+    return new Map(
+      images.flatMap((image, index) => (written.includes(image.number!) ? [[image.number!, index] as const] : [])),
+    )
+  }
   const lead = /^(?:\s*\[Image #\d+\])+/u.exec(text)?.[0] ?? ''
-  const leading = [...new Set([...lead.matchAll(SENT_MARK)].map((found) => Number(found[1])))]
-  const own = (leading.length === count ? leading : [...numbers].sort((a, b) => a - b).slice(-count)).sort((a, b) => a - b)
-  return new Map(own.map((number, index) => [number, index]))
+  const own = written.length === images.length ? written : numbersIn(lead)
+  if (own.length !== images.length) return new Map()
+  return new Map([...own].sort((a, b) => a - b).map((number, index) => [number, index]))
 }
 
-export function withoutAnySentMarks(text: string): string {
-  return text.replace(/\[Image #\d+\] ?/gu, '')
-}
-
-export function withoutSentMarks(text: string, numbers: ReadonlyMap<number, number>): string {
-  return text.replace(/\[Image #(\d+)\] ?/gu, (whole, number: string) => (numbers.has(Number(number)) ? '' : whole))
+export function withoutSentMarks(text: string, numbers: ReadonlyMap<number, number>, instead = ''): string {
+  return text.replace(/\[Image #(\d+)\] ?/gu, (whole, number: string) =>
+    numbers.has(Number(number)) ? instead : whole,
+  )
 }
 
 export function keepKnownMarks(text: string, known: readonly string[]): string {

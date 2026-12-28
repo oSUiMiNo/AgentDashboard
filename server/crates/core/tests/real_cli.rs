@@ -1231,9 +1231,9 @@ async fn 文の途中へ入れた画像が本物のclaudeにその順で届く()
     };
     let 添付 = vec![置く(), 置く()];
 
-    let 前 = "一つ目は";
-    let 中 = "で、二つ目は";
-    let 後 = "です。返事は「はい」の1語だけにしてください。";
+    let 前 = "1行目です。\n一つ目は";
+    let 中 = "で、\n二つ目は";
+    let 後 = "です。\n返事は「はい」の1語だけにしてください。";
     let 位置 = |text: &str| Some(text.chars().count() as u32);
     session
         .send_instruction_at(
@@ -1268,7 +1268,24 @@ async fn 文の途中へ入れた画像が本物のclaudeにその順で届く()
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
+    println!("送った本文: {:?}", format!("{前}{中}{後}"));
     println!("記録の発言: {発言:?}");
+    let 番号: Vec<Option<u32>> = server
+        .transcript_of(session.card_id)
+        .iter()
+        .filter_map(|node| match &node.node {
+            protocol::Node::Image { number, .. } => Some(*number),
+            _ => None,
+        })
+        .collect();
+    println!("画像の番号: {番号:?}");
+    for number in &番号 {
+        let number = number.expect("画像に番号が付いていません");
+        assert!(
+            発言.contains(&format!("[Image #{number}]")),
+            "番号 {number} が発言に在りません: {発言:?}"
+        );
+    }
 
     let mut 残り = 発言.as_str();
     for 目印 in [前, "[Image #", 中, "[Image #", 後] {

@@ -1520,6 +1520,8 @@ pub enum Node {
         /// 利用者が付けていた名前。**ディスク上の採番した名前とは別物**（§5）
         #[serde(default)]
         file_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u32>,
     },
     /// 待ち行列に入ったが、まだ読まれていない指示
     /// （`queue-operation` の `enqueue`。作業中に送った追加メッセージ 設計§3-1）。

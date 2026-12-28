@@ -28,9 +28,10 @@ import { deriveSubagents, type SubagentEntry } from '@/lib/subagents'
 import { isReportRow, readableNodes } from '@/lib/readableNodes'
 import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
-import { effectiveBranch, recordKeyOf, rewoundIdsOf } from '@/lib/rewound'
+import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { sameSentText } from '@/lib/sentText'
+import { imageNodesOf, imagesByMessage } from '@/lib/messageImages'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { clearWithdrawals, markWithdrawn, sentPromptAwaitingReply, withdrawalOf } from './withdrawn'
 import { hasContextUsageHead } from '@/lib/machineMessage'
@@ -660,32 +661,6 @@ export function setFoldPhaseForTests(
     state.flat = null
     notify(cardId)
   }
-}
-
-function imagesByMessage(
-  ids: readonly string[],
-  byId: ReadonlyMap<string, TreeNode>,
-): ReadonlyMap<string, readonly string[]> | null {
-  let byRecord: Map<string, string[]> | null = null
-  for (const id of ids) {
-    if (byId.get(id)?.node.kind !== 'image') continue
-    byRecord ??= new Map()
-    const key = recordKeyOf(id)
-    const same = byRecord.get(key)
-    if (same) same.push(id)
-    else byRecord.set(key, [id])
-  }
-  if (!byRecord) return null
-  const owned = new Map<string, readonly string[]>()
-  for (const id of ids) {
-    if (byId.get(id)?.node.kind !== 'user_message') continue
-    const key = recordKeyOf(id)
-    const images = byRecord.get(key)
-    if (!images) continue
-    owned.set(id, images)
-    byRecord.delete(key)
-  }
-  return owned.size > 0 ? owned : null
 }
 
 function withoutOwned(
@@ -2179,11 +2154,21 @@ export function humanPromptTexts(cardId: CardId): string[] {
       continue
     }
     const text = item.node.command?.typed ?? item.node.text
-    const own = sentMarkImages(text, images?.get(item.id)?.length ?? 0)
+    const own = sentMarkImages(text, imageNodesOf(images?.get(item.id), state.byId))
     humans.push({ ts: item.ts, text: withoutSentMarks(text, own) })
   }
   humans.sort((a, b) => a.ts - b.ts)
   return humans.map((one) => one.text)
+}
+
+export function sentImageNumbers(cardId: CardId, nodeId: NodeId): ReadonlyMap<number, number> {
+  const state = cards.get(cardId)
+  const node = state?.byId.get(nodeId)?.node
+  if (!state || node?.kind !== 'user_message') {
+    return new Map()
+  }
+  const images = imagesByMessage([...state.byId.keys()], state.byId)
+  return sentMarkImages(node.command?.typed ?? node.text, imageNodesOf(images?.get(nodeId), state.byId))
 }
 
 /**

@@ -173,7 +173,7 @@ impl Record {
             return None;
         }
         let mut raw = json!({ "message": { "role": "user", "content": content } });
-        for key in ["origin", "isMeta", "inlinedImagePaths"] {
+        for key in ["origin", "isMeta", "inlinedImagePaths", "imagePasteIds"] {
             if let Some(value) = attachment.get(key) {
                 raw[key] = value.clone();
             }
@@ -193,6 +193,16 @@ impl Record {
 
     pub fn is_absorbed_prompt(&self) -> bool {
         self.record_type == ABSORBED_PROMPT_TYPE
+    }
+
+    pub fn image_numbers(&self, images: usize) -> Option<Vec<u32>> {
+        let ids = self.raw.get("imagePasteIds")?.as_array()?;
+        if ids.len() != images {
+            return None;
+        }
+        ids.iter()
+            .map(|id| id.as_u64().and_then(|number| u32::try_from(number).ok()))
+            .collect()
     }
 
     pub fn image_paths(&self) -> Vec<&str> {

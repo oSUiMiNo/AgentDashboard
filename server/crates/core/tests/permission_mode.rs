@@ -448,9 +448,9 @@ async fn 指示は貼り付けの記号を落として1行として届く() {
     );
 }
 
-/// 複数行の指示は、貼り付けの中の改行がそのまま行の区切りになること。
+/// 複数行の指示は、貼り付けの中の改行を本文に残したまま1件で届くこと。
 #[tokio::test]
-async fn 複数行の指示は行ごとに届く() {
+async fn 複数行の指示は改行を残して1件で届く() {
     let manager = common::manager();
     let (session, mut watcher) = common::start_session(&manager).await;
 
@@ -459,8 +459,7 @@ async fn 複数行の指示は行ごとに届く() {
         .await
         .expect("指示を送れること");
 
-    watcher.wait_for("received: 1行目").await;
-    watcher.wait_for("received: 2行目").await;
+    watcher.wait_for("received: 1行目\r\n2行目").await;
 }
 
 /// 自己修復の修復セッションが通る道を変えていないこと（設計§17 の約束）。

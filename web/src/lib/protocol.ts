@@ -682,6 +682,7 @@ export type Node =
       media_type: string | null
       /** 利用者が付けていた名前。ディスク上の採番した名前とは別物（§5） */
       file_name: string | null
+      number?: number | null
     }
   /**
    * 待ち行列に入ったが、まだ読まれていない指示

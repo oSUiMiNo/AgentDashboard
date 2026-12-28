@@ -361,8 +361,8 @@ fn main() {
     let mut choice = 0usize;
     // これまでに出した添付チップの数。**通し番号**なので送信をまたいでも戻さない
     let mut image_marks = 0usize;
-    // 貼り付けで受け取り、まだ確定していない画像の置き場所
-    let mut pending_images: Vec<String> = Vec::new();
+    // 貼り付けで受け取り、まだ確定していない画像の番号と置き場所
+    let mut pending_images: Vec<(usize, String)> = Vec::new();
     let mut composed = String::new();
     let mut late_chips = String::new();
     let mut pastes = 0usize;
@@ -437,12 +437,16 @@ fn main() {
                     // 本物はディスクから読んで縮めるので、すぐには出ない
                     std::thread::sleep(IMAGE_DELAY);
                     composed.push_str(&carried);
-                    let chips: Vec<String> = images
-                        .iter()
-                        .map(|_| {
+                    let numbered: Vec<(usize, String)> = images
+                        .into_iter()
+                        .map(|path| {
                             image_marks += 1;
-                            format!("[Image #{image_marks}]")
+                            (image_marks, path)
                         })
+                        .collect();
+                    let chips: Vec<String> = numbered
+                        .iter()
+                        .map(|(number, _)| format!("[Image #{number}]"))
                         .collect();
                     let spaced: String = chips.iter().map(|chip| format!("{chip} ")).collect();
                     if reader.next_paste_waiting() {
@@ -455,7 +459,7 @@ fn main() {
                     }
                     // 確定が来るまで抱えておく。**記録は確定したターンのぶんだけ**書く
                     // ——チップが出た時点で書くと、送らずに畳んだぶんまで履歴に残る
-                    pending_images.extend(images);
+                    pending_images.extend(numbered);
                 }
                 if pastes >= 2 {
                     let _ = writeln!(out, "\n> {composed}");
@@ -872,8 +876,8 @@ fn main() {
         // 画像を抱えたまま確定した＝画像付きのターン。**本物と同じ2レコード**を書く
         if !pending_images.is_empty() {
             image_turns += 1;
-            let paths = std::mem::take(&mut pending_images);
-            append_image_turn(&injected, line, &paths, image_turns);
+            let images = std::mem::take(&mut pending_images);
+            append_image_turn(&injected, line, &images, image_turns);
             // **書いただけでは読まれない。** 本物はターンの終わりにフックを撃ち、
             // それがセッションホストに履歴を読ませる契機になる（初期実装§5）。
             // ここを省くと「ファイルには在るのに画面に出ない」形で E2E だけが落ちる
@@ -1247,7 +1251,7 @@ enum Input {
     /// 下矢印（`ESC [ B`）。選択ダイアログの選択を1つ進める
     Down,
     /// 貼り付けが終わった（`ESC [ 2 0 1 ~`）。`images` は**行末が画像の拡張子だった行**、
-    /// `tail` は貼られた中身の、最後の改行より後ろ。
+    /// `tail` は貼られた中身の全体（改行を含む）。
     ///
     /// 本物は貼り付けを受け取った時点でディスクから画像を読み、入力欄へチップを出す
     /// （画像添付 設計§1-1）。**確定より前に出る**ので、送る側はこれを見てから確定できる。
@@ -1299,13 +1303,7 @@ struct InputReader {
     filled: usize,
     buffer: Vec<u8>,
     paste_from: usize,
-    /// 貼り付けの最中に見つけた画像のパス。
-    ///
-    /// **貼り付けの終わりでまとめて数えられない。** この読み手は貼り付けの中の改行も
-    /// 行の区切りとして扱う（複数行の指示が行ごとに届く、という既存の振る舞い）ので、
-    /// `201~` に着いた時点で手元に残っているのは**最後の断片だけ**になる。
-    /// 通り過ぎるたびに拾っておかないと、2枚目以降を取りこぼす。
-    pasted: Vec<String>,
+    pasting: bool,
 }
 
 impl InputReader {
@@ -1316,14 +1314,8 @@ impl InputReader {
             filled: 0,
             buffer: Vec::new(),
             paste_from: 0,
-            pasted: Vec::new(),
+            pasting: false,
         }
-    }
-
-    /// いま溜まっている断片が画像なら覚える。
-    fn 拾う(&mut self) {
-        let fragment = self.fragment();
-        self.pasted.extend(pasted_images(&fragment));
     }
 
     fn fragment(&self) -> String {
@@ -1397,6 +1389,7 @@ impl Iterator for InputReader {
                 0x15 => {
                     self.buffer.clear();
                     self.paste_from = 0;
+                    self.pasting = false;
                     return Some(Input::ClearLine);
                 }
                 // ESC で始まる並び。`[Z` が Shift+Tab、`CR` が改行で、他は解釈して捨てる
@@ -1405,8 +1398,8 @@ impl Iterator for InputReader {
                     // **溜めていた本文も添付のチップも消える**
                     0x1b => {
                         self.buffer.clear();
-                        self.pasted.clear();
                         self.paste_from = 0;
+                        self.pasting = false;
                         return Some(Input::Cancel);
                     }
                     // Shift+Enter（と Option+Enter）。**確定ではなく改行**。
@@ -1425,14 +1418,13 @@ impl Iterator for InputReader {
                         // 送る側が「印を見てから確定する」道を確かめられない
                         // 貼り付けの始まり。前の貼り付けの拾い物を持ち越さない
                         "200~" => {
-                            self.pasted.clear();
+                            self.pasting = true;
                             self.paste_from = self.buffer.len();
                         }
                         "201~" => {
-                            // 最後の断片はまだ行になっていないので、ここで拾う
-                            self.拾う();
-                            let images = std::mem::take(&mut self.pasted);
+                            self.pasting = false;
                             let tail = self.fragment();
+                            let images = pasted_images(&tail);
                             return Some(Input::PasteEnd { images, tail });
                         }
                         _ => {}
@@ -1440,9 +1432,8 @@ impl Iterator for InputReader {
                     _ => {}
                 },
                 // 端末の作法では確定は CR。行編集を切っているので自分で扱う
+                b'\n' | b'\r' if self.pasting => self.buffer.push(b'\n'),
                 b'\n' | b'\r' => {
-                    // 行になる前に、それが画像だったかを覚えておく（[`InputReader::pasted`]）
-                    self.拾う();
                     let line =
                         String::from_utf8_lossy(&std::mem::take(&mut self.buffer)).into_owned();
                     self.paste_from = 0;
@@ -1736,7 +1727,7 @@ fn build_payload(injected: &Injected, event: &str, extra: &str) -> String {
 ///
 /// **形を勝手に決めない。** ここが本物とずれると、擬似だけが通る実装ができる——
 /// パーサは相棒から置き場所を取るので、相棒が無い形にすると絵が出ないまま緑になる。
-fn append_image_turn(injected: &Injected, text: &str, paths: &[String], seq: usize) {
+fn append_image_turn(injected: &Injected, text: &str, attached: &[(usize, String)], seq: usize) {
     let target = transcript_path(injected);
     if let Some(parent) = std::path::Path::new(&target).parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1750,8 +1741,8 @@ fn append_image_turn(injected: &Injected, text: &str, paths: &[String], seq: usi
     };
 
     let prompt = format!("prompt-{seq}");
-    let ids: Vec<String> = (1..=paths.len()).map(|n| n.to_string()).collect();
-    let images: Vec<String> = paths
+    let ids: Vec<String> = attached.iter().map(|(n, _)| n.to_string()).collect();
+    let images: Vec<String> = attached
         .iter()
         .map(|_| {
             r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}"#
@@ -1764,9 +1755,9 @@ fn append_image_turn(injected: &Injected, text: &str, paths: &[String], seq: usi
         serde_json::Value::String(text.to_string()),
         images.join(",")
     );
-    let sources: Vec<String> = paths
+    let sources: Vec<String> = attached
         .iter()
-        .map(|path| {
+        .map(|(_, path)| {
             let 綴り = serde_json::Value::String(format!("[Image: source: {path}]"));
             format!(r#"{{"type":"text","text":{綴り}}}"#)
         })

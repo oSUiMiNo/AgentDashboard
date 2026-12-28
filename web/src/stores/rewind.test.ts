@@ -120,6 +120,36 @@ describe('巻き戻しの実行中と結果', () => {
   })
 })
 
+describe('巻き戻した本文の画像の番号', () => {
+  const 発言 = (id: string, text: string, ts: number): TreeNode => ({
+    id,
+    parent: null,
+    ts,
+    branch: 0,
+    node: { kind: 'user_message', text },
+  })
+
+  it('戻す発言の画像に対応する番号だけを外して、入力欄へ渡す。画像の無い発言の字は残す', () => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0)
+      return 0
+    })
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    appendNodes(CARD, [
+      発言('img.0', '[Image #1] を例に、ここ[Image #6] を直す', 1),
+      { id: 'img.1', parent: null, ts: 1, branch: 0, node: { kind: 'image', path: null, media_type: null, file_name: null, number: 6 } },
+      発言('txt.0', '「[Image #1]」の字を消して', 2),
+    ])
+    markRewindRunning(CARD, undefined, 'op-1', { action: 'restore_code', nodeId: 'img.0' })
+    applyRewindOutcome(CARD, outcome({ restored_text: '[Image #1] を例に、ここ[Image #6] を直す' }), 'op-1')
+    expect(restore).toHaveBeenLastCalledWith(CARD, '[Image #1] を例に、ここを直す')
+    markRewindRunning(CARD, undefined, 'op-2', { action: 'restore_code', nodeId: 'txt.0' })
+    applyRewindOutcome(CARD, outcome({ restored_text: '「[Image #1]」の字を消して' }), 'op-2')
+    expect(restore).toHaveBeenLastCalledWith(CARD, '「[Image #1]」の字を消して')
+    vi.unstubAllGlobals()
+  })
+})
+
 describe('別の画面が頼んだ巻き戻しの結果を受け取らない', () => {
   it('自分の印と違う結果は、実行中の印も入力欄も動かさない', () => {
     const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')

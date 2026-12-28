@@ -39,9 +39,21 @@ describe('searchableTextOf', () => {
     expect(text).toContain('展開された長い指示')
   })
 
-  it('発言の中の画像の番号は、抜き書きに出さない', () => {
-    expect(searchableTextOf({ kind: 'user_message', text: 'ここの[Image #6] を直して' } as Node)).toBe('ここのを直して')
-    expect(searchableTextOf({ kind: 'queued_message', text: '[Image #1] これ', taken: false })).toBe('これ')
+  it('発言の画像に対応する番号だけを、空白1つに替える', () => {
+    const image = { kind: 'image', path: null, media_type: null, file_name: null, number: 6 } as const
+    const sent = { kind: 'user_message', text: 'ここの[Image #6] を[Image #12] と直して' } as Node
+    expect(searchableTextOf(sent, [image])).toBe('ここの を[Image #12] と直して')
+    expect(searchableTextOf(sent)).toBe('ここの[Image #6] を[Image #12] と直して')
+    expect(searchableTextOf({ kind: 'queued_message', text: '[Image #1] これ', taken: false })).toBe('[Image #1] これ')
+  })
+
+  it('画像の無い発言の番号は探せる。画像が後から届けば、その番号は当たらなくなる', () => {
+    const nodes = mapOf([node('r.0', { kind: 'user_message', text: '仕様には [Image #12] と記載' } as Node, 1)])
+    expect(findHits(buildSearchEntries(nodes), '[Image #12]')).toHaveLength(1)
+    nodes.set('r.1', node('r.1', { kind: 'image', path: null, media_type: null, file_name: null, number: 12 }, 1))
+    expect(findHits(buildSearchEntries(nodes), '[Image #12]')).toHaveLength(0)
+    expect(findHits(buildSearchEntries(nodes), '仕様には と記載')).toHaveLength(0)
+    expect(findHits(buildSearchEntries(nodes), '仕様には  と記載')).toHaveLength(1)
   })
 
   it('ツールは名前・入力の値・結果の値を探せる。差分に出ない元ファイル全文は探さない', () => {
