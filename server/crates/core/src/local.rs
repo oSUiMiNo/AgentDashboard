@@ -22,6 +22,7 @@ use protocol::{
     CardId, ModelId, PermissionMode, ws::ErrorKind, ws::ParserState, ws::ServerMessage,
 };
 use server_core::{
+    lane::QueuedTranscript,
     refusal::{self, Attempt},
     registry::SessionRegistry,
     session_host::SessionHost,
@@ -821,14 +822,14 @@ where
 /// DB が真実になったので、間に記録層（[`SessionRegistry`]）が入る。
 ///
 /// ```text
-/// SessionManager --emit--> ReportingSink --(すぐ)------> SessionRegistry::ahead
-///                                        |                └ ブラウザへ配る（確認・状態・中継など）
+/// SessionManager --emit--> ReportingSink --(すぐ)------> SessionRegistry::ahead ／ transcript_ahead
+///                                        |                └ ブラウザへ配る（確認・状態・中継・会話の行など）
 ///                                        └-(待ち行列)--> SessionRegistry
 ///                                                         ├ DB へ書く
-///                                                         └ ブラウザへ配る
+///                                                         └ 先に配っていないものをブラウザへ配る
 /// ```
 ///
-/// 人を待たせる知らせは、DB の書き込みがディスク待ちで詰まっていても出せるように、
+/// 人を待たせる知らせと会話の行は、DB の書き込みがディスク待ちで詰まっていても出せるように、
 /// 列に並ばせずに先に配る。
 ///
 /// # 待ち行列に上限を置かない
@@ -875,8 +876,15 @@ enum Report {
     KillAnswer(session_host_core::events::KillAnswered),
     /// 起こし直しの頼みへの成功の答え（実装レビュー第6回）。同じ理由で報告と同じ列に積む
     ReviveAnswer(session_host_core::events::ReviveAnswered),
-    Transcript(TranscriptReport),
-    Reset(protocol::CardId),
+    /// 会話の行。書けたら、読んだ位置を進める
+    Transcript {
+        queued: QueuedTranscript,
+        transcript_path: String,
+        source: String,
+        next_offset: u64,
+    },
+    /// 作り直し
+    Reset(QueuedTranscript),
 }
 
 impl EventSink for ReportingSink {
@@ -899,11 +907,45 @@ impl EventSink for ReportingSink {
         // **手元の配信へは流さない。** 同じプロセスの購読者は自己修復だけで、見ているのは
         // セッションの状態（`Status`）である。履歴を配ると、ノードを丸ごと複製する仕事が
         // 誰も読まないまま毎回増える
-        let _ = self.reports.send(Report::Transcript(report));
+        let TranscriptReport {
+            card_id,
+            transcript_path,
+            source,
+            next_offset,
+            nodes,
+        } = report;
+        self.registry.transcript_ahead(
+            &server_core::registry::ReportOrigin::local(),
+            card_id,
+            ServerMessage::TranscriptAppend {
+                card_id,
+                nodes,
+                snapshot: None,
+                more: None,
+            },
+            |queued| {
+                let _ = self.reports.send(Report::Transcript {
+                    queued,
+                    transcript_path,
+                    source,
+                    next_offset,
+                });
+            },
+        );
     }
 
     fn reset_transcript(&self, card_id: protocol::CardId) {
-        let _ = self.reports.send(Report::Reset(card_id));
+        self.registry.transcript_ahead(
+            &server_core::registry::ReportOrigin::local(),
+            card_id,
+            ServerMessage::TranscriptReset {
+                card_id,
+                history_through_ms: None,
+            },
+            |queued| {
+                let _ = self.reports.send(Report::Reset(queued));
+            },
+        );
     }
 
     fn kill_answered(&self, answer: session_host_core::events::KillAnswered) {
@@ -959,40 +1001,20 @@ pub fn reporting(registry: Arc<SessionRegistry>, offsets: Arc<OffsetStore>) -> A
                 Report::ReviveAnswer(answer) => {
                     registry.answer_revive(&origin, answer.card_id, answer.op);
                 }
-                Report::Transcript(report) => {
-                    let TranscriptReport {
-                        card_id,
-                        transcript_path,
-                        source,
-                        next_offset,
-                        nodes,
-                    } = report;
-                    if registry
-                        .apply(
-                            &origin,
-                            ServerMessage::TranscriptAppend {
-                                card_id,
-                                nodes,
-                                snapshot: None,
-                                more: None,
-                            },
-                        )
-                        .await
-                    {
+                Report::Transcript {
+                    queued,
+                    transcript_path,
+                    source,
+                    next_offset,
+                } => {
+                    let card_id = queued.card_id();
+                    if registry.apply_queued(&origin, queued).await {
                         offsets.commit(card_id, &transcript_path, &source, next_offset);
                     }
                 }
-                Report::Reset(card_id) => {
-                    if registry
-                        .apply(
-                            &origin,
-                            ServerMessage::TranscriptReset {
-                                card_id,
-                                history_through_ms: None,
-                            },
-                        )
-                        .await
-                    {
+                Report::Reset(queued) => {
+                    let card_id = queued.card_id();
+                    if registry.apply_queued(&origin, queued).await {
                         offsets.forget(card_id);
                     }
                 }

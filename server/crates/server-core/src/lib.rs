@@ -27,6 +27,7 @@ pub mod hosts;
 pub mod image_pixels;
 pub mod image_upload;
 pub mod lan_address;
+pub mod lane;
 pub mod memo_blobs;
 pub mod notices;
 pub mod portable;

@@ -14,7 +14,9 @@ use protocol::{
     CardId, Node, NodeId, ProjectId, SessionMeta, SessionStatus, TreeNode, ws::ServerMessage,
 };
 use sea_orm::DatabaseConnection;
-use server_core::registry::{NoticeLimits, SessionRegistry, 更新の止め所};
+use server_core::registry::{
+    NoticeLimits, RecordsView, SessionRecord, SessionRegistry, 更新の止め所, 止めた更新,
+};
 use session_host_core::{
     events::{EventSink, TranscriptReport},
     offsets::OffsetStore,
@@ -644,5 +646,221 @@ async fn ターンの終わりの知らせは_先に積んだ報告を書いた�
         ),
         "★先に積んだ報告に、まだ来ていないターンの終わりが乗った"
     );
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+/// 会話の行の配信を1通読む。**待たない**——先に配る行は、報告した呼び出しの中で出る。
+fn 届いている便(
+    receiver: &mut tokio::sync::broadcast::Receiver<Arc<String>>,
+) -> Option<ServerMessage> {
+    receiver
+        .try_recv()
+        .ok()
+        .map(|text| serde_json::from_str(&text).expect("読めること"))
+}
+
+fn 行の名前(message: Option<ServerMessage>) -> Vec<String> {
+    match message {
+        Some(ServerMessage::TranscriptAppend { nodes, .. }) => {
+            nodes.into_iter().map(|node| node.id.0).collect()
+        }
+        other => panic!("会話の行の便ではない: {other:?}"),
+    }
+}
+
+fn 写しの名前(record: &SessionRecord) -> Vec<String> {
+    record
+        .transcript_snapshot()
+        .into_iter()
+        .map(|node| node.id.0)
+        .collect()
+}
+
+async fn DBの行(db: &DatabaseConnection, card_id: CardId) -> Vec<String> {
+    server_core::db::transcript::page(db, card_id, None, 100)
+        .await
+        .expect("読めること")
+        .0
+        .into_iter()
+        .map(|node| node.id.0)
+        .collect()
+}
+
+/// カードを記録へ入れてから、次の姿の報告で書き込みの列を止める。
+async fn 列を止めたカード(h: &Harness, card_id: CardId) -> 止めた更新 {
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    h.sink.emit(番兵());
+    番兵まで(&mut events).await;
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    止めた.止まるまで待つ().await;
+    止めた
+}
+
+fn 記録(h: &Harness, card_id: CardId) -> Arc<SessionRecord> {
+    h.registry
+        .owned(server_core::db::LOCAL_ACCOUNT_ID, card_id)
+        .expect("カードが記録にある")
+}
+
+fn 一ページ(
+    h: &Harness,
+    card_id: CardId,
+    before: Option<&str>,
+) -> tokio::task::JoinHandle<Vec<String>> {
+    let registry = Arc::clone(&h.registry);
+    let before = before.map(|id| NodeId(id.to_string()));
+    tokio::spawn(async move {
+        registry
+            .transcript_page(server_core::db::LOCAL_ACCOUNT_ID, card_id, before, 10)
+            .await
+            .expect("読めること")
+            .nodes
+            .into_iter()
+            .map(|node| node.id.0)
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn 書き込みを待っている間も会話の行と返事の後のターンの終わりは届き_解けた後に同じ順でDBに入る()
+ {
+    let h = harness("lines-ahead").await;
+    let card_id = CardId::new();
+    let 止めた = 列を止めたカード(&h, card_id).await;
+    let mut events = h.registry.subscribe_events();
+    let (_, mut 行) = 記録(&h, card_id).subscribe_transcript(RecordsView::Full);
+
+    h.sink.report_transcript(report(card_id, "n1", 120));
+    h.sink.report_transcript(report(card_id, "n2", 240));
+    assert_eq!(
+        行の名前(届いている便(&mut 行)),
+        ["n1"],
+        "★書き込みを待っている間、会話の行が届かない"
+    );
+    assert_eq!(行の名前(届いている便(&mut 行)), ["n2"]);
+    assert_eq!(写しの名前(&記録(&h, card_id)), ["n1", "n2"]);
+    assert!(
+        DBの行(&h.db, card_id).await.is_empty(),
+        "列が止まっていない"
+    );
+    h.sink.emit(状態(card_id, SessionStatus::WaitingInput, 5));
+    assert!(
+        届くまで(&mut events, |message| matches!(
+            message,
+            ServerMessage::Status {
+                status: SessionStatus::WaitingInput,
+                ..
+            }
+        )
+        .then_some(()))
+        .await
+        .is_some(),
+        "★返事が見えているのに、ターンの終わりが届かない"
+    );
+
+    止めた.進める();
+    wait_for_offset(&h.offsets, card_id, 240).await;
+    assert_eq!(DBの行(&h.db, card_id).await, ["n1", "n2"]);
+    assert!(届いている便(&mut 行).is_none(), "★同じ行を2度配った");
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn 書き込みを待っている間の作り直しは_画面も写しもDBも作り直しの後の行だけになる() {
+    let h = harness("reset-ahead").await;
+    let card_id = CardId::new();
+    let mut events = h.registry.subscribe_events();
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    h.sink.report_transcript(report(card_id, "消える行", 60));
+    h.sink.emit(番兵());
+    番兵まで(&mut events).await;
+    wait_for_offset(&h.offsets, card_id, 60).await;
+    let 止めた = 列を止めたカード(&h, card_id).await;
+    let (_, mut 行) = 記録(&h, card_id).subscribe_transcript(RecordsView::Full);
+
+    h.sink.report_transcript(report(card_id, "n2", 120));
+    h.sink.reset_transcript(card_id);
+    h.sink.report_transcript(report(card_id, "n3", 180));
+    assert_eq!(行の名前(届いている便(&mut 行)), ["n2"]);
+    assert!(
+        matches!(
+            届いている便(&mut 行),
+            Some(ServerMessage::TranscriptReset { .. })
+        ),
+        "★書き込みを待っている間、作り直しが届かない"
+    );
+    assert_eq!(行の名前(届いている便(&mut 行)), ["n3"]);
+    assert_eq!(写しの名前(&記録(&h, card_id)), ["n3"]);
+    let mut 読み = 一ページ(&h, card_id, None);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut 読み)
+            .await
+            .is_err(),
+        "★作り直しを書く前に、消えるはずの行を返した"
+    );
+
+    止めた.進める();
+    assert_eq!(読み.await.expect("読めること"), ["n3"]);
+    wait_for_offset(&h.offsets, card_id, 180).await;
+    assert_eq!(DBの行(&h.db, card_id).await, ["n3"]);
+    assert_eq!(写しの名前(&記録(&h, card_id)), ["n3"]);
+    assert!(届いている便(&mut 行).is_none(), "★作り直しを2度配った");
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn カードの記録が無い間に届いた行を_後の行が追い越さない() {
+    let h = harness("lines-before-card").await;
+    let card_id = CardId::new();
+    let mut 別のカード = h.registry.更新を止める(更新の止め所::配る前);
+    h.sink
+        .emit(姿の報告(CardId::new(), SessionStatus::Working, None));
+    別のカード.止まるまで待つ().await;
+    let mut 止めた = h.registry.更新を止める(更新の止め所::配る前);
+    h.sink.emit(姿の報告(card_id, SessionStatus::Working, None));
+    h.sink.report_transcript(report(card_id, "n1", 120));
+    別のカード.進める();
+    止めた.止まるまで待つ().await;
+
+    let (_, mut 行) = 記録(&h, card_id).subscribe_transcript(RecordsView::Full);
+    h.sink.report_transcript(report(card_id, "n2", 240));
+    assert!(
+        届いている便(&mut 行).is_none(),
+        "★配られ待ちの行を、後の行が追い越した"
+    );
+
+    止めた.進める();
+    wait_for_offset(&h.offsets, card_id, 240).await;
+    assert_eq!(行の名前(届いている便(&mut 行)), ["n1"]);
+    assert_eq!(行の名前(届いている便(&mut 行)), ["n2"]);
+    assert_eq!(DBの行(&h.db, card_id).await, ["n1", "n2"]);
+    h.sink.report_transcript(report(card_id, "n3", 360));
+    assert_eq!(
+        行の名前(届いている便(&mut 行)),
+        ["n3"],
+        "★列が追いついた後も、先に配らない"
+    );
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
+async fn 起点の行がまだ書かれていないページは_書き終わってから続きを返す() {
+    let h = harness("page-before").await;
+    let card_id = CardId::new();
+    let 止めた = 列を止めたカード(&h, card_id).await;
+    h.sink.report_transcript(report(card_id, "n1", 120));
+    h.sink.report_transcript(report(card_id, "n2", 240));
+
+    let mut 読み = 一ページ(&h, card_id, Some("n2"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut 読み)
+            .await
+            .is_err(),
+        "★起点がまだ書かれていないのに、答えた"
+    );
+    止めた.進める();
+    assert_eq!(読み.await.expect("読めること"), ["n1"]);
     std::fs::remove_dir_all(&h.dir).ok();
 }

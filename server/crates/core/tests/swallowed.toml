@@ -84,14 +84,14 @@ reason = "記録層の受け口が閉じているのは落ちる途中だけ。�
 [[entry]]
 path = "server/crates/core/src/local.rs"
 fn = "report_transcript"
-expr = '''self.reports.send(Report::Transcript(report))'''
+expr = '''self.reports.send(Report::Transcript { queued, transcript_path, source, next_offset, })'''
 class = "send"
-reason = "同上。履歴の報告も、受け口が閉じているだけなら止める理由が無い"
+reason = "同上。閉じていれば読んだ位置が進まないので、次に起こしたときに読み直して DB へ入る"
 
 [[entry]]
 path = "server/crates/core/src/local.rs"
 fn = "reset_transcript"
-expr = '''self.reports.send(Report::Reset(card_id))'''
+expr = '''self.reports.send(Report::Reset(queued))'''
 class = "send"
 reason = "同上。読み直しの合図は、次の追記でまた届く"
 

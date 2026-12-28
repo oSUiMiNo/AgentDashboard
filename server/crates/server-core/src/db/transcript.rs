@@ -469,6 +469,20 @@ pub async fn page<C: ConnectionTrait>(
     Ok((rows.into_iter().map(into_node).collect(), has_more))
 }
 
+/// そのノードが記録にあるか。
+pub async fn holds<C: ConnectionTrait>(
+    db: &C,
+    card_id: CardId,
+    node_id: &NodeId,
+) -> Result<bool, DbErr> {
+    Ok(
+        transcript_nodes::Entity::find_by_id((card_id.0, node_id.0.clone()))
+            .one(db)
+            .await?
+            .is_some(),
+    )
+}
+
 /// 手元にある最新ぶん（購読を始めたクライアントへ最初に送る内容）。
 pub async fn latest<C: ConnectionTrait>(
     db: &C,
