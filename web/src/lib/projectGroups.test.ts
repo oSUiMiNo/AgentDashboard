@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { arrange, HARNESS_GROUP_NAME, layoutOf, suggestByFolder } from '@/lib/projectGroups'
+import {
+  arrange,
+  HARNESS_GROUP_NAME,
+  layoutOf,
+  moveToGroup,
+  reorderGroups,
+  reorderWithin,
+  suggestByFolder,
+} from '@/lib/projectGroups'
 import type { ProjectGroupView, ProjectView } from '@/lib/protocol'
 
 const group = (id: string, position: number): ProjectGroupView => ({ id, name: id, position })
@@ -152,5 +160,35 @@ describe('suggestByFolder', () => {
     expect(suggestByFolder(projects).map((each) => [each.name, each.projects.length])).toEqual([
       ['dev', 2],
     ])
+  })
+})
+
+describe('配置の組み替え', () => {
+  const layout = {
+    groups: [
+      { id: 'g1', project_ids: ['a', 'b', 'c'] },
+      { id: 'g2', project_ids: ['d'] },
+    ],
+    ungrouped: ['e', 'f'],
+  }
+
+  it('移した先の末尾へ入れる（グループなしも）', () => {
+    expect(moveToGroup(layout, ['a', 'e'], 'g2')).toEqual({
+      groups: [
+        { id: 'g1', project_ids: ['b', 'c'] },
+        { id: 'g2', project_ids: ['d', 'a', 'e'] },
+      ],
+      ungrouped: ['f'],
+    })
+    expect(moveToGroup(layout, ['d'], null).ungrouped).toEqual(['e', 'f', 'd'])
+  })
+
+  it('区切りの中の並び替えは、隠れている枠の位置を動かさない', () => {
+    expect(reorderWithin(layout, 'g1', ['c', 'a']).groups[0].project_ids).toEqual(['c', 'b', 'a'])
+    expect(reorderWithin(layout, null, ['f', 'e']).ungrouped).toEqual(['f', 'e'])
+  })
+
+  it('グループの順を入れ替える', () => {
+    expect(reorderGroups(layout, ['g2', 'g1']).groups.map((group) => group.id)).toEqual(['g2', 'g1'])
   })
 })

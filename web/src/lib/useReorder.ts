@@ -126,6 +126,13 @@ interface Options<T extends string> {
   onCommit: (next: readonly T[]) => Promise<string | null> | void
   /** 端で送るスクロール容器と、送る軸。無ければ送らない（設計§15-12） */
   scroller?: Scroller
+  /**
+   * 指がこの並びの外の落とし先に居るか（[`useSectionDrop`](./useSectionDrop)）。
+   *
+   * 真の間は並びの中の入れ替えを戻し、本人は指に付いたまま。そこで離したら並びは確定
+   * せず `onCommit` も呼ばない（行き先は呼び元が扱う）。
+   */
+  away?: (point: Point) => boolean
 }
 
 /** 端で送る箱。**呼び元が渡す**——3箇所で箱が違うので、フックは探さない */
@@ -209,6 +216,8 @@ interface Held<T> {
    * 帯の外へ出るか、反対の端の帯へ入れば 0 になり、以後は普通に送る。
    */
   holdBack: { x: number; y: number }
+  /** 並びの外の落とし先に居る */
+  away: boolean
 }
 
 function parseTranslate(value: string): Point {
@@ -313,7 +322,10 @@ export function useReorder<T extends string>({
   ids,
   onCommit,
   scroller,
+  away,
 }: Options<T>): Reorder<T> {
+  const awayRef = useRef(away)
+  awayRef.current = away
   const [dragging, setDragging] = useState<T | null>(null)
   /**
    * 見せる並び。掴んだ瞬間＝`base`（DOM と同じ）、離した後＝仮想の並び、
@@ -417,20 +429,30 @@ export function useReorder<T extends string>({
 
       判定に渡す点は**凍結した座標系へ写した指**（スクロール差分を足す）。
     */
-    const judged = { x: point.x + h.scrollDelta.x, y: point.y + h.scrollDelta.y }
-    const result = dropTarget({
-      rects: h.rects,
-      point: judged,
-      current: h.current,
-      seal: h.seal,
-      heading: headingOf(h.samples, now),
-    })
-    h.seal = result.seal
-    if (result.index === h.current) {
-      return
+    h.away = awayRef.current?.(point) ?? false
+    if (h.away) {
+      if (h.current === h.from) {
+        return
+      }
+      h.placement = h.base.map((_, at) => at)
+      h.current = h.from
+      h.seal = null
+    } else {
+      const judged = { x: point.x + h.scrollDelta.x, y: point.y + h.scrollDelta.y }
+      const result = dropTarget({
+        rects: h.rects,
+        point: judged,
+        current: h.current,
+        seal: h.seal,
+        heading: headingOf(h.samples, now),
+      })
+      h.seal = result.seal
+      if (result.index === h.current) {
+        return
+      }
+      h.placement = moveItem(h.placement, h.current, result.index).slice()
+      h.current = result.index
     }
-    h.placement = moveItem(h.placement, h.current, result.index).slice()
-    h.current = result.index
     /*
       **押しのけられる側の行き先を書く。** DOM は動かさず、凍結した矩形と仮想の並び
       から出した差を `translate` に入れる。滑り方（時間・曲線）は CSS が持つ。
@@ -785,6 +807,7 @@ export function useReorder<T extends string>({
           scrollLast: scrollOf(scroller?.get() ?? null),
           scrollDelta: { x: 0, y: 0 },
           holdBack: { x: 0, y: 0 },
+          away: false,
         }
         // **掴んだ瞬間に帯の中なら、その帯に居続ける間は送らない**
         if (origin !== undefined && scroller !== undefined) {
@@ -839,6 +862,20 @@ export function useReorder<T extends string>({
         const h = held.current
         held.current = null
         if (h === null) {
+          return
+        }
+        if (h.away) {
+          // 行き先は別の並び。滑りを切ってから外し、本人が元の場所へ滑り戻って見えないようにする
+          for (const element of elements.current.values()) {
+            element.dataset.reorderSnap = 'true'
+            element.style.translate = ''
+            element.style.removeProperty('--reorder-swing')
+            void element.offsetWidth
+          }
+          setDragging(null)
+          返事待ち.current = null
+          setShown(null)
+          滑り終わったら降ろす()
           return
         }
         const next = h.placement.map((at) => h.base[at])

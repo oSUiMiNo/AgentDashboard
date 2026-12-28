@@ -69,6 +69,14 @@ export function arrange<T extends Placeable>(
   return sections
 }
 
+/** 区切りの鍵（畳みの覚え・落とし先の見分け）。 */
+export const sectionKey = <T>(section: Section<T>): string =>
+  section.kind === 'user' ? section.group.id : section.kind
+
+/** 箱の鍵は（PC, パス）の組（設計§13）。パスだけだと別の PC の同名 PJT と衝突する */
+export const boxKey = (box: { host: string; project: string }) =>
+  `${box.host}\u0000${box.project}`
+
 /** `PUT /api/projects/layout` の中身。 */
 export interface ProjectLayout {
   groups: { id: string; project_ids: string[] }[]
@@ -97,6 +105,66 @@ export function layoutOf(
     }
   }
   return layout
+}
+
+const listOf = (layout: ProjectLayout, groupId: string | null): readonly string[] =>
+  groupId === null
+    ? layout.ungrouped
+    : (layout.groups.find((group) => group.id === groupId)?.project_ids ?? [])
+
+const withList = (
+  layout: ProjectLayout,
+  groupId: string | null,
+  ids: string[],
+): ProjectLayout =>
+  groupId === null
+    ? { ...layout, ungrouped: ids }
+    : {
+        ...layout,
+        groups: layout.groups.map((group) =>
+          group.id === groupId ? { ...group, project_ids: ids } : group,
+        ),
+      }
+
+/** `ids` をこの順で `to`（`null` はグループなし）の末尾へ移す。 */
+export function moveToGroup(
+  layout: ProjectLayout,
+  ids: readonly string[],
+  to: string | null,
+): ProjectLayout {
+  const moving = new Set(ids)
+  const without = (list: readonly string[]) => list.filter((id) => !moving.has(id))
+  const rest: ProjectLayout = {
+    groups: layout.groups.map((group) => ({ ...group, project_ids: without(group.project_ids) })),
+    ungrouped: without(layout.ungrouped),
+  }
+  return withList(rest, to, [...listOf(rest, to), ...ids])
+}
+
+/**
+ * 区切りの中の並びを入れ替える。`visible` は画面に出ている枠の新しい順で、
+ * 絞り込みで隠れている枠の位置は動かさない。
+ */
+export function reorderWithin(
+  layout: ProjectLayout,
+  groupId: string | null,
+  visible: readonly string[],
+): ProjectLayout {
+  const shown = new Set(visible)
+  let at = 0
+  const next = listOf(layout, groupId).map((id) => (shown.has(id) ? visible[at++] : id))
+  return withList(layout, groupId, next)
+}
+
+/** グループの順を `ids` の順にする。 */
+export function reorderGroups(layout: ProjectLayout, ids: readonly string[]): ProjectLayout {
+  const rank = new Map(ids.map((id, at) => [id, at]))
+  return {
+    ...layout,
+    groups: [...layout.groups].sort(
+      (a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length),
+    ),
+  }
 }
 
 /** グループの名前の上限（字数）。サーバの `NAME_LIMIT` と同じ値。 */
