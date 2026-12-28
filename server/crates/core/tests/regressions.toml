@@ -3852,6 +3852,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "一覧の小窓にサブエージェントの数が出ているときと、/tasks のカードで作業が動いているとき、その札と行に回る輪が付く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "サブエージェントが動いている間だけバッジが出る" },
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "裏で動いている作業の行だけに、回る輪を付ける" },
+]
+breaks_when = "SessionTile.tsx の subagent-badge か、RelayRows.tsx の Cells から `<RunningRing>` を外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "上端の長い差分をしまったあとでも、次の回答の位置が跳ばず、末尾で読んでいるときも走る人が入力欄に潜らない"
 gate        = "e2e"
 tests       = [
@@ -5477,12 +5488,13 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "返事やツールの実行を止めたとき、止めた印の吹き出しは端末の英語の定型文でなく、自分が何を止めたかの日本語の文になる"
+behavior    = "返事やツールの実行を止めたとき、止めた印の吹き出しは端末の英語の定型文でなく、自分が何を止めたかの日本語の文になる（サブエージェントの会話の中でも、指示の吹き出しにしない）"
 gate        = "unit"
 tests       = [
   { file = "web/src/lib/readableNodes.test.ts", name = "止めた印は、端末の英語の定型文でなく、自分が何を止めたかの文にする。同じ字を人が打った文はそのまま" },
+  { file = "web/src/lib/readableNodes.test.ts", name = "サブエージェントの中の止めた印は、指示ではなく中断として出す。本物の指示はそのまま" },
 ]
-breaks_when = "readableNodes.ts で STOPPED の置き換えを外して node.text のまま出す"
+breaks_when = "readableNodes.ts で STOPPED の置き換えを外して node.text のまま出す。stoppedOf が subagent_prompt を見ない"
 verified    = true
 
 [[entry]]
