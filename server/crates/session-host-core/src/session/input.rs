@@ -126,8 +126,13 @@ impl Piece {
     }
 }
 
-pub fn has_positions(attachments: &[String], at: &[Option<u32>]) -> bool {
+/// 文と画像を別々の貼り付けに分けて送るか。
+///
+/// claude は、画像のパスを含む貼り付けを行に分けて読み、空の行を捨てる。改行のある文は
+/// 画像と同じ貼り付けに入れない。
+pub fn sends_in_pieces(text: &str, attachments: &[String], at: &[Option<u32>]) -> bool {
     at.iter().take(attachments.len()).any(Option::is_some)
+        || (!attachments.is_empty() && sanitize(text).contains('\n'))
 }
 
 pub fn encode_pieces(text: &str, attachments: &[String], at: &[Option<u32>]) -> Vec<Piece> {
@@ -451,13 +456,15 @@ mod tests {
     }
 
     #[test]
-    fn 位置の有無は添付と並ぶ分だけを見る() {
+    fn 位置のある画像か改行のある文なら画像と文を分けて送る() {
         let one = ["/a.png".to_string()];
-        assert!(!has_positions(&one, &[]));
-        assert!(!has_positions(&one, &[None]));
-        assert!(!has_positions(&one, &[None, Some(1)]));
-        assert!(!has_positions(&[], &[Some(0)]));
-        assert!(has_positions(&one, &[Some(0)]));
+        assert!(!sends_in_pieces("本文\n", &one, &[]));
+        assert!(!sends_in_pieces("本文\n", &one, &[None]));
+        assert!(!sends_in_pieces("本文\n", &one, &[None, Some(1)]));
+        assert!(!sends_in_pieces("本文\n", &[], &[Some(0)]));
+        assert!(sends_in_pieces("本文\n", &one, &[Some(0)]));
+        assert!(sends_in_pieces("1行目\n\n3行目", &one, &[]));
+        assert!(!sends_in_pieces("1行目\n\n3行目", &[], &[]));
     }
 
     #[test]

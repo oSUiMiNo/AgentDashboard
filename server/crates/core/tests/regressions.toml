@@ -4764,6 +4764,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "空の行のある文に画像を付けて送ったとき、文と画像を別々に貼り、空の行を残したまま Claude Code へ届ける"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/attachment_send.rs", name = "空の行のある文に画像を付けて送っても空の行が残る" },
+  { file = "server/crates/session-host-core/src/session/input.rs", name = "位置のある画像か改行のある文なら画像と文を分けて送る" },
+]
+breaks_when = "input.rs の sends_in_pieces から `(!attachments.is_empty() && sanitize(text).contains('\\n'))` の側を外す"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "空白や改行だけが違う別の指示が読まれたとき、待っている指示を読まれたと間違えない"
 gate        = "unit"
 tests       = [

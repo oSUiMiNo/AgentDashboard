@@ -366,3 +366,19 @@ async fn 改行のある文の途中へ入れた画像は改行ごと届く() {
         .wait_for("received: 1行目\r\n2行目の[Image #1] を見て\r\n3行目")
         .await;
 }
+
+/// claude は、画像のパスを含む貼り付けの空の行を捨てる。文は別に貼る。
+#[tokio::test]
+async fn 空の行のある文に画像を付けて送っても空の行が残る() {
+    let manager = common::manager();
+    let (session, mut watcher) = common::start_session(&manager).await;
+
+    session
+        .send_instruction_with("1行目\n\n3行目", &[画像パス("a")])
+        .await
+        .expect("印が出るので送れること");
+
+    watcher
+        .wait_for("received: [Image #1] 1行目\r\n\r\n3行目")
+        .await;
+}

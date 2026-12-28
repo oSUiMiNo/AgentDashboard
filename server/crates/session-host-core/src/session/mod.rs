@@ -2497,7 +2497,7 @@ impl Session {
         at: &[Option<u32>],
     ) -> anyhow::Result<()> {
         let _sending = self.begin_send()?;
-        if input::has_positions(attachments, at) {
+        if input::sends_in_pieces(text, attachments, at) {
             let pieces = input::encode_pieces(text, attachments, at);
             self.clear_wrapped_input_rows().await;
             self.write_pieces(text, &pieces).await?;
