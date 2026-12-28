@@ -27,7 +27,7 @@ function 部品(src: string, testId: string, 終わり: string): string {
   // **組み立てる id もある**（`ImagePreview` の `` `${testId}-close` ``）。
   // そのときは目印をバッククォートのまま渡し、`{}` の形で探す
   const 目印 = testId.startsWith('`') ? `data-testid={${testId}}` : `data-testid="${testId}"`
-  const 頭 = src.indexOf(目印)
+  const 頭 = src.search(new RegExp(`${目印.replace(/[${}]/gu, '\\$&')}(?!\\])`, 'u'))
   expect(頭, `${testId} が見つからない`).toBeGreaterThan(-1)
   const 尻 = src.indexOf(終わり, 頭)
   expect(尻, `${testId} の閉じタグが見つからない`).toBeGreaterThan(-1)

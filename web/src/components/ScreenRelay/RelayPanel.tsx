@@ -64,6 +64,7 @@ export const SENDING_WAIT = '送っています。返事を待っています'
 
 const EDGE_FADE = 20
 const SCROLL_LINE = 40
+const SIDEWAYS = /[←→]\s+(?:to|for)\s|\barrow keys\b/iu
 export const TAB_SWITCH = 'タブを切り替え'
 
 const STEERS = new Set<RelayKeyName>([
@@ -348,6 +349,9 @@ export function LivePanel({
   const named = screen.title?.replace(/\s*\(\d+ of \d+\)$/u, '') ?? ''
   const place = `${relay.requested_at}:${named}:${active}`
   const placed = useRef(place)
+  const [footed, setFooted] = useState<{ place: string; side: 'yes' | 'no' }>({ place, side: 'yes' })
+  const foot = footed.place === place ? footed.side : 'yes'
+  const toFoot = (side: 'yes' | 'no') => setFooted((now) => (now.place === place && now.side === side ? now : { place, side }))
   const tabbing = active >= 0 && screen.adjust?.label === TAB_SWITCH
   const searching = screen.search && screen.cursor < 0
 
@@ -868,7 +872,16 @@ export function LivePanel({
       if (index !== shown) markAt(index)
       return
     }
-    if ((key === 'up' || key === 'down') && items.length > 0 && cursorAt >= 0) {
+    if (vertical) toFoot('yes')
+    if (footWalks && (key === 'left' || key === 'right')) {
+      toFoot(key === 'left' ? 'yes' : 'no')
+      return
+    }
+    if (foot === 'no' && key === 'enter') {
+      press('esc')
+      return
+    }
+    if (vertical && items.length > 0 && cursorAt >= 0) {
       move(key)
       return
     }
@@ -950,6 +963,17 @@ export function LivePanel({
     screen.search ||
     (!structured && slider === null && permission === null) ||
     screen.options[screen.cursor]?.name.startsWith('Type something') === true
+  const enterAction = screen.actions.find((action) => action.key === 'enter')
+  const paired = permission !== null || structured || enterAction !== undefined || rowsDecide
+  const sideways =
+    slider !== null || screen.tabs !== null || screen.adjust !== null || screen.lines.some((line) => SIDEWAYS.test(line))
+  const footWalks =
+    yesNo === null &&
+    paired &&
+    !sideways &&
+    !screen.search &&
+    screen.entry < 0 &&
+    screen.options[screen.cursor]?.name.startsWith('Type something') !== true
   const tabListed =
     screen.actions.some((action) => action.key === 'tab' || action.key === 'shift+tab') ||
     screen.movement.some((line) => /tab/iu.test(line))
@@ -999,9 +1023,7 @@ export function LivePanel({
       ? `${againWords}決定`
       : null
 
-  const enterAction = screen.actions.find((action) => action.key === 'enter')
   const escAction = screen.actions.find((action) => action.key === 'esc')
-  const paired = permission !== null || structured || enterAction !== undefined || rowsDecide
   const actions = screen.actions.filter(
     (action) =>
       (extended || supportedByOldHost(action.key)) &&
@@ -1093,7 +1115,10 @@ export function LivePanel({
           disabled: fading,
           onDecide: () => tap('esc'),
         }}
-        cursor="yes"
+        cursor={foot}
+        onFocusSide={(side) => {
+          if (typeof side === 'string') toFoot(side)
+        }}
       />
     )
   }

@@ -1669,18 +1669,23 @@ describe('巻き戻しの確かめの窓', () => {
     expect(screen.queryByTestId('relay-screen')).toBeNull()
   })
 
-  it.each([
-    ['会話だけを戻す', '2\\. Restore conversation', '会話を、その発言の前の状態へ巻き戻しました'],
-    ['ここから先を要約する', '4\\. Summarize from here', null],
-  ])('「%s」を決めて窓が消えたとき、会話を戻したときだけ知らせる', async (label, name, message) => {
+  const settleWith = async (label: string, name: string) => {
     await show(live(fixture('v2.1.353/screens/rewind-options-edit.txt')))
     const row = () => rows().find((one) => one.textContent?.includes(label))!
     fireEvent.click(row())
     fireEvent.click(row())
     expect(sent().at(-1)).toMatch(new RegExp(`^decide@\\d+:${name}$`, 'u'))
     act(() => settleRelayRewind(CARD))
-    if (message === null) expect(screen.queryByTestId('rewind-outcome')).toBeNull()
-    else expect(screen.getByTestId('rewind-outcome-message')).toHaveTextContent(message)
+  }
+
+  it('「会話だけを戻す」を決めて窓が消えたら、戻したことを知らせる', async () => {
+    await settleWith('会話だけを戻す', '2\\. Restore conversation')
+    expect(screen.getByTestId('rewind-outcome-message')).toHaveTextContent('会話を、その発言の前の状態へ巻き戻しました')
+  })
+
+  it('「ここから先を要約する」を決めて窓が消えても、戻したとは言わない', async () => {
+    await settleWith('ここから先を要約する', '4\\. Summarize from here')
+    expect(screen.queryByTestId('rewind-outcome')).toBeNull()
   })
 
   it('要約の途中は「要約しています」と、やめるボタン', async () => {
@@ -1964,6 +1969,30 @@ describe('大きい2つのボタンを矢印で歩く', () => {
     press('ArrowDown')
     expect(onButton()).toContain('やめて終わる')
     expect(sent().filter((key) => !key.startsWith('pick@'))).toEqual([])
+  })
+
+  it('一覧の下の「決める」「戻る」も ←→ で移り、Enter は印の付いた方を押す。↑↓ で一覧へ戻ると「決める」に戻る', async () => {
+    await show(live(fixture('v2.1.353/screens/rewind-options-edit.txt')))
+    const on = () => document.querySelector('.decision-pair button[data-on="true"]')?.textContent
+    expect(on()).toBe('決めるEnter')
+    press('ArrowRight')
+    expect(on()).toBe('戻るEnterEsc')
+    press('ArrowDown')
+    expect(on()).toBe('決めるEnter')
+    expect(rows()[1]).toHaveAttribute('data-on', 'true')
+    press('ArrowRight')
+    press('ArrowLeft')
+    expect(on()).toBe('決めるEnter')
+    expect(sent().filter((key) => !key.startsWith('pick@'))).toEqual([])
+    press('ArrowRight')
+    press('Enter')
+    expect(sent().at(-1)).toBe('esc')
+  })
+
+  it('端末の側で ←→ を使う窓では、今までどおり端末へ送る', async () => {
+    await show(live(v358('plugin-discover')))
+    press('ArrowRight')
+    expect(sent()).toContain('right')
   })
 })
 

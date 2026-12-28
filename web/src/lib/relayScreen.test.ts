@@ -296,12 +296,14 @@ describe('ほかの版・合成の画面', () => {
     expect(screen.options[screen.cursor].detail).toBe('2 files changed +12 -1')
   })
 
-  it.each(['rewind-menu-short', 'rewind-menu-top-current'])('巻き戻し（%s）：1行だけの「いまの状態」があっても、変更の有無は説明として読む', (name) => {
-    const screen = parseRelayScreen(fixture(`v2.1.353/screens/${name}.txt`))
-    expect(screen.options.at(-1)?.name).toBe('(current)')
-    expect(screen.cursor).toBe(screen.options.length - 1)
-    expect(screen.options.map((option) => option.name)).not.toContain('No code changes')
-    for (const option of screen.options.slice(0, -1)) expect(option.detail).not.toBe('')
+  it('巻き戻し：1行だけの「いまの状態」があっても、変更の有無は説明として読む', () => {
+    for (const name of ['rewind-menu-short', 'rewind-menu-top-current']) {
+      const screen = parseRelayScreen(fixture(`v2.1.353/screens/${name}.txt`))
+      expect(screen.options.at(-1)?.name).toBe('(current)')
+      expect(screen.cursor).toBe(screen.options.length - 1)
+      expect(screen.options.map((option) => option.name)).not.toContain('No code changes')
+      for (const option of screen.options.slice(0, -1)) expect(option.detail).not.toBe('')
+    }
   })
 
   it('入力欄だけの画面や作業の出力は、選択肢にしない', () => {
