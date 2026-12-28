@@ -128,6 +128,32 @@ test('畳んだ箱は、出すカードが入れ替わる間も2枚ぶんから�
   expect(await page.evaluate(() => (window as unknown as { __most: number }).__most)).toBe(2)
 })
 
+test('カードは、全部が出ている箱でだけ掴める', async ({ page }) => {
+  const box = await addProject(page, 一時の置き場('pjt-groups-grab-'))
+  for (let n = 1; n <= 3; n += 1) {
+    await box.getByTestId('spawn-open').click()
+    await box.getByTestId('spawn-button').click()
+    if (n < 3) await expect(box.getByTestId('session-tile')).toHaveCount(n)
+  }
+  const more = box.getByTestId('pjt-box-more')
+  await expect(more).toHaveText('ほか 1')
+  await expect(box.getByTestId('session-tile')).toHaveCount(2)
+  const 引く = async () => {
+    const card = box.getByTestId('tile-shell').first()
+    const from = await 中心(card)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x + 24, from.y, { steps: 4 })
+    const dragging = await card.getAttribute('data-dragging')
+    await page.mouse.up()
+    return dragging
+  }
+  expect(await 引く()).toBe('false')
+  await more.click()
+  await expect(box.getByTestId('session-tile')).toHaveCount(3)
+  expect(await 引く()).toBe('true')
+})
+
 test('枠を掴んで別のグループへ運ぶと入り、読み込み直しても残る', async ({ page }) => {
   const a = await 枠(page, 'move-a')
   const b = await 枠(page, 'move-b')
