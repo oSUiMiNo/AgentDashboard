@@ -774,6 +774,29 @@ async function serverCardIds(page: Page): Promise<string[]> {
 }
 
 /**
+ * 画面の入力欄を通さずに、擬似 claude へ1行送る。表示は構造化ビューのままでよい。
+ *
+ * 入力欄から送ると、記録に現れない命令の吹き出しが会話の末尾に残る。
+ */
+export async function 命令を送る(page: Page, cardId: string, line: string) {
+  await page.evaluate(
+    ([card_id, text]) =>
+      new Promise<void>((resolve, reject) => {
+        const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
+        socket.onerror = () => reject(new Error('命令を送る接続に失敗した'))
+        socket.onopen = () => {
+          socket.send(JSON.stringify({ t: 'send_input', card_id, text }))
+          setTimeout(() => {
+            socket.close()
+            resolve()
+          }, 500)
+        }
+      }),
+    [cardId, line] as const,
+  )
+}
+
+/**
  * 残っているカードを片付ける。
  *
  * サーバは全テストで共有されるため、片付けないと「前のテストが作ったカードがある状態」を

@@ -1,0 +1,140 @@
+import { writeFileSync } from 'node:fs'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
+
+test.afterEach(async ({ page }) => {
+  await archiveAll(page)
+})
+
+interface コマ {
+  ms: number
+  queued: boolean[]
+  top: number[]
+  blank: number
+}
+
+/** 送信を押した瞬間から、`文` の吹き出しを毎コマ控える。 */
+async function 毎コマ見る(page: Page, 文: string) {
+  await page.evaluate((文) => {
+    const frames: コマ[] = []
+    ;(window as unknown as { frames_: コマ[] }).frames_ = frames
+    document.addEventListener(
+      'submit',
+      () => {
+        const from = performance.now()
+        const look = () => {
+          const bubbles = [...document.querySelectorAll<HTMLElement>('[data-testid="user-bubble"]')].filter((el) =>
+            el.textContent?.includes(文),
+          )
+          frames.push({
+            ms: performance.now() - from,
+            queued: bubbles.map((el) => el.dataset.queued === 'true'),
+            top: bubbles.map((el) => el.getBoundingClientRect().top),
+            blank: document.querySelectorAll('[data-testid="transcript-image-blank"]').length,
+          })
+          if (frames.length < 3000) requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      },
+      { capture: true, once: true },
+    )
+  }, 文)
+}
+
+const コマを読む = (page: Page) => page.evaluate(() => (window as unknown as { frames_: コマ[] }).frames_.slice())
+
+const 残り = (page: Page) =>
+  page.getByTestId('transcript-tree').evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop)
+
+const 履歴の行数 = 16
+
+/** 親子でつながった8往復と、そのあとに送る指示の記録。 */
+function 記録を作る(info: TestInfo, 次の指示: string): string {
+  const lines: string[] = []
+  let parent: string | null = null
+  const add = (type: 'user' | 'assistant', content: unknown) => {
+    const uuid = `echo-${lines.length}`
+    const timestamp = new Date(Date.UTC(2026, 0, 1, 0, 0, lines.length)).toISOString()
+    lines.push(JSON.stringify({ type, uuid, parentUuid: parent, timestamp, message: { content } }))
+    parent = uuid
+  }
+  for (let at = 1; at <= 履歴の行数 / 2; at += 1) {
+    add('user', `前の指示 ${at}`)
+    add('assistant', [{ type: 'text', text: `前の返事 ${at}` }])
+  }
+  add('user', 次の指示)
+  const path = info.outputPath('history.jsonl')
+  writeFileSync(path, `${lines.join('\n')}\n`)
+  return path
+}
+
+async function 開く(page: Page, 記録: string) {
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  await showTerminal(page)
+  await fireHook(page, 'SessionStart')
+  await writeTranscript(page, 記録, 履歴の行数)
+  await showTranscript(page)
+  await expect(page.getByTestId('user-bubble').filter({ hasText: '前の指示 8' })).toBeVisible()
+  await expect.poll(() => 残り(page)).toBeLessThanOrEqual(1)
+}
+
+test('押した瞬間に未読の吹き出しが出て、記録が届くと同じ場所で読まれた色になる', async ({ page, browser }, info) => {
+  const 文 = 'すぐ出てほしい指示'
+  const 記録 = 記録を作る(info, 文)
+  await 開く(page, 記録)
+  await page.getByTestId('composer-input').fill(文)
+  await 毎コマ見る(page, 文)
+  await page.getByRole('button', { name: '送信' }).click()
+
+  const 吹き出し = page.getByTestId('user-bubble').filter({ hasText: 文 })
+  await expect(吹き出し).toHaveAttribute('data-queued', 'true')
+  await expect(page.locator('[data-testid="transcript-row"][data-echo="true"]')).toHaveCount(1)
+  await page.screenshot({ path: shotPath('echo-1229-queued.png') })
+
+  // 記録は別の画面の端末から書かせる（こちらは構造化ビューのまま）
+  const 別 = await browser.newPage()
+  await openDashboard(別)
+  await 別.goto(page.url())
+  await showTerminal(別)
+  await writeTranscript(別, 記録)
+  await 別.close()
+
+  await expect(吹き出し).not.toHaveAttribute('data-queued', 'true')
+  await expect(page.locator('[data-echo="true"]')).toHaveCount(0)
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: shotPath('echo-1229-read.png') })
+
+  const frames = await コマを読む(page)
+  console.log(`最初の描画まで ${frames[0]!.ms.toFixed(1)}ms・${frames.length} コマ`)
+  expect(frames.filter((frame) => frame.queued.length !== 1)).toEqual([])
+  expect(frames[0]!.queued).toEqual([true])
+  expect(frames.at(-1)!.queued).toEqual([false])
+  // 出た直後の行の実測が済んでから、入れ替わりをまたいで上端を見る
+  const tops = frames.slice(3).map((frame) => frame.top[0]!)
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1)
+  expect(await 残り(page)).toBeLessThanOrEqual(1)
+})
+
+test('画像つきは押した瞬間に入力欄が空になり、絵は読み込み中に戻らない', async ({ page }, info) => {
+  const 文 = '画像つきの指示'
+  await 開く(page, 記録を作る(info, 文))
+  const path = info.outputPath('pic.png')
+  await page.screenshot({ path, clip: { x: 0, y: 0, width: 320, height: 200 } })
+  await page.getByTestId('composer-file').setInputFiles([path])
+  await expect(page.getByTestId('composer-attachment')).toHaveCount(1)
+  await page.getByTestId('composer-input').fill(文)
+  await 毎コマ見る(page, 文)
+  await page.getByRole('button', { name: '送信' }).click()
+
+  await expect(page.getByTestId('composer-input')).toHaveValue('')
+  const 吹き出し = page.getByTestId('user-bubble').filter({ hasText: 文 })
+  await expect(吹き出し).not.toHaveAttribute('data-queued', 'true')
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: shotPath('echo-1229-image.png') })
+
+  const frames = await コマを読む(page)
+  expect(frames.filter((frame) => frame.queued.length !== 1 || frame.blank !== 0)).toEqual([])
+  expect(frames[0]!.queued).toEqual([true])
+  expect(await 残り(page)).toBeLessThanOrEqual(1)
+})
