@@ -86,7 +86,7 @@ test('最後に触った面だけが光り、ファイルを開いたらファ�
   await 光っているのは(page, 左)
 })
 
-test('左のメニューを開いたまま右を押したとき、メニューが閉じて焦点が戻っても、光るのは右', async ({ page }) => {
+test('左のメニューを開いたまま右を押してメニューが閉じた後、光る面と焦点の持ち主が食い違わない', async ({ page }) => {
   await PJTを開く(page, 2)
   const [左, 右] = [page.getByTestId('session-view').nth(0), page.getByTestId('session-view').nth(1)]
 
@@ -97,10 +97,15 @@ test('左のメニューを開いたまま右を押したとき、メニュー�
   await page.mouse.click(欄.x + 欄.width / 2, 欄.y + 欄.height / 2)
   await expect(page.getByRole('listbox')).toHaveCount(0)
   await page.waitForTimeout(400)
-  const 持ち主 = await page.evaluate(
-    () => document.activeElement?.closest('[data-rail-pane]')?.getAttribute('data-card-id') ?? null,
-  )
-  test.info().annotations.push({ type: '焦点の持ち主', description: String(持ち主) })
+  const { 持ち主, 光る面 } = await page.evaluate(() => ({
+    持ち主: document.activeElement?.closest('[data-rail-pane]')?.getAttribute('data-card-id') ?? null,
+    光る面: Array.from(document.querySelectorAll('[data-rail-pane][data-pane-active]'), (pane) =>
+      pane.getAttribute('data-card-id'),
+    ),
+  }))
+  if (持ち主 === null) expect(光る面).toHaveLength(1)
+  else expect(光る面).toEqual([持ち主])
+
   await 右.getByTestId('composer-input').click()
   await 光っているのは(page, 右)
 })

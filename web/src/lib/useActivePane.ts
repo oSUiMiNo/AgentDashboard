@@ -17,12 +17,17 @@ export const ACTIVE_ATTR = 'data-pane-active'
 
 const FILE_PANE = '[data-testid="file-column"]'
 
+/** 指を離してからこの間は、閉じたメニューが元の面へ返す焦点を無視する */
+const RETURN_FOCUS_MS = 500
+
 /**
  * @param 選んだ回数 人がファイルを選んだ回数（`useFilesParts`）。増えたらファイルの面へ移す
  */
 export function useActivePane(railRef: RefObject<HTMLElement | null>, 選んだ回数 = 0): void {
   const 付ける = useRef<((pane: HTMLElement | undefined) => void) | null>(null)
   const 前の回数 = useRef(選んだ回数)
+  /* PJT のタブを裏へ回すと effect は畳まれるが DOM の印は残るので、effect の外で持つ */
+  const last = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     const rail = railRef.current
@@ -31,10 +36,10 @@ export function useActivePane(railRef: RefObject<HTMLElement | null>, 選んだ�
     }
     const doc = rail.ownerDocument
     const view = doc.defaultView
-    let last: HTMLElement | null = null
     /** 押している最中の面。押した直後に、閉じたメニューが元の面へ焦点を返しても奪わせない */
     let pressed: HTMLElement | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    let release: ReturnType<typeof setTimeout> | null = null
 
     const panes = () =>
       Array.from(rail.children).filter(
@@ -45,31 +50,48 @@ export function useActivePane(railRef: RefObject<HTMLElement | null>, 選んだ�
 
     const paint = () => {
       const list = panes()
-      if (last !== null && !list.includes(last)) {
-        last = null
+      if (last.current !== null && !list.includes(last.current)) {
+        last.current = null
       }
-      const lit = list.length > 1 ? last : null
+      const lit = list.length > 1 ? last.current : null
+      const value = useSettingsStore.getState().settings.motion_quiet === 'still' ? 'still' : ''
       for (const pane of list) {
         if (pane !== lit) {
           pane.removeAttribute(ACTIVE_ATTR)
-        } else if (!pane.hasAttribute(ACTIVE_ATTR)) {
-          const still = useSettingsStore.getState().settings.motion_quiet === 'still'
-          pane.setAttribute(ACTIVE_ATTR, still ? 'still' : '')
+        } else if (pane.getAttribute(ACTIVE_ATTR) !== value) {
+          pane.setAttribute(ACTIVE_ATTR, value)
         }
       }
     }
     const mark = (pane: HTMLElement | undefined) => {
-      if (pane !== undefined && pane !== last) {
-        last = pane
+      if (pane !== undefined && pane !== last.current) {
+        last.current = pane
         paint()
       }
     }
     付ける.current = mark
+    last.current = paneOf(doc.activeElement) ?? last.current
+    paint()
+
+    const stopRelease = () => {
+      if (release !== null) {
+        clearTimeout(release)
+        release = null
+      }
+    }
 
     const onPointerDown = (event: Event) => {
+      stopRelease()
       const pane = paneOf(event.target)
       pressed = pane ?? null
       mark(pane)
+    }
+    const onPointerEnd = () => {
+      stopRelease()
+      release = setTimeout(() => {
+        release = null
+        pressed = null
+      }, RETURN_FOCUS_MS)
     }
     const onKeyDown = (event: Event) => {
       pressed = null
@@ -100,6 +122,8 @@ export function useActivePane(railRef: RefObject<HTMLElement | null>, 選んだ�
     const observer = new MutationObserver(paint)
     observer.observe(rail, { childList: true })
     doc.addEventListener('pointerdown', onPointerDown, true)
+    doc.addEventListener('pointerup', onPointerEnd, true)
+    doc.addEventListener('pointercancel', onPointerEnd, true)
     doc.addEventListener('keydown', onKeyDown, true)
     rail.addEventListener('focusin', onFocusIn)
     view?.addEventListener('blur', onBlur)
@@ -107,6 +131,9 @@ export function useActivePane(railRef: RefObject<HTMLElement | null>, 選んだ�
       付ける.current = null
       observer.disconnect()
       doc.removeEventListener('pointerdown', onPointerDown, true)
+      doc.removeEventListener('pointerup', onPointerEnd, true)
+      doc.removeEventListener('pointercancel', onPointerEnd, true)
+      stopRelease()
       doc.removeEventListener('keydown', onKeyDown, true)
       rail.removeEventListener('focusin', onFocusIn)
       view?.removeEventListener('blur', onBlur)

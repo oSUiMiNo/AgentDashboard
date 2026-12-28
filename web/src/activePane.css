@@ -52,7 +52,7 @@
   }
 
   /* 履歴の端のぼかし・浮いた入力欄の下敷き・大きいファイルの操作の帯は地の色で塗っている。光った面の色に合わせないと、暗い帯になる */
-  [data-rail-pane][data-pane-active] :is(.transcript-edges, .session-dock-float, .file-window-bar) {
+  [data-rail-pane][data-pane-active] :is(.transcript-edges, .session-dock-float, .file-window-bar, .viewer) {
     --pane-face: color-mix(in oklab, var(--accent-solid) 11%, var(--background));
   }
 
@@ -62,6 +62,13 @@
       color-mix(in oklab, var(--accent-solid) calc(24% * var(--pane-lit)), transparent),
       transparent 72%
     );
+  }
+
+  @media (forced-colors: active) {
+    [data-rail-pane][data-pane-active] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 }
 
@@ -75,11 +82,4 @@
 [data-rail-pane][data-pane-active='still'],
 [data-rail-pane][data-pane-active='still'] .band-face {
   animation: none;
-}
-
-@media (forced-colors: active) {
-  [data-rail-pane][data-pane-active] {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
 }
