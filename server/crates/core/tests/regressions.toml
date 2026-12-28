@@ -4740,6 +4740,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "焦点が同じ区画のほかのボタンに残っているとき、矢印は許可や質問のカードに届き、Enter・Space・Esc は届かない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "焦点がカードの外のボタンに残っていても、矢印はカードに届く。Enter・Space・Esc は取らない" },
+]
+breaks_when = "dockKeys.ts の placeOf が、カードの外のボタンで null を返す形へ戻る。または useDockKeys の `key === 'esc'` の除外を外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "状態の言葉と経過が長いときでも、狭い画面と横並びで、操作列の1行目が終了のボタンまで画面の中に収まる"
 gate        = "e2e"
 tests       = [
