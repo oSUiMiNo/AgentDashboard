@@ -498,6 +498,33 @@ button.relay-line[data-on='true']:hover:not(:disabled) {
   margin: 0;
 }
 
+.relay-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.relay-aside p {
+  margin: 0;
+}
+
+.relay-aside-question {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.375rem;
+}
+
+.relay-aside-answering {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
 .relay-outcome .relay-badge {
   margin-left: 0.5rem;
 }

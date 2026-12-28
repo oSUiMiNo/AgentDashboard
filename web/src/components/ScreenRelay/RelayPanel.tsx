@@ -30,6 +30,7 @@ import { noteRelayRewind, relayRewindAction } from '@/stores/rewind'
 import { getCardNotices, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { RelayAmend } from './RelayAmend'
+import { RelayAsideBody } from './RelayAsideBody'
 import { RelayChoices, RelayLevels } from './RelayChoices'
 import { RelayAdjust, RelayControls } from './RelayControls'
 import { followed, shownIndex, stepFrom, type LocalMark, type MarkItem } from './relayMark'
@@ -377,7 +378,7 @@ export function LivePanel({
   const plain = permission ? null : windowHead(screen)
   const head = permission ? permissionHead(permission) : plain!
   const special = plain?.special ?? null
-  const question = plain?.icon === 'question'
+  const question = plain?.icon === 'question' && screen.aside === null
 
   const shape = `${named}|${items.map((item) => item.pick).join('/')}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`
   const stamp = `${relay.rev}:${relay.requested_at}:${relay.text}`
@@ -1249,6 +1250,8 @@ export function LivePanel({
           <Note note={note} />
           {permission ? (
             <RelayPermissionBody permission={permission} />
+          ) : screen.aside ? (
+            <RelayAsideBody aside={screen.aside} />
           ) : rewind ? (
             <>
               <RelayRewindBody rewind={rewind} />
