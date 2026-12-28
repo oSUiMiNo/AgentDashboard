@@ -4,6 +4,7 @@
   :root{
     --bg:#0f1115; --panel:#161a21; --line:#2a313c; --fg:#e6e9ef; --dim:#9aa4b2;
     --accent:#7aa2f7; --warn:#e0af68; --ok:#9ece6a; --bad:#f7768e;
+    text-spacing-trim:trim-start;
   }
   *{box-sizing:border-box}
   body{margin:0;padding:2rem 1.25rem 5rem;background:var(--bg);color:var(--fg);
@@ -22,6 +23,8 @@
        padding:.05rem .35rem;font-size:.87em}
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;
          padding:1rem 1.2rem;margin:1rem 0}
+  .panel>:first-child{margin-top:0}
+  .panel>:last-child{margin-bottom:0}
   .warn{border-color:#5a4520;background:#221b0f}
   .mark{color:var(--accent);font-size:.75em;vertical-align:super}
   .tag{display:inline-block;border-radius:999px;padding:.05rem .6rem;font-size:.78rem;
