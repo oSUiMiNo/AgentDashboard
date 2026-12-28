@@ -65,6 +65,12 @@ export interface ProjectGrouping {
   cards: CardId[]
 }
 
+/** カードはあるが枠を足していないフォルダ。 */
+export interface LooseFolder {
+  host: string
+  project: string
+}
+
 /** `status` メッセージが運ぶ差分。 */
 export interface StatusPatch {
   card_id: CardId
@@ -100,6 +106,9 @@ const metas = new Map<CardId, SessionMeta>()
 let order: CardId[] = []
 let groups: ProjectGrouping[] = []
 let harnessGroups: ProjectGrouping[] = []
+/** 登録していないフォルダ。**一覧の絞り込みを掛けていない**（左の列は全部出す） */
+let looseFolders: LooseFolder[] = []
+let looseFingerprint = ''
 
 /**
  * 一覧に出す名乗り（`.agent-dashboard.toml` の `account`）の並び。
@@ -363,6 +372,17 @@ function rebuildGroups() {
   groups = next
   harnessGroups = harnessNext
   projectCards = everyCard
+
+  const registered = new Set(getProjects().map((project) => keyOf(project.host, project.path)))
+  const loose = [...everyCard.keys()].filter((key) => !registered.has(key))
+  const fingerprint = loose.join('\u0001')
+  if (fingerprint !== looseFingerprint) {
+    looseFingerprint = fingerprint
+    looseFolders = loose.map((key) => {
+      const [host, project] = key.split('\u0000')
+      return { host, project }
+    })
+  }
 
   // 絞り込み中は、枠だけの箱を出さない（名乗りで絞ったのに減らないように見える）
   if (accountFilter !== null) {
@@ -1081,6 +1101,8 @@ export function clearSessions() {
   snapshotArrived = false
   groups = []
   harnessGroups = []
+  looseFolders = []
+  looseFingerprint = ''
   projectCards = new Map()
   accounts = []
   accountFilter = null
@@ -1249,6 +1271,15 @@ export function useHarnessGroups(): ProjectGrouping[] {
     subscribeStructure,
     () => harnessGroups,
     () => harnessGroups,
+  )
+}
+
+/** 枠を足していないフォルダ（カードが現れた順）。 */
+export function useLooseFolders(): LooseFolder[] {
+  return useSyncExternalStore(
+    subscribeStructure,
+    () => looseFolders,
+    () => looseFolders,
   )
 }
 

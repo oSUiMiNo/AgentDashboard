@@ -46,13 +46,67 @@
   color: var(--foreground);
 }
 
+/* 左の 4px は、落とし先の面が行の外へ出る場所（外へ寄せたぶん内へ戻すので、行は動かない） */
 .pjt-list {
   flex: 0 1 auto;
   min-height: 0;
-  margin: 8px 0 0;
-  padding: 8px 0;
+  margin: 8px 0 0 -4px;
+  padding: 8px 0 8px 4px;
   overflow-y: auto;
   list-style: none;
+}
+.pjt-section + .pjt-section {
+  margin-top: 6px;
+}
+.pjt-rows {
+  list-style: none;
+}
+/* 落とし先の面は、行より少し外まで。角は行の丸みと同心にする */
+.pjt-section[data-drop='true'] {
+  position: relative;
+  isolation: isolate;
+}
+.pjt-section[data-drop='true']::before {
+  content: '';
+  position: absolute;
+  inset: -4px 2px -4px -4px;
+  z-index: -1;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+
+/* グループの見出し。印は行の印と同じ列に置く（右の余白が ✕ の場所ぶん） */
+.pjt-head {
+  display: flex;
+  height: 24px;
+  margin-right: 6px;
+}
+.pjt-head button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 26px 0 10px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.pjt-head button:hover {
+  background: var(--band);
+  color: var(--foreground);
+}
+.pjt-head-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pjt-section[data-dragging='true'] .pjt-head button {
+  background: var(--secondary);
+  color: var(--foreground);
 }
 
 .pjt-tab {
@@ -153,6 +207,20 @@
   color: #fff;
 }
 
+/* 開いていない行。字を1段薄くする（知らせの色が付いた行は、その字のまま）。✕ の場所は空けておく */
+.pjt-tab[data-closed]:not(
+    :hover,
+    [data-selected],
+    [data-state='new'],
+    [data-state='ask'],
+    [data-state='error']
+  ) {
+  color: var(--muted-foreground);
+}
+.pjt-tab[data-closed] .pjt-tab-main {
+  padding-right: 26px;
+}
+
 /* 選んでいる1枚は、右へ開いて隣の面へ溶ける。上下の逆向きの角丸でつなぐ */
 .pjt-tab[data-selected] {
   margin-right: 0;
@@ -194,6 +262,7 @@
 }
 
 .pjt-home:focus-visible,
+.pjt-head button:focus-visible,
 .pjt-tab-main:focus-visible,
 .pjt-close:focus-visible,
 .pjt-add:focus-visible {
@@ -293,6 +362,16 @@
   .pjt-home,
   .pjt-tab {
     height: 44px;
+  }
+  .pjt-head {
+    height: 36px;
+  }
+  .pjt-head button {
+    padding-right: 44px;
+    font-size: 12px;
+  }
+  .pjt-tab[data-closed] .pjt-tab-main {
+    padding-right: 44px;
   }
   .pjt-add {
     height: 46px;

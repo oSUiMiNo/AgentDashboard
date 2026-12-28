@@ -1,5 +1,5 @@
 /**
- * PJT タブの列が覚えるもの（`DESIGN.md` §63）——並び・各タブの今いる場所・列の幅と出し入れ。
+ * PJT タブの列が覚えるもの（`DESIGN.md` §63）——開いている PJT・各タブの今いる場所・列の幅と出し入れ。
  *
  * 置き場所は `localStorage`。**書く前に読み直す**——ブラウザのタブを複数開いていると、
  * 手元の控えのまま丸ごと書けば、他の画面が足したタブを消す。
@@ -36,6 +36,12 @@ interface Saved {
 
 export function tabKey(host: string, project: string): string {
   return `${host}\n${project}`
+}
+
+/** [`tabKey`] の逆。 */
+export function parseTabKey(key: string): { host: string; project: string } {
+  const at = key.indexOf('\n')
+  return { host: key.slice(0, at), project: key.slice(at + 1) }
 }
 
 export function keyOf(tab: PjtTab): string {
@@ -128,7 +134,6 @@ interface PjtTabsState extends Saved {
   /** その PJT のタブを今の場所にする。無ければ末尾に足す */
   visit: (tab: PjtTab) => void
   close: (key: string) => void
-  reorder: (keys: readonly string[]) => void
   /** このブラウザで初めて使う時の並び。2回目からは何もしない */
   seed: (tabs: readonly PjtTab[]) => void
 }
@@ -216,14 +221,6 @@ export const usePjtTabs = create<PjtTabsState>()((set, get) => {
       seenPaths.delete(key)
       update(({ tabs }) => ({ tabs: tabs.filter((one) => keyOf(one) !== key) }))
     },
-    reorder: (keys) =>
-      update(({ tabs }) => {
-        const rank = (tab: PjtTab) => {
-          const at = keys.indexOf(keyOf(tab))
-          return at === -1 ? keys.length : at
-        }
-        return { tabs: [...tabs].sort((a, b) => rank(a) - rank(b)) }
-      }),
     seed: (found) => {
       if (latest(get()).seeded) return
       update(({ tabs }) => {

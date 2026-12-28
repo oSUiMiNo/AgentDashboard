@@ -19,13 +19,16 @@ interface Props {
   name: string
   /** 同じパスの PJT が別の PC にもある時の、PC の名前 */
   pc: string | null
+  /** 画面を開いている。開いていない行は薄い字で、✕ を出さない */
+  open: boolean
   selected: boolean
   /** Tab キーで入れる行か（列の中で1つ） */
   tabStop: boolean
   reordering: boolean
   dragging: boolean
   itemRef: (key: string) => (element: HTMLElement | null) => void
-  bind: (key: string) => Bound
+  /** 掴めない行（登録していないフォルダ）には渡さない */
+  bind?: (key: string) => Bound
   /** このタブを開き直す先（ブラウザの新しいタブで開くときに使う） */
   path: (key: string) => string
   onSelect: (key: string) => void
@@ -34,12 +37,20 @@ interface Props {
 }
 
 /** **`memo` で包む**——移るたび・並びが変わるたびに、列の全部の行を描き直さない */
+/** `aria-keyshortcuts` の綴りと、`title` に添える字。その行で効く物だけを出す */
+export const MOVE_KEYS = [
+  'Control+Shift+ArrowUp Control+Shift+ArrowDown',
+  '並べ替え：Ctrl+Shift+↑ ↓',
+] as const
+const CLOSE_KEYS = ['Delete Backspace', '閉じる：Delete'] as const
+
 export const PjtTabRow = memo(function PjtTabRow({
   tabKey,
   host,
   project,
   name,
   pc,
+  open,
   selected,
   tabStop,
   reordering,
@@ -52,17 +63,22 @@ export const PjtTabRow = memo(function PjtTabRow({
   onFocus,
 }: Props) {
   const ref = useMemo(() => itemRef(tabKey), [itemRef, tabKey])
-  const grip = useMemo(() => bind(tabKey), [bind, tabKey])
+  const grip = useMemo(() => bind?.(tabKey), [bind, tabKey])
   const state = usePjtTabState(host, project, selected)
   const quiet = useSettingsStore((store) => store.settings.motion_quiet)
   const close = useRef<HTMLButtonElement>(null)
   const held = useGrip({
+    enabled: grip !== undefined,
     when: (event) => (event.pointerType === 'mouse' ? 'move' : 'hold'),
-    onGrab: grip.onGrab,
-    onMove: grip.onMove,
-    onDrop: grip.onDrop,
+    onGrab: (origin) => grip?.onGrab(origin),
+    onMove: (point) => grip?.onMove(point),
+    onDrop: () => grip?.onDrop(),
   })
   const press = useLongPress(held.arm)
+  const keys = [
+    ...(bind === undefined ? [] : [MOVE_KEYS]),
+    ...(open ? [CLOSE_KEYS] : []),
+  ]
 
   // 同名を分ける番号は、端のぼかしの外に置く
   const [, base, number] = /^(.*) (\(\d+\))$/.exec(name) ?? [null, name, null]
@@ -74,7 +90,7 @@ export const PjtTabRow = memo(function PjtTabRow({
       {...held.handlers}
       onPointerDown={(event) => {
         held.handlers.onPointerDown(event)
-        press.start(event)
+        if (grip !== undefined) press.start(event)
       }}
       onPointerMove={press.move}
       onPointerUp={press.cancel}
@@ -93,8 +109,9 @@ export const PjtTabRow = memo(function PjtTabRow({
       data-testid="pjt-tab"
       data-pjt-key={tabKey}
       data-selected={selected || undefined}
+      data-closed={!open || undefined}
       data-state={state ?? undefined}
-      data-reorder-item=""
+      data-reorder-item={grip === undefined ? undefined : ''}
       data-reorder-kind="tab"
       data-reordering={reordering ? 'true' : 'false'}
       data-dragging={dragging ? 'true' : undefined}
@@ -106,9 +123,11 @@ export const PjtTabRow = memo(function PjtTabRow({
         className="pjt-tab-main"
         data-pjt-row=""
         tabIndex={tabIndex}
-        title={[name, project, pc, state && STATE_WORD[state], '並べ替え：Ctrl+Shift+↑ ↓　閉じる：Delete'].filter(Boolean).join('\n')}
+        title={[name, project, pc, state && STATE_WORD[state], keys.map(([, word]) => word).join('　')]
+          .filter(Boolean)
+          .join('\n')}
         aria-current={selected ? 'page' : undefined}
-        aria-keyshortcuts="Delete Backspace Control+Shift+ArrowUp Control+Shift+ArrowDown"
+        aria-keyshortcuts={keys.map(([shortcut]) => shortcut).join(' ') || undefined}
         onFocus={() => onFocus(tabKey)}
         onClick={(event) => {
           if (wantsNewTab(event)) openNewTab(path(tabKey))
@@ -130,33 +149,35 @@ export const PjtTabRow = memo(function PjtTabRow({
         {pc && <span className="pjt-pc">{pc}</span>}
         {state !== null && <StateMark state={state} />}
       </button>
-      <RemoveConfirm
-        問い="タブを閉じますか"
-        添え書き="送っていない添付は消えます。"
-        押す字="閉じる"
-        testId="pjt-tab-close"
-        onConfirm={() => onClose(tabKey)}
-      >
-        <button
-          ref={close}
-          type="button"
-          className="pjt-close"
-          data-no-grab=""
-          data-testid="pjt-tab-close"
-          tabIndex={tabIndex}
-          aria-label={`${name} のタブを閉じる`}
-          title={`${name} のタブを閉じる`}
-          onClick={(event) => {
-            if (composerBusyIn(tabKey) === 0) {
-              // 失う物が無ければ、確かめを開かせない
-              event.preventDefault()
-              onClose(tabKey)
-            }
-          }}
+      {open && (
+        <RemoveConfirm
+          問い="タブを閉じますか"
+          添え書き="送っていない添付は消えます。"
+          押す字="閉じる"
+          testId="pjt-tab-close"
+          onConfirm={() => onClose(tabKey)}
         >
-          <CloseGlyph className="size-3" />
-        </button>
-      </RemoveConfirm>
+          <button
+            ref={close}
+            type="button"
+            className="pjt-close"
+            data-no-grab=""
+            data-testid="pjt-tab-close"
+            tabIndex={tabIndex}
+            aria-label={`${name} のタブを閉じる`}
+            title={`${name} のタブを閉じる`}
+            onClick={(event) => {
+              if (composerBusyIn(tabKey) === 0) {
+                // 失う物が無ければ、確かめを開かせない
+                event.preventDefault()
+                onClose(tabKey)
+              }
+            }}
+          >
+            <CloseGlyph className="size-3" />
+          </button>
+        </RemoveConfirm>
+      )}
     </li>
   )
 })
