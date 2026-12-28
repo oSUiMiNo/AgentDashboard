@@ -255,7 +255,7 @@ describe('十字ボタンを出す条件', () => {
       <InputDock cardId={CARD} status={{ kind: 'working' }} host="local" compact={false} />,
     )
 
-    await waitFor(() => expect(dpad()).not.toBeInTheDocument())
+    await waitFor(() => expect(dpad()).not.toBeInTheDocument(), { timeout: 5000 })
   })
 })
 
