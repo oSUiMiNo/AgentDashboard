@@ -3174,6 +3174,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "DB への書き込みが待たされているときでも、手元（ローカルモード）の会話の行と、返事が出た後のターンの終わりは、書き込みを待たずに画面へ届き、書き込みが解けた後に DB へ同じ順で入る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "書き込みを待っている間も会話の行と返事の後のターンの終わりは届き_解けた後に同じ順でDBに入る" },
+]
+breaks_when = "registry.rs の transcript_ahead で先に配る条件を常に偽にすると3本が落ち、ahead のターンの終わりを先に配る条件（lines_on_screen）を外すと名指しの1本が「★返事が見えているのに、ターンの終わりが届かない」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "Esc で閉じた @ の候補は、利用者が文字を変えたときには同じ文字へ打ち戻しても開き直る"
 gate        = "unit"
 tests       = [
@@ -3377,6 +3387,16 @@ tests       = [
   { file = "web/src/stores/ws.test.ts", name = "resync の間も、端末の絵と会話の行は止めずに流す" },
 ]
 breaks_when = "ws.ts の waits で全部の便をためると、端末の絵が届かずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "カードの記録がまだ無い間に届いた行が配られ待ちのときは、後から届いた行も先に配らず、順が入れ替わらない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "カードの記録が無い間に届いた行を_後の行が追い越さない" },
+]
+breaks_when = "registry.rs の transcript_ahead で配られ待ちの件数（state.can_show()）を見ないと、名指しの1本が「★配られ待ちの行を、後の行が追い越した」で落ちる"
 verified    = true
 
 [[entry]]
@@ -3873,6 +3893,16 @@ tests       = [
   { file = "web/src/components/DecisionCard/DecisionCard.test.tsx", name = "たたむとスクロールバーが消えて幅が少し変わっても、たたむ・開くを繰り返さない" },
 ]
 breaks_when = "DecisionPair.tsx の SAME_WIDTH_PX を 0 にすると、描き直しが止まらずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "作り直しが DB へ書かれる前のとき、画面と手元の写しは作り直しの後の行だけになり、DB を読む口は書き終わるまで消えるはずの行を返さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "書き込みを待っている間の作り直しは_画面も写しもDBも作り直しの後の行だけになる" },
+]
+breaks_when = "registry.rs の reset で、先に配った作り直しでも列の側が clear_window を呼ぶ形にすると、名指しの1本が落ちる"
 verified    = true
 
 [[entry]]

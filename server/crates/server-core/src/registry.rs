@@ -9,7 +9,7 @@
 //! フェーズ1 でここを作らなかったのは、写しを持つと**実体と二重化して起動直後の
 //! カードを取りこぼす窓**が生まれるためだった（設計§18 読み替え1）。DB が真実になった
 //! いまはその窓を塞げる——**書いてから配る**（§9-1）ので、ブラウザが知った時点で
-//! DB には必ず入っている。
+//! DB には必ず入っている（ローカルモードの会話の行は例外。下の節）。
 //!
 //! # 何が来ても、まず書く
 //!
@@ -19,8 +19,10 @@
 //! エラーを配ってバナーに出す（設計§12 の DB 断の行）。
 //!
 //! **例外はローカルモードの、人を待たせる知らせ**（確認・状態・画面の中継など。
-//! [`SessionRegistry::ahead`]）。書き込みがディスク待ちで詰まると許可の確認が何分も
-//! 画面に出なくなるので、書くのを待たずに先に配る。状態は続けて DB にも書く。
+//! [`SessionRegistry::ahead`]）と、**会話の行と作り直し**
+//! （[`SessionRegistry::transcript_ahead`]）。書き込みがディスク待ちで詰まると何秒も
+//! 画面に出なくなるので、書くのを待たずに先に配り、続けて同じ順で DB にも書く。
+//! DB を読む口は、まだ書かれていない行がある間は書き終わるのを待つ。
 //!
 //! 揮発の知らせ（パーサの健康状態・自己修復の進行・操作の失敗）は DB へ書かずに
 //! 素通しする。真実として残す性質のものではない。
@@ -28,6 +30,7 @@
 use crate::{
     bus::{self, Bus},
     db::{self, entity, transcript as db_transcript},
+    lane::{LINES_WAIT_MAX, Lane, QueuedTranscript},
     transcript::{TranscriptWindow, screen_message},
 };
 use protocol::{
@@ -535,17 +538,46 @@ pub struct SessionRegistry {
     /// 書き込みを待たずに先に配った値の控え（[`Self::ahead`]）。**`records`・`removed`・
     /// 記録の `meta` より先に取る。** 配るのもこの鍵の中で行い、順序を揃える
     ahead: Mutex<HashMap<CardId, Ahead>>,
+    /// カードごとの会話の行の列の番（[`crate::lane`]）。**番の鍵は `ahead` より後、
+    /// `records`・`removed` より先に取る**
+    lanes: Mutex<HashMap<CardId, Arc<Lane>>>,
 }
 
 type StatusSight = (SessionStatus, u32, i64);
 
-/// ターンの終わりの状態か。**これだけは先に配らず、会話の行を書いた後に配る。**
+/// ターンの終わりの状態か。**会話の行より先には配らない。** 行を画面へ先に配ってあれば列を
+/// 待たずに配り（[`SessionRegistry::transcript_ahead`]）、そうでなければ行を書いた後に配る。
 /// `session send --wait` と画面の畳みは、この知らせが来たら最後の返答が揃っているとみなす。
 fn follows_lines(status: SessionStatus) -> bool {
     matches!(
         status,
         SessionStatus::WaitingInput | SessionStatus::WaitingSubagents | SessionStatus::Ended { .. }
     )
+}
+
+async fn wait_written(
+    lane: &Lane,
+    card_id: CardId,
+    seq: u64,
+    deadline: tokio::time::Instant,
+) -> Result<(), PageError> {
+    if lane.written_through(seq, deadline).await {
+        return Ok(());
+    }
+    tracing::warn!(%card_id, "会話の行の書き込みを待ちきれませんでした");
+    Err(PageError::Unavailable)
+}
+
+/// 書き終えていない作り直しがある間は読まない（消えるはずの古い行を返してしまう）。
+async fn wait_resets_written(
+    lane: &Lane,
+    card_id: CardId,
+    deadline: tokio::time::Instant,
+) -> Result<(), PageError> {
+    while let Some(seq) = lane.unwritten_reset() {
+        wait_written(lane, card_id, seq, deadline).await?;
+    }
+    Ok(())
 }
 
 /// カードごとの、先に知った値。`None` は「まだ知らない」、`Some(None)` は「無しと知っている」。
@@ -1045,6 +1077,7 @@ impl SessionRegistry {
             removal_retry_kick: watch::channel(0).0,
             update_pause: Mutex::new(None),
             ahead: Mutex::new(HashMap::new()),
+            lanes: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -2859,6 +2892,27 @@ impl SessionRegistry {
         if self.owned(account_id, card_id).is_none() {
             return Err(PageError::NotFound);
         }
+        if let Some(lane) = self.existing_lane(card_id) {
+            let deadline = tokio::time::Instant::now() + LINES_WAIT_MAX;
+            wait_resets_written(&lane, card_id, deadline).await?;
+            // 起点を探す前に番号を控える。探した後に控えると、間に書き終わった分を
+            // 「書き終えている」と読み、起点が無いと答えてしまう
+            let unwritten = lane.unwritten();
+            if let Some(seq) = unwritten {
+                let 待つ = match &before {
+                    Some(before) => !db_transcript::holds(&self.db, card_id, before)
+                        .await
+                        .map_err(|err| {
+                            tracing::error!(%card_id, "履歴を読めません: {err}");
+                            PageError::Unavailable
+                        })?,
+                    None => true,
+                };
+                if 待つ {
+                    wait_written(&lane, card_id, seq, deadline).await?;
+                }
+            }
+        }
         match db_transcript::page(&self.db, card_id, before.as_ref(), limit).await {
             Ok((nodes, has_more)) => Ok(TranscriptPage { nodes, has_more }),
             Err(err) => {
@@ -2875,6 +2929,10 @@ impl SessionRegistry {
     ) -> Result<SubagentRoster, PageError> {
         if self.owned(account_id, card_id).is_none() {
             return Err(PageError::NotFound);
+        }
+        if let Some(lane) = self.existing_lane(card_id) {
+            let deadline = tokio::time::Instant::now() + LINES_WAIT_MAX;
+            wait_resets_written(&lane, card_id, deadline).await?;
         }
         match db_transcript::subagents(&self.db, card_id).await {
             Ok(nodes) => Ok(SubagentRoster { nodes }),
@@ -2894,7 +2952,20 @@ impl SessionRegistry {
         if self.owned(account_id, card_id).is_none() {
             return Err(PageError::NotFound);
         }
-        match db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await {
+        let lane = self.existing_lane(card_id);
+        let deadline = tokio::time::Instant::now() + LINES_WAIT_MAX;
+        if let Some(lane) = &lane {
+            wait_resets_written(lane, card_id, deadline).await?;
+        }
+        let unwritten = lane.as_ref().and_then(|lane| lane.unwritten());
+        let mut read =
+            db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await;
+        if let (Ok(None), Some(lane), Some(seq)) = (&read, &lane, unwritten) {
+            wait_written(lane, card_id, seq, deadline).await?;
+            read =
+                db_transcript::subagent_tree(&self.db, card_id, &node_id, self.window_nodes).await;
+        }
+        match read {
             Ok(Some((nodes, truncated))) => Ok(SubagentTree { nodes, truncated }),
             Ok(None) => Err(PageError::NotFound),
             Err(err) => {
@@ -2936,9 +3007,11 @@ impl SessionRegistry {
                     .await
             }
             ServerMessage::TranscriptAppend { card_id, nodes, .. } => {
-                self.append(origin, card_id, nodes).await
+                self.append(origin, card_id, nodes, false).await
             }
-            ServerMessage::TranscriptReset { card_id, .. } => self.reset(origin, card_id).await,
+            ServerMessage::TranscriptReset { card_id, .. } => {
+                self.reset(origin, card_id, false).await
+            }
             // **素通しの腕へ落とさない。** 落とすと配信だけが起きて手元の記録が
             // 更新されず、**後から繋いだブラウザの初期スナップショットに値が乗らない**
             // （しかも持ち主の検査も抜ける）。包括の腕があるのでコンパイラは拾わない
@@ -3047,6 +3120,100 @@ impl SessionRegistry {
             }
         };
 
+        self.settled(origin, outcome)
+    }
+
+    /// 会話の行・作り直しを、DB への書き込みの列に並ばせる前に配り、列へ積む（ローカルモードだけ）。
+    ///
+    /// `message` は `TranscriptAppend` か `TranscriptReset`。`queue` は積む側で、
+    /// **カードの番の鍵を握ったまま呼ぶ**——配る順と DB へ書く順が、別の係から同時に来ても
+    /// 食い違わないようにするため。先に配れないもの（記録がまだ無い・外した・PC 越し・
+    /// 前の分が配られ待ち）は、そのまま積んで列の側に配らせる。
+    pub fn transcript_ahead(
+        &self,
+        origin: &ReportOrigin,
+        card_id: CardId,
+        mut message: ServerMessage,
+        queue: impl FnOnce(QueuedTranscript),
+    ) {
+        let reset = matches!(message, ServerMessage::TranscriptReset { .. });
+        let lane = Arc::clone(
+            self.lanes
+                .lock()
+                .expect("ロックが壊れていない")
+                .entry(card_id)
+                .or_default(),
+        );
+        let mut state = lane.lock();
+        let record = (origin.agent_id.is_none()
+            && state.can_show()
+            && !self
+                .removed
+                .lock()
+                .expect("ロックが壊れていない")
+                .contains(origin.account_id, card_id))
+        .then(|| self.owned(origin.account_id, card_id))
+        .flatten();
+        let shown = record.is_some();
+        if let Some(record) = record {
+            match &mut message {
+                ServerMessage::TranscriptAppend { nodes, .. } => record.append_window(nodes),
+                ServerMessage::TranscriptReset {
+                    history_through_ms, ..
+                } => {
+                    *history_through_ms = Some(db::now_ms());
+                    record.clear_window();
+                }
+                _ => {}
+            }
+            record.fanout(&message);
+        }
+        let seq = state.issue(reset, shown);
+        queue(QueuedTranscript {
+            card_id,
+            message,
+            lane: Arc::clone(&lane),
+            seq,
+            shown,
+        });
+    }
+
+    /// [`Self::transcript_ahead`] が積んだ1件を DB へ書く。先に配れなかったものはここで配る。
+    ///
+    /// 戻り値の意味は [`Self::apply`] と同じ。
+    pub async fn apply_queued(&self, origin: &ReportOrigin, queued: QueuedTranscript) -> bool {
+        let QueuedTranscript {
+            card_id,
+            message,
+            lane,
+            seq,
+            shown,
+        } = queued;
+        let outcome = match message {
+            ServerMessage::TranscriptAppend { nodes, .. } => {
+                self.append(origin, card_id, nodes, shown).await
+            }
+            ServerMessage::TranscriptReset { .. } => self.reset(origin, card_id, shown).await,
+            _ => Ok(()),
+        };
+        lane.settle(seq, shown);
+        self.settled(origin, outcome)
+    }
+
+    fn existing_lane(&self, card_id: CardId) -> Option<Arc<Lane>> {
+        self.lanes
+            .lock()
+            .expect("ロックが壊れていない")
+            .get(&card_id)
+            .cloned()
+    }
+
+    fn lines_on_screen(&self, card_id: CardId) -> bool {
+        self.existing_lane(card_id)
+            .is_some_and(|lane| lane.lines_on_screen())
+    }
+
+    fn settled(&self, origin: &ReportOrigin, outcome: Result<(), DbErr>) -> bool {
         match outcome {
             Ok(()) => true,
             Err(err) => {
@@ -3295,6 +3462,10 @@ impl SessionRegistry {
             .lock()
             .expect("ロックが壊れていない")
             .mark(account_id, card_id);
+        self.lanes
+            .lock()
+            .expect("ロックが壊れていない")
+            .remove(&card_id);
     }
 
     /// 他のサーバで外されたカードの、手元に残った古い記録を外す（実装レビュー第9回 Astra 2）。
@@ -3552,7 +3723,7 @@ impl SessionRegistry {
         let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
         if let Some(held) = ahead.get_mut(&card_id)
             && held.latest.is_some()
-            && !held.turn_ended(sight)
+            && ((follows_lines(status) && held.status == Some(sight)) || !held.turn_ended(sight))
         {
             return Ok(());
         }
@@ -3684,7 +3855,8 @@ impl SessionRegistry {
     /// 人を待たせる知らせを、記録への書き込みの列に並ばせずに配る（ローカルモードだけ）。
     ///
     /// 返り値は「これで済んだ＝列に積まなくてよい」。状態と姿の報告は DB への書き込みが
-    /// 残るので、配ったうえで `false` を返す。
+    /// 残るので、配ったうえで `false` を返す。ターンの終わりは、そのカードの行が画面に
+    /// 揃っているときだけ先に配る（[`follows_lines`]）。
     pub fn ahead(&self, origin: &ReportOrigin, message: &ServerMessage) -> bool {
         if origin.agent_id.is_some() {
             return false;
@@ -3717,6 +3889,8 @@ impl SessionRegistry {
             message,
             ServerMessage::Status { .. } | ServerMessage::SessionUpsert { .. }
         );
+        // 番の鍵は `ahead` を取る前に見る。配っている最中の行を、全カードの鍵を握ったまま待たない
+        let on_screen = queued_too && self.lines_on_screen(card_id);
         let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
         if self
             .removed
@@ -3759,8 +3933,9 @@ impl SessionRegistry {
                     running_subagents(*status, *subagent_active),
                     *last_activity_at,
                 );
-                if held.report_status(sight)
-                    && let Some(record) = self.owned(origin.account_id, card_id)
+                let now = held.report_status(sight);
+                if let Some(record) = self.owned(origin.account_id, card_id)
+                    && (now || (on_screen && held.turn_ended(sight)))
                 {
                     self.show_status(&record, sight);
                 }
@@ -3768,7 +3943,9 @@ impl SessionRegistry {
             ServerMessage::SessionUpsert { session } => {
                 let record = self.owned(origin.account_id, card_id);
                 let sight = held.take_report(session, record.is_some());
-                if let Some(record) = record.filter(|_| !follows_lines(sight.0)) {
+                if let Some(record) = record
+                    .filter(|_| !follows_lines(sight.0) || (on_screen && held.turn_ended(sight)))
+                {
                     let meta = record.meta();
                     if (meta.status, meta.subagent_active, meta.last_activity_at) != sight {
                         self.show_status(&record, sight);
@@ -3922,6 +4099,7 @@ impl SessionRegistry {
         origin: &ReportOrigin,
         card_id: CardId,
         nodes: Vec<TreeNode>,
+        shown: bool,
     ) -> Result<(), DbErr> {
         let Some(record) = self.owned(origin.account_id, card_id) else {
             // 知らないカードの履歴は捨てる。外した直後に届いたぶんで一覧を汚さない
@@ -3931,7 +4109,10 @@ impl SessionRegistry {
             let mut next = record.next_seq.lock().await;
             db_transcript::append(&self.db, card_id, &nodes, &mut next).await?;
         }
-        record.append_window(&nodes);
+        // 先に配ってあるものは、手元の写しも配信も二度触らない
+        if !shown {
+            record.append_window(&nodes);
+        }
         // 履歴は一覧の口（`events`）ではなく、そのカードを見ている人だけへ流す。
         // **跨ぎのぶんは連絡係へ別に流す**——向こうのインスタンスで見ている人が
         // 居るかどうかは、こちらからは分からない
@@ -3942,11 +4123,18 @@ impl SessionRegistry {
             more: None,
         };
         self.publish_bus(record.account_id, &message);
-        record.fanout(&message);
+        if !shown {
+            record.fanout(&message);
+        }
         Ok(())
     }
 
-    async fn reset(&self, origin: &ReportOrigin, card_id: CardId) -> Result<(), DbErr> {
+    async fn reset(
+        &self,
+        origin: &ReportOrigin,
+        card_id: CardId,
+        shown: bool,
+    ) -> Result<(), DbErr> {
         let Some(record) = self.owned(origin.account_id, card_id) else {
             return Ok(());
         };
@@ -3961,7 +4149,10 @@ impl SessionRegistry {
             // 全部消したので番号も最初から。残すと、次のノードが遠い番号から始まる
             *next = 0;
         }
-        record.clear_window();
+        // 先に配ってある作り直しは、ここで写しを消さない（後から先に配った行が消える）
+        if !shown {
+            record.clear_window();
+        }
         // 作り直しと追記は**同じ列**を通る（連絡係が順序を守る）。逆になると、
         // 消したはずの履歴が残ったまま続きが積まれる（設計§6-2）
         let message = ServerMessage::TranscriptReset {
@@ -3969,7 +4160,9 @@ impl SessionRegistry {
             history_through_ms,
         };
         self.publish_bus(record.account_id, &message);
-        record.fanout(&message);
+        if !shown {
+            record.fanout(&message);
+        }
         Ok(())
     }
 
