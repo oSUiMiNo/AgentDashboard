@@ -4885,6 +4885,16 @@ retired     = { by = "構造化ビュー強化", on = "2026-12-28" }
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "畳みを開いたとき、下の「途中の作業を畳む」の明るい帯と焦点の枠も、面の左右と下の端に1px以内でそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "畳みの下の「途中の作業を畳む」は、マウスを載せた時の明るい帯も焦点の枠も、面の左右と下の端にそろう" },
+]
+breaks_when = "index.css の [data-inside-fold='end'] を、見出しの帯の決まり（::before と button::after）から外すと、帯がボタンの箱のままになって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "畳みを開いたとき、失敗した作業を含む活動の行には、畳みの見出しと同じ赤い「失敗 N」を出す。失敗の無い行・実行中の行には出さない"
 gate        = "unit"
 tests       = [

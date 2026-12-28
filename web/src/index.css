@@ -2261,10 +2261,11 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   押せる範囲・焦点の枠をこの形にそろえる（2026-12-29、利用者の指摘「何かはみ出してて気持ち悪い」）。
   面の端は段（--plane-level）で決まる。中の行は左へ 10px 下がり、右は --row-right だけ空くので、その分を戻す
 */
-[data-fold-face] {
+:is([data-fold-face], [data-inside-fold='end']) {
   --face-top: 0px;
   --face-left: 0px;
   --face-right: 0px;
+  --face-bottom: 0px;
   --face-radius: 0.625rem 0.625rem 0.625rem 0.625rem;
 }
 [data-fold-face='open'] {
@@ -2273,21 +2274,26 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 [data-fold-face='open'][data-inside-fold='start'] {
   --face-top: -0.125rem;
 }
+/* 下の操作の行は、見出しと対の下の帯。面の下の端は、中身の器の余白の分だけ下に在る */
+[data-inside-fold='end'] {
+  --face-bottom: -0.25rem;
+  --face-radius: 0 0 0.625rem 0.625rem;
+}
 [data-fold-face]:is([data-inside-fold='middle'], [data-inside-fold='last']) {
   --face-left: calc(var(--plane-level) * 0.25rem - 0.625rem);
   --face-right: calc(var(--plane-level) * 0.25rem - var(--row-right));
 }
-[data-fold-face] > [data-fold-motion] {
+:is([data-fold-face], [data-inside-fold='end']) > [data-fold-motion] {
   position: relative;
   isolation: isolate;
 }
-[data-fold-face] > [data-fold-motion]::before {
+:is([data-fold-face], [data-inside-fold='end']) > [data-fold-motion]::before {
   content: '';
   position: absolute;
   z-index: -1;
   top: var(--face-top);
   right: var(--face-right);
-  bottom: 0;
+  bottom: var(--face-bottom);
   left: var(--face-left);
   border-radius: var(--face-radius);
 }
@@ -2298,17 +2304,20 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   background: var(--fold-plane-inner);
 }
 /* 余白は 0.9 倍の外側にあるので、0.9 で割って同じ端まで届かせる */
-[data-fold-face] [data-testid='transcript-row'] > button::after {
+:is([data-fold-face], [data-inside-fold='end']) [data-testid='transcript-row'] > button::after {
   content: '';
   position: absolute;
   top: calc(var(--face-top) / 0.9);
   right: calc(var(--face-right) / 0.9);
-  bottom: 0;
+  bottom: calc(var(--face-bottom) / 0.9);
   left: calc(var(--face-left) / 0.9);
   border-radius: calc(0.625rem / 0.9);
 }
 [data-fold-face='open'] [data-testid='transcript-row'] > button::after {
   border-radius: calc(0.625rem / 0.9) calc(0.625rem / 0.9) 0 0;
+}
+[data-inside-fold='end'] [data-testid='transcript-row'] > button::after {
+  border-radius: 0 0 calc(0.625rem / 0.9) calc(0.625rem / 0.9);
 }
 [data-fold-face] [data-testid='transcript-row'] > button:hover {
   background: transparent;
@@ -2317,19 +2326,19 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   **押している間も、ここのボタンは縮めない。** `transform` が付くと `::after` の基準がボタンに
   変わり、押せる範囲が字の行まで縮んで、面の端で押した指が離す時には外に出る（`click` が起きない）
 */
-[data-fold-face] [data-testid='transcript-row'] > button:active:not(:disabled) {
+:is([data-fold-face], [data-inside-fold='end']) [data-testid='transcript-row'] > button:active:not(:disabled) {
   transform: none;
 }
-[data-fold-face] > [data-fold-motion]:has(button:hover)::before {
+:is([data-fold-face], [data-inside-fold='end']) > [data-fold-motion]:has(button:hover)::before {
   background: color-mix(in oklab, var(--fold-plane-inner), white 4%);
 }
-[data-fold-face] > [data-fold-motion]:has(button:active)::before {
+:is([data-fold-face], [data-inside-fold='end']) > [data-fold-motion]:has(button:active)::before {
   background: color-mix(in oklab, var(--fold-plane-inner), white 8%);
 }
-[data-fold-face] [data-testid='transcript-row'] > button:focus-visible {
+:is([data-fold-face], [data-inside-fold='end']) [data-testid='transcript-row'] > button:focus-visible {
   outline: none;
 }
-[data-fold-face] [data-testid='transcript-row'] > button:focus-visible::after {
+:is([data-fold-face], [data-inside-fold='end']) [data-testid='transcript-row'] > button:focus-visible::after {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }

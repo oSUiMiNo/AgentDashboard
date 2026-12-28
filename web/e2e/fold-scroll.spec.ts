@@ -231,3 +231,35 @@ test('開いた見出しの明るい帯と焦点の枠は、外の畳みも中�
   await expect(三段目).toHaveCount(1)
   await 帯が面にそろう(page, まとめの器, (await 三段目.boundingBox())!, 'まとめ行')
 })
+
+test('畳みの下の「途中の作業を畳む」は、マウスを載せた時の明るい帯も焦点の枠も、面の左右と下の端にそろう', async ({ page }, info) => {
+  await 畳みを開く(page, info, (input, past) => {
+    for (const n of [1, 2]) {
+      input.push([toolUse(`run-${n}`, 'Bash')], undefined, past)
+      input.push([result(`run-${n}`)], { stdout: '', backgroundTaskId: `w${n}` }, past)
+      input.push([answer(`試験 ${n} の終わりを待っています。`)], undefined, past)
+      input.push([answer(`<task-notification>\n<task-id>w${n}</task-id>\n<status>completed</status>\n<summary>裏の作業 w${n} が終わりました</summary>\n</task-notification>`)], undefined, past, true, { origin: { kind: 'task-notification' }, isMeta: true })
+    }
+    input.push([answer('全部通りました。これが最終回答です。')], undefined, past)
+  })
+  await page.locator('[data-kind="fold"]').first().getByRole('button').click()
+  const 面 = (await page.locator('[data-fold-plane="outer"]').boundingBox())!
+  const 器 = page.locator('[data-inside-fold="end"] > [data-fold-motion]')
+  const 帯 = await 器.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const f = getComputedStyle(el, '::before')
+    return { left: r.left + parseFloat(f.left), right: r.right - parseFloat(f.right), bottom: r.bottom - parseFloat(f.bottom), 角: [f.borderTopLeftRadius, f.borderBottomLeftRadius] }
+  })
+  expect(Math.abs(帯.left - 面.x), '左の端').toBeLessThanOrEqual(1)
+  expect(Math.abs(帯.right - (面.x + 面.width)), '右の端').toBeLessThanOrEqual(1)
+  expect(Math.abs(帯.bottom - (面.y + 面.height)), '下の端').toBeLessThanOrEqual(1)
+  expect(帯.角).toEqual(['0px', '10px'])
+  const 釦 = 器.getByRole('button')
+  for (const [x, y] of [[面.x + 2, 面.y + 面.height - 14], [面.x + 面.width / 2, 面.y + 面.height - 1]] as const)
+    expect(await 釦.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x, y }), '帯の端でも押せる').toBe(true)
+  await 釦.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(釦).toBeFocused()
+  expect(await 釦.evaluate(el => [getComputedStyle(el).outlineStyle, getComputedStyle(el, '::after').outlineStyle])).toEqual(['none', 'solid'])
+})
