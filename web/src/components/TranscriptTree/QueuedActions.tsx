@@ -4,7 +4,7 @@ import { cancelQueuedToComposer, sendQueuedNow, useQueueOp } from '@/lib/queueAc
 import { useQueuedTail } from '@/stores/transcript'
 
 const BUTTON_CLASS =
-  'bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground h-auto min-h-7 min-w-[5.25rem]! touch-manipulation rounded-lg px-3.5 py-1 text-xs'
+  'bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground h-auto min-h-7 relative min-w-[5.25rem]! touch-manipulation rounded-lg px-3.5 py-1 text-xs touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1'
 
 export function QueuedActions({ cardId, rowId }: { cardId: CardId; rowId: string }) {
   const tail = useQueuedTail(cardId)

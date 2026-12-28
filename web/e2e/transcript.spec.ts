@@ -1673,6 +1673,24 @@ test('ターミナルへ切り替えて戻っても、読んでいた位置の�
   expect(Math.abs((await 位置()) - 途中), '途中を読んでいたなら、その位置のまま').toBeLessThanOrEqual(2)
 })
 
+test('待っている指示があるままターミナルへ切り替え、その間に回答が届いても、戻ると末尾から見える', async ({ page }) => {
+  await loadMarkdownBodies(page)
+  await showTerminal(page)
+  await enqueue(page, 'あとで直して')
+  await showTranscript(page)
+  const tree = page.getByTestId('transcript-tree')
+  const 残り = () => tree.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop))
+  await expect(page.locator('[data-testid="transcript-row"][data-kind="queued_message"]')).toHaveCount(1, 届くまで)
+  await expect.poll(残り).toBeLessThanOrEqual(2)
+  await page.waitForTimeout(800)
+
+  await showTerminal(page)
+  for (let i = 1; i <= 6; i += 1) await reply(page, `隠れている間の回答 ${i}`)
+  await showTranscript(page)
+  await expect(tree.getByText('隠れている間の回答 6')).toBeVisible(届くまで)
+  await expect.poll(残り).toBeLessThanOrEqual(2)
+})
+
 /**
  * まだ読まれていない追加メッセージ（作業中に送った追加メッセージ テスト計画フェーズ5）。
  *

@@ -782,8 +782,17 @@ test.describe('待っている指示の操作（タッチ）', () => {
       page.locator('[data-testid="transcript-row"][data-kind="queued_message"]'),
     ).toHaveCount(1, 届くまで)
     for (const id of ['queued-cancel', 'queued-send-now']) {
-      const height = await page.getByTestId(id).evaluate((el) => (el as HTMLElement).offsetHeight)
-      expect(height, `${id} の高さ`).toBeGreaterThanOrEqual(44)
+      const height = await page.getByTestId(id).evaluate((el) => {
+        const { left, width, top, bottom } = el.getBoundingClientRect()
+        const x = left + width / 2
+        const 当たる = (y: number) => el.contains(document.elementFromPoint(x, y))
+        let from = (top + bottom) / 2
+        let to = from
+        while (当たる(from - 0.5)) from -= 0.5
+        while (当たる(to + 0.5)) to += 0.5
+        return to - from
+      })
+      expect(height, `${id} の押せる高さ`).toBeGreaterThanOrEqual(44)
     }
   })
 })

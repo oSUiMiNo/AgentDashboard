@@ -25,6 +25,7 @@ interface Anchor {
 }
 
 const place = (event: PointerEvent) => `${event.clientX},${event.clientY}`
+const rowAt = (at: Element | null) => at?.closest('[data-row-id]') ?? null
 
 function touched(row: HTMLElement, at: Element | null) {
   if (!at || !row.contains(at)) return false
@@ -360,9 +361,10 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       else if (event.type === 'pointerup' || event.type === 'pointercancel') touches.delete(event.pointerId)
       else return
     } else {
-      const at = event.type === 'pointerout' ? event.relatedTarget : event.target
-      const slid = !navigating && (event.type === 'pointerover' || event.type === 'pointerout') && (!spot || spot === place(event))
-      pointer = !slid && at instanceof Element && box.contains(at) ? at : null
+      const to = event.type === 'pointerout' ? event.relatedTarget : event.target
+      const at = to instanceof Element && box.contains(to) ? to : null
+      const slid = (event.type === 'pointerover' || event.type === 'pointerout') && (!spot || spot === place(event))
+      pointer = !slid || (pointer && at && rowAt(pointer) === rowAt(at)) ? at : null
     }
     check()
   }

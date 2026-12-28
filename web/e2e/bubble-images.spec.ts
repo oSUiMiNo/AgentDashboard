@@ -100,6 +100,24 @@ async function 送った画像が吹き出しに入る(page: Page, info: TestInf
   await expect(page.getByTestId('transcript-image-preview')).toHaveCount(0)
 }
 
+test('リンクの字の中に入れた画像を押しても、拡大だけが開き、リンク先へは移らない', async ({ page }, info) => {
+  const input = await live(page, info)
+  const file = info.outputPath('top.png')
+  await page.screenshot({ path: file, clip: { x: 0, y: 0, width: 320, height: 200 } })
+  input.push(
+    [answer('[ここの[Image #1] です](#moved)'), { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }],
+    undefined, Date.now(), true,
+    { origin: { kind: 'human' }, promptId: randomUUID(), inlinedImagePaths: [file], imagePasteIds: [1] },
+  )
+  await input.send()
+  const 小 = page.locator('a [data-testid="inline-image"]')
+  await expect(小).toBeVisible(arrived)
+  const 前 = page.url()
+  await 小.click()
+  await expect(page.getByTestId('transcript-image-preview')).toBeVisible()
+  expect(page.url()).toBe(前)
+})
+
 test('パソコンの幅で、送った画像が発言の吹き出しの中の、文の上に並ぶ', async ({ page }, info) => {
   await 送った画像が吹き出しに入る(page, info, 990, 900)
 })

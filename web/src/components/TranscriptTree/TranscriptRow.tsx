@@ -369,7 +369,7 @@ function RewoundHeader({
       data-kind="rewound"
       data-expandable="true"
       data-expanded={row.expanded}
-      className="py-1 text-sm"
+      className="py-0.5 text-sm"
     >
       <button
         type="button"
@@ -742,7 +742,11 @@ function InlineImage({ node, cardId }: { node: ImageNode; cardId: CardId }) {
         data-testid="inline-image"
         aria-label={`${name} を大きく見る`}
         title={name}
-        onClick={() => setOpen(true)}
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(true)
+        }}
         className={INLINE_SHAPE}
       >
         <img src={url} alt="" className="size-full object-cover" />

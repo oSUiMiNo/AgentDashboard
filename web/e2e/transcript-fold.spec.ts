@@ -776,6 +776,27 @@ async function 開いた範囲が面で包まれる(page: Page, info: TestInfo, 
   expect(外だけ!.bottom).toBeGreaterThanOrEqual(終わり.y + 終わり.height)
   expect(外だけ!.bottom).toBeLessThanOrEqual(最終回答.y + 1)
 
+  const 中の札 = page.locator('[data-fold-card="inner"] > [data-fold-motion]').first()
+  const 札の端 = await 中の札.evaluate(el => {
+    const { left, right, top, bottom } = el.getBoundingClientRect()
+    const 地 = getComputedStyle(el, '::before')
+    return { left: left + parseFloat(地.left), right: right - parseFloat(地.right), top, bottom }
+  })
+  for (const [x, y, 所] of [
+    [札の端.left + 1, (札の端.top + 札の端.bottom) / 2, '左の端'], [札の端.right - 1, (札の端.top + 札の端.bottom) / 2, '右の端'],
+    [札の端.left + 60, 札の端.top + 1, '上の端'], [札の端.left + 60, 札の端.bottom - 1, '下の端'],
+  ] as const) {
+    expect(await 中の札.evaluate((el, at) => el.querySelector('button')!.contains(document.elementFromPoint(at.x, at.y)), { x, y }), `中のカードは${所}でも押せる`).toBe(true)
+  }
+  const 中の見出し = page.locator(fold).nth(1)
+  const 中の要約 = 中の見出し.locator('[data-fold-target]')
+  const 閉じた中の要約 = (await 中の要約.boundingBox())!
+  await 中の札.getByRole('button').click()
+  await expect(中の見出し).toHaveAttribute('data-expanded', 'true')
+  expect(Math.abs((await 中の要約.boundingBox())!.y - 閉じた中の要約.y), '中のカードも、開いて要約の字が動かない').toBeLessThanOrEqual(0.5)
+  await 中の見出し.getByRole('button').click()
+  await expect(page.locator('[data-fold-plane]')).toHaveCount(1)
+
   await page.locator(fold).nth(2).getByRole('button').click()
   await page.locator(activity).first().getByRole('button').first().click()
   await expect(page.locator('[data-fold-plane]')).toHaveCount(3)
@@ -872,6 +893,28 @@ test('長い吹き出しも、止まっているマウスの下へ流れてき�
 
 test('長い吹き出しも、横の余白にマウスが在るだけなら、思考やコマンドと同じ時間でしまう', async ({ page }, info) => {
   await 長い吹き出しがしまわれるまで(page, info, 8)
+})
+
+test('長い吹き出しも、ホイールで送ってマウスの下へ来ただけなら、思考やコマンドと同じ時間でしまう', async ({ page }, info) => {
+  const input = await live(page, info)
+  const past = Date.now() - 60000
+  for (let i = 0; i < 24; i++) input.push([answer(`前の説明 ${i}`)], undefined, past)
+  input.push([answer('見本の連絡です。' + '長めの知らせを何行か書いた見本の文です。'.repeat(20))], undefined, Date.now(), true,
+    { origin: { kind: 'peer', name: 'sample-peer' }, promptSource: 'system', isMeta: true })
+  const pane = (await page.getByTestId('transcript-tree').boundingBox())!
+  const spot = { x: pane.x + 120, y: pane.y + 60 }
+  await page.mouse.move(spot.x, spot.y)
+  await input.send()
+  const peer = page.locator(bubble).filter({ hasText: '見本の連絡です。' })
+  await expect(peer).toBeVisible(arrived)
+  const box = (await peer.boundingBox())!
+  await page.mouse.wheel(0, -Math.max(120, spot.y + 40 - box.y))
+  await expect.poll(async () => (await peer.boundingBox())!.y).toBeGreaterThan(box.y + 60)
+  const now = (await peer.boundingBox())!
+  await page.mouse.move(spot.x, now.y - 12)
+  await page.mouse.wheel(0, 60)
+  await expect.poll(() => peer.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), { x: spot.x, y: now.y - 12 })).toBe(true)
+  await expect(peer).toHaveCount(0, { timeout: 7000 })
 })
 
 test('横並びの外の時計は止まり、見える位置に戻った後だけ進む', async ({ page }, info) => {

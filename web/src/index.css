@@ -2191,6 +2191,10 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   isolation: isolate;
   padding-block: 0.125rem;
 }
+/* 開いた後も同じだけ空ける。閉じている間だけだと、開いた瞬間に要約の字が 2px 上がる */
+[data-fold-head='inner'] > [data-fold-motion] {
+  padding-block: 0.125rem;
+}
 [data-fold-card]:not([data-inside-fold]) {
   padding-top: 0.25rem;
 }
@@ -2209,14 +2213,20 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   inset: 0 -0.25rem 0 -0.375rem;
   background: var(--fold-plane-inner);
 }
-/* 押せる範囲と、乗せたときに明るくなる範囲を、字の行ではなくカード全体にする */
+/*
+  押せる範囲と、乗せたときに明るくなる範囲を、字の行ではなくカード全体にする。
+  カードの余白は 0.9 倍の外側にあるので、0.9 で割って同じ端まで届かせる。
+*/
 [data-fold-card] button {
   position: relative;
 }
 [data-fold-card] button::after {
   content: '';
   position: absolute;
-  inset: -0.25rem 0;
+  inset: calc(-0.125rem - 0.125rem / 0.9) 0;
+}
+[data-fold-card='inner'] button::after {
+  inset-inline: calc(-0.375rem / 0.9) calc(-0.25rem / 0.9);
 }
 [data-fold-card] button:hover {
   background: transparent;

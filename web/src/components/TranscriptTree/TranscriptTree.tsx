@@ -132,12 +132,16 @@ function insideFoldOf(
   return index < span.to ? 'middle' : row.kind === 'fold-end' ? 'end' : 'last'
 }
 
-function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
-  if ((row.kind !== 'fold' && row.kind !== 'rewound') || row.expanded) {
+function foldHeadOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
+  if (row.kind !== 'fold' && row.kind !== 'rewound') {
     return undefined
   }
   const level = spans.filter(({ from, to }) => from < index && index <= to).length
   return level % 2 === 0 ? 'outer' : 'inner'
+}
+
+function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
+  return 'expanded' in row && row.expanded ? undefined : foldHeadOf(spans, index, row)
 }
 
 /**
@@ -355,6 +359,23 @@ export function TranscriptTree({
       一度隠れた.current = true
     }
   }, [virtualizer])
+  useKeptEffect(() => {
+    const box = scrollRef.current
+    if (!box) {
+      return
+    }
+    let hidden = box.clientHeight === 0
+    const shown = new ResizeObserver(() => {
+      const back = hidden && box.clientHeight > 0
+      hidden = box.clientHeight === 0
+      if (back && 末尾に居る.current) {
+        末尾を見届ける.current?.()
+        末尾を見届ける.current = keepAtEnd(box, () => 仮想化.current?.scrollToEnd({ behavior: 'auto' }))
+      }
+    })
+    shown.observe(box)
+    return () => shown.disconnect()
+  }, [])
   const resetManual = useCallback(() => { 控え.current.clear(); 戻す先.current = null }, [])
   const { layer, quiet } = useFoldReveal({
     cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
@@ -688,6 +709,7 @@ export function TranscriptTree({
                      その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
                   data-row-id={row.id}
                   data-inside-fold={insideFoldOf(spans, item.index, row)}
+                  data-fold-head={foldHeadOf(spans, item.index, row)}
                   data-fold-card={closedCardOf(spans, item.index, row)}
                   ref={virtualizer.measureElement}
                   style={{

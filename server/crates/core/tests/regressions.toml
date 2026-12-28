@@ -3255,6 +3255,7 @@ gate        = "e2e"
 tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "長い吹き出しも、止まっているマウスの下へ流れてきただけなら、思考やコマンドと同じ時間でしまう" },
   { file = "web/e2e/transcript-fold.spec.ts", name = "長い吹き出しも、横の余白にマウスが在るだけなら、思考やコマンドと同じ時間でしまう" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "長い吹き出しも、ホイールで送ってマウスの下へ来ただけなら、思考やコマンドと同じ時間でしまう" },
 ]
 breaks_when = "0.1.208 の形（字数×80ms を6〜15秒に収める・マウスが行の上に在れば止める）で測ると、430字ほどの吹き出しは約15秒残り、マウスを吹き出しの上や右の余白に置くと40秒たっても残った（2026-12-28 に実測）"
 verified    = true
@@ -3639,6 +3640,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "リンクの字の中の小さい画像を押したとき、拡大だけが開き、リンク先へ移らない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/bubble-images.spec.ts", name = "リンクの字の中に入れた画像を押しても、拡大だけが開き、リンク先へは移らない" },
+]
+breaks_when = "InlineImage の onClick で preventDefault をしない版では、ページの住所が変わって落ちる（04a36ff6 の版で実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "一覧のタイルの「サブエージェント N」は、フックの足し引きではなくパーサが決めた状態から数え、変わったときに配る"
 gate        = "unit"
 tests       = [
@@ -3913,6 +3924,18 @@ tests       = [
   { file = "server/crates/transcript-parser/src/session.rs", name = "再開の後の最初の巡回で全員の状態が出る" },
 ]
 breaks_when = "transcript.rs の TranscriptWindow::append で、窓に無い状態つきの行も足す形にすると「窓に無い状態つきの相手の行は足さない」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "別の入力欄から画像入りの文を写したとき、写した先の別の画像に化けない。同じ欄の中なら画像ごと移る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "別の入力欄へ貼ると、その欄の画像には化けない" },
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "切り取って貼ると画像ごと移り、ふつうの字には印を出さない" },
+  { file = "web/src/lib/inlineMarkPool.test.ts", name = "使用中の物と下書きの字を飛ばして配り、尽きたら null、返した物はまた配る" },
+]
+breaks_when = "画像の印を入力欄ごとに U+E900 から配る版に実際に起きた（2026-12-28 のレビュー）"
 verified    = true
 
 [[entry]]
@@ -4235,6 +4258,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "文の中の画像の順を入れ替えて送ったとき、見えている順で claude へ渡す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/inlineImages.test.ts", name = "送る順は、文に入れていない画像が付けた順、そのあと文に入れた画像が文の順" },
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "文の中で付けた順と逆に隣り合わせても、見えている順で送る" },
+]
+breaks_when = "Composer.tsx の submit が orderForSending を通さず、付けた順のまま送る版に実際に起きた（2026-12-28 のレビュー）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "文を貼り付けて送ったときも、Claude Code が前後に付ける目印の行（pasted_content）はどの吹き出しにも出ず、その発言へ巻き戻せる"
 gate        = "unit"
 tests       = [
@@ -4414,6 +4448,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "画像つきの送る待ちを取り消したとき、時間がたっていても・待ちが何件あっても・書きかけがあっても・画面を移った後でも、画像と位置ごと入力欄へ戻す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "時間が経っていても、書きかけがあっても、待ち2件の取消で画像ごと戻る" },
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "画面を移って入力欄が作り直されても、待ちの取消で画像ごと戻る" },
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "同じ文の「画像あり」と「画像なし」が待っていても、画像はあるほうへ戻る" },
+  { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "画像だけの指示を ↑ で戻した後に、同じ待ちの取消が届いても、番号の字を足さない" },
+]
+breaks_when = "戻せる画像を直前の1回ぶん・約20秒しか持たない版に実際に起きた（2026-12-28 のレビュー）。今は lib/unreadSends.ts が読まれるまで持つ"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "画像を付けて送ったとき、パソコンの幅でもスマホの幅でも、画像の札が全部吹き出しの内側に収まり、長い文を畳んでも押せる"
 gate        = "e2e"
 tests       = [
@@ -4508,6 +4555,20 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "発言に「[Image #1]」と字で書いたとき、その字を画像に替えず、写す文・入力履歴・検索・巻き戻しでも消さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "画像の番号は記録のimagePasteIdsから順に取り_置き場所が届いても残る" },
+  { file = "web/src/lib/inlineImages.test.ts", name = "画像の番号が記録に在れば、その番号だけを画像の並びと対応させる" },
+  { file = "web/src/lib/inlineImages.test.ts", name = "番号の無い古い記録は、どちらでもなければ字のまま残す" },
+  { file = "web/src/lib/historySearch.test.ts", name = "画像の無い発言の番号は探せる。画像が後から届けば、その番号は当たらなくなる" },
+  { file = "web/src/stores/rewind.test.ts", name = "戻す発言の画像に対応する番号だけを外して、入力欄へ渡す。画像の無い発言の字は残す" },
+]
+breaks_when = "どの番号が画像かを、番号の並び（頭に在る・大きい順）から推し量る版に実際に起きた（2026-12-28 のレビュー）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "直近の2,000行より前に起こしたサブエージェントでも、開き直した画面の一覧に出て、中身を読める"
 gate        = "unit"
 tests       = [
@@ -4563,6 +4624,17 @@ tests       = [
   { file = "web/src/stores/promptOutbox.test.ts", name = "8秒たっても同じ確認が残れば、1回取り直し、それでも残れば書きかけごとカードへ戻す" },
 ]
 breaks_when = "promptOutbox.ts の cancelAnswer を、控えを捨てるだけの形へ戻すと、理由の欄が見つからずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "空白や改行だけが違う別の指示が読まれたとき、待っている指示を読まれたと間違えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/sentText.test.ts", name = "画像の印のほかの空白と改行が違えば、別の文と見なす" },
+  { file = "web/src/lib/sentText.test.ts", name = "本物の claude が改行のある文の途中へ画像を入れた記録と、送った文が一致する" },
+]
+breaks_when = "sentText.ts が文中の空白と改行を全部消して比べる版に実際に起きた（2026-12-28 のレビュー）"
 verified    = true
 
 [[entry]]
@@ -5050,6 +5122,16 @@ tests       = [
 ]
 breaks_when = "（未検証）queueActions の送るキーの順序を入れ替えると、名指しの試験が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送る待ちを残してターミナルへ切り替え、その間に回答が届いたときも、戻ると末尾から見える"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "待っている指示があるままターミナルへ切り替え、その間に回答が届いても、戻ると末尾から見える" },
+]
+breaks_when = "TranscriptTree.tsx の、箱に高さが戻った時に末尾へ寄せる見張りが無い版では、末尾から360px 上に取り残されて落ちる（04a36ff6 の版で実測）"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
