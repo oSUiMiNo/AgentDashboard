@@ -213,27 +213,41 @@ describe('列の中身', () => {
     expect(document.activeElement).toBe(行('gamma'))
   })
 
-  it('キーで入った行は、Delete で閉じて次の行へ焦点が移り、Ctrl+Shift+↑↓ で並びを変え、Home と End で端へ行く', async () => {
-    await 三つ開く()
-    const names = () => screen.getAllByTestId('pjt-tab').map((tab) => tab.querySelector('.pjt-name')?.textContent)
-    const before = names()
-    const last = before.at(-1)!
-    act(() => 行(last).focus())
-    await act(async () => void fireEvent.keyDown(行(last), { key: 'ArrowUp', ctrlKey: true, shiftKey: true }))
-    expect(names()).toEqual([before[0], last, before[1]])
-    expect(document.activeElement).toBe(行(last))
-    fireEvent.keyDown(行(last), { key: 'End' })
-    expect(document.activeElement).toBe(行(before[1]!))
-    fireEvent.keyDown(行(before[1]!), { key: 'Home' })
-    expect(document.activeElement).toBe(screen.getByTestId('pjt-tabs-home'))
-    act(() => 行(before[0]!).focus())
-    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
-      return selector === ':focus-visible' ? this === document.activeElement : this.webkitMatchesSelector(selector)
+  /** jsdom は `:focus-visible` を知らないので、焦点のある物を当てる */
+  const 削除キー = async (name: string) => {
+    const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      return selector === ':focus-visible'
+        ? this === document.activeElement
+        : this.webkitMatchesSelector(selector)
     })
-    await act(async () => void fireEvent.keyDown(行(before[0]!), { key: 'Delete' }))
-    vi.mocked(Element.prototype.matches).mockRestore()
-    expect(names()).toEqual([last, before[1]])
-    expect(document.activeElement).toBe(行(last))
+    await act(async () => void fireEvent.keyDown(行(name), { key: 'Delete' }))
+    spy.mockRestore()
+  }
+
+  it('Delete で画面を閉じる。残る行では焦点もそのまま、消える行では次の行へ。Home と End で端へ', async () => {
+    登録('alpha', 'beta')
+    置く()
+    for (const name of ['alpha', 'loose', 'zzz', 'beta']) await 開く(`/p/local/${name}`)
+    await 押す(screen.getByRole('button', { name: '未登録のフォルダ' }))
+    act(() => 行('alpha').focus())
+    await 削除キー('alpha')
+    expect(開いている()).toEqual(['beta', 'loose', 'zzz'])
+    expect(document.activeElement).toBe(行('alpha'))
+    await 削除キー('alpha')
+    expect(document.activeElement).toBe(行('alpha'))
+
+    act(() => 行('loose').focus())
+    await 削除キー('loose')
+    expect(タブ()).toEqual(['alpha', 'beta', 'zzz'])
+    expect(document.activeElement).toBe(行('zzz'))
+
+    fireEvent.keyDown(行('zzz'), { key: 'Home' })
+    expect(document.activeElement).toBe(screen.getByTestId('pjt-tabs-home'))
+    fireEvent.keyDown(screen.getByTestId('pjt-tabs-home'), { key: 'End' })
+    expect(document.activeElement).toBe(行('zzz'))
   })
 
   it('指の長押しのあと離しても移らない。短く叩けば移る', async () => {
@@ -469,7 +483,7 @@ describe('全部の PJT と区切り', () => {
           .map((one) => one.dataset.pjtKey!.split('\n')[1]),
       ])
   const 見出し = (name: string) =>
-    screen.getAllByTestId('pjt-col-toggle').find((one) => one.title === name)!
+    screen.getAllByTestId('pjt-col-toggle').find((one) => one.textContent?.startsWith(name))!
   const グループ = (
     groups: [string, string][],
     projects: [string, { group?: string; kind?: ProjectKind }?][],
@@ -510,6 +524,49 @@ describe('全部の PJT と区切り', () => {
     })
     expect(at).toBe('/p/local/beta')
     expect(開いている()).toEqual(['beta'])
+  })
+
+  it('Ctrl+Shift+↑↓ で、行は区切りの中を、見出しはグループどうしを動かし、焦点が付いていく', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetch)
+    const 送った = () => fetch.mock.calls.map(([url, init]) => [url, JSON.parse(init!.body as string)])
+    const 運ぶ = (element: Element, key: string) =>
+      act(async () => void fireEvent.keyDown(element, { key, ctrlKey: true, shiftKey: true }))
+    const g1: [string, string] = ['g1', '一']
+    const g2: [string, string] = ['g2', '二']
+    グループ([g1, g2], [['a', { group: 'g1' }], ['b', { group: 'g1' }], ['c', { group: 'g2' }], ['d']])
+    置く()
+
+    act(() => 行('b').focus())
+    await 運ぶ(行('b'), 'ArrowDown')
+    expect(送った()).toEqual([])
+    await 運ぶ(行('b'), 'ArrowUp')
+    expect(送った()).toEqual([
+      [
+        '/api/projects/layout',
+        { groups: [{ id: 'g1', project_ids: ['b', 'a'] }, { id: 'g2', project_ids: ['c'] }], ungrouped: ['d'] },
+      ],
+    ])
+    グループ([g1, g2], [['b', { group: 'g1' }], ['a', { group: 'g1' }], ['c', { group: 'g2' }], ['d']])
+    expect(区切り()[0]).toEqual(['一', ['b', 'a']])
+    expect(document.activeElement).toBe(行('b'))
+
+    fetch.mockClear()
+    const 頭 = (name: string) => screen.getByRole('button', { name })
+    act(() => 頭('グループなし').focus())
+    await 運ぶ(頭('グループなし'), 'ArrowUp')
+    expect(送った()).toEqual([])
+    act(() => 頭('二').focus())
+    await 運ぶ(頭('二'), 'ArrowUp')
+    expect(送った()).toEqual([
+      [
+        '/api/projects/layout',
+        { groups: [{ id: 'g2', project_ids: ['c'] }, { id: 'g1', project_ids: ['b', 'a'] }], ungrouped: ['d'] },
+      ],
+    ])
+    グループ([g2, g1], [['b', { group: 'g1' }], ['a', { group: 'g1' }], ['c', { group: 'g2' }], ['d']])
+    expect(区切り()[0]).toEqual(['二', ['c']])
+    expect(document.activeElement).toBe(頭('二'))
   })
 
   it('グループ → グループなし → ハーネス → 未登録のフォルダの順で、最後だけ畳んである', async () => {

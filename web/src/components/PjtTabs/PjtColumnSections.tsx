@@ -16,7 +16,7 @@ import { useStableCallback } from '@/lib/useStableCallback'
 import { setSectionCollapsed } from '@/stores/sectionCollapse'
 import { useSettingsStore } from '@/stores/settings'
 
-import { headKey, shownRows, type ColumnItem } from './columnRows'
+import { headKey, MOVE_KEYS, shownRows, type ColumnItem } from './columnRows'
 import { PjtTabRow } from './PjtTabRow'
 import { StateMark } from './StateMark'
 
@@ -272,7 +272,8 @@ const ColumnHeading = memo(function ColumnHeading({
         data-pjt-row=""
         tabIndex={tabStop ? 0 : -1}
         aria-expanded={!collapsed}
-        title={name}
+        title={grab === undefined ? name : `${name}\n${MOVE_KEYS[1]}`}
+        aria-keyshortcuts={grab === undefined ? undefined : MOVE_KEYS[0]}
         onClick={toggle}
         onKeyDown={onKeyDown}
         onFocus={() => onFocus(headKey(section))}

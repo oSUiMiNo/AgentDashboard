@@ -9,6 +9,7 @@ import { useGrip } from '@/lib/useGrip'
 import type { Bound } from '@/lib/useReorder'
 import { useSettingsStore } from '@/stores/settings'
 
+import { CLOSE_KEYS, MOVE_KEYS } from './columnRows'
 import { StateMark } from './StateMark'
 import { STATE_WORD, usePjtTabState } from './tabState'
 
@@ -37,13 +38,6 @@ interface Props {
 }
 
 /** **`memo` で包む**——移るたび・並びが変わるたびに、列の全部の行を描き直さない */
-/** `aria-keyshortcuts` の綴りと、`title` に添える字。その行で効く物だけを出す */
-export const MOVE_KEYS = [
-  'Control+Shift+ArrowUp Control+Shift+ArrowDown',
-  '並べ替え：Ctrl+Shift+↑ ↓',
-] as const
-const CLOSE_KEYS = ['Delete Backspace', '閉じる：Delete'] as const
-
 export const PjtTabRow = memo(function PjtTabRow({
   tabKey,
   host,
