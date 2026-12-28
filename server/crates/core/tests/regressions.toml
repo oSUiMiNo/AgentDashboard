@@ -5596,13 +5596,13 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "長い畳みを開くと、カード全体が見えている構造化ビューの高さの2/3以下になり、超えた分はカードの中で送る。見出しは動かない"
+behavior    = "長い畳みを開いたとき、カード全体が見えている構造化ビューの高さの2/3以下になり、超えた分はカードの中で送る。見出しは動かない"
 gate        = "e2e"
 tests       = [
   { file = "web/e2e/fold-scroll.spec.ts", name = "長い畳みを開くと、カード全体が見えている高さの2/3までになり、超えた分はカードの中で送る。見出しは動かない" },
 ]
 breaks_when = "index.css の [data-fold-body] の max-height を外すと、カードが中身の高さまで伸びて落ちる"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5634,7 +5634,7 @@ tests       = [
   { file = "web/e2e/fold-scroll.spec.ts", name = "中の末尾を見ている間に行が増えたら中だけ末尾を追い、上を読んでいる間は読んでいる行を動かさない" },
 ]
 breaks_when = "FoldBody.tsx で、行が増えた時に中の末尾へ送る処理を外すと落ちる"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5659,17 +5659,17 @@ tests       = [
   { file = "web/src/lib/foldBody.test.ts", name = "開いた範囲が無ければ、行と外の項目は1対1" },
 ]
 breaks_when = "foldBody.ts の outerIndexOf が、中身の項目に入る行の番号に -1 を返すようにすると落ちる"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "開いた見出しの明るい帯と焦点の枠は、外の畳みも中の小さい畳みもまとめ行も、面の左右と上の端に1px以内でそろう"
+behavior    = "開いた見出しの明るい帯と焦点の枠は、外の畳みでも中の小さい畳みでもまとめ行でも、面の左右と上の端に1px以内でそろう"
 gate        = "e2e"
 tests       = [
   { file = "web/e2e/fold-scroll.spec.ts", name = "開いた見出しの明るい帯と焦点の枠は、外の畳みも中の小さい畳みもまとめ行も、面の左右と上の端にそろう" },
 ]
 breaks_when = "index.css の [data-fold-face] の button::after を外すと、帯がボタンの箱のままになって面とずれ、落ちる"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
