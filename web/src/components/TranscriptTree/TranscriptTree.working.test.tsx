@@ -155,7 +155,9 @@ describe('実行中の物に付く、回る輪', () => {
       updateFoldStatus(CARD, { kind: 'working' }, 0)
       appendNodes(CARD, [ツール('ok')])
     })
-    await waitFor(() => expect(document.body).not.toHaveTextContent('承認待ち'))
-    expect(document.querySelector('.running-ring')).toBeNull()
+    await waitFor(() => {
+      expect(document.body).not.toHaveTextContent('承認待ち')
+      expect(document.querySelector('.running-ring')).toBeNull()
+    })
   })
 })
