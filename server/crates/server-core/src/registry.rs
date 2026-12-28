@@ -535,6 +535,8 @@ pub struct SessionRegistry {
     /// 書き込みを待たずに先に配った値の控え（[`Self::ahead`]）。**`records`・`removed`・
     /// 記録の `meta` より先に取る。** 配るのもこの鍵の中で行い、順序を揃える
     ahead: Mutex<HashMap<CardId, Ahead>>,
+    /// 枠とグループの知らせの順を揃える鍵（[`Self::layout_news`]）
+    layout_news: tokio::sync::Mutex<()>,
 }
 
 type StatusSight = (SessionStatus, u32, i64);
@@ -1045,7 +1047,14 @@ impl SessionRegistry {
             removal_retry_kick: watch::channel(0).0,
             update_pause: Mutex::new(None),
             ahead: Mutex::new(HashMap::new()),
+            layout_news: tokio::sync::Mutex::new(()),
         }))
+    }
+
+    /// 枠とグループの一覧を「読む→配る」の鍵。配る側はこれを持ったまま読む——別々の要求が
+    /// 重なると、先に読んだ古い一覧が後から配られうる。
+    pub(crate) fn layout_news(&self) -> &tokio::sync::Mutex<()> {
+        &self.layout_news
     }
 
     /// このインスタンスの通し番号（視聴リースの名乗りにも使う。設計§9-4）。
