@@ -387,18 +387,18 @@ test.describe('左の列', () => {
     await 列の見出し(page, '印の組').click()
   })
 
-  test('登録していないフォルダは下の畳んだ見出しに入り、掴めない。閉じると消える', async ({
+  test('未登録のフォルダは下の畳んだ見出しに入り、掴めない。閉じると消える', async ({
     page,
   }) => {
     const dir = 一時の置き場('pjt-groups-loose-')
     await page.goto(`/p/local/${encodeURIComponent(dir)}`)
-    const 区 = 列の区切り(page, '登録していないフォルダ')
+    const 区 = 列の区切り(page, '未登録のフォルダ')
     // 畳んであっても、居る所の1行は出る
     await expect(区.getByTestId('pjt-tab')).toHaveCount(1)
-    await expect(列の見出し(page, '登録していないフォルダ')).toHaveAttribute('aria-expanded', 'false')
+    await expect(列の見出し(page, '未登録のフォルダ')).toHaveAttribute('aria-expanded', 'false')
     await page.getByTestId('pjt-tabs-home').click()
     await expect(区.getByTestId('pjt-tab')).toHaveCount(0)
-    await 列の見出し(page, '登録していないフォルダ').click()
+    await 列の見出し(page, '未登録のフォルダ').click()
     const 相手 = 行(区, dir)
     const from = await 中心(相手)
     await page.mouse.move(from.x, from.y)

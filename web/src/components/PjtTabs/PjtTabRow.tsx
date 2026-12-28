@@ -27,7 +27,7 @@ interface Props {
   reordering: boolean
   dragging: boolean
   itemRef: (key: string) => (element: HTMLElement | null) => void
-  /** 掴めない行（登録していないフォルダ）には渡さない */
+  /** 掴めない行（未登録のフォルダ）には渡さない */
   bind?: (key: string) => Bound
   /** このタブを開き直す先（ブラウザの新しいタブで開くときに使う） */
   path: (key: string) => string

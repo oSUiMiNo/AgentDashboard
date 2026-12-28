@@ -11,13 +11,13 @@ export interface ColumnItem {
   key: string
   host: string
   project: string
-  /** 無ければ「登録していないフォルダ」 */
+  /** 無ければ「未登録のフォルダ」 */
   projectId?: string
   groupId?: string
   kind?: ProjectKind
 }
 
-/** 登録した PJT の全部と、登録していないフォルダ（カードがある物と、開いている物）。 */
+/** 登録した PJT の全部と、未登録のフォルダ（カードがある物と、開いている物）。 */
 export function columnItems(
   projects: readonly ProjectView[],
   loose: readonly LooseFolder[],
@@ -42,7 +42,7 @@ export function columnItems(
 }
 
 /**
- * 区切りに分ける（順は一覧と同じ）。枠の記録が届くまでは、どれが登録していないフォルダかを
+ * 区切りに分ける（順は一覧と同じ）。枠の記録が届くまでは、どれが未登録のフォルダかを
  * 言えないので、開いている物だけを見出し無しで並べる。
  */
 export function columnSections(

@@ -208,7 +208,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   }
 
   const { shown: 移した後, move: 移す } = usePjtMove(groups, setOrderError)
-  // 枠の記録が届くまでは、どの箱が登録していないフォルダかを言えない。畳んで隠さずに並べる
+  // 枠の記録が届くまでは、どの箱が未登録のフォルダかを言えない。畳んで隠さずに並べる
   const settled = useProjectsSettled()
   const sections =
     section === 'harness'

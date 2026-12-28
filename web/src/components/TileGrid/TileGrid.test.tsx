@@ -95,7 +95,7 @@ function renderGrid() {
 
 beforeEach(() => {
   clearSessions()
-  // 見本のカードは登録していないフォルダに居るので、初めは畳んである区切りを開いておく
+  // 見本のカードは未登録のフォルダに居るので、初めは畳んである区切りを開いておく
   localStorage.clear()
   forgetSectionCollapse()
   setSectionCollapsed('home', 'unregistered', false)

@@ -19,7 +19,7 @@ describe('arrange', () => {
       section.items.map((item) => item.key),
     ])
 
-  it('グループ → グループなし → ハーネス → 登録していないフォルダの順で、中は渡された順', () => {
+  it('グループ → グループなし → ハーネス → 未登録のフォルダの順で、中は渡された順', () => {
     const items = [
       { key: 'h1', projectId: 'h1', kind: 'harness' as const },
       { key: 'a', projectId: 'a', groupId: 'g2' },
@@ -43,7 +43,7 @@ describe('arrange', () => {
     })
   })
 
-  it('ハーネスの枠も登録していないフォルダも無ければ、その区切りは出さない', () => {
+  it('ハーネスの枠も未登録のフォルダも無ければ、その区切りは出さない', () => {
     expect(shape(arrange([{ key: 'a', projectId: 'a' }], []))).toEqual([['ungrouped', ['a']]])
   })
 })

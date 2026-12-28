@@ -106,7 +106,7 @@ const metas = new Map<CardId, SessionMeta>()
 let order: CardId[] = []
 let groups: ProjectGrouping[] = []
 let harnessGroups: ProjectGrouping[] = []
-/** 登録していないフォルダ。**一覧の絞り込みを掛けていない**（左の列は全部出す） */
+/** 未登録のフォルダ。**一覧の絞り込みを掛けていない**（左の列は全部出す） */
 let looseFolders: LooseFolder[] = []
 let looseFingerprint = ''
 

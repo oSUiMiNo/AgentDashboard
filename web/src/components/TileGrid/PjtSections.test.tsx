@@ -104,7 +104,7 @@ describe('区切りの出し方', () => {
     expect(screen.queryByTestId('pjt-group-heading')).toBeNull()
   })
 
-  it('登録していないフォルダは下に畳んで置き、開くと箱が出る', async () => {
+  it('未登録のフォルダは下に畳んで置き、開くと箱が出る', async () => {
     applyProjectSnapshot([project('a', 0)])
     applySessionSnapshot([card('c1', '/tmp/loose', { kind: 'working' })])
     show()

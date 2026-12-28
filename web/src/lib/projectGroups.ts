@@ -10,7 +10,7 @@ export const HARNESS_GROUP_NAME = 'ハーネス'
 
 /** 一覧の箱（`ProjectGrouping`）など、画面に並べる1件が持つ欄。 */
 export interface Placeable {
-  /** 記録のある枠の ID。無ければ「登録していないフォルダ」 */
+  /** 記録のある枠の ID。無ければ「未登録のフォルダ」 */
   projectId?: string
   groupId?: string
   /** 枠の種類。`harness` は固定の「ハーネス」に入る */
@@ -29,10 +29,10 @@ export type Section<T> =
 
 /**
  * 画面に出す順の区切りに分ける。順は、利用者のグループ（並び順）→ グループなし →
- * ハーネス → 登録していないフォルダ。区切りの中の順は、渡された順のまま。
+ * ハーネス → 未登録のフォルダ。区切りの中の順は、渡された順のまま。
  *
  * 利用者のグループは**中身が空でも出し**、グループなしも空でも出す（掴んだ枠の落とし先）。
- * ハーネスと登録していないフォルダは、中身が無ければ出さない。
+ * ハーネスと未登録のフォルダは、中身が無ければ出さない。
  *
  * 一覧に無いグループを指すもの（便の届く順で一瞬起こりうる）は、グループなしに置く。
  */
@@ -72,7 +72,7 @@ export function arrange<T extends Placeable>(
 const SECTION_NAME = {
   ungrouped: 'グループなし',
   harness: HARNESS_GROUP_NAME,
-  unregistered: '登録していないフォルダ',
+  unregistered: '未登録のフォルダ',
 } as const
 
 /** 見出しに出す名前。 */
@@ -87,7 +87,7 @@ export const sectionKey = <T>(section: Section<T>): string =>
 export const isTitled = <T>(section: Section<T>, grouped: boolean): boolean =>
   section.kind !== 'ungrouped' || grouped
 
-/** 畳んでいるか。押していなければ、登録していないフォルダだけが畳まれている。 */
+/** 畳んでいるか。押していなければ、未登録のフォルダだけが畳まれている。 */
 export const isClosed = <T>(
   section: Section<T>,
   grouped: boolean,
