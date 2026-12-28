@@ -96,6 +96,28 @@ test('長い指示を書いても、入力欄は画面の4割で止まり、中�
   await expect(page.getByTestId('composer-send')).toBeInViewport()
 })
 
+test('Esc は入力欄の箱の外に離れて、1行の箱と同じ高さで並び、箱が伸びても下の縁がそろう', async ({ page }) => {
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  const 測る = async () => {
+    const esc = (await page.getByTestId('esc-key').boundingBox())!
+    const 箱 = (await page.getByTestId('composer-box').boundingBox())!
+    return { esc, 箱 }
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.getByTestId('composer-input').fill('')
+    const 空 = await 測る()
+    expect(空.箱.x - (空.esc.x + 空.esc.width), `幅 ${width}：間が空いている`).toBeGreaterThanOrEqual(6)
+    expect(Math.abs(空.esc.height - 空.箱.height), `幅 ${width}：高さが同じ`).toBeLessThan(0.6)
+    expect(Math.abs(空.esc.y - 空.箱.y), `幅 ${width}：上の縁が同じ`).toBeLessThan(0.6)
+    await page.getByTestId('composer-input').fill('1\n2\n3\n4')
+    const 伸びた = await 測る()
+    expect(伸びた.箱.height).toBeGreaterThan(空.箱.height + 40)
+    expect(Math.abs(伸びた.esc.y + 伸びた.esc.height - 伸びた.箱.y - 伸びた.箱.height), `幅 ${width}：下の縁が同じ`).toBeLessThan(0.6)
+  }
+})
+
 test('高い窓でも、入力欄は15行で止まり、16行目からは中でスクロールする', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1100 })
   await openDashboard(page)

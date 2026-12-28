@@ -211,55 +211,52 @@ export function InputDock({
         </div>
       )}
 
+        <EscHoldButton
+          ref={escRef}
+          disabled={ended}
+          touch={coarse}
+          onFire={() => {
+            sendTerminalKey(cardId, 'esc')
+            requestEscRestore(cardId)
+          }}
+        />
         <Composer
           cardId={cardId}
           status={status}
           host={host}
           className="min-w-0 flex-1"
           leading={
-            <>
-              <EscHoldButton
-                ref={escRef}
-                disabled={ended}
-                touch={coarse}
-                onFire={() => {
-                  sendTerminalKey(cardId, 'esc')
-                  requestEscRestore(cardId)
-                }}
-              />
+            /*
+              **端末へ打つための、唯一の入口**（設計§12）。
 
-              {/*
-                **端末へ打つための、唯一の入口**（設計§12）。
+              端末をタップしただけではキーボードが出ない作りにしたので、**打ちたいときに
+              押す場所**が要る。押さないと出ないぶん手数が1つ増えるが、**詰まない**——
+              ボタンは端末を見ているあいだ常にここに在る。
 
-                端末をタップしただけではキーボードが出ない作りにしたので、**打ちたいときに
-                押す場所**が要る。押さないと出ないぶん手数が1つ増えるが、**詰まない**——
-                ボタンは端末を見ているあいだ常にここに在る。
+              # なぜ「押した操作の中」でなければならないか
 
-                # なぜ「押した操作の中」でなければならないか
+              **iOS は、信頼されたユーザ操作の中の `focus()` でしかキーボードを開かない。**
+              待ち行列へ積んで後から流すと印が外れて**二度と開かない**ので、[`openKeyboard`]
+              は間隔を空けずにその場で呼ぶ（キーの送信とはそこが違う）。
 
-                **iOS は、信頼されたユーザ操作の中の `focus()` でしかキーボードを開かない。**
-                待ち行列へ積んで後から流すと印が外れて**二度と開かない**ので、[`openKeyboard`]
-                は間隔を空けずにその場で呼ぶ（キーの送信とはそこが違う）。
+              # 端末からフォーカスを奪わない…とはしない
 
-                # 端末からフォーカスを奪わない…とはしない
-
-                Esc とは逆で、**こちらは焦点を動かすことが仕事**である。`onMouseDown` で
-                既定を止めると、`focus()` の相手が変わってしまう。
-              */}
-              {watching && !ended && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-testid="keyboard-key"
-                  aria-label="キーボードを出す"
-                  title="端末へ文字を打つ（キーボードを出します）"
-                  onClick={() => openKeyboard(cardId)}
-                >
-                  <KeyboardGlyph className="size-4" />
-                </Button>
-              )}
-            </>
+              Esc とは逆で、**こちらは焦点を動かすことが仕事**である。`onMouseDown` で
+              既定を止めると、`focus()` の相手が変わってしまう。
+            */
+            watching && !ended && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="keyboard-key"
+                aria-label="キーボードを出す"
+                title="端末へ文字を打つ（キーボードを出します）"
+                onClick={() => openKeyboard(cardId)}
+              >
+                <KeyboardGlyph className="size-4" />
+              </Button>
+            )
           }
         />
       </div>

@@ -60,7 +60,7 @@ describe('入力欄まわり', () => {
     expect(screen.getByTestId('composer-input').className, '入力欄は自分の枠を持たない').toContain('border-0')
   })
 
-  it('外から渡した操作は、箱の左端に入る（Esc とキーボードのボタン）', () => {
+  it('外から渡した操作は、箱の左端に入る（キーボードのボタン）', () => {
     render(
       <Composer
         cardId={CARD}

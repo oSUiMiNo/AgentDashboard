@@ -116,7 +116,7 @@ export function EscHoldButton({ ref, disabled, touch, onFire }: Props) {
             onFire()
           }
         }}
-        className="group/esc bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground relative h-7 touch-manipulation overflow-hidden rounded-lg px-2 text-xs select-none [-webkit-touch-callout:none]"
+        className="group/esc border-foreground/10 bg-input/30 text-muted-foreground hover:bg-input/50 hover:text-foreground relative h-9.5 touch-manipulation overflow-hidden rounded-xl px-3 text-xs select-none [-webkit-touch-callout:none]"
       >
         <span
           aria-hidden

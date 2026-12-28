@@ -191,12 +191,13 @@ describe('十字ボタンを出す条件', () => {
     expect(composer()).toBeDisabled()
   })
 
-  it('Esc は入力欄と同じ1つの箱の左端に入る（修正ラッシュ_2026-1206-0342 要望3）', () => {
+  it('Esc は入力欄の箱の外で、すぐ左に並ぶ（利用者の指定 2026-12-28）', () => {
     dock({ kind: 'waiting_input' })
 
-    const box = screen.getByTestId('composer-box')
-    expect(box.firstElementChild).toBe(screen.getByTestId('esc-hold'))
-    expect(screen.getByTestId('esc-hold')).toContainElement(screen.getByTestId('esc-key'))
+    const esc = screen.getByTestId('esc-hold')
+    expect(screen.getByTestId('composer-box')).not.toContainElement(esc)
+    expect(esc.nextElementSibling).toContainElement(screen.getByTestId('composer-box'))
+    expect(esc).toContainElement(screen.getByTestId('esc-key'))
   })
 
   it('構造化ビューを見ていても Esc は出る', () => {
