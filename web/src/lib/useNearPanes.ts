@@ -13,7 +13,8 @@ import { inHiddenTab, usePjtHiddenCheck } from '@/lib/pjtTabScope'
  *   添付を抱えた区画・焦点のある区画は戻さない**
  * - 並べ替えで掴んでいる間は、作る・戻すをしない
  *
- * 寸法の無い環境（`IntersectionObserver` が無い・幅が測れない）では全部作る。
+ * 全部作るのは `IntersectionObserver` が無い環境だけ。**レールの幅が 0 の間は何もせず**、
+ * 幅が出た知らせ（`ResizeObserver`）を待つ——畳まれた瞬間に測って全部作ると、そのまま残る。
  */
 
 /** 区画の中で起きたら「触った」と数える出来事 */
@@ -72,15 +73,16 @@ export function useNearPanes(
     )
   }, [])
 
-  /** 上限を超えたぶんを戻す。`visible` と、触った区画は残す */
+  /** 上限を超えたぶんを戻す。`visible` と、触った区画は残す。`keepNear` なら隣も残す */
   const trim = useCallback(
-    (next: Set<string>, sections: HTMLElement[], zones: PaneZones, max: number) => {
+    (next: Set<string>, sections: HTMLElement[], zones: PaneZones, max: number, keepNear = false) => {
       const byId = new Map(sections.map((section) => [section.dataset.cardId ?? '', section]))
       const visible = new Set(zones.visible)
+      const near = new Set(zones.near)
       for (const id of panesToDrop(
         next,
-        (id) => visible.has(id) || pinned(byId.get(id), id),
-        new Set(zones.near),
+        (id) => visible.has(id) || (keepNear && near.has(id)) || pinned(byId.get(id), id),
+        near,
         seen.current,
         max,
       )) {
@@ -103,8 +105,9 @@ export function useNearPanes(
       const id = zones?.near.find((one) => !now.has(one))
       if (zones === null || id === undefined) return
       const next = new Set(now)
-      // 1つぶん空ける。空けられない（全部が隣か触った区画）なら、ここで止める
-      trim(next, sections, zones, MAX_BUILT - 1)
+      // 1つぶん空ける。空けられない（全部が隣か触った区画）なら、ここで止める。
+      // **隣を作るために別の隣を戻さない**——戻した方を次に作り、いつまでも入れ替え続ける
+      trim(next, sections, zones, MAX_BUILT - 1, true)
       if (next.size >= MAX_BUILT) return
       next.add(id)
       seen.current.set(id, ++tick.current)
@@ -129,10 +132,7 @@ export function useNearPanes(
       const sections = sectionsOf(rail)
       if (sections.length === 0) return
       const zones = zonesOf(rail, sections)
-      if (zones === null) {
-        commit('all')
-        return
-      }
+      if (zones === null) return
       const present = new Set(sections.map((section) => section.dataset.cardId ?? ''))
       const next = new Set([...now].filter((id) => present.has(id)))
       for (const id of zones.visible) {

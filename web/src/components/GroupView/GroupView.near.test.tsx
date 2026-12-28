@@ -51,6 +51,28 @@ function meta(position: number): SessionMeta {
 }
 
 let scrolled = 0
+let railWidth = 1400
+/** 大きさの変化を知らせる手。見ている要素ごと */
+const resized = new Map<Element, Set<() => void>>()
+
+class Resizes {
+  private readonly callback: ResizeObserverCallback
+  private readonly mine: Array<[Element, () => void]> = []
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback
+  }
+  observe(target: Element) {
+    const fire = () =>
+      this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this)
+    this.mine.push([target, fire])
+    resized.set(target, (resized.get(target) ?? new Set()).add(fire))
+    fire()
+  }
+  unobserve() {}
+  disconnect() {
+    for (const [target, fire] of this.mine) resized.get(target)?.delete(fire)
+  }
+}
 const original = HTMLElement.prototype.getBoundingClientRect
 
 function box(left: number, width: number): DOMRect {
@@ -83,6 +105,9 @@ async function show() {
 
 beforeEach(() => {
   scrolled = 0
+  railWidth = 1400
+  resized.clear()
+  vi.stubGlobal('ResizeObserver', Resizes)
   clearSessions()
   clearProjects()
   globalThis.localStorage.clear()
@@ -91,7 +116,7 @@ beforeEach(() => {
     vi.fn(async () => new Response(JSON.stringify({ path: PROJECT, entries: [], truncated: false }))),
   )
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.dataset.testid === 'group-rail') return box(0, 1400)
+    if (this.dataset.testid === 'group-rail') return box(0, railWidth)
     if (this.dataset.testid === 'session-view') {
       const at = [...this.parentElement!.children].filter((one) => (one as HTMLElement).dataset.testid === 'session-view').indexOf(this)
       return box(at * STEP - scrolled, 672)
@@ -115,6 +140,26 @@ describe('見えている区画だけ中身を作る', { timeout: 60_000 }, () =
     expect(sections()).toHaveLength(PANES)
     expect(screen.getAllByTestId('composer-input')).toHaveLength(5)
     expect(screen.getAllByTestId('transcript-tree')).toHaveLength(5)
+  })
+
+  it('レールの幅が 0 の間は作らず、幅が出たら見えている分だけ作る', async () => {
+    railWidth = 0
+    render(
+      <MemoryRouter>
+        <GroupView host="local" project={PROJECT} />
+      </MemoryRouter>,
+    )
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    expect(sections()).toHaveLength(PANES)
+    expect(built()).toEqual([])
+
+    railWidth = 1400
+    await act(async () => {
+      for (const fire of resized.get(screen.getByTestId('group-rail')) ?? []) fire()
+    })
+    await vi.waitFor(() => expect(built()).toEqual([0, 1, 2, 3, 4]), { timeout: 10_000 })
   })
 
   it('送って見えた区画はすぐ作り、長く見ていない区画から軽い形へ戻す', async () => {
@@ -143,6 +188,27 @@ describe('見えている区画だけ中身を作る', { timeout: 60_000 }, () =
     expect(sections()[1].querySelector('[data-testid="composer-input"]')).toHaveValue('書きかけ')
   })
 
+  it('上限まで埋まったら、隣どうしを入れ替え続けない', async () => {
+    await show()
+    act(() => sections()[0].querySelector<HTMLElement>('[data-testid="composer-input"]')!.focus())
+    // 見えている3つと焦点の1つと隣5つで、上限の8つを超える位置
+    scrollTo(20)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    })
+    const 落ち着いた = built()
+    expect(落ち着いた.length).toBeLessThanOrEqual(MAX_BUILT)
+    let 作り直し = 0
+    const 見張り = new MutationObserver(() => (作り直し += 1))
+    for (const section of sections()) 見張り.observe(section, { childList: true })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    })
+    見張り.disconnect()
+    expect(作り直し).toBe(0)
+    expect(built()).toEqual(落ち着いた)
+  })
+
   it('後から作る区画は、焦点を奪わない', async () => {
     await show()
     const 欄 = sections()[0].querySelector<HTMLElement>('[data-testid="composer-input"]')!
@@ -151,6 +217,7 @@ describe('見えている区画だけ中身を作る', { timeout: 60_000 }, () =
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300))
     })
-    expect(document.activeElement).toBe(欄)
+    // DOM どうしを比べると、落ちた時の差分の組み立てが終わらない
+    expect(document.activeElement === 欄).toBe(true)
   })
 })
