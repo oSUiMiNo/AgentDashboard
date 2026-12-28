@@ -1976,6 +1976,49 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "PJT のグループの所属と順はサーバーに残り、読み込み直しても、左の列でも同じになる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/pjt-groups.spec.ts", name = "枠を掴んで別のグループへ運ぶと入り、読み込み直しても残る" },
+  { file = "web/e2e/pjt-groups.spec.ts", name = "見出しを掴んでグループの順を変えると、読み込み直しても残る" },
+  { file = "web/e2e/pjt-groups.spec.ts", name = "行を別のグループの見出しへ運ぶと入り、一覧にも出て、読み込み直しても残る" },
+]
+breaks_when = "server-core の apply_layout で書き込みを外すと、読み込み直した後に元へ戻って落ちるはず（壊しては確かめていない）"
+verified    = false
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "ハーネスのフォルダは、どの口から頼んだときも固定の1グループのままで、固定の見出しと同じ名前のグループも作れない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/projects.rs", name = "設定フォルダの枠はどの口からもグループへ入れられず_固定の名前は使えない" },
+  { file = "server/crates/server-core/src/db/project_groups.rs", name = "固定の見出し3つの名前は付けられず_当たった名前を返す" },
+]
+breaks_when = "db/project_groups.rs の RESERVED_NAMES をハーネスだけに戻すと、2本とも落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "一覧の PJT の枠は同じ大きさの箱で並び、カードが1枚だけでも窓の横幅いっぱいに伸びない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/pjt-groups.spec.ts", name = "カードが1枚だけの枠は、窓の幅いっぱいに伸びない" },
+]
+breaks_when = "ProjectGroup を並べる格子（PjtSections.tsx の GRID）を1列へ戻すと、箱の幅が窓の幅になって落ちるはず（壊しては確かめていない）"
+verified    = false
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "一覧を絞り込んだときは、隠したセッションの確認待ちを、畳んだ見出しに出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TileGrid/PjtSections.live.test.tsx", name = "箱に入っていないカードの確認待ちは出さない" },
+]
+breaks_when = "PjtSections.tsx の見出しを useSectionState（PJT の全部のセッション）へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "同じ名前の PJT に番号が付いたときも、状態の印が右端の1列にそろう"
 gate        = "e2e"
 tests       = [
@@ -1996,12 +2039,68 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "左の列は、まだ開いていないときも、登録した PJT を全部出す"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/pjt-groups.spec.ts", name = "一覧と同じグループと順で全部の PJT が出て、畳みは列で別に覚える" },
+]
+breaks_when = "columnRows.ts が開いたタブだけを返す形へ戻すと、開いていない PJT の行が無くて落ちるはず（壊しては確かめていない）"
+verified    = false
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "枠の一覧を読んでいる間にグループの知らせが届いたときも、古い一覧で上書きしない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/projects.test.ts", name = "枠が空のグループの便でも、古いグループを上書きしない" },
+  { file = "web/src/stores/projects.test.ts", name = "後から始めた読みがあるときは、前の接続の遅い返事を取り込まない" },
+]
+breaks_when = "projects.ts の loadProjects から newsCount と latestLoad の比べを外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "畳んだ箱でセッションの名前を打っている間に、隠れたカードが確認待ちになっても、入力欄と打った字が消えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "名前を打っている間に別のカードが確認待ちになっても、入力欄と字が残る" },
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "焦点を持つカードは、位置も変えない" },
+]
+breaks_when = "useShownCards へ渡す focused を外すと、入力欄が無くなって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "続けて2つ移しても、別の端末と同時に触っても、先の変更を後の変更が元へ戻さない。移した物は知らせが届くまで移した先に出たまま"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/db/project_groups.rs", name = "移すと移し先の末尾へ送った順で入る" },
+  { file = "server/crates/server-core/src/db/project_groups.rs", name = "順の入れ替えは今その区切りに居ない枠を飛ばす" },
+  { file = "web/src/stores/projectGroups.test.ts", name = "並びの操作は前の返事を待ってから次を送り、断られても次は送る" },
+  { file = "web/src/lib/usePjtMove.test.tsx", name = "2つ目を移しても、1つ目は知らせが届くまで移した先に出たまま" },
+]
+breaks_when = "rearrange の Order で居ない枠を飛ばすのをやめる・projectGroups.ts の列（layoutQueue）を外す・usePjtMove を途中の移動1つだけに戻すと、それぞれの試験が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "繋ぎ直した直後に一覧の便が溜まっているときも、履歴の作り直しがそれを追い越さない（追い越すと、その会話は二度と更新されない）"
 gate        = "unit"
 tests       = [
   { file = "server/crates/server-core/src/ws.rs", name = "履歴は先に積まれた一覧の便が捌けるまで始まらない" },
 ]
 breaks_when = "ws.rs の feed_transcript から until_queued_is_written を外すと「一覧が残っているのに履歴が始まった」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "見出しを掴んでいる間に別の端末でそのグループが消えても、残りのグループが畳まれたままにならない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TileGrid/PjtSections.live.test.tsx", name = "掴んでいるグループが消えたら、残りの区切りを元の開き具合に戻す" },
+  { file = "web/src/components/PjtTabs/PjtColumnSections.live.test.tsx", name = "掴んでいるグループが消えたら、残りの区切りを開き直す" },
+]
+breaks_when = "useHeadingFold.ts の「掴んだ ID が ids から消えたら reopen」を外すと、箱が0個のまま落ちる"
 verified    = true
 
 [[entry]]
@@ -3801,7 +3900,8 @@ gate        = "unit"
 tests       = [
   { file = "web/src/components/MemoPane/MemoPane.test.tsx", name = "3つのボタンは、マウスは押した瞬間に1回だけ、キーと読み上げの押しでも効く" },
   { file = "web/src/components/ReorderHandle/ReorderHandle.test.tsx", name = "つまみに焦点があるとき、矢印で1つずつ動き、修飾キーつきでは動かない。押すと選ぶ" },
-  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "キーで入った行は、Delete で閉じて次の行へ焦点が移り、Ctrl+Shift+↑↓ で並びを変え、Home と End で端へ行く" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "Delete で画面を閉じる。残る行では焦点もそのまま、消える行では次の行へ。Home と End で端へ" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "Ctrl+Shift+↑↓ で、行は区切りの中を、見出しはグループどうしを動かし、焦点が付いていく" },
   { file = "web/src/components/ProjectFiles/FilesResizer.test.tsx", name = "焦点を置いて ←→ を押すと、16px ずつ変わって、その場で覚える" },
 ]
 breaks_when = "pressable.ts のキーの押しの分岐・ReorderHandle.tsx の ArrowRight と ArrowDown・PjtTabStrip.tsx の ArrowUp と ArrowDown・FilesResizer.tsx の ArrowRight を、それぞれ効かなくすると、名指しの試験がそれぞれ落ちる"

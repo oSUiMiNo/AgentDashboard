@@ -528,6 +528,18 @@ pub struct ProjectView {
     /// 上げない**ので、欠けた名乗りが来る道が残る（`position` と同じ作法）。
     #[serde(default)]
     pub kind: ProjectKind,
+    /// 入っているグループ。`None` はグループなし。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<uuid::Uuid>,
+}
+
+/// PJT のグループ1つ。中身は持たない（どの枠が入るかは [`ProjectView::group_id`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectGroupView {
+    pub id: uuid::Uuid,
+    pub name: String,
+    /// グループの並び。小さいほうが先
+    pub position: i32,
 }
 
 /// サーバ → ブラウザ。
@@ -817,6 +829,15 @@ pub enum ServerMessage {
     /// 消したブラウザ以外の画面にも届ける必要があるので、`SessionRemoved` と同じ形で
     /// 用意してある。
     ProjectRemoved { project_id: uuid::Uuid },
+    /// グループの一覧を丸ごと配る。**あわせて変わった枠も同じ1通で運ぶ。**
+    ///
+    /// 別々の便にすると、受け手はグループと所属が食い違う途中の姿を描く（並べ直しでは
+    /// 枠の数だけ便が出る）。`projects` は上書き・追加の扱いで、載っていない枠は消えない。
+    ProjectGroups {
+        groups: Vec<ProjectGroupView>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        projects: Vec<ProjectView>,
+    },
     /// アプリ全体の知らせが1件増えた（トーストとベル設計§6-1）。
     ///
     /// **未読の数を同梱する。** 別に数えさせると、1件届くたびにバッジのために
@@ -1590,7 +1611,16 @@ mod tests {
                     created_at: 1_700_000_000_000,
                     position: 0,
                     kind: ProjectKind::Harness,
+                    group_id: Some(uuid::Uuid::new_v4()),
                 },
+            },
+            ServerMessage::ProjectGroups {
+                groups: vec![ProjectGroupView {
+                    id: uuid::Uuid::new_v4(),
+                    name: "仕事".to_string(),
+                    position: 0,
+                }],
+                projects: vec![],
             },
             ServerMessage::ProjectRemoved {
                 project_id: uuid::Uuid::new_v4(),
@@ -1641,6 +1671,7 @@ mod tests {
                 created_at: 1_700_000_000_000,
                 position: 0,
                 kind: ProjectKind::Project,
+                group_id: None,
             },
         })
         .unwrap();
@@ -1659,6 +1690,7 @@ mod tests {
                 created_at: 1_700_000_000_000,
                 position: 0,
                 kind: ProjectKind::Harness,
+                group_id: None,
             },
         })
         .unwrap();
@@ -1674,6 +1706,47 @@ mod tests {
         assert_eq!(
             text,
             format!(r#"{{"t":"project_removed","project_id":"{id}"}}"#)
+        );
+    }
+
+    #[test]
+    fn グループの便は決まった綴りで線に乗る() {
+        let id = uuid::Uuid::nil();
+        let group = ProjectGroupView {
+            id,
+            name: "仕事".to_string(),
+            position: 1,
+        };
+        let text = serde_json::to_string(&ServerMessage::ProjectGroups {
+            groups: vec![group.clone()],
+            projects: vec![],
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"project_groups","groups":[{{"id":"{id}","name":"仕事","position":1}}]}}"#
+            )
+        );
+
+        let text = serde_json::to_string(&ServerMessage::ProjectGroups {
+            groups: vec![group],
+            projects: vec![ProjectView {
+                id,
+                host: "local".to_string(),
+                path: "/home/example/dev/app".to_string(),
+                created_at: 1,
+                position: 0,
+                kind: ProjectKind::Project,
+                group_id: Some(id),
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"t":"project_groups","groups":[{{"id":"{id}","name":"仕事","position":1}}],"projects":[{{"id":"{id}","host":"local","path":"/home/example/dev/app","created_at":1,"position":0,"kind":"project","group_id":"{id}"}}]}}"#
+            )
         );
     }
 

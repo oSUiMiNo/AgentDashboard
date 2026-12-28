@@ -4,6 +4,7 @@ import {
   archiveAll,
   fireHook,
   openDashboard,
+  カードを全部出す,
   openSession,
   showTerminal,
   spawnSession,
@@ -80,7 +81,7 @@ test('12セッション同時稼働でも一覧が追従する', async ({ page }
 
   // 一覧へ戻っても、12枚そろって状態が反映されている
   await openDashboard(page)
-  await expect(page.getByTestId('session-tile')).toHaveCount(SESSIONS)
+  await カードを全部出す(page, SESSIONS)
   await expect(
     page.locator(`[data-testid="session-tile"][data-card-id="${target}"]`),
   ).toHaveAttribute('data-status', 'working')

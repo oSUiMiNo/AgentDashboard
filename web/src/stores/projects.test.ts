@@ -23,6 +23,8 @@ import {
   clearSessions,
   getProjectGroups,
 } from '@/stores/sessions'
+import { applyProjectGroups, clearProjectGroups, getPjtGroups } from '@/stores/projectGroups'
+import { upsertProjects } from '@/stores/projects'
 
 function frame(id: string, path: string, host = 'local', position = 0): ProjectView {
   return { id, host, path, created_at: 1, position, kind: 'project' }
@@ -252,5 +254,112 @@ describe('枠の一覧の取得が決着した印', () => {
     act(() => clearProjects())
 
     expect(result.current).toBe(false)
+  })
+})
+
+describe('取り直しの間に届いた知らせ', () => {
+  interface Held {
+    url: string
+    answer: (body: unknown, status?: number) => void
+  }
+  let held: Held[] = []
+
+  beforeEach(() => {
+    held = []
+    clearProjectGroups()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (url: string) =>
+          new Promise<Response>((resolve) => {
+            held.push({
+              url,
+              answer: (body, status = 200) =>
+                resolve(new Response(JSON.stringify(body), { status })),
+            })
+          }),
+      ),
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    clearProjectGroups()
+  })
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+  /** `n` 回目の読み（`/api/projects` と `/api/project-groups`）へ答える */
+  const answer = async (n: number, projects: ProjectView[], groups: unknown[] = []) => {
+    const pair = held.slice(2 * n, 2 * n + 2)
+    expect(pair).toHaveLength(2)
+    for (const each of pair) {
+      each.answer(each.url === '/api/projects' ? projects : groups)
+    }
+    await flush()
+  }
+  const ids = () => getProjects().map((entry) => entry.id)
+
+  it.each([
+    ['枠が足された', () => upsertProject(frame('b', '/b', 'local', 1)), ['a', 'b']],
+    ['枠が消えた', () => removeProject('z'), ['a', 'b']],
+  ])('%sら、古い返事を取り込まずに読み直す', async (_name, news, expected) => {
+    const load = loadProjects()
+    act(news)
+    await answer(0, [frame('a', '/a'), frame('z', '/z', 'local', 2)])
+    expect(ids()).not.toContain('z')
+    await answer(1, [frame('a', '/a'), frame('b', '/b', 'local', 1)])
+    await load
+    expect(ids()).toEqual(expected)
+  })
+
+  it('枠が空のグループの便でも、古いグループを上書きしない', async () => {
+    const load = loadProjects()
+    applyProjectGroups([{ id: 'g2', name: '新しい', position: 0 }])
+    upsertProjects([])
+    await answer(0, [], [{ id: 'g1', name: '古い', position: 0 }])
+    expect(getPjtGroups().map((group) => group.id)).toEqual(['g2'])
+    await answer(1, [], [{ id: 'g2', name: '新しい', position: 0 }])
+    await load
+    expect(getPjtGroups().map((group) => group.id)).toEqual(['g2'])
+  })
+
+  it('知らせが届き続けるときは、5回読み直したら最後の返事を取り込む', async () => {
+    const load = loadProjects()
+    for (let n = 0; n < 6; n += 1) {
+      upsertProject(frame('news', '/news'))
+      await answer(n, [frame(`read-${n}`, `/${n}`)])
+    }
+    await load
+    expect(held).toHaveLength(12)
+    expect(ids()).toEqual(['read-5'])
+  })
+
+  it('後から始めた読みがあるときは、前の接続の遅い返事を取り込まない', async () => {
+    const first = loadProjects()
+    const second = loadProjects()
+    const { result } = renderHook(() => useProjectsSettled())
+    await act(() => answer(1, [frame('new', '/new')]))
+    await act(() => answer(0, [frame('old', '/old')]))
+    await Promise.all([first, second])
+    expect(ids()).toEqual(['new'])
+    expect(result.current).toBe(true)
+  })
+
+  it('前の読みが失敗しても、決着の印は後から始めた読みが立てる', async () => {
+    const first = loadProjects()
+    const second = loadProjects()
+    const { result } = renderHook(() => useProjectsSettled())
+    await act(async () => {
+      held[0].answer('', 500)
+      held[1].answer([])
+      await first
+    })
+    expect(result.current).toBe(false)
+    await act(async () => {
+      held[2].answer('', 500)
+      held[3].answer([])
+      await second
+    })
+    expect(result.current).toBe(true)
   })
 })

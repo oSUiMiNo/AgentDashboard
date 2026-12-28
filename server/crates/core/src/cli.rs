@@ -758,6 +758,65 @@ enum ProjectCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    /// PJT のグループ（画面の一覧と左の列の見出し）
+    #[command(subcommand)]
+    Group(ProjectGroupCmd),
+}
+
+#[derive(Subcommand)]
+enum ProjectGroupCmd {
+    /// グループと中の PJT の一覧
+    #[command(visible_alias = "ls")]
+    List {
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループを作る。PJT を並べると、作ると同時に入れる
+    Add {
+        /// グループの名前（60字まで）
+        name: String,
+        /// 入れる PJT の枠ID。先頭の数文字で足りる（一覧は `project ls`）
+        projects: Vec<String>,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループの名前を変える
+    Rename {
+        /// いまの名前か、ID の先頭の数文字
+        group: String,
+        /// 新しい名前
+        name: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループを消す（中の PJT は「グループなし」へ戻り、消えない）
+    #[command(visible_alias = "rm")]
+    Remove {
+        /// 名前か、ID の先頭の数文字
+        group: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループを並べ替える
+    Reorder {
+        /// 並べたい順に、グループの名前か ID の先頭。書かなかったグループは今の順のまま後ろ
+        groups: Vec<String>,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// PJT をグループへ入れる・外す
+    #[command(group(clap::ArgGroup::new("destination").required(true).args(["group", "none"])))]
+    Set {
+        /// PJT の枠ID。先頭の数文字で足りる（一覧は `project ls`）
+        project: String,
+        /// 移し先の名前か ID の先頭
+        group: Option<String>,
+        /// グループから外す
+        #[arg(long)]
+        none: bool,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1808,6 +1867,76 @@ async fn client_project(
             let human = format!("PJT 枠を外しました：{}", output::short_id(&removed));
             println!("{}", output::pick(out.json, &raw, &human));
         }
+        ProjectCmd::Group(cmd) => client_project_group(cmd, target).await?,
+    }
+    Ok(())
+}
+
+async fn client_project_group(
+    cmd: ProjectGroupCmd,
+    target: &client::Target,
+) -> Result<(), client::ClientError> {
+    match cmd {
+        ProjectGroupCmd::List { out } => {
+            let (groups, raw) = client::project_groups(target).await?;
+            let (projects, _) = client::projects(target).await?;
+            let human = output::render_project_groups(&groups, &projects, home().as_deref());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Add {
+            name,
+            projects,
+            out,
+        } => {
+            let (group, raw) = client::project_group_add(target, &name, &projects).await?;
+            let human = format!(
+                "グループを作りました：{}（{}）",
+                group.name,
+                output::short_id(&group.id.to_string())
+            );
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Rename { group, name, out } => {
+            let id = client::project_group_rename(target, &group, &name).await?;
+            let raw = serde_json::json!({ "renamed": id }).to_string();
+            let human = format!("グループの名前を変えました：{}", name.trim());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Remove { group, out } => {
+            let removed = client::project_group_remove(target, &group).await?;
+            let raw = serde_json::json!({ "removed": removed.id }).to_string();
+            let human = format!(
+                "グループを消しました（中の PJT は残ります）：{}",
+                removed.name
+            );
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Reorder { groups, out } => {
+            let ordered = client::project_group_reorder(target, &groups).await?;
+            let raw = serde_json::json!({ "ids": ordered }).to_string();
+            let human = format!("グループを並べ替えました：{} 個", ordered.len());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Set {
+            project,
+            group,
+            // `group` が無ければ `--none`（clap がどちらか1つを要る）
+            none: _,
+            out,
+        } => {
+            let (id, destination) =
+                client::project_group_set(target, &project, group.as_deref()).await?;
+            let raw = serde_json::json!({
+                "project_id": id,
+                "group_id": destination.as_ref().map(|found| found.id),
+            })
+            .to_string();
+            let human = match destination {
+                Some(found) => format!("PJT をグループ「{}」へ入れました", found.name),
+                None => "PJT をグループから外しました".to_string(),
+            };
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
     }
     Ok(())
 }
@@ -2292,6 +2421,21 @@ mod tests {
         assert!(parsed(&["--harness"]).is_ok());
         assert!(parsed(&["--harness", "--json"]).is_ok());
         assert!(parsed(&["--harnes"]).is_err());
+    }
+
+    #[test]
+    fn 枠の入れ先はグループか_none_のどちらか1つ() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["agentdashboard", "project", "group", "set", "abcd1234"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all)
+        };
+        assert!(parse(&["仕事"]).is_ok());
+        assert!(parse(&["--none"]).is_ok());
+        // `none` は特別な名前ではなく、ただのグループ名
+        assert!(parse(&["none"]).is_ok());
+        assert!(parse(&[]).is_err(), "どちらか1つが要る");
+        assert!(parse(&["仕事", "--none"]).is_err(), "両方は断る");
     }
 
     #[test]

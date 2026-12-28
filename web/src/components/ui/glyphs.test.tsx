@@ -12,6 +12,7 @@ import {
   ExternalLinkGlyph,
   FolderOutGlyph,
   GearGlyph,
+  GroupGlyph,
   InfoGlyph,
   KeyboardGlyph,
   LanAddressGlyph,
@@ -48,6 +49,7 @@ const 印 = {
   EditorOutGlyph: <EditorOutGlyph />,
   BranchGlyph: <BranchGlyph />,
   InfoGlyph: <InfoGlyph />,
+  GroupGlyph: <GroupGlyph />,
 }
 
 /**
@@ -65,7 +67,7 @@ const 太さの例外: Readonly<Record<string, string>> = {
 }
 
 describe('印の作法', () => {
-  it('18 そろっている', () => {
+  it('19 そろっている', () => {
     // 既存4つ＋フェーズ1の5つ＋`PlusGlyph`＋`KeyboardGlyph`＋`ArrowUpGlyph`
     // ＋`ExternalLinkGlyph`＋`LanAddressGlyph`。
     // **`KeyboardGlyph` はここへ足し忘れられていた**（コミットはされていたが、
@@ -78,7 +80,7 @@ describe('印の作法', () => {
     //
     // ＋`FolderOutGlyph`・`EditorOutGlyph`（エクスプローラ・VSCode で開く。
     // サイドバーにエクスプローラで開くボタンが欲しい 設計§7-3）＋`BranchGlyph`＋`InfoGlyph`
-    expect(Object.keys(印)).toHaveLength(18)
+    expect(Object.keys(印)).toHaveLength(19)
   })
 
   it.each(Object.entries(印))('%s が作法どおりに描かれている', (_name, node) => {

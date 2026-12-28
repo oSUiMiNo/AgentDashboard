@@ -126,6 +126,15 @@ interface Options<T extends string> {
   onCommit: (next: readonly T[]) => Promise<string | null> | void
   /** 端で送るスクロール容器と、送る軸。無ければ送らない（設計§15-12） */
   scroller?: Scroller
+  /**
+   * 指がこの並びの外の落とし先に居るか（[`useSectionDrop`](./useSectionDrop)）。
+   *
+   * 真の間は並びの中の入れ替えを戻し、本人は指に付いたまま。そこで離したら並びは確定
+   * せず `onCommit` も呼ばない（行き先は呼び元が扱う）。
+   */
+  away?: (point: Point) => boolean
+  /** 掴んでいる物が `ids` から消えた、または並びごと画面から外れた。`onCommit` は呼ばない */
+  onLost?: () => void
 }
 
 /** 端で送る箱。**呼び元が渡す**——3箇所で箱が違うので、フックは探さない */
@@ -209,6 +218,8 @@ interface Held<T> {
    * 帯の外へ出るか、反対の端の帯へ入れば 0 になり、以後は普通に送る。
    */
   holdBack: { x: number; y: number }
+  /** 並びの外の落とし先に居る */
+  away: boolean
 }
 
 function parseTranslate(value: string): Point {
@@ -313,7 +324,13 @@ export function useReorder<T extends string>({
   ids,
   onCommit,
   scroller,
+  away,
+  onLost,
 }: Options<T>): Reorder<T> {
+  const awayRef = useRef(away)
+  awayRef.current = away
+  const onLostRef = useRef(onLost)
+  onLostRef.current = onLost
   const [dragging, setDragging] = useState<T | null>(null)
   /**
    * 見せる並び。掴んだ瞬間＝`base`（DOM と同じ）、離した後＝仮想の並び、
@@ -417,20 +434,30 @@ export function useReorder<T extends string>({
 
       判定に渡す点は**凍結した座標系へ写した指**（スクロール差分を足す）。
     */
-    const judged = { x: point.x + h.scrollDelta.x, y: point.y + h.scrollDelta.y }
-    const result = dropTarget({
-      rects: h.rects,
-      point: judged,
-      current: h.current,
-      seal: h.seal,
-      heading: headingOf(h.samples, now),
-    })
-    h.seal = result.seal
-    if (result.index === h.current) {
-      return
+    h.away = awayRef.current?.(point) ?? false
+    if (h.away) {
+      if (h.current === h.from) {
+        return
+      }
+      h.placement = h.base.map((_, at) => at)
+      h.current = h.from
+      h.seal = null
+    } else {
+      const judged = { x: point.x + h.scrollDelta.x, y: point.y + h.scrollDelta.y }
+      const result = dropTarget({
+        rects: h.rects,
+        point: judged,
+        current: h.current,
+        seal: h.seal,
+        heading: headingOf(h.samples, now),
+      })
+      h.seal = result.seal
+      if (result.index === h.current) {
+        return
+      }
+      h.placement = moveItem(h.placement, h.current, result.index).slice()
+      h.current = result.index
     }
-    h.placement = moveItem(h.placement, h.current, result.index).slice()
-    h.current = result.index
     /*
       **押しのけられる側の行き先を書く。** DOM は動かさず、凍結した矩形と仮想の並び
       から出した差を `translate` に入れる。滑り方（時間・曲線）は CSS が持つ。
@@ -656,6 +683,10 @@ export function useReorder<T extends string>({
         clearTimeout(諦める予定.current)
       }
       lowerReordering(札)
+      if (held.current !== null) {
+        held.current = null
+        onLostRef.current?.()
+      }
     }
   }, [])
 
@@ -674,6 +705,34 @@ export function useReorder<T extends string>({
       降ろせるなら降ろす()
     }, REORDER_SETTLE_MS)
   }, [降ろせるなら降ろす])
+
+  /** 並びを確定せずに運びを終える */
+  const 運びを捨てる = useCallback(() => {
+    // 滑りを切ってから外し、本人が元の場所へ滑り戻って見えないようにする
+    for (const element of elements.current.values()) {
+      element.dataset.reorderSnap = 'true'
+      element.style.translate = ''
+      element.style.removeProperty('--reorder-swing')
+      void element.offsetWidth
+    }
+    setDragging(null)
+    返事待ち.current = null
+    setShown(null)
+    滑り終わったら降ろす()
+  }, [滑り終わったら降ろす])
+
+  /*
+    **掴んでいる物が `ids` から消えたら、運びをやめる**（別の端末が消した・移した）。
+    その要素ごと外れるので、離した合図は届かない
+  */
+  useEffect(() => {
+    if (dragging === null || ids.includes(dragging)) {
+      return
+    }
+    held.current = null
+    運びを捨てる()
+    onLostRef.current?.()
+  }, [ids, dragging, 運びを捨てる])
 
   /**
    * 手元の並びを捨てて `ids` へ戻す（断られた・諦めた。設計§15-4）。
@@ -785,6 +844,7 @@ export function useReorder<T extends string>({
           scrollLast: scrollOf(scroller?.get() ?? null),
           scrollDelta: { x: 0, y: 0 },
           holdBack: { x: 0, y: 0 },
+          away: false,
         }
         // **掴んだ瞬間に帯の中なら、その帯に居続ける間は送らない**
         if (origin !== undefined && scroller !== undefined) {
@@ -841,6 +901,11 @@ export function useReorder<T extends string>({
         if (h === null) {
           return
         }
+        if (h.away) {
+          // 行き先は別の並び
+          運びを捨てる()
+          return
+        }
         const next = h.placement.map((at) => h.base[at])
         const 動いた = next.some((each, at) => each !== h.base[at])
         // 着地の逆算のために、離した瞬間の見え方を控える。本人は離した瞬間の速度でバネへ
@@ -892,6 +957,7 @@ export function useReorder<T extends string>({
       位置を控える,
       書いたものを外す,
       滑り終わったら降ろす,
+      運びを捨てる,
       元へ戻す,
       追従する,
       判定する,

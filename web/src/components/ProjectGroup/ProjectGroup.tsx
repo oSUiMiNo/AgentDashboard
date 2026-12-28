@@ -22,11 +22,12 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type FocusEvent } from 'react'
 
 import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useGrip } from '@/lib/useGrip'
 import { useOffscreenMark } from '@/lib/useOffscreenMark'
+import { useShownCards, type FocusedCard } from '@/components/PjtGroups/usePjtStates'
 import { 重ねる } from '@/lib/handlers'
 import { usePress } from '@/lib/usePress'
 import { useSettingsStore } from '@/stores/settings'
@@ -36,7 +37,7 @@ import { projectDisplayName } from '@/lib/path'
 import { useProjects } from '@/stores/projects'
 import { SessionTile } from '@/components/SessionTile/SessionTile'
 import { Button } from '@/components/ui/button'
-import { TrashGlyph } from '@/components/ui/glyphs'
+import { ChevronGlyph, TrashGlyph } from '@/components/ui/glyphs'
 import type { CardId, ProjectKind } from '@/lib/protocol'
 import { projectPath } from '@/lib/routes'
 import { PJTを消す, useProjectSessionCount, 枠のセッション } from '@/lib/projectRemove'
@@ -44,6 +45,16 @@ import { sectionText } from '@/lib/sectionText'
 import { useWsStore } from '@/stores/ws'
 import { RemoveConfirm } from './RemoveConfirm'
 import { openPjtPage } from '@/stores/pjtTabs'
+
+/** 畳んだ箱に出すカードの数 */
+export const BOX_CARD_LIMIT = 2
+
+/*
+  箱の並び（`TileGrid`）は「318px 以上を入るだけ並べる」。開いた箱は1行ぶんを使うので、
+  中のカードを同じ列に揃える——列の間 36px は、箱の間 12px と左右の余白 24px の和
+*/
+const OPEN_CARDS =
+  'grid gap-x-9 gap-y-3 grid-cols-[repeat(auto-fill,minmax(min(294px,100%),1fr))]'
 
 interface Props {
   /** `agent_id` かローカルを表す `'local'` */
@@ -165,6 +176,44 @@ export function ProjectGroup({
     onCommit: (next) => 並びを送る(next),
   })
 
+  /*
+    **開き閉めは覚えない。** 箱が小さいのは一覧を短くするためで、開いたままになると
+    戻ってきたときに長いまま残る
+  */
+  const [open, setOpen] = useState(false)
+  const 多い = cards.length > BOX_CARD_LIMIT
+  const 開いた = open && 多い
+  /*
+    **焦点を持つカードは、出す2枚から外さない。** 外すと、打っている名前やメモの面ごと消える
+  */
+  const [focused, setFocused] = useState<FocusedCard | null>(null)
+  const lastFocused = useRef<CardId | null>(null)
+  const picked = useShownCards(order, BOX_CARD_LIMIT, focused)
+  const shown = 開いた ? order : picked
+  const cardOf = (box: Element, node: EventTarget | null) =>
+    node instanceof Element && box.contains(node)
+      ? (node.closest('[data-card-id]')?.getAttribute('data-card-id') ?? null)
+      : null
+  const onCardFocus = (event: FocusEvent) => {
+    // 箱の外へ出した面（メモ）の焦点もここへ届く。開いたカードの物として持ち続ける
+    const card = cardOf(event.currentTarget, event.target) ?? lastFocused.current
+    if (card === null) return
+    lastFocused.current = card
+    setFocused({ card, at: shown.indexOf(card), element: event.target })
+  }
+  const onCardBlur = (event: FocusEvent) => {
+    // 窓を離れただけなら、焦点の要素はそのまま
+    if (document.activeElement === event.target) return
+    // 箱の中の移り先は `onCardFocus` が受ける。先に手放すと、間の描き直しで移り先が消える
+    if (cardOf(event.currentTarget, event.relatedTarget) !== null) return
+    setFocused(null)
+  }
+  // 畳んだ箱は一部しか出ていないので、掴んで並べ替えない
+  const 掴める = 開いた || !多い
+
+  const own = useRef<HTMLElement | null>(null)
+  useOffscreenMark(own)
+
   const [外している, set外している] = useState(false)
   const remove = async () => {
     if (projectId === undefined || 外している) {
@@ -187,9 +236,6 @@ export function ProjectGroup({
     }
   }
 
-  const own = useRef<HTMLElement | null>(null)
-  useOffscreenMark(own)
-
   return (
     <section
       ref={(element) => {
@@ -197,6 +243,8 @@ export function ProjectGroup({
         rootRef?.(element)
       }}
       data-testid="project-group"
+      data-project-id={projectId}
+      data-open={開いた ? 'true' : undefined}
       data-project={project}
       data-host={host}
       data-dragging={dragging ? 'true' : 'false'}
@@ -279,13 +327,13 @@ export function ProjectGroup({
         `transition-colors` から広げているのは、**左端の帯（`box-shadow`）が瞬間で出ると、
         色だけがなめらかに変わって帯だけ飛び出す**ため。
       */
-      className={`cursor-pointer rounded-xl p-3 transition-[color,background-color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
+      className={`flex min-w-0 cursor-pointer flex-col rounded-xl p-3 ${開いた ? 'col-span-full ' : ''}transition-[color,background-color,box-shadow] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${
         押し方.selected
           ? 'bg-select-field hover:bg-select-field-hover shadow-[inset_3px_0_0_var(--select)]'
           : 'bg-frame hover:bg-frame-hover'
       }`}
     >
-      <header className="mb-2 flex items-baseline gap-2">
+      <header className="mb-2 flex items-baseline gap-2 has-data-[testid=spawn-panel]:flex-wrap">
         {/*
           **PJT 専用画面と同じ関数で、フォルダ名だけを出す**（細かい修正 要件14・設計§4-3）。
           同じ規則で同じ番号が付くことが「揃える」の中身で、**別々に実装すると、同じ PJT が
@@ -311,7 +359,8 @@ export function ProjectGroup({
           **押しても掴まない。** `click` を止めるだけでは `pointerdown` が素通りする
         */}
         <div
-          className="shrink-0"
+          // 開いた起動の欄は箱より広いので、次の行に箱の幅で置く。横へはみ出すと隣の箱の下に隠れる
+          className="shrink-0 has-data-[testid=spawn-panel]:order-last has-data-[testid=spawn-panel]:w-full"
           data-no-grab=""
           onClick={(event) => event.stopPropagation()}
         >
@@ -363,14 +412,28 @@ export function ProjectGroup({
           セッションはまだありません。開いて「+」で起こせます。
         </p>
       ) : (
-        <div className="flex flex-wrap gap-3">
+        <div
+          data-testid="pjt-box-cards"
+          /*
+            畳んだ箱で出す2枚が入れ替わると、抜ける側が消える動きの間だけ DOM に残り、
+            箱が3枚ぶんに伸びて下の箱が一度ずれる。3枚目からは描かない
+          */
+          className={
+            開いた
+              ? OPEN_CARDS
+              : // 抜ける途中のカードが残る間は、焦点を持つカードが3枚目になることがある。隠すと焦点が落ちる
+                `flex flex-col gap-3${掴める ? '' : ' [&>*:nth-child(n+3):not(:focus-within)]:hidden'}`
+          }
+          onFocus={onCardFocus}
+          onBlur={onCardBlur}
+        >
           {/* 起動と削除が分かるように出入りだけ動かす（増減はめったに起きない） */}
           <AnimatePresence initial={false}>
-            {order.map((cardId) => (
+            {shown.map((cardId) => (
               <SessionTile
                 key={cardId}
                 cardId={cardId}
-                grab={bind(cardId)}
+                grab={掴める ? bind(cardId) : undefined}
                 reordering={並べ替え中}
                 rootRef={itemRef(cardId)}
                 dragging={掴んでいるカード === cardId}
@@ -378,6 +441,25 @@ export function ProjectGroup({
             ))}
           </AnimatePresence>
         </div>
+      )}
+
+      {多い && (
+        <button
+          type="button"
+          data-testid="pjt-box-more"
+          data-no-grab=""
+          aria-expanded={開いた}
+          className="text-muted-foreground hover:text-foreground hover:bg-muted/40 focus-visible:ring-ring/50 mt-2 flex h-8 items-center gap-1.5 self-start rounded-md px-2 text-xs outline-none focus-visible:ring-3 pointer-coarse:h-11"
+          onClick={(event) => {
+            event.stopPropagation()
+            setOpen(!開いた)
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <ChevronGlyph direction={開いた ? 'up' : 'down'} className="size-3.5" />
+          {開いた ? 'たたむ' : `ほか ${cards.length - BOX_CARD_LIMIT}`}
+        </button>
       )}
     </section>
   )

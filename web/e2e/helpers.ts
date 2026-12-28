@@ -485,7 +485,7 @@ export async function spawnSession(
   // **数える前に、描き終わるのを待つ**のは変わらない。真実は常にサーバ側にあるので、
   // そちらの枚数に追いつくまで待つ（`archiveAll` と同じ理由）
   const beforeIds = await serverCardIds(page)
-  await expect(page.getByTestId('session-tile')).toHaveCount(beforeIds.length)
+  await カードを全部出す(page, beforeIds.length)
 
   const group = await addProject(page, cwd, agentName)
 
@@ -509,7 +509,47 @@ export async function spawnSession(
       `起こしたカードを見分けられません（前: ${beforeIds.length}枚 / 後: ${afterIds.length}枚）`,
     )
   }
-  return page.locator(`[data-testid="session-tile"][data-card-id="${spawned}"]`)
+  const tile = await カードを出す(page, spawned)
+  // 起動の欄は箱の中の次の行に開くので、押した指の下に新しいカードが出る。
+  // 載せたままだと動きが鎮まるので、外へどける
+  await page.mouse.move(0, 0)
+  return tile
+}
+
+/** 一覧に出ているカードが `枚数` になるまで、畳んである所を開く */
+export async function カードを全部出す(page: Page, 枚数: number) {
+  await expect(async () => {
+    await 箱を開く(page)
+    await expect(page.getByTestId('session-tile')).toHaveCount(枚数, { timeout: 1_000 })
+  }).toPass()
+}
+
+/** そのカードが一覧に見えるまで、畳んである所を開く（CLI など、画面の外で起こしたカードにも使う） */
+export async function カードを出す(page: Page, cardId: string): Promise<Locator> {
+  const tile = page.locator(`[data-testid="session-tile"][data-card-id="${cardId}"]`)
+  await expect(async () => {
+    await 箱を開く(page)
+    await expect(tile).toBeAttached({ timeout: 1_000 })
+  }).toPass()
+  // 「ほか N」は起こしたカードと同時に出るので、付いたのを見てからもう一度開く
+  await 箱を開く(page)
+  return tile
+}
+
+/**
+ * 一覧の畳んである所を開く。箱は2枚までしか出さず、未登録のフォルダは初め畳んである
+ * ので、全部のカードを数える手順はここを通る。
+ */
+export async function 箱を開く(page: Page) {
+  const closed = page
+    .locator(
+      '[data-testid="pjt-box-more"][aria-expanded="false"], ' +
+        '[data-section="unregistered"] [data-testid="pjt-group-toggle"][aria-expanded="false"]',
+    )
+    .filter({ visible: true })
+  for (let left = await closed.count(); left > 0; left -= 1) {
+    await closed.first().click()
+  }
 }
 
 /**

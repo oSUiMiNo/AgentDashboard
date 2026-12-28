@@ -13,6 +13,7 @@ import {
   archiveAll,
   expectTerminalToContain,
   openDashboard,
+  カードを出す,
   openSession,
   signInIfAsked,
   spawnSession,
@@ -224,7 +225,7 @@ test('CLI が前段越しの WebSocket でセッションを起こし、指示�
   expect(cardId).toMatch(/^[0-9a-f-]{36}$/)
 
   // ブラウザで同じカードを開く（カードは共有の真実——CLI が作ったものが画面にも居る）
-  const tile = page.locator(`[data-testid="session-tile"][data-card-id="${cardId}"]`)
+  const tile = await カードを出す(page, cardId)
   await expect(tile).toBeVisible()
   await openSession(page, tile)
 
@@ -261,7 +262,7 @@ test('ブラウザ側と PC 側のインスタンスが別でも、CLI から操
   const cardId = spawned.stdout.trim()
   expect(cardId).toMatch(/^[0-9a-f-]{36}$/)
 
-  const tile = page.locator(`[data-testid="session-tile"][data-card-id="${cardId}"]`)
+  const tile = await カードを出す(page, cardId)
   await expect(tile).toBeVisible()
   await openSession(page, tile)
 

@@ -17,10 +17,17 @@
 import { useSyncExternalStore } from 'react'
 import { kindOf } from '@/lib/path'
 import type { ProjectKind, ProjectView } from '@/lib/protocol'
+import { applyProjectGroups, fetchPjtGroups } from '@/stores/projectGroups'
 
 /** 利用者が並べた順（`position`）のまま持つ（並べ替え設計§2-3）。 */
 let projects: ProjectView[] = []
 let settled = false
+/** 線で届いた枠とグループの知らせの回数。取り直しの間に増えたら、読んだ中身は古い */
+let newsCount = 0
+/** いちばん後から始めた `loadProjects` の番号 */
+let latestLoad = 0
+/** 知らせが届き続けるときに、読み直しを打ち切る回数 */
+const RELOAD_LIMIT = 5
 const listeners = new Set<() => void>()
 
 function notify() {
@@ -70,17 +77,29 @@ function settleProjects() {
  * 値は自然に詰まる。ここは値の大小しか見ないので、符号を気にしなくてよい。
  */
 export function upsertProject(project: ProjectView) {
-  const at = projects.findIndex((entry) => entry.id === project.id)
-  const next =
-    at < 0
-      ? [...projects, project]
-      : projects.map((entry) => (entry.id === project.id ? project : entry))
-  projects = [...next].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  upsertProjects([project])
+}
+
+/** 何枚かをまとめて取り込む（`project_groups` の便）。知らせは1回だけ。 */
+export function upsertProjects(list: readonly ProjectView[]) {
+  // `project_groups` の便は枠が空でもここを通るので、数えるのは早く返る前
+  newsCount += 1
+  if (list.length === 0) {
+    return
+  }
+  const byId = new Map(projects.map((entry) => [entry.id, entry]))
+  for (const project of list) {
+    byId.set(project.id, project)
+  }
+  projects = [...byId.values()].sort(
+    (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+  )
   notify()
 }
 
 /** `project_removed` を取り込む。 */
 export function removeProject(projectId: string) {
+  newsCount += 1
   const next = projects.filter((entry) => entry.id !== projectId)
   if (next.length === projects.length) {
     return
@@ -148,18 +167,43 @@ export function hasProject(host: string, path: string, kind?: ProjectKind): bool
   )
 }
 
-/** サーバから枠の一覧を取り直す。 */
+/**
+ * サーバから枠とグループの一覧を取り直す。
+ *
+ * **両方そろってから、続けて取り込む。** 片方だけ先に入ると、空のグループと
+ * グループなしの枠が一瞬描かれる。
+ *
+ * 読んでいる間に知らせが届いたら、古い中身で上書きしないように読み直す（サーバは書けてから
+ * 配るので、読み直した返事には入っている）。呼び出しが重なったら、後から始めた方だけが取り込む。
+ */
 export async function loadProjects(): Promise<void> {
+  const load = ++latestLoad
   try {
-    const response = await fetch('/api/projects')
-    if (!response.ok) {
-      settleProjects()
+    for (let reload = 0; ; reload += 1) {
+      const before = newsCount
+      const [response, groups] = await Promise.all([fetch('/api/projects'), fetchPjtGroups()])
+      const list = response.ok ? ((await response.json()) as ProjectView[]) : null
+      if (load !== latestLoad) {
+        return
+      }
+      if (newsCount !== before && reload < RELOAD_LIMIT) {
+        continue
+      }
+      if (groups !== null) {
+        applyProjectGroups(groups)
+      }
+      if (list === null) {
+        settleProjects()
+        return
+      }
+      applyProjectSnapshot(list)
       return
     }
-    applyProjectSnapshot((await response.json()) as ProjectView[])
   } catch {
     // 読めなくても画面は出す。枠が無い状態＝カードから逆算した箱だけが並ぶ
-    settleProjects()
+    if (load === latestLoad) {
+      settleProjects()
+    }
   }
 }
 

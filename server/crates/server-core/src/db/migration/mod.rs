@@ -19,6 +19,7 @@ mod m20260910_000010_resumed_from;
 mod m20260913_000011_memos;
 mod m20260913_000012_memo_blobs;
 mod m20261130_000013_project_kind;
+mod m20261228_000014_project_groups;
 
 use sea_orm_migration::prelude::*;
 
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260913_000011_memos::Migration),
             Box::new(m20260913_000012_memo_blobs::Migration),
             Box::new(m20261130_000013_project_kind::Migration),
+            Box::new(m20261228_000014_project_groups::Migration),
         ]
     }
 }

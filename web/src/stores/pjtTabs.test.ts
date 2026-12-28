@@ -88,7 +88,7 @@ describe('PJT タブの覚え', () => {
 })
 
 describe('この窓のタブを、よその都合で失わない', () => {
-  const { visit, close, reorder } = usePjtTabs.getState()
+  const { visit, close } = usePjtTabs.getState()
 
   it('ほかの画面が閉じても、見ている物と添付を抱えた物は元の場所に残る。ここで閉じれば消える', () => {
     for (const name of ['a', 'b', 'c', 'd']) visit(tab(name))
@@ -113,11 +113,11 @@ describe('この窓のタブを、よその都合で失わない', () => {
     })
     visit(tab('b'))
     visit(tab('c'))
-    reorder(['c', 'b', 'a'].map((name) => keyOf(tab(name))))
-    expect(names()).toEqual(['c', 'b', 'a'])
+    close(keyOf(tab('b')))
+    expect(names()).toEqual(['a', 'c'])
     full.mockRestore()
     visit(tab('d'))
-    expect(names()).toEqual(['c', 'b', 'a', 'd'])
+    expect(names()).toEqual(['a', 'c', 'd'])
     expect(stored().tabs.map((one: PjtTab) => one.project)).toEqual(names())
   })
 })

@@ -302,6 +302,56 @@ pub fn render_projects(projects: &[protocol::ws::ProjectView], home: Option<&str
     out
 }
 
+/// `project group list` の一覧。グループごとに中の枠を並べ、残りは「グループなし」、
+/// 設定フォルダは固定の「ハーネス」。
+pub fn render_project_groups(
+    groups: &[protocol::ws::ProjectGroupView],
+    projects: &[protocol::ws::ProjectView],
+    home: Option<&str>,
+) -> String {
+    let members = |kind: protocol::ws::ProjectKind, group: Option<uuid::Uuid>| -> Vec<String> {
+        projects
+            .iter()
+            .filter(|view| view.kind == kind && view.group_id == group)
+            .map(|view| {
+                format!(
+                    "  {:<9} {}",
+                    short_id(&view.id.to_string()),
+                    fold_home(&view.path, home)
+                )
+            })
+            .collect()
+    };
+    let harness = members(protocol::ws::ProjectKind::Harness, None);
+    if groups.is_empty() && harness.is_empty() {
+        return "グループはありません".to_string();
+    }
+    let mut lines = Vec::new();
+    for group in groups {
+        let inside = members(protocol::ws::ProjectKind::Project, Some(group.id));
+        lines.push(format!(
+            "{} {}（{}）",
+            short_id(&group.id.to_string()),
+            group.name,
+            inside.len()
+        ));
+        lines.extend(inside);
+    }
+    for (name, rest) in [
+        (
+            server_core::project_groups::UNGROUPED_NAME,
+            members(protocol::ws::ProjectKind::Project, None),
+        ),
+        (server_core::project_groups::HARNESS_GROUP_NAME, harness),
+    ] {
+        if !rest.is_empty() {
+            lines.push(format!("{name}（{}）", rest.len()));
+            lines.extend(rest);
+        }
+    }
+    lines.join("\n")
+}
+
 /// `notice ls` の一覧（トーストとベル設計§7）。
 ///
 /// **未読に印を付ける。** 画面のバッジに当たるものが CLI には無いので、
@@ -776,6 +826,7 @@ mod tests {
             created_at: 0,
             position: 0,
             kind,
+            group_id: None,
         };
         let table = render_projects(
             &[

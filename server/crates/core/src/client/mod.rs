@@ -2121,6 +2121,204 @@ pub async fn project_reorder(
     Ok(resolved)
 }
 
+/// `project group list`（`GET /api/project-groups`）。
+pub async fn project_groups(
+    target: &Target,
+) -> Result<(Vec<protocol::ws::ProjectGroupView>, String), ClientError> {
+    http::fetch_as(target, "/api/project-groups").await
+}
+
+/// `project group add`（`POST /api/project-groups`）。
+pub async fn project_group_add(
+    target: &Target,
+    name: &str,
+    projects_to_add: &[String],
+) -> Result<(protocol::ws::ProjectGroupView, String), ClientError> {
+    let mut ids = Vec::with_capacity(projects_to_add.len());
+    if !projects_to_add.is_empty() {
+        let (list, _) = projects(target).await?;
+        for prefix in projects_to_add {
+            ids.push(resolve_grouped_project(&list, prefix)?.id);
+        }
+    }
+    let body = serde_json::json!({ "name": name, "project_ids": ids }).to_string();
+    let raw = write_ok(
+        target,
+        "POST",
+        "/api/project-groups",
+        Some(http::Payload::json(body)),
+    )
+    .await?;
+    let parsed = serde_json::from_str(&raw).map_err(|err| ClientError::Refused {
+        status: 200,
+        message: format!("追加の応答を読めません（{err}）"),
+    })?;
+    Ok((parsed, raw))
+}
+
+/// `project group rename`（`PUT /api/project-groups/{id}`）。
+pub async fn project_group_rename(
+    target: &Target,
+    group: &str,
+    name: &str,
+) -> Result<uuid::Uuid, ClientError> {
+    let (groups, _) = project_groups(target).await?;
+    let id = resolve_group(&groups, group)?.id;
+    let body = serde_json::json!({ "name": name }).to_string();
+    write_ok(
+        target,
+        "PUT",
+        &format!("/api/project-groups/{id}"),
+        Some(http::Payload::json(body)),
+    )
+    .await?;
+    Ok(id)
+}
+
+/// `project group remove`（`DELETE /api/project-groups/{id}`）。中の PJT は残る。
+pub async fn project_group_remove(
+    target: &Target,
+    group: &str,
+) -> Result<protocol::ws::ProjectGroupView, ClientError> {
+    let (groups, _) = project_groups(target).await?;
+    let found = resolve_group(&groups, group)?.clone();
+    write_ok(
+        target,
+        "DELETE",
+        &format!("/api/project-groups/{}", found.id),
+        None,
+    )
+    .await?;
+    Ok(found)
+}
+
+/// `project group set`（`PUT /api/projects/layout`）。PJT 1つを移し先の末尾へ置く。
+///
+/// `group` が `None` ならグループから外す。戻り値は移した枠の ID と移し先。
+pub async fn project_group_set(
+    target: &Target,
+    project: &str,
+    group: Option<&str>,
+) -> Result<(uuid::Uuid, Option<protocol::ws::ProjectGroupView>), ClientError> {
+    let (list, _) = projects(target).await?;
+    let id = resolve_grouped_project(&list, project)?.id;
+    let destination = match group {
+        None => None,
+        Some(spec) => {
+            let (groups, _) = project_groups(target).await?;
+            Some(resolve_group(&groups, spec)?.clone())
+        }
+    };
+    send_layout(
+        target,
+        &server_core::project_groups::LayoutOp::Move {
+            project_ids: vec![id],
+            group_id: destination.as_ref().map(|found| found.id),
+        },
+    )
+    .await?;
+    Ok((id, destination))
+}
+
+/// `project group reorder`（`PUT /api/projects/layout`）。名指したグループをこの順で先頭へ。
+pub async fn project_group_reorder(
+    target: &Target,
+    specs: &[String],
+) -> Result<Vec<uuid::Uuid>, ClientError> {
+    let (groups, _) = project_groups(target).await?;
+    let ids = specs
+        .iter()
+        .map(|spec| resolve_group(&groups, spec).map(|group| group.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    send_layout(
+        target,
+        &server_core::project_groups::LayoutOp::Groups {
+            group_ids: ids.clone(),
+        },
+    )
+    .await?;
+    Ok(ids)
+}
+
+async fn send_layout(
+    target: &Target,
+    op: &server_core::project_groups::LayoutOp,
+) -> Result<(), ClientError> {
+    let body = serde_json::to_string(op).expect("操作は必ず JSON にできる");
+    write_ok(
+        target,
+        "PUT",
+        "/api/projects/layout",
+        Some(http::Payload::json(body)),
+    )
+    .await?;
+    Ok(())
+}
+
+/// グループへ入れる・外す枠を、ID の前方一致で引く。設定フォルダの枠は断る。
+fn resolve_grouped_project<'a>(
+    list: &'a [protocol::ws::ProjectView],
+    prefix: &str,
+) -> Result<&'a protocol::ws::ProjectView, ClientError> {
+    let ids: Vec<String> = list.iter().map(|view| view.id.to_string()).collect();
+    let found = &list[pick_by_prefix(prefix, &ids, "PJT 枠", "project ls")?];
+    if found.kind == protocol::ws::ProjectKind::Harness {
+        return Err(ClientError::Refused {
+            status: 400,
+            message: "設定フォルダはグループに入れられません".to_string(),
+        });
+    }
+    Ok(found)
+}
+
+/// グループを、名前の完全一致か ID の前方一致で引く。
+fn resolve_group<'a>(
+    groups: &'a [protocol::ws::ProjectGroupView],
+    spec: &str,
+) -> Result<&'a protocol::ws::ProjectGroupView, ClientError> {
+    let fixed = server_core::project_groups::HARNESS_GROUP_NAME;
+    if spec == fixed {
+        return Err(ClientError::Refused {
+            status: 400,
+            message: format!(
+                "「{fixed}」は固定のグループです。入る枠は種類で決まり、名前を変える・消す・\
+                 入れる・外すはできません"
+            ),
+        });
+    }
+    if let Some(found) = groups.iter().find(|group| group.name == spec) {
+        return Ok(found);
+    }
+    let ids: Vec<String> = groups.iter().map(|group| group.id.to_string()).collect();
+    pick_by_prefix(spec, &ids, "グループ", "project group list").map(|at| &groups[at])
+}
+
+fn pick_by_prefix(
+    prefix: &str,
+    ids: &[String],
+    what: &str,
+    list_command: &str,
+) -> Result<usize, ClientError> {
+    let borrowed: Vec<&str> = ids.iter().map(String::as_str).collect();
+    match output::resolve_prefix(prefix, &borrowed) {
+        Ok(id) => Ok(borrowed
+            .iter()
+            .position(|each| *each == id)
+            .expect("解けた ID は一覧にある")),
+        Err(output::PrefixError::Empty) => Err(空の識別子(what)),
+        Err(output::PrefixError::NotFound) => Err(ClientError::Refused {
+            status: 404,
+            message: format!(
+                "`{prefix}` に当たる{what}は見つかりません。一覧は `agentdashboard {list_command}`"
+            ),
+        }),
+        Err(output::PrefixError::Ambiguous(hits)) => Err(ClientError::Refused {
+            status: 409,
+            message: format!("`{prefix}` に当たる{what}が {} 件あります", hits.len()),
+        }),
+    }
+}
+
 /// `session reorder`（`PUT /api/sessions/order`）。**1つの枠の中だけ**を丸ごと送る。
 ///
 /// 枠を名指すのは、**枠をまたいだ移動をやらない**ため（要件の「やらないこと」）。

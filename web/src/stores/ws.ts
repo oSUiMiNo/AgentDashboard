@@ -90,7 +90,8 @@ import {
   setCardError,
   upsertSession,
 } from '@/stores/sessions'
-import { loadProjects, removeProject, upsertProject } from '@/stores/projects'
+import { loadProjects, removeProject, upsertProject, upsertProjects } from '@/stores/projects'
+import { applyProjectGroups } from '@/stores/projectGroups'
 import {
   markAllRead,
   pushBrowserNotice,
@@ -1133,6 +1134,11 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'project_removed':
       removeProject(message.project_id)
+      break
+    case 'project_groups':
+      // 同じ同期の中で続けて入れるので、画面は両方そろった姿だけを描く
+      applyProjectGroups(message.groups)
+      upsertProjects(message.projects ?? [])
       break
     case 'notice_created':
       // **記録に載ったもの。** 未読の数はサーバが数えたぶんを使う（設計§6-1）

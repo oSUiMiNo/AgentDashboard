@@ -155,7 +155,7 @@ test('枠をマウスで掴んで並べ替えられる', async ({ page }) => {
   // **保存の返事を待つ相手を先に用意する。** 離した瞬間に手元の並びが見えるので
   // （設計§15-4）、画面の並びだけ見て読み直すと、まだ送っている途中の PUT を
   // 読み直しで打ち切ることがある（通しで1回落ちた）
-  const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/order'))
+  const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
   // **枠の余白を掴む。** 中心はカードなので、そちらを掴んでしまう
   await マウスで運ぶ(
     page,

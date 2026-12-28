@@ -12,6 +12,7 @@ pub mod memo_blobs;
 pub mod memos;
 pub mod notices;
 pub mod pairing_tokens;
+pub mod project_groups;
 pub mod projects;
 pub mod session_branches;
 pub mod session_nicknames;

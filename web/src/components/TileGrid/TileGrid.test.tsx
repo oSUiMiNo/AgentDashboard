@@ -21,6 +21,7 @@ import { clearAppNotices, getAppNotices } from '@/stores/appNotices'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
+import { forgetSectionCollapse, setSectionCollapsed } from '@/stores/sectionCollapse'
 import { clearSelection, getSelection, toggleSelect } from '@/stores/selection'
 import { remoteAgent, settingsFixture } from '@/test/fixtures'
 
@@ -94,6 +95,10 @@ function renderGrid() {
 
 beforeEach(() => {
   clearSessions()
+  // 見本のカードは未登録のフォルダに居るので、初めは畳んである区切りを開いておく
+  localStorage.clear()
+  forgetSectionCollapse()
+  setSectionCollapsed('home', 'unregistered', false)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
     return 0

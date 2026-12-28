@@ -38,6 +38,7 @@ import { SessionView } from '@/components/SessionView/SessionView'
 import { SettingsPage } from '@/components/Settings/SettingsPage'
 import { TileGrid } from '@/components/TileGrid/TileGrid'
 import { ProjectAdd } from '@/components/ProjectAdd/ProjectAdd'
+import { GroupCreateButton } from '@/components/PjtGroups/GroupMenus'
 import { SectionSwitch } from '@/components/SectionSwitch/SectionSwitch'
 import { RoamLayer } from '@/components/RoamLayer/RoamLayer'
 import { report } from '@/lib/clientLogs'
@@ -627,7 +628,8 @@ function HomePage({ section }: { section: ProjectKind }) {
       // **並べ替えの端で送る箱**（並べ替え設計§15-12）。`overflow-anchor: none` は、並びが
       // 変わるとスクロール固定が位置を動かして指の位置の計算と干渉するため
       data-scroll-box="home"
-      className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
+      // 左右の余白は、落とし先の面が箱の外へ出る場所（外へ寄せたぶん内へ戻すので、中身は動かない）
+      className="-mx-1.5 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1.5 [overflow-anchor:none]"
     >
       {/*
         **場**（カード設計§9-7-5）。一覧の中身を包む in-flow のラッパで、
@@ -646,7 +648,8 @@ function HomePage({ section }: { section: ProjectKind }) {
       <div data-roam-field className="relative flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <SectionSwitch />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            {section === 'project' && <GroupCreateButton />}
             <ProjectAdd key={section} kind={section} disabled={status !== 'open'} />
           </div>
         </div>

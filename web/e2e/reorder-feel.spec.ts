@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { archiveAll, openDashboard, spawnSession, WORK_DIR } from './helpers'
+import { archiveAll, openDashboard, spawnSession, WORK_DIR, 箱を開く } from './helpers'
 import {
   カード,
   カードの並び,
@@ -83,10 +83,12 @@ test('1歩で書き換わるのは、隣の1枚だけ', async ({ page }) => {
   await 書き換えを数え始める(カード(page, ids[2]), '隣の隣')
 
   const 握り = await 掴む(page, await 中心(本人))
-  // 隙間の真ん中（本人の右端＋6px）を少し越える。**隣と入れ替わるが、隣の隣は関係ない**
+  // 隣との隙間の真ん中を少し越える。**隣と入れ替わるが、隣の隣は関係ない**
   const box = await 本人.boundingBox()
-  if (!box) throw new Error('位置が取れません')
-  await フレームごとに運ぶ(page, 握り, { x: 握り.x + box.width / 2 + 12, y: 握り.y }, 8)
+  const 隣の箱 = await カード(page, ids[1]).boundingBox()
+  if (!box || !隣の箱) throw new Error('位置が取れません')
+  const 隙間 = 隣の箱.x - (box.x + box.width)
+  await フレームごとに運ぶ(page, 握り, { x: 握り.x + (box.width + 隙間) / 2 + 6, y: 握り.y }, 8)
   await expect(async () => {
     expect(await 書き換えの数(page, '隣')).toBeGreaterThan(0)
   }).toPass()
@@ -349,11 +351,15 @@ test('帯の「前へ」で並びが変わり、読み上げの文言が出る',
   // 覚えている（読み直しても残る）
   await page.reload()
   await openDashboard(page)
-  await expect.poll(() => カードの並び(page.getByTestId('project-group').first())).toEqual([
-    ids[0],
-    ids[2],
-    ids[1],
-  ])
+  // 箱を開いたことは覚えないので、読み直した後は開いてから順を読む
+  await expect(async () => {
+    await 箱を開く(page)
+    expect(await カードの並び(page.getByTestId('project-group').first())).toEqual([
+      ids[0],
+      ids[2],
+      ids[1],
+    ])
+  }).toPass()
 })
 
 test('キーボードだけで、選んで動かして開ける', async ({ page }) => {

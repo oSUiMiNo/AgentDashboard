@@ -2744,6 +2744,171 @@ async fn 他人の枠は並べ替えられない() {
 }
 
 #[tokio::test]
+async fn 他人のグループと枠は_グループの口から見えず触れない() {
+    for backend in common::backends("tenancy-project-groups").await {
+        let arena = Arena::start(backend.db.clone()).await;
+        let (mine, _mine_agent) = arena.tenant("わたし").await;
+        let (theirs, _their_agent) = arena.tenant("よそのひと").await;
+        let browser = arena.browser(&mine).await;
+
+        let ours = server_core::db::projects::add(&backend.db, mine.account_id, None, "/mine", 1)
+            .await
+            .expect("自分の枠を作れること");
+        let their_project =
+            server_core::db::projects::add(&backend.db, theirs.account_id, None, "/theirs", 2)
+                .await
+                .expect("よその枠を作れること");
+        let our_group =
+            server_core::db::project_groups::create(&backend.db, mine.account_id, "じぶん", &[], 1)
+                .await
+                .expect("書けること")
+                .expect("作れること");
+        let their_group = server_core::db::project_groups::create(
+            &backend.db,
+            theirs.account_id,
+            "よそ",
+            &[their_project.id],
+            1,
+        )
+        .await
+        .expect("書けること")
+        .expect("作れること");
+
+        // ① 一覧に他人のグループは出ない
+        let (status, body) = browser.get("/api/project-groups").await;
+        assert_eq!(status, 200);
+        let listed: Vec<serde_json::Value> = serde_json::from_str(&body).expect("読めること");
+        assert_eq!(listed.len(), 1, "[{}] 実際: {body}", backend.name);
+        assert_eq!(listed[0]["name"], "じぶん");
+
+        // ② 他人のものへの操作は、知らないものと同じ 404・同じ文
+        let move_to = |group: Uuid, project: Uuid| {
+            serde_json::json!({ "op": "move", "project_ids": [project], "group_id": group })
+                .to_string()
+        };
+        let rename = serde_json::json!({ "name": "のっとり" }).to_string();
+        let asks = |group: Uuid, project: Uuid| {
+            vec![
+                (
+                    "PUT",
+                    format!("/api/project-groups/{group}"),
+                    Some(rename.clone()),
+                ),
+                ("DELETE", format!("/api/project-groups/{group}"), None),
+                (
+                    "POST",
+                    "/api/project-groups".to_string(),
+                    Some(
+                        serde_json::json!({ "name": "混ぜる", "project_ids": [project] })
+                            .to_string(),
+                    ),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(move_to(group, ours.id)),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(move_to(our_group.id, project)),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(
+                        serde_json::json!({
+                            "op": "order", "group_id": group, "project_ids": [ours.id],
+                        })
+                        .to_string(),
+                    ),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(
+                        serde_json::json!({
+                            "op": "order", "group_id": null, "project_ids": [project],
+                        })
+                        .to_string(),
+                    ),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(serde_json::json!({ "op": "groups", "group_ids": [group] }).to_string()),
+                ),
+            ]
+        };
+        let foreign = asks(their_group.id, their_project.id);
+        let unknown = asks(Uuid::new_v4(), Uuid::new_v4());
+        for ((method, path, body), (_, unknown_path, unknown_body)) in
+            foreign.into_iter().zip(unknown)
+        {
+            let refused = browser.request(method, &path, body.as_deref()).await;
+            assert_eq!(
+                refused.0, 404,
+                "[{}] {method} {path} が他人のものに届いた",
+                backend.name
+            );
+            assert_eq!(
+                browser
+                    .request(method, &unknown_path, unknown_body.as_deref())
+                    .await,
+                refused,
+                "[{}] {method} {path}: 他人のものと知らないものを言い分けている",
+                backend.name
+            );
+        }
+
+        // ③ 相手も自分も無傷であること
+        let groups = server_core::db::project_groups::list(&backend.db, theirs.account_id)
+            .await
+            .expect("読めること");
+        assert_eq!(groups, vec![their_group.clone()], "[{}]", backend.name);
+        let still =
+            server_core::db::projects::get(&backend.db, theirs.account_id, their_project.id)
+                .await
+                .expect("読めること")
+                .expect("残っていること");
+        assert_eq!(still.group_id, Some(their_group.id), "[{}]", backend.name);
+        assert_eq!(still.position, their_project.position);
+        let groups = server_core::db::project_groups::list(&backend.db, mine.account_id)
+            .await
+            .expect("読めること");
+        assert_eq!(groups, vec![our_group.clone()], "[{}]", backend.name);
+
+        // ④ 正当な側では通ること。名前の重なりはアカウントの中だけで見る
+        let create = serde_json::json!({ "name": "よそ", "project_ids": [ours.id] }).to_string();
+        let (status, body) = browser
+            .request("POST", "/api/project-groups", Some(&create))
+            .await;
+        assert_eq!(status, 200, "[{}] {body}", backend.name);
+        let made: serde_json::Value = serde_json::from_str(&body).expect("読めること");
+        let made = made["id"].as_str().expect("ID があること").to_string();
+        let layout = serde_json::json!({ "op": "groups", "group_ids": [made] }).to_string();
+        for (method, path, body) in [
+            ("PUT", "/api/projects/layout".to_string(), Some(layout)),
+            (
+                "PUT",
+                format!("/api/project-groups/{}", our_group.id),
+                Some(rename.clone()),
+            ),
+            (
+                "DELETE",
+                format!("/api/project-groups/{}", our_group.id),
+                None,
+            ),
+        ] {
+            let (status, text) = browser.request(method, &path, body.as_deref()).await;
+            assert_eq!(status, 204, "[{}] {method} {path}: {text}", backend.name);
+        }
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn 他人のカードは並べ替えられない() {
     // カードの並びは**枠の中で閉じている**ので、宛先の枠を要求の側で名指しする。
     // 自分の枠を名指しても、そこに居ないカード（＝他人のカード）は通らないこと

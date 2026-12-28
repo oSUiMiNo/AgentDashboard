@@ -315,7 +315,7 @@ async fn owns_agent(
         .is_some())
 }
 
-fn to_view(row: &entity::projects::Model) -> ProjectView {
+pub(crate) fn to_view(row: &entity::projects::Model) -> ProjectView {
     ProjectView {
         id: row.id,
         host: match db::projects::from_column(row.agent_id) {
@@ -326,10 +326,11 @@ fn to_view(row: &entity::projects::Model) -> ProjectView {
         created_at: row.created_at,
         position: row.position,
         kind: ProjectKind::from_column(&row.kind),
+        group_id: row.group_id,
     }
 }
 
-fn unavailable(err: sea_orm::DbErr) -> (StatusCode, String) {
+pub(crate) fn unavailable(err: sea_orm::DbErr) -> (StatusCode, String) {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         format!("記録に繋がりません: {err}"),
@@ -358,6 +359,7 @@ mod tests {
             created_at: 1,
             position: 0,
             kind: ProjectKind::Project.as_str().to_string(),
+            group_id: None,
         };
         assert_eq!(to_view(&remote).host, agent.to_string());
 

@@ -895,9 +895,11 @@ fn main() {
             image_turns += 1;
             let images = std::mem::take(&mut pending_images);
             // 本物の記録は、貼った場所がパスではなく `[Image #N]` のチップになる
-            let text = images.iter().fold(line.to_string(), |text, (number, path)| {
-                text.replace(path.as_str(), &format!("[Image #{number}]"))
-            });
+            let text = images
+                .iter()
+                .fold(line.to_string(), |text, (number, path)| {
+                    text.replace(path.as_str(), &format!("[Image #{number}]"))
+                });
             append_image_turn(&injected, &text, &images, image_turns);
             // **書いただけでは読まれない。** 本物はターンの終わりにフックを撃ち、
             // それがセッションホストに履歴を読ませる契機になる（初期実装§5）。
