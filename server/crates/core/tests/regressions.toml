@@ -3658,7 +3658,8 @@ gate        = "unit"
 tests       = [
   { file = "web/src/components/MemoPane/MemoPane.test.tsx", name = "3つのボタンは、マウスは押した瞬間に1回だけ、キーと読み上げの押しでも効く" },
   { file = "web/src/components/ReorderHandle/ReorderHandle.test.tsx", name = "つまみに焦点があるとき、矢印で1つずつ動き、修飾キーつきでは動かない。押すと選ぶ" },
-  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "キーで入った行は、Delete で閉じて次の行へ焦点が移り、Ctrl+Shift+↑↓ で並びを変え、Home と End で端へ行く" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "Delete で画面を閉じる。残る行では焦点もそのまま、消える行では次の行へ。Home と End で端へ" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "Ctrl+Shift+↑↓ で、行は区切りの中を、見出しはグループどうしを動かし、焦点が付いていく" },
   { file = "web/src/components/ProjectFiles/FilesResizer.test.tsx", name = "焦点を置いて ←→ を押すと、16px ずつ変わって、その場で覚える" },
 ]
 breaks_when = "pressable.ts のキーの押しの分岐・ReorderHandle.tsx の ArrowRight と ArrowDown・PjtTabStrip.tsx の ArrowUp と ArrowDown・FilesResizer.tsx の ArrowRight を、それぞれ効かなくすると、名指しの試験がそれぞれ落ちる"
