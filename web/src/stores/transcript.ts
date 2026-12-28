@@ -173,6 +173,8 @@ export interface QueuedMoreRow {
   id: string
   /** 出さなかった件数 */
   count: number
+  /** 出さなかった中に、人の指示が在るか */
+  asked: boolean
 }
 
 /**
@@ -1165,16 +1167,20 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     }
     // **積み終えたあとに、待ちを足す。** ここが「常にいちばん下」の実体である
     if (queued.length > 0) {
-      for (const queuedId of queued.slice(0, MAX_QUEUED_ROWS)) {
-        emitNormal(queuedId, depth, scopeFor(queuedId))
+      const asked = queued.filter((id) => isAsked(state, id))
+      const rest = queued.filter((id) => !isAsked(state, id))
+      const shown = new Set([...asked, ...rest].slice(0, MAX_QUEUED_ROWS))
+      for (const queuedId of queued) {
+        if (shown.has(queuedId)) emitNormal(queuedId, depth, scopeFor(queuedId))
       }
-      const 残り = queued.length - MAX_QUEUED_ROWS
+      const 残り = queued.length - shown.size
       if (残り > 0) {
         flushRun()
         const row: QueuedMoreRow = {
           kind: 'queued-more',
           id: `${QUEUED_MORE_PREFIX}${queued[0]}`,
           count: 残り,
+          asked: asked.length > MAX_QUEUED_ROWS,
         }
         rows.push(row)
         remember(row)
@@ -2045,6 +2051,11 @@ export function queuedTexts(cardId: CardId): string[] {
   return texts
 }
 
+function isAsked(state: CardState, id: string): boolean {
+  const node = state.byId.get(id)?.node
+  return node?.kind === 'queued_message' && !isMachine(node)
+}
+
 export function queuedItems(cardId: CardId): { id: string; text: string }[] {
   const state = cards.get(cardId)
   if (!state) {
@@ -2078,14 +2089,16 @@ export function onQueuedChange(cardId: CardId, listener: () => void): () => void
 }
 
 export function queuedTailIdOf(rows: readonly FlatRow[]): string | null {
-  const last = rows[rows.length - 1]
-  if (!last) {
-    return null
+  for (let at = rows.length - 1; at >= 0; at--) {
+    const row = rows[at]!
+    if (row.kind === 'queued-more') {
+      if (row.asked) return row.id
+      continue
+    }
+    if (row.kind !== 'node' || row.node.kind !== 'queued_message') return null
+    if (!isMachine(row.node)) return row.id
   }
-  if (last.kind === 'queued-more') {
-    return last.id
-  }
-  return last.kind === 'node' && last.node.kind === 'queued_message' ? last.id : null
+  return null
 }
 
 export function useQueuedTail(cardId: CardId): string | null {

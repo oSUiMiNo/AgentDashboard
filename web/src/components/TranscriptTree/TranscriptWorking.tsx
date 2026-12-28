@@ -29,7 +29,7 @@ export function TranscriptWorking({ status }: { status: SessionStatus }) {
         <i />
         <i />
       </span>
-      <span className="transcript-working-label">{statusLabel(status)}</span>
+      <span className="sr-only">{statusLabel(status)}</span>
     </div>
   )
 }

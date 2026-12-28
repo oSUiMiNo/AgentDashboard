@@ -1,11 +1,7 @@
 .transcript-working {
   display: flex;
   align-items: center;
-  gap: 8px;
   padding: 0 12px;
-  color: var(--working-ink);
-  font-size: 12px;
-  letter-spacing: 0.04em;
   --run-period: 0.4286s;
 }
 
@@ -65,11 +61,8 @@
 }
 
 @media (forced-colors: active) {
-  .transcript-working-run {
-    display: none;
-  }
-
-  .transcript-working {
-    color: CanvasText;
+  .transcript-working-run i {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }

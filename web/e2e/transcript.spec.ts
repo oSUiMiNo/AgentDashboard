@@ -2590,7 +2590,8 @@ test('作業中のあいだだけ、履歴のいちばん下に走る人が出�
   await showTranscript(page)
   const 走る人 = page.getByTestId('transcript-working')
   await expect(走る人).toBeVisible(届くまで)
-  await expect(走る人).toContainText('作業中')
+  const 字 = (await 走る人.getByText('作業中').boundingBox())!
+  expect(字.width * 字.height, '絵だけを出し、言葉は読み上げにだけ渡す').toBeLessThanOrEqual(1)
 
   const 箱 = (await page.getByTestId('transcript-tree').boundingBox())!
   const 人 = (await 走る人.boundingBox())!

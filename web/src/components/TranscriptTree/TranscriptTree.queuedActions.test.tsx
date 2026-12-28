@@ -78,6 +78,22 @@ describe('待ちの行の操作（構造化ビュー強化 設計§4-1）', () =
     await waitFor(() => expect(screen.getAllByTestId('queued-actions')).toHaveLength(1))
   })
 
+  it('自分の指示の後ろに完了の知らせが待っていても、操作は自分の指示のすぐ下に付く', async () => {
+    await 描く([発言, 待ち('あとで頼む', 0), 待ち(完了の知らせ, 1)], 3)
+    const 行 = screen.getAllByTestId('transcript-row').filter((row) => row.dataset.kind === 'queued_message')
+    expect(within(行[0]).queryByTestId('queued-actions')).not.toBeNull()
+    expect(within(行[1]).queryByTestId('queued-actions')).toBeNull()
+  })
+
+  it('知らせが上限を超えて待っていても、自分の指示は「ほか N 件」に隠れず、操作はその下に付く', async () => {
+    await 描く([発言, ...[0, 1, 2, 3].map((n) => 待ち(完了の知らせ, n)), 待ち('あとで頼む', 4)], 5)
+    const 行 = screen.getAllByTestId('transcript-row')
+    expect(行.map((row) => row.dataset.kind).slice(1)).toEqual(['queued_message', 'queued_message', 'queued_message', 'queued-more'])
+    expect(within(行[3]).queryByTestId('queued-actions')).not.toBeNull()
+    expect(行[3]).toHaveTextContent('あとで頼む')
+    expect(within(行[4]).queryByTestId('queued-actions')).toBeNull()
+  })
+
   it('待ちが複数でも、操作は1か所だけ（いちばん下の待ちの行）', async () => {
     await 描く([発言, 待ち('一つ目', 0), 待ち('二つ目', 1)], 3)
     expect(screen.getAllByTestId('queued-actions')).toHaveLength(1)

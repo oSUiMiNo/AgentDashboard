@@ -96,6 +96,24 @@ test('長い指示を書いても、入力欄は画面の4割で止まり、中�
   await expect(page.getByTestId('composer-send')).toBeInViewport()
 })
 
+test('高い窓でも、入力欄は15行で止まり、16行目からは中でスクロールする', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1100 })
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  const input = page.getByTestId('composer-input')
+  const 測る = async (行: number) => {
+    await input.fill(Array.from({ length: 行 }, (_, i) => `${i + 1}行目`).join('\n'))
+    return input.evaluate((el) => {
+      const 形 = getComputedStyle(el)
+      const 中 = el.clientHeight - parseFloat(形.paddingTop) - parseFloat(形.paddingBottom)
+      return { 行: 中 / parseFloat(形.lineHeight), 溢れ: el.scrollHeight - el.clientHeight }
+    })
+  }
+  expect(await 測る(15)).toEqual({ 行: 15, 溢れ: 0 })
+  expect(await 測る(16)).toEqual({ 行: 15, 溢れ: 20 })
+  expect((await 測る(60)).行).toBe(15)
+})
+
 test('終了したセッションでは指示を送れない', async ({ page }) => {
   await openDashboard(page)
   const tile = await spawnSession(page)

@@ -1,4 +1,4 @@
-import { act, render, waitFor } from '@testing-library/react'
+import { act, render, waitFor, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionMeta, SessionStatus, TreeNode } from '@/lib/protocol'
 import { applySessionSnapshot, clearSessions, upsertSession } from '@/stores/sessions'
@@ -72,10 +72,11 @@ async function 置く(status: SessionStatus, 件数 = 1) {
 const 走る人 = () => document.querySelector('[data-testid="transcript-working"]')
 
 describe('作業中の走る人（修正ラッシュ_2026-1206-0342 要望17）', () => {
-  it('作業中は、履歴のいちばん下に走る人と「作業中」が出る', async () => {
+  it('作業中は、履歴のいちばん下に走る人だけが出る。言葉は読み上げにだけ渡す', async () => {
     await 置く({ kind: 'working' })
     expect(走る人()).not.toBeNull()
-    expect(走る人()).toHaveTextContent('作業中')
+    expect(走る人()).toHaveAttribute('role', 'status')
+    expect(screen.getByText('作業中')).toHaveClass('sr-only')
     expect(走る人()?.querySelectorAll('.transcript-working-run i')).toHaveLength(3)
     expect(走る人()).not.toHaveAttribute('data-slow')
   })
