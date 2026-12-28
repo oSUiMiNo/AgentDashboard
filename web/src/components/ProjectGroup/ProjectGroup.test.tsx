@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { ProjectGroup } from './ProjectGroup'
 import type { SessionMeta } from '@/lib/protocol'
 import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
+import { resetSeenSessions } from '@/stores/seenSessions'
 import { clearSelection, getSelection, toggleSelect } from '@/stores/selection'
 
 /**
@@ -616,5 +617,90 @@ describe('ProjectGroup の中クリック', () => {
     expect(fireEvent.mouseDown(screen.getByTestId('project-group'), { button: 1 })).toBe(
       false,
     )
+  })
+})
+
+describe('焦点を持つカードは、出す2枚から外さない', () => {
+  const tiles = () => screen.queryAllByTestId('tile-shell').map((each) => each.dataset.cardId)
+  const tile = (id: string) =>
+    screen.getAllByTestId('tile-shell').find((each) => each.dataset.cardId === id) as HTMLElement
+  const three = (ask: string | null, more: Partial<SessionMeta> = {}): SessionMeta[] =>
+    ['a', 'b', 'c'].map((id, position) => ({
+      ...meta(id),
+      ...more,
+      position,
+      status: { kind: id === ask ? 'waiting_permission' : 'working' },
+    }))
+  // 抜ける側が消える動きを待つ
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 500)))
+  const becomeAsk = async (more: Partial<SessionMeta> = {}) => {
+    act(() => applySessionSnapshot(three('c', more)))
+    await settle()
+  }
+  const rename = async (id: string) => {
+    await userEvent.click(within(tile(id)).getByTestId('nickname-edit'))
+    return screen.getByTestId('nickname-input')
+  }
+
+  beforeEach(() => resetSeenSessions())
+
+  it('名前を打っている間に別のカードが確認待ちになっても、入力欄と字が残る', async () => {
+    renderGroup(three(null))
+    const input = await rename('b')
+    await userEvent.type(input, 'abc')
+
+    await becomeAsk()
+
+    expect(tiles()).toEqual(['c', 'b'])
+    expect(screen.getByTestId('nickname-input')).toHaveValue('abc')
+    expect(document.activeElement).toBe(input)
+
+    act(() => input.blur())
+    await settle()
+    expect(tiles()).toEqual(['c', 'a'])
+  })
+
+  it('焦点を持つカードは、位置も変えない', async () => {
+    renderGroup(three(null))
+    await rename('a')
+
+    await becomeAsk()
+
+    expect(tiles()).toEqual(['a', 'c'])
+  })
+
+  it('入力欄が閉じて焦点が無くなったら、普通の選び方へ戻る', async () => {
+    renderGroup(three(null))
+    const input = await rename('b')
+    await userEvent.type(input, '{Enter}')
+    expect(screen.queryByTestId('nickname-input')).toBeNull()
+
+    await becomeAsk()
+
+    expect(tiles()).toEqual(['c', 'a'])
+  })
+
+  it('窓を離れただけの間は、手放さない', async () => {
+    renderGroup(three(null))
+    const button = within(tile('b')).getByTestId('session-tile')
+    act(() => button.focus())
+    act(() => void fireEvent.focusOut(button))
+
+    await becomeAsk()
+
+    expect(tiles()).toEqual(['c', 'b'])
+  })
+
+  it('カードから開いたメモの面に焦点がある間も、そのカードは残る', async () => {
+    const session = { claude_session_id: 'claude-1' }
+    renderGroup(three(null, session))
+    await userEvent.click(within(tile('b')).getByTestId('memo-tile'))
+    const panel = screen.getByRole('dialog')
+    expect(panel.contains(document.activeElement)).toBe(true)
+
+    await becomeAsk(session)
+
+    expect(tiles()).toEqual(['c', 'b'])
+    expect(screen.getByRole('dialog')).toBe(panel)
   })
 })

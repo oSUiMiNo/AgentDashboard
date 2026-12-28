@@ -8,6 +8,7 @@ import { resetSeenSessions } from '@/stores/seenSessions'
 import { applySessionSnapshot, clearSessions, getSessions } from '@/stores/sessions'
 import { sessionMeta } from '@/test/sessionMeta'
 
+import type { PjtTabState } from '@/components/PjtTabs/tabState'
 import { pickShown, sessionStateOf, STATE_ORDER, strongestOf } from './pjtState'
 
 const of = (card: string, status: SessionStatus, message: string | null = null) =>
@@ -66,5 +67,19 @@ describe('箱に出すカード', () => {
 
   it('同じ強さは利用者の並び', () => {
     expect(pickShown(['x', 'y', 'z'], () => null, 2)).toEqual(['x', 'y'])
+  })
+})
+
+describe('外さないカードのある選び方', () => {
+  const states: Record<string, PjtTabState | null> = { a: null, b: null, c: 'ask' }
+  const stateOf = (card: string) => states[card]
+
+  it('強さに関わらず外さず、指定の位置に置く', () => {
+    expect(pickShown(['a', 'b', 'c'], stateOf, 2, { card: 'b', at: 1 })).toEqual(['c', 'b'])
+    expect(pickShown(['a', 'b', 'c'], stateOf, 2, { card: 'a', at: 0 })).toEqual(['a', 'c'])
+  })
+
+  it('一覧に無いカードの指定は、無いのと同じ', () => {
+    expect(pickShown(['a', 'b', 'c'], stateOf, 2, { card: 'z', at: 0 })).toEqual(['c', 'a'])
   })
 })

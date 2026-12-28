@@ -22,12 +22,12 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type FocusEvent } from 'react'
 
 import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useGrip } from '@/lib/useGrip'
 import { useOffscreenMark } from '@/lib/useOffscreenMark'
-import { useShownCards } from '@/components/PjtGroups/usePjtStates'
+import { useShownCards, type FocusedCard } from '@/components/PjtGroups/usePjtStates'
 import { 重ねる } from '@/lib/handlers'
 import { usePress } from '@/lib/usePress'
 import { useSettingsStore } from '@/stores/settings'
@@ -183,8 +183,31 @@ export function ProjectGroup({
   const [open, setOpen] = useState(false)
   const 多い = cards.length > BOX_CARD_LIMIT
   const 開いた = open && 多い
-  const picked = useShownCards(order, BOX_CARD_LIMIT)
+  /*
+    **焦点を持つカードは、出す2枚から外さない。** 外すと、打っている名前やメモの面ごと消える
+  */
+  const [focused, setFocused] = useState<FocusedCard | null>(null)
+  const lastFocused = useRef<CardId | null>(null)
+  const picked = useShownCards(order, BOX_CARD_LIMIT, focused)
   const shown = 開いた ? order : picked
+  const cardOf = (box: Element, node: EventTarget | null) =>
+    node instanceof Element && box.contains(node)
+      ? (node.closest('[data-card-id]')?.getAttribute('data-card-id') ?? null)
+      : null
+  const onCardFocus = (event: FocusEvent) => {
+    // 箱の外へ出した面（メモ）の焦点もここへ届く。開いたカードの物として持ち続ける
+    const card = cardOf(event.currentTarget, event.target) ?? lastFocused.current
+    if (card === null) return
+    lastFocused.current = card
+    setFocused({ card, at: shown.indexOf(card), element: event.target })
+  }
+  const onCardBlur = (event: FocusEvent) => {
+    // 窓を離れただけなら、焦点の要素はそのまま
+    if (document.activeElement === event.target) return
+    // 箱の中の移り先は `onCardFocus` が受ける。先に手放すと、間の描き直しで移り先が消える
+    if (cardOf(event.currentTarget, event.relatedTarget) !== null) return
+    setFocused(null)
+  }
   // 畳んだ箱は一部しか出ていないので、掴んで並べ替えない
   const 掴める = 開いた || !多い
 
@@ -396,8 +419,13 @@ export function ProjectGroup({
             箱が3枚ぶんに伸びて下の箱が一度ずれる。3枚目からは描かない
           */
           className={
-            開いた ? OPEN_CARDS : `flex flex-col gap-3${掴める ? '' : ' [&>*:nth-child(n+3)]:hidden'}`
+            開いた
+              ? OPEN_CARDS
+              : // 抜ける途中のカードが残る間は、焦点を持つカードが3枚目になることがある。隠すと焦点が落ちる
+                `flex flex-col gap-3${掴める ? '' : ' [&>*:nth-child(n+3):not(:focus-within)]:hidden'}`
           }
+          onFocus={onCardFocus}
+          onBlur={onCardBlur}
         >
           {/* 起動と削除が分かるように出入りだけ動かす（増減はめったに起きない） */}
           <AnimatePresence initial={false}>

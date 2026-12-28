@@ -15,15 +15,36 @@ const cardState = (cardId: CardId) => {
   return meta === undefined ? null : sessionStateOf(meta)
 }
 
+/** 焦点を持つカードと、出している並びの中の位置。 */
+export interface FocusedCard {
+  card: CardId
+  at: number
+  element: Element
+}
+
 /** 箱に出すカード。`limit` 枚以下なら購読しても何も変わらない。 */
-export function useShownCards(cards: readonly CardId[], limit: number): readonly CardId[] {
-  const read = () =>
-    cards.length <= limit ? '' : pickShown(cards, cardState, limit).join('\u0000')
+export function useShownCards(
+  cards: readonly CardId[],
+  limit: number,
+  focused: FocusedCard | null = null,
+): readonly CardId[] {
+  const read = () => {
+    if (cards.length <= limit) return ''
+    // 焦点を持つ要素が消えると外れた知らせが来ないので、いまも持っているかを見る
+    const keep = focused !== null && focused.element === document.activeElement ? focused : undefined
+    return pickShown(cards, cardState, limit, keep).join('\u0000')
+  }
   const picked = useSyncExternalStore(subscribeSeen, read, read)
   return useMemo(
     () => (picked === '' ? cards : (picked.split('\u0000') as CardId[])),
     [cards, picked],
   )
+}
+
+/** 見出し1つぶんの、いちばん強い状態。数えるのは渡したカードだけ。`null` なら数えない。 */
+export function useCardsState(cards: readonly CardId[] | null): PjtTabState | null {
+  const read = () => (cards === null ? null : strongestOf(cards.map(cardState)))
+  return useSyncExternalStore(subscribeSeen, read, read)
 }
 
 /** 見出し1つぶんの、いちばん強い状態。`pjts` は `tabKey(host, project)`。`null` なら数えない。 */

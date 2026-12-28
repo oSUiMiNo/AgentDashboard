@@ -36,17 +36,23 @@ export function strongestOf(states: Iterable<PjtTabState | null>): PjtTabState |
 
 /**
  * 畳んだ箱に出すカード。`limit` 枚以下なら利用者の並びのまま、超えるときは状態の強い順
- * （同じ強さは利用者の並び）に選び、その順で返す。
+ * （同じ強さは利用者の並び）に選び、その順で返す。`keep` のカードは強さに関わらず外さず、
+ * 返す並びの `at` 番目に置く。
  */
 export function pickShown<T>(
   cards: readonly T[],
   stateOf: (card: T) => PjtTabState | null,
   limit: number,
+  keep?: { card: T; at: number },
 ): readonly T[] {
   if (cards.length <= limit) return cards
-  return cards
+  const held = keep !== undefined && cards.includes(keep.card) ? keep : undefined
+  const picked = cards
     .map((card, at) => ({ card, at, rank: rankOf(stateOf(card)) }))
+    .filter((each) => each.card !== held?.card)
     .sort((a, b) => a.rank - b.rank || a.at - b.at)
-    .slice(0, limit)
+    .slice(0, held === undefined ? limit : limit - 1)
     .map((each) => each.card)
+  if (held !== undefined) picked.splice(held.at, 0, held.card)
+  return picked
 }
