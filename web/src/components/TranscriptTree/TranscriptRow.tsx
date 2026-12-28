@@ -67,6 +67,7 @@ import {
 } from '@/lib/markdown'
 import {
   bodyTextOf,
+  printedOf,
   isApiError,
   isCancelled,
   isMachine,
@@ -658,7 +659,7 @@ function SlashCommandHead({
  * **hook を持たない**ので、[`SlashCommandHead`] のように別部品へ閉じ込める必要は無い。
  */
 function ContextUsageHead({ node }: { node: Node }) {
-  if (!isMachine(node)) {
+  if (!isMachine(node) || printedOf(node) !== undefined) {
     return null
   }
   const text = bodyTextOf(node)
@@ -869,7 +870,7 @@ function ImageMark({ node, children }: ComponentProps<'span'> & ExtraProps) {
  * どちらも空なら出さない（写すものが無い）。
  */
 function copyTextOf(node: Node): string | undefined {
-  const text = bodyTextOf(node)
+  const text = printedOf(node) ?? bodyTextOf(node)
   if (text.trim() !== '') {
     return text
   }
@@ -1193,9 +1194,11 @@ function MarkdownBody({
   //
   // **待ちより先に決める。** 待ちの地の色は機械の地を上書きしうるので、順序が要る（下記）
   const machine = isMachine(row.node)
-  const answered = row.node.kind === 'user_message' && machineShapeOf(row.node.text) === 'local_command_stdout'
+  const answered =
+    row.node.kind === 'user_message' &&
+    (row.node.printed !== undefined || machineShapeOf(row.node.text) === 'local_command_stdout')
   const label = !machine ? '' : answered ? 'コマンドの結果' : originLabel(originOf(row.node))
-  const reporter = row.node.kind === 'user_message' ? handbackAgentOf(row.node.text) : null
+  const reporter = row.node.kind === 'user_message' && !answered ? handbackAgentOf(row.node.text) : null
 
   // **待ちの地の色は、人の行にだけ当てる**（設計§17-4）。
   //

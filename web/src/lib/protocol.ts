@@ -655,6 +655,8 @@ export type Node =
        */
       cancelled?: boolean
       supersedes?: NodeId | null
+      /** 端末の「!」の出力の原文。画面が作る印で、在るときは本文を機械の包みとして読まない */
+      printed?: string
     }
   /**
    * アシスタントの本文。`error` は**記録が自分で名乗った印**（`isApiErrorMessage`）だけ

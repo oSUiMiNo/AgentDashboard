@@ -51,6 +51,8 @@ function saysNothing(item: TreeNode): boolean {
   )
 }
 
+const TERMINAL_STYLE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'gu')
+
 const SHELL_INPUT = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/u
 const SHELL_OUTPUT = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*(?:<bash-stderr>([\s\S]*?)<\/bash-stderr>\s*)?$/u
 
@@ -74,14 +76,12 @@ function shellOf(item: TreeNode): TreeNode | null {
   if (!printed) {
     return null
   }
-  const lines = [printed[1], printed[2] ?? '']
-    .map((part) => part.replace(/^\n+|\s+$/gu, ''))
+  const output = [printed[1], printed[2] ?? '']
+    .map((part) => part.replace(TERMINAL_STYLE, '').replace(/^\n+|\s+$/gu, ''))
     .filter((part) => part !== '' && part !== '(no content)')
-  const body = lines.length === 0 ? '出力なし' : fenced(lines.join('\n'))
-  return {
-    ...item,
-    node: { ...node, origin: { kind: 'injected' }, text: `<local-command-stdout>${body}</local-command-stdout>` },
-  }
+    .join('\n')
+  const body = output === '' ? '出力なし' : fenced(output)
+  return { ...item, node: { ...node, origin: { kind: 'injected' }, text: body, printed: output } }
 }
 
 const STOPPED: Record<string, string> = {
@@ -110,6 +110,9 @@ function stoppedOf(item: TreeNode): TreeNode | null {
 }
 
 function withoutMarks(item: TreeNode): TreeNode {
+  if (item.node.kind === 'user_message' && item.node.printed !== undefined) {
+    return item
+  }
   const worded = shellOf(item) ?? stoppedOf(item)
   if (worded) {
     return worded
