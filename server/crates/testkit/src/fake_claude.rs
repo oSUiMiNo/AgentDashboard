@@ -204,6 +204,8 @@ pub const INPUT_BOX_RULE: &str = "───────────────�
 /// - `swallow=<回数>`：欄が出た後、この回数の確定を捨てる
 /// - `then=other`／`then=dialog`：確定を1回受けた後、別の文が欄に入る／選ぶ画面になる
 pub const INPUT_BOX_MARKER_FILE: &str = ".fake-claude-box";
+/// 本物と同じ入力欄を出しているときに、起きたことを作業ディレクトリへ書き足す先。
+pub const INPUT_BOX_LOG_FILE: &str = ".fake-claude-box.log";
 /// 本物と同じ入力欄を出しているときに、起きたことを1件ずつ書く行頭。
 pub const BOX_EVENT_PREFIX: &str = "[fake-claude] box: ";
 

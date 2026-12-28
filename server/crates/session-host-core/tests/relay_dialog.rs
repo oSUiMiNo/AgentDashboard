@@ -286,9 +286,17 @@ fn 押したキー(relay: &ScreenRelay) -> Vec<String> {
 #[tokio::test]
 async fn 指示の直後は見回りを待たずに配り_範囲はダイアログだけで飾りが付く() {
     let mut 画面 = 起こす("open").await;
+    // 呼び出しは欄の見届けを終えてから返るので、配られるまでの時間は別に測る
     let 始め = Instant::now();
-    let relay = 画面.開く("/model").await;
+    let 送る = tokio::spawn({
+        let session = 画面.session.clone();
+        async move { session.send_instruction("/model").await }
+    });
+    let relay = 画面
+        .待つ(|relay| !relay.fading && relay.text.contains("Select model"))
+        .await;
     let かかった = 始め.elapsed();
+    送る.await.expect("送信が落ちないこと").expect("送れる");
     eprintln!("指示から配るまで: {かかった:?}");
     assert!(かかった < Duration::from_millis(700), "★遅い: {かかった:?}");
 

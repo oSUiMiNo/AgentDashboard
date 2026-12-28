@@ -48,16 +48,15 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use testkit::fake_claude::{
     ABSORBED_MARKER, ARGV_PREFIX, ASK_DIALOG, BOX_EVENT_PREFIX, BRANCHED_PREFIX, BYE_MARKER,
-    BYPASS_ACCEPTED_MARKER,
-    BYPASS_NOTICE, BYPASS_OPTIONS, CANCELLED_MARKER, CRASH_MARKER, CYCLE_MODES, DEQUEUED_MARKER,
-    DUMP_END_MARKER, ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN, FOOTER_PREFIX,
-    HOOK_FAILED_PREFIX, HOOK_SENT_PREFIX, INPUT_BOX_MARKER_FILE, INPUT_BOX_RULE,
-    JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX,
-    MODEL_SET_PREFIX, MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER,
-    QUEUED_PREFIX, READY_MARKER, RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX,
-    STATUS_LINE_SENT_PREFIX, TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE,
-    TRUST_NOTICE, TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines,
-    render_dialog, resolve_model,
+    BYPASS_ACCEPTED_MARKER, BYPASS_NOTICE, BYPASS_OPTIONS, CANCELLED_MARKER, CRASH_MARKER,
+    CYCLE_MODES, DEQUEUED_MARKER, DUMP_END_MARKER, ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN,
+    FOOTER_PREFIX, HOOK_FAILED_PREFIX, HOOK_SENT_PREFIX, INPUT_BOX_LOG_FILE, INPUT_BOX_MARKER_FILE,
+    INPUT_BOX_RULE, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX, MODEL_SET_PREFIX,
+    MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER, QUEUED_PREFIX, READY_MARKER,
+    RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX, STATUS_LINE_SENT_PREFIX,
+    TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE, TRUST_NOTICE,
+    TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines, render_dialog,
+    resolve_model,
 };
 
 /// 起動時に受け取った、フック実行に必要な情報。
@@ -914,7 +913,7 @@ fn startup_box() -> String {
 }
 
 fn erase_startup_box() -> &'static str {
-    "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8"
+    "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8\n"
 }
 
 /// 本物と同じように振る舞う入力欄だけの画面（[`INPUT_BOX_MARKER_FILE`]）。
@@ -957,9 +956,20 @@ fn run_input_box(out: &mut impl Write, spec: &str) {
         let _ = write!(out, "\x1b[H\x1b[2J");
         for event in events.drain(..) {
             let _ = writeln!(out, "{event}");
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(INPUT_BOX_LOG_FILE)
+            {
+                let _ = writeln!(log, "{event}");
+            }
         }
         if choosing {
-            let _ = writeln!(out, "{}", render_dialog("Do you want to proceed?", &["1. Yes", "2. No"], 0));
+            let _ = writeln!(
+                out,
+                "{}",
+                render_dialog("Do you want to proceed?", &["1. Yes", "2. No"], 0)
+            );
         } else if elapsed < boot_until {
             let _ = writeln!(out, "starting");
         } else {

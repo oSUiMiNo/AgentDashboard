@@ -721,10 +721,21 @@ mod tests {
         let note = ["/tmp/a.txt".to_string()];
 
         assert!(left_in_box("dump", "dump", none));
-        assert!(left_in_box("これは\nテストの 文です", "これはテストの文です", none));
-        assert!(left_in_box(&squeeze(&long)[..90], &long, none), "欄に一部だけ見える長い文");
+        assert!(left_in_box(
+            "これは\nテストの 文です",
+            "これはテストの文です",
+            none
+        ));
+        assert!(
+            left_in_box(&squeeze(&long)[..90], &long, none),
+            "欄に一部だけ見える長い文"
+        );
         assert!(left_in_box("[Pasted text #1 +15 lines]", &long, none));
-        assert!(left_in_box("先頭 [Pasted text #2]", &format!("先頭\n{long}"), none));
+        assert!(left_in_box(
+            "先頭 [Pasted text #2]",
+            &format!("先頭\n{long}"),
+            none
+        ));
         assert!(left_in_box("[Image #3]", "", &image));
         assert!(left_in_box("見て [Image #1]", "見て", &image));
         assert!(left_in_box("前[Image #1]後ろ", "前後ろ", &image));

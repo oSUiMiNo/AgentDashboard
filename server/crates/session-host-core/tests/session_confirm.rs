@@ -80,14 +80,18 @@ async fn 普通の送信は確かめずにそのまま送る() {
     let manager = common::manager();
     let (session, mut watcher) = common::start_session(&manager).await;
 
+    // 測るのは届くまで。呼び出しは、確定の後に欄の様子を見届けてから返る
     let 始め = std::time::Instant::now();
-    session
-        .send_instruction("dump")
-        .await
-        .expect("そのまま送れること");
-    let かかった = 始め.elapsed();
-
+    let 送る = tokio::spawn({
+        let session = session.clone();
+        async move { session.send_instruction("dump").await }
+    });
     watcher.wait_for(fake_claude::DUMP_END_MARKER).await;
+    let かかった = 始め.elapsed();
+    送る
+        .await
+        .expect("送信が落ちないこと")
+        .expect("そのまま送れること");
 
     // **静けさ（400ms）も echo の待ち（刻み 100ms）も挟んでいないこと。**
     // 挟んでいれば、人が押すたびにその時間だけ待たされる

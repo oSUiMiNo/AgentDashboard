@@ -3251,6 +3251,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "あるカードの指示が起動を待っているときも、別のカードの指示はすぐ通り、同じカードの指示は届いた順に送る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/send_queue.rs", name = "起動を待つ間も別のカードの指示は通り_同じカードの指示は順に届く" },
+  { file = "server/crates/core/tests/two_process.rs", name = "起動を待つ間の指示はpc側でも届いた順に送る" },
+]
+breaks_when = "server-core/src/ws.rs の SendInput を読む側でそのまま待つ形へ戻すと、send_queue が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "いまの行の印（❯）が2つある画面（/memory）を開いたとき、灰色でない方をいまの行と読み、どの行も押して動かせる"
 gate        = "unit"
 tests       = [
@@ -4825,6 +4836,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "確定の後も送った文が端末の入力欄に残っているときは確定を押し直し、上限まで残れば送れなかったと返し、選ぶ画面や別の文があるときは押さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "入力欄に文が残れば確定を押し直し_送れたら止める" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "選ぶ画面が出ている間と別の文がある時は押さない" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "押し直しても残れば送れなかったと返す" },
+]
+breaks_when = "session/mod.rs を確定を1回書くだけの元の書き方へ戻すと、押し直すテストが落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "確認が同時に何件か届いたときは、捨てずに届いた順に並べ、1件ずつ答えられる"
 gate        = "unit"
 tests       = [
@@ -5386,6 +5409,17 @@ tests       = [
 ]
 breaks_when = "（未検証：台帳へ載せた時点では壊して確かめていない）PromptDock の送信で選んだラベル以外を答えに混ぜる、または要求 ID の照合を外すと、名指しのテストが落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "起こした直後で端末の入力欄がまだ出ていないときに送った指示は、欄が出るまで待ってから書き、上限まで出ないときは書かずに断る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "入力欄が出る前に送ると出るまで待って1回だけ送る" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "上限まで入力欄が出なければ書かずに断る" },
+]
+breaks_when = "session/mod.rs を入力欄を待たない元の書き方へ戻すと、出る前に送るテストが落ちる"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"

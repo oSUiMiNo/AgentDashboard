@@ -829,3 +829,54 @@ async fn cli用の札はpair_tokenで発行でき平文は一度だけ出る() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn 起動を待つ間の指示はpc側でも届いた順に送る() {
+    let pair = Pair::start("order").await;
+    let mut browser = pair.browser().await;
+    let cwd = pair.dir.join("box");
+    std::fs::create_dir_all(&cwd).expect("作業ディレクトリを作れること");
+    std::fs::write(
+        cwd.join(testkit::fake_claude::INPUT_BOX_MARKER_FILE),
+        "boot=2000",
+    )
+    .expect("指定を書けること");
+    browser
+        .send(&ClientMessage::Spawn {
+            cwd: cwd.to_string_lossy().into_owned(),
+            permission_mode: None,
+            agent_id: None,
+        })
+        .await;
+    let message = browser
+        .wait_for("カードができる", |message| {
+            matches!(message, ServerMessage::SessionUpsert { .. })
+        })
+        .await;
+    let ServerMessage::SessionUpsert { session } = message else {
+        unreachable!()
+    };
+
+    for text in ["一つ目の指示", "二つ目の指示"] {
+        browser
+            .send(&ClientMessage::SendInput {
+                card_id: session.card_id,
+                text: text.to_string(),
+                attachments: Vec::new(),
+                attachments_at: Vec::new(),
+            })
+            .await;
+    }
+
+    let log = cwd.join(testkit::fake_claude::INPUT_BOX_LOG_FILE);
+    let received = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_prefix("[fake-claude] received: "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    wait_for("2つとも届く", || async { received().len() >= 2 }).await;
+    assert_eq!(received(), ["一つ目の指示", "二つ目の指示"]);
+}

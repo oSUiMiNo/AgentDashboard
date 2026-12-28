@@ -1243,6 +1243,7 @@ async fn connected(
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut sends = SendOrder::new();
     let mut last_seen = tokio::time::Instant::now();
 
     loop {
@@ -1289,7 +1290,7 @@ async fn connected(
             incoming = stream.next() => match incoming {
                 Some(Ok(message)) => {
                     last_seen = tokio::time::Instant::now();
-                    if !handle_incoming(message, manager, &link.outgoing, outbox, intervals, &mut flush, &mut waiting) {
+                    if !handle_incoming(message, manager, &link.outgoing, outbox, intervals, &mut flush, &mut waiting, &mut sends) {
                         return;
                     }
                 }
@@ -1310,7 +1311,11 @@ async fn connected(
     }
 }
 
+/// カードごとの、最後に頼まれた指示の送信。同じカードの指示は届いた順に送る。
+type SendOrder = std::collections::HashMap<CardId, tokio::task::JoinHandle<()>>;
+
 /// サーバからの1通を処理する。`false` を返したら繋ぎ直す。
+#[allow(clippy::too_many_arguments)]
 fn handle_incoming(
     message: tungstenite::Message,
     manager: &Arc<SessionManager>,
@@ -1319,12 +1324,13 @@ fn handle_incoming(
     intervals: &mut Intervals,
     flush: &mut tokio::time::Interval,
     waiting: &mut VecDeque<AgentMessage>,
+    sends: &mut SendOrder,
 ) -> bool {
     match message {
         tungstenite::Message::Text(text) => {
             match serde_json::from_str::<ServerToAgent>(&text) {
                 Ok(command) => apply_command(
-                    command, manager, outgoing, outbox, intervals, flush, waiting,
+                    command, manager, outgoing, outbox, intervals, flush, waiting, sends,
                 ),
                 // 知らない指示で接続ごと落とさない。新しいサーバが増やしたものでありうる
                 Err(err) => tracing::warn!("サーバの指示を解釈できません: {err}"),
@@ -1600,6 +1606,7 @@ fn answer_ask(outgoing: mpsc::UnboundedSender<Outgoing>, request_id: RequestId, 
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_command(
     command: ServerToAgent,
     manager: &Arc<SessionManager>,
@@ -1608,6 +1615,7 @@ fn apply_command(
     intervals: &mut Intervals,
     flush: &mut tokio::time::Interval,
     waiting: &mut VecDeque<AgentMessage>,
+    sends: &mut SendOrder,
 ) {
     match command {
         // 2度目の名乗りは実装の食い違い。無視して続ける
@@ -1807,7 +1815,14 @@ fn apply_command(
             confirm,
         } => {
             let manager = Arc::clone(manager);
-            tokio::spawn(async move {
+            sends.retain(|_, send| !send.is_finished());
+            let previous = sends.remove(&card_id);
+            let send = tokio::spawn(async move {
+                if let Some(previous) = previous
+                    && let Err(err) = previous.await
+                {
+                    tracing::error!(%card_id, "前の指示の送信が壊れました: {err}");
+                }
                 let Some(session) = manager.get(card_id) else {
                     report_error(
                         &manager,
@@ -1833,6 +1848,7 @@ fn apply_command(
                     );
                 }
             });
+            sends.insert(card_id, send);
         }
         ServerToAgent::SetPermissionMode { card_id, mode } => {
             let manager = Arc::clone(manager);
