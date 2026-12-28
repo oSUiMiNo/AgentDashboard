@@ -112,17 +112,42 @@ export function bubbleRowOf(row: FlatRow | undefined): 'bubble' | 'error' | unde
 }
 
 /**
+ * 隣の行が面（閉じた畳みのカード・開いた範囲）なら、吹き出しを向く側の面の端がどこに在るか。
+ * `face` は行の器の端と同じ、`face-inset` は器の端から 0.25rem 内側。
+ */
+function faceEdgeOf(
+  rows: readonly FlatRow[],
+  spans: readonly FoldSpan[],
+  index: number,
+  side: 'above' | 'below',
+): 'face' | 'face-inset' | undefined {
+  const row = rows[index]!
+  if (side === 'above') {
+    return planesEndingAt(spans, index).length || closedCardOf(spans, index, row) ? 'face' : undefined
+  }
+  const starting = spans.find(({ from, to }) => from === index && from < to)
+  if (starting) {
+    return starting.level === 0 ? 'face-inset' : 'face'
+  }
+  if (!closedCardOf(spans, index, row)) {
+    return undefined
+  }
+  return insideFoldOf(spans, index, row) ? 'face' : 'face-inset'
+}
+
+/**
  * 吹き出しの隣の行が、どんな形でこちらを向いているか。
  *
  * 行の端から字の外枠までの空きは行の形ごとに違うので、吹き出しの側がその分を引いて、
- * 見た目の空きをそろえる（`index.css` の `[data-bubble-row]`）。
+ * 見た目の空きをそろえる（`index.css` の `[data-bubble-row]`）。面を持つ行は、字ではなく
+ * 面の端からの空きをそろえる。
  */
 export function neighborOf(
   rows: readonly FlatRow[],
   spans: readonly FoldSpan[],
   index: number,
   side: 'above' | 'below',
-): 'bubble' | 'meta' | 'answer' | 'thought' | 'card' | 'head' | 'activity' | 'tool' | 'line' | undefined {
+): 'bubble' | 'meta' | 'answer' | 'thought' | 'face' | 'face-inset' | 'activity' | 'tool' | 'line' | undefined {
   const row = rows[index]
   if (!row) {
     return undefined
@@ -130,6 +155,10 @@ export function neighborOf(
   const bubble = bubbleRowOf(row)
   if (bubble) {
     return bubble === 'error' && side === 'above' ? 'meta' : 'bubble'
+  }
+  const face = faceEdgeOf(rows, spans, index, side)
+  if (face) {
+    return face
   }
   if (row.kind === 'node' && row.node.kind === 'assistant_text') {
     return side === 'above' ? 'meta' : 'answer'
@@ -143,9 +172,5 @@ export function neighborOf(
   if (row.kind === 'node' && row.node.kind === 'tool_call' && side === 'above') {
     return 'tool'
   }
-  const inside = insideFoldOf(spans, index, row)
-  if (inside === 'start' && side === 'below') {
-    return 'head'
-  }
-  return closedCardOf(spans, index, row) && !inside ? 'card' : 'line'
+  return 'line'
 }

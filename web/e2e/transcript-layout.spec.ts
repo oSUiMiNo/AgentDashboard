@@ -243,7 +243,7 @@ test('吹き出しは種類が違っても、器の端から字の箱までの�
 
 type すき間 = { pair: string; gap: number }
 
-/** 吹き出しと、その上下の行との間の見た目の空き。畳みは閉じたまま測る。 */
+/** 吹き出しと、その上下の行との間の見た目の空き。相手が面（カード・開いた範囲）を持てば、面の端から測る。 */
 function 行の間(page: Page): Promise<(すき間 & { key: string })[]> {
   return page.locator('[data-testid="transcript-tree"]').first().evaluate((tree) => {
     const rows = [...tree.querySelectorAll<HTMLElement>('[data-row-id]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
@@ -276,13 +276,34 @@ function 行の間(page: Page): Promise<(すき間 & { key: string })[]> {
       const kind = meta ? 'answer' : (row.querySelector('[data-kind]') as HTMLElement | null)?.dataset.kind ?? 'other'
       return { kind, top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)) }
     }
+    const 面の矩形 = (row: HTMLElement, 吹き出し: HTMLElement) => {
+      const 高さの中 = (el: Element, at: Element) => {
+        const rect = el.getBoundingClientRect()
+        const point = at.getBoundingClientRect()
+        const middle = (point.top + point.bottom) / 2
+        return middle > rect.top && middle < rect.bottom
+      }
+      const planes = [...tree.querySelectorAll('[data-fold-plane]')]
+        .filter((plane) => 高さの中(plane, row.firstElementChild!) && !高さの中(plane, 吹き出し.querySelector('[data-testid="user-bubble"], .body-shell-error')!))
+        .map((plane) => plane.getBoundingClientRect())
+        .sort((a, b) => b.height - a.height)
+      if (planes[0]) return planes[0]
+      return row.hasAttribute('data-fold-card') ? row.firstElementChild!.getBoundingClientRect() : undefined
+    }
     const out: { key: string; pair: string; gap: number }[] = []
     for (let at = 1; at < rows.length; at++) {
       if (Number(rows[at].dataset.index) !== Number(rows[at - 1].dataset.index) + 1) continue
       const above = 測る(rows[at - 1])
       const below = 測る(rows[at])
-      if (above.kind !== 'bubble' && above.kind !== 'error' && below.kind !== 'bubble' && below.kind !== 'error') continue
-      out.push({ key: `${rows[at - 1].dataset.rowId} ${rows[at].dataset.rowId}`, pair: `${above.kind}→${below.kind}`, gap: below.top - above.bottom })
+      const 吹き出し = (kind: string) => kind === 'bubble' || kind === 'error'
+      if (!吹き出し(above.kind) && !吹き出し(below.kind)) continue
+      const 上の面 = 吹き出し(above.kind) ? undefined : 面の矩形(rows[at - 1], rows[at])
+      const 下の面 = 吹き出し(below.kind) ? undefined : 面の矩形(rows[at], rows[at - 1])
+      out.push({
+        key: `${rows[at - 1].dataset.rowId} ${rows[at].dataset.rowId}`,
+        pair: `${上の面 ? '面' : above.kind}→${下の面 ? '面' : below.kind}`,
+        gap: (下の面?.top ?? below.top) - (上の面?.bottom ?? above.bottom),
+      })
     }
     return out
   })
@@ -303,6 +324,9 @@ test('吹き出しと上下の行の間は、相手が何の行でも同じだ�
       const list = [...全部.values()]
       console.log(`行の間 ${状態} ${幅} ${JSON.stringify(list.map((v) => [v.pair, Math.round(v.gap * 10) / 10]))}`)
       expect(list.length, `${状態} ${幅}: 測れた組が少ない`).toBeGreaterThan(8)
+      for (const 向き of ['面→bubble', 'bubble→面']) {
+        expect(list.some((v) => v.pair === 向き), `${状態} ${幅}: ${向き} の組が見本に無い`).toBe(true)
+      }
       const values = list.map((v) => v.gap)
       expect.soft(Math.max(...values) - Math.min(...values), `${状態} ${幅}: 間の差`).toBeLessThanOrEqual(1.05)
       expect.soft(Math.min(...values), `${状態} ${幅}: 間が狭い`).toBeGreaterThanOrEqual(19)
