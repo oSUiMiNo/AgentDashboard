@@ -54,6 +54,15 @@ export function formatScreenInterval(intervalMs: number): string {
   return `${Math.round(seconds)}秒`
 }
 
+/** 書式は作るのが重いので、1つを使い回す（履歴の行の数だけ呼ばれる） */
+const 日時の書式 = new Intl.DateTimeFormat('ja-JP', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
 /**
  * epoch ミリ秒を「いつのことか」が読める絶対時刻にする。
  *
@@ -74,13 +83,7 @@ export function formatDateTime(epochMs: number | null | undefined): string | nul
   if (Number.isNaN(at.getTime())) {
     return null
   }
-  return new Intl.DateTimeFormat('ja-JP', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(at)
+  return 日時の書式.format(at)
 }
 
 /**

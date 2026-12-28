@@ -1172,13 +1172,7 @@ function MarkdownBody({
         <div className={`prose-dashboard prose-body${fade ? ' body-fade-text' : ''}`}>
           <FenceCutContext.Provider value={fenceClosedAt}>
             <ImageMarksContext.Provider value={imageMarks ?? null}>
-              <ReactMarkdown
-                remarkPlugins={REMARK_PLUGINS}
-                rehypePlugins={imageMarks ? IMAGE_REHYPE_PLUGINS : REHYPE_PLUGINS}
-                components={imageMarks ? IMAGE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}
-              >
-                {body}
-              </ReactMarkdown>
+              <ProseMarkdown text={body} withImages={imageMarks !== undefined} />
             </ImageMarksContext.Provider>
           </FenceCutContext.Provider>
         </div>
@@ -1393,6 +1387,25 @@ function CodeBlock({ node, children, className, ...rest }: ComponentProps<'pre'>
 const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock }
 
 const IMAGE_MARKDOWN_COMPONENTS = { ...MARKDOWN_COMPONENTS, 'image-mark': ImageMark } as Components
+
+/** 解析は重いので、**同じ字は読み直さない**（行が描き直されても）。 */
+const ProseMarkdown = memo(function ProseMarkdown({
+  text,
+  withImages,
+}: {
+  text: string
+  withImages: boolean
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={withImages ? IMAGE_REHYPE_PLUGINS : REHYPE_PLUGINS}
+      components={withImages ? IMAGE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}
+    >
+      {text}
+    </ReactMarkdown>
+  )
+})
 
 function showsAsFields(value: unknown): boolean {
   return typeof value === 'object' && value !== null

@@ -103,6 +103,7 @@ import { revealNode } from '@/stores/historyReveal'
 import { nextJumpNonce } from '@/lib/historySearch'
 import { useNarrowViewport } from '@/lib/pointer'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
+import { useStableCallback } from '@/lib/useStableCallback'
 
 type View = 'transcript' | 'terminal'
 
@@ -197,11 +198,13 @@ export function SessionView({
     set戻り先(次の戻り先)
     set開いているサブエージェント(nodeId)
   }
-  const サブエージェントを見る = (nodeId: string) => {
+  // 履歴の行が context で受け取るので、同一性を保つ。描画ごとに作り直すと、
+  // 区画が描き直されるたびに全部の行がマークダウンを読み直す
+  const サブエージェントを見る = useStableCallback((nodeId: string) => {
     set開いている一覧(null)
     set開いている変更ファイル(null)
     サブエージェントを選ぶ(nodeId)
-  }
+  })
   const 中身の中を探している = 開いているサブエージェント !== null && 中身の検索を開いている && 履歴を見せている
   const 中身の中を探す = () => {
     setView('transcript')

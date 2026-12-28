@@ -10,6 +10,7 @@ import type { CardId, NodeId, TreeNode } from '@/lib/protocol'
 import { fetchSubagentDetail, type SubagentDetail } from '@/lib/subagentApi'
 import { SubagentSheetContext } from '@/lib/subagentSheetContext'
 import { useNow } from '@/lib/sessions'
+import { useStableCallback } from '@/lib/useStableCallback'
 import {
   elapsedMs,
   formatElapsedShort,
@@ -345,6 +346,8 @@ export function SubagentViewer({
   active: boolean
   quiet?: string
 }) {
+  // context の値は描画ごとに変えない（中の行が全部描き直される）
+  const openChild = useStableCallback(onOpenChild)
   const entries = useSubagents(cardId)
   const ordered = useMemo(() => orderSubagents(entries), [entries])
   const index = ordered.findIndex((entry) => entry.id === selected)
@@ -437,7 +440,7 @@ export function SubagentViewer({
               </Button>
             </div>
           ) : (
-            <SubagentSheetContext.Provider value={onOpenChild}>
+            <SubagentSheetContext.Provider value={openChild}>
               <SubagentContent
                 key={current.id}
                 cardId={cardId}
