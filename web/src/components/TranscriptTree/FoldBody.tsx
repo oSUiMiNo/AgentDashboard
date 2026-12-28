@@ -9,6 +9,8 @@ import { RowShell } from './RowShell'
 import { ESTIMATED_ROW, PLANE_STEP_REM, measureShownRow } from './rowModel'
 import { useToggleAnchor } from './useToggleAnchor'
 
+const ROOM_FOR_FOOT_PX = 80
+
 export interface BodyMemory {
   top: number
   atEnd: boolean
@@ -50,6 +52,7 @@ export function FoldBody({
   const end = rows[to]?.kind === 'fold-end' ? rows[to] : undefined
   const from = head + 1
   const last = end ? to - 1 : to
+  const bodyRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
@@ -81,6 +84,7 @@ export function FoldBody({
   const top = useRef(saved?.top ?? 0)
   const spot = useRef<{ id: string; offset: number } | null>(null)
   const [scrolls, setScrolls] = useState(false)
+  const [cramped, setCramped] = useState(false)
 
   const note = useCallback(() => {
     const box = scrollRef.current
@@ -99,6 +103,8 @@ export function FoldBody({
     box.scrollTop = atEnd.current && saved ? box.scrollHeight : top.current
     let hidden = false
     const watch = new ResizeObserver(() => {
+      const body = bodyRef.current
+      if (body) setCramped(parseFloat(getComputedStyle(body).maxHeight) < ROOM_FOR_FOOT_PX)
       if (box.clientHeight === 0) {
         hidden = true
         return
@@ -112,6 +118,7 @@ export function FoldBody({
     })
     watch.observe(box)
     if (contentRef.current) watch.observe(contentRef.current)
+    if (bodyRef.current) watch.observe(bodyRef.current)
     return () => {
       watch.disconnect()
       const kept = memory.get(key)
@@ -168,7 +175,7 @@ export function FoldBody({
   }, [shown, onShown])
 
   return (
-    <div data-fold-body={key} style={{ '--fold-head-h': `${headSize}px` } as CSSProperties}>
+    <div ref={bodyRef} data-fold-body={key} style={{ '--fold-head-h': `${headSize}px` } as CSSProperties}>
       <div data-fold-frame="">
         <div ref={scrollRef} data-fold-scroll="" data-edge-fade-y="" onScroll={note}>
           <div ref={contentRef} style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -214,7 +221,7 @@ export function FoldBody({
         </div>
         <div data-fold-edges="" inert aria-hidden="true" />
       </div>
-      {end ? (
+      {cramped ? null : end ? (
         <RowShell cardId={cardId} rows={rows} spans={spans} index={to} onToggle={onClose} onToggleBody={toggle.onToggleBody} />
       ) : (
         scrolls && <BodyFoot header={header} onClose={onClose} />

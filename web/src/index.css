@@ -2344,13 +2344,14 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 }
 /*
   開いた畳みの中身。見出しと下の操作を合わせて、見えている高さの 2/3 までにし、超えた分は
-  中で送る（2026-12-29、利用者の指定）。見出しは外の1行のままで、ここは中身と下の操作を持つ
+  中で送る（2026-12-29、利用者の指定）。見出しは外の1行のままで、ここは中身と下の操作を持つ。
+  低い画面でも下限は持たない（下限があると 2/3 を超える）
 */
 [data-fold-body] {
   --row-right: 0.75rem;
   display: flex;
   flex-direction: column;
-  max-height: max(8rem, calc((var(--view-h, 100vh) - var(--top-inset, 0px) - var(--dock-h, 0px)) * 2 / 3 - var(--fold-head-h, 0px)));
+  max-height: max(0px, calc((var(--view-h, 100vh) - var(--top-inset, 0px) - var(--dock-h, 0px)) * 2 / 3 - var(--fold-head-h, 0px)));
   padding-bottom: 0.25rem;
 }
 [data-fold-frame] {
