@@ -28,7 +28,7 @@ use server_core::{
     bus::{Bus, memory::MemoryBroker},
     cluster,
     gateway::{RemoteSessionHost, SessionHostHub},
-    registry::{AccountEvent, NoticeLimits, ReportOrigin, SessionRegistry},
+    registry::{AccountEvent, NoticeLimits, RecordsView, ReportOrigin, SessionRegistry},
     session_host::SessionHost as _,
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -409,7 +409,7 @@ async fn 履歴は跨いでも作り直しが追い越されない() {
             }
             wait_event(&mut events, "B へのカードの到着", |_| true).await;
         };
-        let (_, mut transcript) = record.subscribe_transcript();
+        let (_, mut transcript) = record.subscribe_transcript(RecordsView::Full);
 
         a.apply(
             &local(),
@@ -1665,7 +1665,7 @@ async fn 知らせは_7_種類とも跨ぐ() {
 
         // 3・4. TranscriptAppend / TranscriptReset は購読しているカードへ流れる
         let record = b.get(card_id).expect("B にも記録があること");
-        let (_, mut transcript) = record.subscribe_transcript();
+        let (_, mut transcript) = record.subscribe_transcript(RecordsView::Full);
         a.apply(
             &local(),
             ServerMessage::TranscriptAppend {

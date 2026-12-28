@@ -28,8 +28,8 @@ use crate::{
     config::ServerConfig,
     refusal::{self, Attempt},
     registry::{
-        AccountEvent, PageError, SessionRecord, SessionRegistry, SubagentRoster, SubagentTree,
-        TranscriptPage,
+        AccountEvent, PageError, RecordsView, SessionRecord, SessionRegistry, SubagentRoster,
+        SubagentTree, TranscriptPage,
     },
     session_host::SessionHost,
 };
@@ -39,7 +39,7 @@ use axum::{
         Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
 use bytes::Bytes;
@@ -64,6 +64,12 @@ use tokio::{
 
 /// クライアント1接続あたりの送信待ち行列（メッセージ数）。
 const OUTBOUND_QUEUE_MESSAGES: usize = 64;
+
+/// この見出しに [`RECORDS_FULL`] を載せて繋いだ接続には、履歴の記録を中身ごと送る
+/// （[`RecordsView::Full`]）。**載せない接続は画面とみなす**——ブラウザの WebSocket は
+/// 見出しを足せないので、中身を読む CLI の側が名乗る。
+pub const RECORDS_HEADER: &str = "x-agentdashboard-records";
+pub const RECORDS_FULL: &str = "full";
 
 /// 1つの接続が、答えを待っている番号付きの頼みとして覚えておく数（[`PendingOps`]）。
 ///
@@ -205,9 +211,18 @@ impl AppState {
 pub async fn ws_handler(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    upgrade.on_upgrade(move |socket| client_loop(state, identity, socket))
+    let view = if headers
+        .get(RECORDS_HEADER)
+        .is_some_and(|value| value == RECORDS_FULL)
+    {
+        RecordsView::Full
+    } else {
+        RecordsView::Screen
+    };
+    upgrade.on_upgrade(move |socket| client_loop(state, identity, view, socket))
 }
 
 /// `GET /api/sessions` — 現在のカード一覧（設計§4 の初期スナップショット）。
@@ -484,7 +499,7 @@ fn page_status(err: PageError) -> StatusCode {
     }
 }
 
-async fn client_loop(state: AppState, identity: Identity, socket: WebSocket) {
+async fn client_loop(state: AppState, identity: Identity, view: RecordsView, socket: WebSocket) {
     let client_id = state.next_client_id.fetch_add(1, Ordering::Relaxed);
     // **ブラウザの出入りは1接続につき1回ずつ残す。**
     //
@@ -616,6 +631,7 @@ async fn client_loop(state: AppState, identity: Identity, socket: WebSocket) {
                     client_id,
                     request,
                     &outbound,
+                    view,
                     &pending,
                     &mut terminals,
                     &mut transcripts,
@@ -661,6 +677,7 @@ async fn handle_request(
     client_id: u64,
     request: ClientMessage,
     outbound: &mpsc::Sender<Message>,
+    view: RecordsView,
     pending: &PendingOps,
     terminals: &mut HashMap<CardId, JoinHandle<()>>,
     transcripts: &mut HashMap<CardId, JoinHandle<()>>,
@@ -1297,7 +1314,7 @@ async fn handle_request(
             } else {
                 Some(crate::db::now_ms())
             };
-            let (snapshot, receiver) = record.subscribe_transcript();
+            let (snapshot, receiver) = record.subscribe_transcript(view);
             // まず作り直しを指示してから中身を送る。こうすると再購読が冪等になり、
             // 開き直しても順序や展開状態が混ざらない
             send_json(
@@ -1331,7 +1348,7 @@ async fn handle_request(
                 .await;
             }
 
-            let task = tokio::spawn(pump_transcript(record, receiver, outbound.clone()));
+            let task = tokio::spawn(pump_transcript(record, view, receiver, outbound.clone()));
             transcripts.insert(card_id, task);
         }
 
@@ -1639,6 +1656,7 @@ async fn pump_terminal(
 /// 端末のように「途中を落とすと表示が割れる」性質が無いので、作り直しの指示は要らない。
 async fn pump_transcript(
     record: Arc<SessionRecord>,
+    view: RecordsView,
     mut nodes: broadcast::Receiver<Arc<String>>,
     outbound: mpsc::Sender<Message>,
 ) {
@@ -1654,7 +1672,7 @@ async fn pump_transcript(
                 }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                let snapshot = record.transcript_snapshot();
+                let snapshot = record.snapshot_for(view);
                 if snapshot.is_empty() {
                     continue;
                 }
@@ -2475,10 +2493,15 @@ mod tests {
     async fn 取りこぼした後の写し直しには写しの印が付く() {
         let card_id = CardId::new();
         let record = 試験用の記録(card_id);
-        記録へ積む(&record, vec![試験用のノード("n0")]);
-        let (_snapshot, receiver) = record.subscribe_transcript();
+        記録へ積む(&record, vec![控えの記録("n0")]);
+        let (_snapshot, receiver) = record.subscribe_transcript(RecordsView::Screen);
         let (outbound, mut sent) = mpsc::channel(64);
-        let task = tokio::spawn(pump_transcript(Arc::clone(&record), receiver, outbound));
+        let task = tokio::spawn(pump_transcript(
+            Arc::clone(&record),
+            RecordsView::Screen,
+            receiver,
+            outbound,
+        ));
 
         let 深さ = crate::registry::TRANSCRIPT_QUEUE_MESSAGES;
         for i in 0..(深さ + 8) {
@@ -2499,9 +2522,46 @@ mod tests {
             } => {
                 assert_eq!(snapshot, Some(true), "取りこぼしの写しに印が付いていない");
                 assert!(!nodes.is_empty(), "写しが空");
+                if let Some(node) = nodes.iter().find(|node| node.id.0 == "n0") {
+                    assert!(中身(node).is_null(), "送り直しで中身が落ちていない");
+                }
             }
             other => panic!("写し直しではない便が先に届いた: {other:?}"),
         }
         task.abort();
+    }
+
+    fn 控えの記録(id: &str) -> protocol::TreeNode {
+        let mut node = 試験用のノード(id);
+        node.node = protocol::Node::Unknown {
+            record_type: "api-request-blob".to_string(),
+            raw: serde_json::json!({ "body": "中身" }),
+        };
+        node
+    }
+
+    fn 中身(node: &protocol::TreeNode) -> &serde_json::Value {
+        match &node.node {
+            protocol::Node::Unknown { raw, .. } => raw,
+            other => panic!("記録ではない: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn 画面には捨てる記録の中身を送らず中身を読む相手にはそのまま送る() {
+        let record = 試験用の記録(CardId::new());
+        記録へ積む(&record, vec![控えの記録("r0")]);
+        for (view, 空か) in [(RecordsView::Screen, true), (RecordsView::Full, false)] {
+            let (snapshot, mut receiver) = record.subscribe_transcript(view);
+            assert_eq!(中身(&snapshot[0]).is_null(), 空か, "写し {view:?}");
+
+            記録へ積む(&record, vec![控えの記録("r1")]);
+            let ServerMessage::TranscriptAppend { nodes, .. } =
+                serde_json::from_str(&receiver.recv().await.expect("配られる")).expect("読める")
+            else {
+                panic!("追記ではない");
+            };
+            assert_eq!(中身(&nodes[0]).is_null(), 空か, "配信 {view:?}");
+        }
     }
 }

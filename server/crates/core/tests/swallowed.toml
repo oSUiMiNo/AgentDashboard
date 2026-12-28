@@ -189,9 +189,16 @@ reason = "札で入った接続が1つも無いだけ。失効そのものは DB
 [[entry]]
 path = "server/crates/server-core/src/registry.rs"
 fn = "fanout"
-expr = '''self.transcript_tx.send(Arc::new(text))'''
+expr = '''self.full_tx.send(text)'''
 class = "send"
-reason = "履歴を見ている購読者が居ないだけ。記録は DB に入っているので、開き直せば読める"
+reason = "履歴を中身ごと追っている相手が居ないだけ。記録は DB に入っているので、開き直せば読める"
+
+[[entry]]
+path = "server/crates/server-core/src/registry.rs"
+fn = "fanout"
+expr = '''self.screen_tx.send(text)'''
+class = "send"
+reason = "履歴を見ている画面が居ないだけ。記録は DB に入っているので、開き直せば読める"
 
 [[entry]]
 path = "server/crates/server-core/src/registry.rs"

@@ -28,7 +28,7 @@
 use crate::{
     bus::{self, Bus},
     db::{self, entity, transcript as db_transcript},
-    transcript::TranscriptWindow,
+    transcript::{TranscriptWindow, screen_message},
 };
 use protocol::{
     AgentId, AnnotationTarget, CardId, ClaudeLoginFingerprint, ClaudeSessionId, ContextUsage,
@@ -109,6 +109,15 @@ pub const PRESENCE_TTL_MS: i64 = 30_000;
 
 /// 履歴購読1本あたりの配信待ち行列（メッセージ数）。
 pub const TRANSCRIPT_QUEUE_MESSAGES: usize = 64;
+
+/// 履歴を受け取る側が、どちらの形を要るか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordsView {
+    /// 画面。捨てる種類の記録は中身を空にして受け取る（[`crate::transcript::BACKSTAGE_RECORDS`]）
+    Screen,
+    /// 中身を読む相手（CLI の `session transcript --follow --json`）。そのまま受け取る
+    Full,
+}
 
 /// 履歴1ページ分（`GET /api/sessions/{card_id}/transcript` の応答）。
 ///
@@ -253,8 +262,11 @@ pub struct SessionRecord {
     meta: Mutex<SessionMeta>,
     /// 直近ぶんの写し（設計§3-3）。真実は DB
     window: Mutex<TranscriptWindow>,
-    /// 履歴の配信。**購読しているクライアントにだけ**流す（一覧の配信とは別口）
-    transcript_tx: broadcast::Sender<Arc<String>>,
+    /// 画面向けの履歴の配信（[`RecordsView::Screen`]）。**購読しているクライアントにだけ**
+    /// 流す（一覧の配信とは別口）
+    screen_tx: broadcast::Sender<Arc<String>>,
+    /// 中身そのままの配信（[`RecordsView::Full`]）
+    full_tx: broadcast::Sender<Arc<String>>,
     /// 次に振る `seq`。書き込みは1本の経路を通るので、ここで直列化すれば足りる
     next_seq: tokio::sync::Mutex<i64>,
     /// この記録を持っている相手が、いま報告してきているか（設計§6-3）。
@@ -299,7 +311,8 @@ impl SessionRecord {
             account_id,
             meta: Mutex::new(meta),
             window: Mutex::new(TranscriptWindow::new(window_nodes)),
-            transcript_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
+            screen_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
+            full_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
             next_seq: tokio::sync::Mutex::new(next_seq),
             live: AtomicBool::new(live),
             held_here: AtomicBool::new(false),
@@ -329,14 +342,29 @@ impl SessionRecord {
     /// 取得と購読開始がずれると、その隙間に届いたノードを取りこぼす。逆側にずれた
     /// 場合は同じノードが二度届くが、履歴は「同じIDは上書き」なので害が無い。
     /// **迷ったら重ねる側に倒す。**
-    pub fn subscribe_transcript(&self) -> (Vec<TreeNode>, broadcast::Receiver<Arc<String>>) {
+    pub fn subscribe_transcript(
+        &self,
+        view: RecordsView,
+    ) -> (Vec<TreeNode>, broadcast::Receiver<Arc<String>>) {
         let window = self.window.lock().expect("ロックが壊れていない");
-        let receiver = self.transcript_tx.subscribe();
-        (window.snapshot(), receiver)
+        let (receiver, snapshot) = match view {
+            RecordsView::Screen => (self.screen_tx.subscribe(), window.screen_snapshot()),
+            RecordsView::Full => (self.full_tx.subscribe(), window.snapshot()),
+        };
+        (snapshot, receiver)
     }
 
     pub fn transcript_snapshot(&self) -> Vec<TreeNode> {
         self.window.lock().expect("ロックが壊れていない").snapshot()
+    }
+
+    /// 取りこぼした購読者へ送り直す写し。
+    pub(crate) fn snapshot_for(&self, view: RecordsView) -> Vec<TreeNode> {
+        let window = self.window.lock().expect("ロックが壊れていない");
+        match view {
+            RecordsView::Screen => window.screen_snapshot(),
+            RecordsView::Full => window.snapshot(),
+        }
     }
 
     pub(crate) fn append_window(&self, nodes: &[TreeNode]) {
@@ -360,11 +388,24 @@ impl SessionRecord {
     /// それをやらない。窓の更新は購読の有無に関わらず続ける（開いた瞬間に履歴が出るのは
     /// このため）。
     pub(crate) fn fanout(&self, message: &ServerMessage) {
-        if self.transcript_tx.receiver_count() == 0 {
-            return;
+        let screen = self.screen_tx.receiver_count() > 0;
+        let full = self.full_tx.receiver_count() > 0;
+        // 画面が捨てる中身を含むときだけ、画面向けを別に作る。含まなければ1回の直列化を共有する
+        let trimmed = screen.then(|| screen_message(message)).flatten();
+        let whole = (full || (screen && trimmed.is_none()))
+            .then(|| serde_json::to_string(message).ok().map(Arc::new))
+            .flatten();
+        if screen {
+            let text = match &trimmed {
+                Some(trimmed) => serde_json::to_string(trimmed).ok().map(Arc::new),
+                None => whole.clone(),
+            };
+            if let Some(text) = text {
+                let _ = self.screen_tx.send(text);
+            }
         }
-        if let Ok(text) = serde_json::to_string(message) {
-            let _ = self.transcript_tx.send(Arc::new(text));
+        if full && let Some(text) = whole {
+            let _ = self.full_tx.send(text);
         }
     }
 }

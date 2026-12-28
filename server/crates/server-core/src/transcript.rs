@@ -17,8 +17,72 @@
 //! 直近ぶんを詰め直すので（[`crate::registry::SessionRegistry`]）、購読を始めた
 //! クライアントには同じものが届く。
 
+use protocol::ws::ServerMessage;
 use protocol::{Node, TreeNode};
 use std::collections::VecDeque;
+
+/// 画面が受け取った直後に捨てる記録の種類。**送る前に中身（`raw`）を空にする**——
+/// 履歴の JSON の約3分の1がこれで、送って読ませて捨てさせていた（画面が固まる元）。
+///
+/// 画面の `web/src/lib/readableNodes.ts` の `BACKSTAGE_RECORDS` と同じ一覧でなければならない
+/// （食い違うと `crates/core/tests/backstage.rs` が落ちる）。片方にしか無い種類は、画面に
+/// 出るのに中身が空になるか、空にできるのに送り続けるかのどちらかになる。
+pub const BACKSTAGE_RECORDS: &[&str] = &[
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "atis-latch",
+    "session-owner",
+    "call-started",
+    "tools-used",
+    "data-flow-records",
+    "data-flow-incomplete",
+    "derived-from",
+    "cost-state",
+    "custom-title",
+    "agent-name",
+];
+
+fn is_backstage(node: &Node) -> bool {
+    matches!(node, Node::Unknown { record_type, .. } if BACKSTAGE_RECORDS.contains(&record_type.as_str()))
+}
+
+/// 画面へ送る形の行。捨てられる種類は中身だけを空にし、行そのもの（親子のつながりと
+/// 件数の数え方に要る）は残す。**中身を写してから消さない**——大きいのは中身だけである。
+pub(crate) fn for_screen(node: &TreeNode) -> TreeNode {
+    match &node.node {
+        Node::Unknown { record_type, .. } if is_backstage(&node.node) => TreeNode {
+            id: node.id.clone(),
+            parent: node.parent.clone(),
+            node: Node::Unknown {
+                record_type: record_type.clone(),
+                raw: serde_json::Value::Null,
+            },
+            ts: node.ts,
+            branch: node.branch,
+        },
+        _ => node.clone(),
+    }
+}
+
+/// 追記の便を画面向けに作り直す。**削るものが無ければ `None`**（元の便をそのまま使う）。
+pub(crate) fn screen_message(message: &ServerMessage) -> Option<ServerMessage> {
+    match message {
+        ServerMessage::TranscriptAppend {
+            card_id,
+            nodes,
+            snapshot,
+        } if nodes.iter().any(|node| is_backstage(&node.node)) => {
+            Some(ServerMessage::TranscriptAppend {
+                card_id: *card_id,
+                nodes: nodes.iter().map(for_screen).collect(),
+                snapshot: *snapshot,
+            })
+        }
+        _ => None,
+    }
+}
 
 /// 直近ぶんだけを持つ窓。
 #[derive(Debug)]
@@ -61,9 +125,14 @@ impl TranscriptWindow {
         self.trim();
     }
 
-    /// 購読を始めたクライアントへ最初に送る内容。
+    /// いま持っているぶんの写し（中身もそのまま）。
     pub fn snapshot(&self) -> Vec<TreeNode> {
         self.nodes.iter().cloned().collect()
+    }
+
+    /// 画面へ送る写し。捨てられる中身は**写す前に**落とす（[`for_screen`]）。
+    pub(crate) fn screen_snapshot(&self) -> Vec<TreeNode> {
+        self.nodes.iter().map(for_screen).collect()
     }
 
     /// 巻き戻り（`/rewind`）を受けて全部捨てる。
@@ -91,7 +160,7 @@ mod tests {
     #![allow(non_snake_case)]
 
     use super::*;
-    use protocol::{Node, NodeId, SubagentOutcome, SubagentProgress, ToolStatus};
+    use protocol::{NodeId, SubagentOutcome, SubagentProgress, ToolStatus};
 
     fn text_node(id: &str) -> TreeNode {
         TreeNode {
@@ -123,6 +192,36 @@ mod tests {
             ts: 0,
             branch: 0,
         }
+    }
+
+    fn record_node(id: &str, parent: Option<&str>, record_type: &str) -> TreeNode {
+        TreeNode {
+            id: NodeId(id.to_string()),
+            parent: parent.map(|id| NodeId(id.to_string())),
+            node: Node::Unknown {
+                record_type: record_type.to_string(),
+                raw: serde_json::json!({ "body": "中身" }),
+            },
+            ts: 7,
+            branch: 2,
+        }
+    }
+
+    #[test]
+    fn 画面が捨てる種類は中身だけを空にする() {
+        let dropped = record_node("b", Some("a"), "api-request-blob");
+        let kept = record_node("k", Some("a"), "attachment");
+        let mut window = TranscriptWindow::new(10);
+        window.append(&[text_node("a"), dropped.clone(), kept.clone()]);
+
+        let sent = window.screen_snapshot();
+        let mut emptied = dropped;
+        emptied.node = Node::Unknown {
+            record_type: "api-request-blob".to_string(),
+            raw: serde_json::Value::Null,
+        };
+        assert_eq!(sent, [text_node("a"), emptied, kept]);
+        assert_ne!(window.snapshot(), sent, "手元の記録は変えない");
     }
 
     #[test]

@@ -63,6 +63,12 @@ impl Ws {
             .map_err(|err| {
                 ClientError::BadUrl(format!("`{url}` を接続先として読めません: {err}"))
             })?;
+        // CLI は記録の中身を読むことがある（`transcript --follow --json`）。画面向けの
+        // 中身を落とした便ではなく、そのままを送ってもらう
+        request.headers_mut().insert(
+            server_core::ws::RECORDS_HEADER,
+            tungstenite::http::HeaderValue::from_static(server_core::ws::RECORDS_FULL),
+        );
         if let Some(token) = target.token() {
             let value = format!("Bearer {token}").parse().map_err(|_| {
                 ClientError::BadUrl("札に HTTP ヘッダへ載せられない文字が含まれています".into())
