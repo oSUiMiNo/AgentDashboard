@@ -1,3 +1,5 @@
+import { inHiddenTab } from './pjtTabScope'
+
 export const EDGE_FADE_SELECTOR = [
   '.prose-dashboard pre > code',
   '.prose-dashboard table',
@@ -42,13 +44,21 @@ export function edgeYOf(box: { scrollTop: number; clientHeight: number; scrollHe
  * 親の見えている層へ**付ける必要がある（`対象` の説明を見ること）。
  */
 export function measureEdgeY(element: HTMLElement): void {
+  読むY(element)()
+}
+
+/** 測って、**書く手だけを返す**。読みと書きを交互にすると、そのたびに配置を計算し直す */
+function 読むY(element: HTMLElement): () => void {
   const edge = edgeYOf(element)
   const 塗る先 = 対象(element)
-  if (edge === null) {
-    塗る先.removeAttribute('data-edge-y')
-    return
-  }
-  if (塗る先.getAttribute('data-edge-y') !== edge) 塗る先.setAttribute('data-edge-y', edge)
+  return () => 印(塗る先, 'data-edge-y', edge)
+}
+
+/** 変わらない時は書かない */
+function 印(element: HTMLElement, name: string, edge: Edge | null) {
+  if (element.getAttribute(name) === edge) return
+  if (edge === null) element.removeAttribute(name)
+  else element.setAttribute(name, edge)
 }
 
 export function edgeOf(box: { scrollLeft: number; clientWidth: number; scrollWidth: number }): Edge | null {
@@ -73,31 +83,39 @@ function 対象(element: HTMLElement): HTMLElement {
 }
 
 export function measureEdge(element: HTMLElement): void {
+  読む(element)()
+}
+
+function 読む(element: HTMLElement): () => void {
   const edge = edgeOf(element)
   const 塗る先 = 対象(element)
-  if (edge === null) {
-    塗る先.removeAttribute('data-edge')
-    return
-  }
+  if (edge === null) return () => 印(塗る先, 'data-edge', null)
   const { start, end } = 目印の幅(element)
-  塗る先.style.setProperty('--edge-start', `${start}px`)
-  塗る先.style.setProperty('--edge-end', `${end}px`)
-  if (塗る先.getAttribute('data-edge') !== edge) 塗る先.setAttribute('data-edge', edge)
+  return () => {
+    for (const [name, value] of [['--edge-start', `${start}px`], ['--edge-end', `${end}px`]]) {
+      if (塗る先.style.getPropertyValue(name) !== value) 塗る先.style.setProperty(name, value)
+    }
+    印(塗る先, 'data-edge', edge)
+  }
 }
 
 export function installEdgeFades(root: HTMLElement): () => void {
   const 見ている = new Set<HTMLElement>()
   const 全部 = `${EDGE_FADE_SELECTOR}, ${EDGE_FADE_Y_SELECTOR}`
-  const 測る = (element: HTMLElement) => {
-    if (element.matches(EDGE_FADE_SELECTOR)) measureEdge(element)
-    if (element.matches(EDGE_FADE_Y_SELECTOR)) measureEdgeY(element)
-  }
   const 待ち = new Set<HTMLElement>()
   let 予約 = 0
   const 測り直す = () => {
     予約 = 0
-    for (const element of 待ち) if (element.isConnected) 測る(element)
+    // **読みを全部終えてから書く**
+    const 書く: Array<() => void> = []
+    for (const element of 待ち) {
+      // 裏の PJT タブの箱は測らない。表に戻ると大きさが変わり、`ResizeObserver` が知らせる
+      if (!element.isConnected || inHiddenTab(element)) continue
+      if (element.matches(EDGE_FADE_SELECTOR)) 書く.push(読む(element))
+      if (element.matches(EDGE_FADE_Y_SELECTOR)) 書く.push(読むY(element))
+    }
     待ち.clear()
+    for (const 書き of 書く) 書き()
   }
   const 頼む = (element: HTMLElement) => {
     待ち.add(element)

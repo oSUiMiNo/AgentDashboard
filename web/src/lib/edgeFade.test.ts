@@ -131,3 +131,58 @@ describe('上下の端のぼかし', () => {
     止める()
   })
 })
+
+describe('配置の計算を何度も起こさない', () => {
+  const 次の描画 = () => new Promise((done) => requestAnimationFrame(() => done(null)))
+  const 箱 = (log: string[], name: string) => {
+    const element = document.createElement('div')
+    element.dataset.edgeFade = ''
+    for (const [key, value] of [['scrollLeft', 0], ['clientWidth', 100], ['scrollWidth', 300]] as const) {
+      Object.defineProperty(element, key, {
+        configurable: true,
+        get: () => {
+          log.push(`読む ${name}`)
+          return value
+        },
+      })
+    }
+    const 書く = element.setAttribute.bind(element)
+    element.setAttribute = (attribute, text) => {
+      if (attribute === 'data-edge') log.push(`書く ${name}`)
+      書く(attribute, text)
+    }
+    return element
+  }
+
+  afterEach(() => {
+    document.body.replaceChildren()
+  })
+
+  it('全部の箱を読み終えてから書く', async () => {
+    const log: string[] = []
+    const root = document.createElement('div')
+    root.append(箱(log, 'a'), 箱(log, 'b'))
+    document.body.append(root)
+    const 止める = installEdgeFades(root)
+    await 次の描画()
+    止める()
+    const 最初の書き = log.findIndex((one) => one.startsWith('書く'))
+    expect(最初の書き).toBeGreaterThan(0)
+    expect(log.slice(最初の書き)).toEqual(['書く a', '書く b'])
+  })
+
+  it('裏の PJT タブの中の箱は測らない', async () => {
+    const log: string[] = []
+    const root = document.createElement('div')
+    const 裏 = document.createElement('div')
+    裏.dataset.pjtTab = 'x'
+    裏.style.display = 'none'
+    裏.append(箱(log, 'a'))
+    root.append(裏)
+    document.body.append(root)
+    const 止める = installEdgeFades(root)
+    await 次の描画()
+    止める()
+    expect(log).toEqual([])
+  })
+})
