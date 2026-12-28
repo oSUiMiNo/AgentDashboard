@@ -9,8 +9,8 @@
  * |---|---|
  * | 手動確認 / 編集自動承認 / プラン | いつでも行ける |
  * | 自動 | アカウントの条件を満たすときだけ |
- * | 全承認スキップ | **起動時に選んだセッションでだけ** |
- * | 確認しない | **決して行けない**（起動時にしか選べない） |
+ * | 自動承認 | **起動時に選んだセッションでだけ** |
+ * | 確認無し | **決して行けない**（起動時にしか選べない） |
  *
  * 選択肢からは外さず、**押す前に分かることは押す前に出す**。押して着かなかった場合も
  * サーバが理由を返し、画面のエラー表示に出る。「押したのに変わらない、理由も分からない」
@@ -44,6 +44,7 @@ import {
   permissionModeFace,
   type CardId,
   type PermissionMode,
+  type PermissionModeInfo,
   type PermissionReach,
 } from '@/lib/protocol'
 import { useSettingsStore } from '@/stores/settings'
@@ -80,6 +81,13 @@ function reachNote(
   }
 }
 
+/** 選択肢の下に出す補足。意味の説明が先、行けるかどうかが後（1行に1つ） */
+function optionNote(mode: PermissionModeInfo, launchedWith: PermissionMode | null): string {
+  return [mode.explain ? mode.description : null, reachNote(mode.reach, launchedWith, mode.value)]
+    .filter((line) => line !== null)
+    .join('\n')
+}
+
 export function PermissionModePicker({ cardId }: Props) {
   const session = useSessionCard(cardId)
   const setPermissionMode = useWsStore((state) => state.setPermissionMode)
@@ -89,7 +97,7 @@ export function PermissionModePicker({ cardId }: Props) {
     return null
   }
   const current = session.permission_mode
-  // 起動時に全承認スキップを選んだセッションかどうかは、いまのモードからは分からない。
+  // 起動時に自動承認を選んだセッションかどうかは、いまのモードからは分からない。
   // 分かる範囲でだけ注意書きを外す
   const launchedWith = current
 
@@ -134,7 +142,7 @@ export function PermissionModePicker({ cardId }: Props) {
             value={mode.value}
             data-testid="permission-mode-option"
             data-value={mode.value}
-            note={reachNote(mode.reach, launchedWith, mode.value)}
+            note={optionNote(mode, launchedWith)}
           >
             {permissionModeInfo(mode.value).label}
           </SelectItem>

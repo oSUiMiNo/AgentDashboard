@@ -436,7 +436,7 @@ export function windowHead(screen: ParsedRelay): WindowHead {
       ...base,
       special,
       warn: true,
-      title: '許可の確認をしないモードで起動します',
+      title: '自動承認で起動します',
       intro: [
         '危ない命令も、確かめずに実行します。ネットを絞った使い捨ての環境だけで使ってください。',
         '起きたことの責任は、承知して進んだ人が負います。',

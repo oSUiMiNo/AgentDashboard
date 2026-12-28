@@ -353,7 +353,7 @@ describe('SessionView の復旧', () => {
     )
 
     const badge = screen.getByTestId('revive-mode')
-    expect(badge).toHaveTextContent('全承認スキップ')
+    expect(badge).toHaveTextContent('自動承認')
     expect(badge.dataset.mode).toBe('bypassPermissions')
   })
 

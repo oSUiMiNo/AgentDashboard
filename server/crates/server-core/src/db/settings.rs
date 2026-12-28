@@ -33,7 +33,7 @@ pub const DEFAULT_SCREEN_INTERVAL_MS: u64 = 20_000;
 pub const SCROLLBACK_LINES: &str = "scrollback_lines";
 pub const DEFAULT_SCROLLBACK_LINES: u64 = 1_000;
 
-/// 起動時の権限モードの「既定の選択」を「全承認をスキップ」にするか。
+/// 起動時の権限モードの「既定の選択」を「自動承認」にするか。
 ///
 /// **アカウントスコープ**。LAN パスワードや更新確認と違い、サーバ全体で1つにしない——
 /// 「起動フォームの既定をどちらにするか」は完全に利用体験の話で、他人に影響しない。
@@ -543,7 +543,7 @@ pub async fn always_bypass_or(db: &DatabaseConnection, account: Uuid, fallback: 
     match always_bypass_permissions(db, account).await {
         Ok(value) => value.unwrap_or(fallback),
         Err(err) => {
-            tracing::warn!("権限確認スキップの既定を読めません: {err}");
+            tracing::warn!("自動承認の既定を読めません: {err}");
             fallback
         }
     }

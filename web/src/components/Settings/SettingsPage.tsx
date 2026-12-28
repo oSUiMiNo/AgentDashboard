@@ -194,16 +194,16 @@ export function SettingsPage() {
             }
           />
           <span className="text-sm font-medium">
-            常に権限確認スキップモードで開く
+            常に自動承認モードで開く
           </span>
         </label>
         <p className="text-muted-foreground text-xs">
-          オンにすると、一覧の権限モードの既定が「全承認スキップ」になります。
+          オンにすると、一覧の権限モードの既定が「自動承認」になります。
           オフのときの既定は「スキップの指定は無し」です。どちらの場合も選択肢は3つのままで、
           別のモードを選んで起動できます（起動すると既定へ戻ります）。
           <strong className="text-amber-300">
             {' '}
-            全承認スキップは権限確認そのものを行いません。
+            自動承認は権限確認そのものを行いません。
           </strong>
         </p>
       </div>

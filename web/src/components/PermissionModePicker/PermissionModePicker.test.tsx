@@ -117,14 +117,30 @@ describe('PermissionModePicker', () => {
     await 開く()
 
     expect(
-      screen.getByRole('option', { name: '確認しない' }),
+      screen.getByRole('option', { name: '確認無し' }),
     ).toHaveTextContent('起動時にしか選べません')
     expect(
-      screen.getByRole('option', { name: '全承認スキップ' }),
+      screen.getByRole('option', { name: '自動承認' }),
     ).toHaveTextContent('起動時に選んだ場合のみ')
     // いつでも行けるものには何も足さない
     expect(screen.getByRole('option', { name: 'プラン' })).toHaveTextContent(
       /^プラン$/,
+    )
+  })
+
+  it('「確認無し」には、聞かずに断るモードであることを添える', async () => {
+    // 名前だけだと「何でも通す」と読める（実際に利用者がそう迷った）
+    applySessionSnapshot([meta(CARD)])
+    render(<PermissionModePicker cardId={CARD} />)
+    await 開く()
+
+    const option = screen.getByRole('option', { name: '確認無し' })
+    expect(option.textContent).toBe(
+      '確認無し許可が要る操作は、聞かずに断ります\n起動時にしか選べません',
+    )
+    // ほかの選択肢には説明を足さない
+    expect(screen.getByRole('option', { name: '自動' }).textContent).toBe(
+      '自動環境によっては切り替えられません',
     )
   })
 

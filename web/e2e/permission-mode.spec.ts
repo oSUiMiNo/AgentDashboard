@@ -22,7 +22,7 @@ import {
 test.afterEach(async ({ page }) => {
   // **設定を先に戻す。** 後片付けの途中で失敗しても、トグルだけは必ず戻る。
   // 設定はアカウントごとの記録に残るので、残すと次のテストの権限モードの既定が
-  // 「全承認スキップ」に変わり、無関係なテストが全承認スキップで
+  // 「自動承認」に変わり、無関係なテストが自動承認で
   // セッションを起こすことになる（実際に一度そうなった）
   await page.request.put('/api/settings', {
     data: { always_bypass_permissions: false },
@@ -207,7 +207,7 @@ test('設定のトグルはリロードしても別タブでも保たれる', as
   await page.reload()
   await expect(page.getByTestId('always-bypass-toggle')).toBeChecked()
 
-  // 起動時の権限モードの既定が「全承認スキップ」になる（選択肢は減らない）
+  // 起動時の権限モードの既定が「自動承認」になる（選択肢は減らない）
   await page.goto('/')
   const group = await addProject(page, WORK_DIR)
   await group.getByTestId('spawn-open').click()
@@ -224,7 +224,7 @@ test('設定のトグルはリロードしても別タブでも保たれる', as
   await other.close()
 })
 
-test('既定が全承認スキップでも別のモードで起こせて、起動後は既定へ戻る', async ({
+test('既定が自動承認でも別のモードで起こせて、起動後は既定へ戻る', async ({
   page,
 }) => {
   // トグルが決めるのは**既定**であって選択肢の数ではない。そして選んだ値は
@@ -256,7 +256,7 @@ test('既定が全承認スキップでも別のモードで起こせて、起�
   )
 })
 
-test('全承認スキップで起動すると、確認に自動で答えて起動しきる', async ({
+test('自動承認で起動すると、確認に自動で答えて起動しきる', async ({
   page,
 }) => {
   await openDashboard(page)
@@ -299,9 +299,10 @@ test('補足は開いたときだけ出る（選んだあとの表示には出�
 
   // 開いたとき：補足が読める
   await picker.click()
-  const 確認しない = page.locator('[role="option"][data-value="dontAsk"]')
-  await expect(確認しない).toContainText('確認しない')
-  await expect(確認しない).toContainText('起動時にしか選べません')
+  const 確認無し = page.locator('[role="option"][data-value="dontAsk"]')
+  await expect(確認無し).toContainText('確認無し')
+  await expect(確認無し).toContainText('許可が要る操作は、聞かずに断ります')
+  await expect(確認無し).toContainText('起動時にしか選べません')
   // いつでも行けるものには何も足さない
   await expect(page.locator('[role="option"][data-value="plan"]')).toHaveText(
     'プラン',

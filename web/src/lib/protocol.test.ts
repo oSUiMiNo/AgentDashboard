@@ -955,7 +955,7 @@ describe('状態のラベル', () => {
 
   it('権限モードの表から表示名と危険度を引ける', () => {
     expect(permissionModeLabel('default')).toBe('手動確認')
-    expect(permissionModeLabel('bypassPermissions')).toBe('全承認スキップ')
+    expect(permissionModeLabel('bypassPermissions')).toBe('自動承認')
     // まだ分からない状態を「不明」と出せること（空欄にしない）
     expect(permissionModeLabel(null)).toBe('不明')
 
@@ -999,9 +999,9 @@ describe('状態のラベル', () => {
     expect(permissionModeTone('bypassPermissions')).toBe(permissionModeTone('dontAsk'))
   })
 
-  it('危険度の関係は保たれている（プランが全承認スキップより目立たない）', () => {
+  it('危険度の関係は保たれている（プランが自動承認より目立たない）', () => {
     // 一覧の目的は「見るべきものが埋もれないこと」。プランへ色を付けたせいで
-    // 全承認スキップのセッションが埋もれたら、この工事は失敗である
+    // 自動承認のセッションが埋もれたら、この工事は失敗である
     expect(permissionModeTone('bypassPermissions')).toContain('red')
     expect(permissionModeTone('plan')).not.toContain('red')
   })

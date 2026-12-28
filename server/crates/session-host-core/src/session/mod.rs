@@ -822,8 +822,8 @@ pub enum SwitchError {
     Unreadable,
     #[error(
         "このセッションでは {0} へ切り替えられません。\
-        Shift+Tab の巡回に入らないモードです（確認しないモードは起動時にしか選べず、\
-        全承認スキップは起動時に選んだセッションでだけ切り替えられます）"
+        Shift+Tab の巡回に入らないモードです（確認無しは起動時にしか選べず、\
+        自動承認は起動時に選んだセッションでだけ切り替えられます）"
     )]
     Unreachable(String),
     #[error(
@@ -6942,19 +6942,19 @@ async fn answer_bypass_notice(session: Arc<Session>) {
                 tracing::info!(
                     card_id = %session.card_id,
                     chosen = %label,
-                    "全承認をスキップの確認に答えます（受け入れる）"
+                    "自動承認の確認に答えます（受け入れる）"
                 );
-                session.send_key(permission::KEY_ENTER, "全承認スキップの回答（受け入れる）");
+                session.send_key(permission::KEY_ENTER, "自動承認の回答（受け入れる）");
                 return;
             }
             permission::ConfirmStep::MoveDown { selected } => (
                 permission::KEY_DOWN,
-                "全承認スキップの確認のカーソルを下げる",
+                "自動承認の確認のカーソルを下げる",
                 selected,
             ),
             permission::ConfirmStep::MoveUp { selected } => (
                 permission::KEY_UP,
-                "全承認スキップの確認のカーソルを上げる",
+                "自動承認の確認のカーソルを上げる",
                 selected,
             ),
             permission::ConfirmStep::Unreadable(reason) => {
@@ -6966,7 +6966,7 @@ async fn answer_bypass_notice(session: Arc<Session>) {
                         card_id = %session.card_id,
                         reason,
                         screen = %screen_tail(&screen),
-                        "全承認をスキップの確認が出ていますが、まだ選択肢を読めません。待ちます"
+                        "自動承認の確認が出ていますが、まだ選択肢を読めません。待ちます"
                     );
                 }
                 continue;
@@ -6985,7 +6985,7 @@ async fn answer_bypass_notice(session: Arc<Session>) {
             tracing::warn!(
                 card_id = %session.card_id,
                 screen = %screen_tail(&screen),
-                "全承認をスキップの確認で、カーソルを動かしても「受け入れる」に届きません。\
+                "自動承認の確認で、カーソルを動かしても「受け入れる」に届きません。\
                 これ以上は送りません"
             );
             return;

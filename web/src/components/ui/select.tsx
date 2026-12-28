@@ -144,7 +144,7 @@ export function SelectItem({
     >
       <Primitive.ItemText>{children}</Primitive.ItemText>
       {note != null && note !== '' && (
-        <span className="text-muted-foreground text-[0.65rem] leading-tight">
+        <span className="text-muted-foreground text-[0.65rem] leading-tight whitespace-pre-line">
           {note}
         </span>
       )}

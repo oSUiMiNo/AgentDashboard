@@ -1150,6 +1150,8 @@ export interface PermissionModeInfo {
   description: string
   danger: PermissionDanger
   reach: PermissionReach
+  /** 名前だけだと逆の意味に読めるので、選ぶ所でも `description` を添える */
+  explain?: true
 }
 
 /**
@@ -1165,42 +1167,43 @@ export const PERMISSION_MODES: PermissionModeInfo[] = [
   {
     value: 'default',
     label: '手動確認',
-    description: 'ツールごとに確認を出す（既定）',
+    description: 'ツールごとに確認を出します（既定）',
     danger: 'low',
     reach: 'cycle',
   },
   {
     value: 'acceptEdits',
     label: '編集自動承認',
-    description: 'ファイル編集だけ確認を飛ばす',
+    description: 'ファイル編集だけ確認を飛ばします',
     danger: 'medium',
     reach: 'cycle',
   },
   {
     value: 'plan',
     label: 'プラン',
-    description: '計画を立てるだけで変更しない',
+    description: '計画を立てるだけで変更しません',
     danger: 'low',
     reach: 'cycle',
   },
   {
     value: 'auto',
     label: '自動',
-    description: '分類器の判断で自動実行する',
+    description: '分類器の判断で自動実行します',
     danger: 'medium',
     reach: 'conditional',
   },
   {
     value: 'dontAsk',
-    label: '確認しない',
-    description: '事前に許可したツールだけを実行する',
+    label: '確認無し',
+    description: '許可が要る操作は、聞かずに断ります',
     danger: 'high',
     reach: 'launch-only',
+    explain: true,
   },
   {
     value: 'bypassPermissions',
-    label: '全承認スキップ',
-    description: '権限確認そのものを行わない',
+    label: '自動承認',
+    description: '権限確認そのものを行いません',
     danger: 'high',
     reach: 'launch-required',
   },
@@ -1270,7 +1273,7 @@ const MODE_TONES = new Map<string, string>([
  * モードのバッジの見た目。
  *
  * **危険なモードほど目立たせ、既定のモードは静かに出す。** 一覧の目的は
- * 「見るべきものが埋もれないこと」なので、全承認スキップのセッションが
+ * 「見るべきものが埋もれないこと」なので、自動承認のセッションが
  * 並んでいるのに気づかない、という状態を作らない。逆に全部を目立たせると
  * 何も目立たなくなる。
  *

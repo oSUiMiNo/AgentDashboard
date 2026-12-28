@@ -37,7 +37,7 @@ function show(overrides: Partial<Settings> = {}) {
   )
 }
 
-describe('常に権限確認スキップモードで開く', () => {
+describe('常に自動承認モードで開く', () => {
   beforeEach(() => {
     // 読み込みに行かせない（見たいのは描き方であって通信ではない）
     vi.spyOn(useSettingsStore.getState(), 'load').mockResolvedValue(undefined)
