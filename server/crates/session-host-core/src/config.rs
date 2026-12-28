@@ -181,6 +181,7 @@ const DEFAULT_ATTACHMENT_SWEEP_BYTES: u64 = 200 * 1024 * 1024;
 
 /// 添付の印を待つ上限の既定（ミリ秒。設計§21 読み替え2）。**実測 200ms の25倍**。
 const DEFAULT_ATTACHMENT_MARK_WAIT_MS: u64 = 5_000;
+const DEFAULT_INPUT_BOX_WAIT_MS: u64 = 90_000;
 /// ファイル層のレベル（ログ設計§7-1）。**端末層は `RUST_LOG`。**
 pub(crate) const DEFAULT_LOG_FILE_LEVEL: &str = "debug";
 
@@ -331,6 +332,11 @@ pub struct SessionHostConfig {
     /// **待っている間ずっと枠を握って、時間に敏感な別のテストを落とす**（実際に
     /// `a2s` と `cli_term` の待ちが並列時だけ落ちた）。
     pub attachment_mark_wait_ms: u64,
+    /// 起こした直後の Claude Code に入力欄が出るのを待つ上限（ミリ秒）。
+    ///
+    /// 入力欄が出る前に書くと、文は入力欄に入るが確定が捨てられる。一度出たのを見た
+    /// セッションでは待たない。上限まで出なければ、書かずに断る。
+    pub input_box_wait_ms: u64,
     /// ファイル層のレベル（ログ設計§4-3）。
     ///
     /// **端末層はこれを見ない**——あちらは `RUST_LOG` に従う。`RUST_LOG` は1本しか
@@ -405,6 +411,7 @@ impl Default for SessionHostConfig {
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachment_sweep_bytes: DEFAULT_ATTACHMENT_SWEEP_BYTES,
             attachment_mark_wait_ms: DEFAULT_ATTACHMENT_MARK_WAIT_MS,
+            input_box_wait_ms: DEFAULT_INPUT_BOX_WAIT_MS,
             log_file_level: DEFAULT_LOG_FILE_LEVEL.to_string(),
             server_url: None,
             pairing_token: None,

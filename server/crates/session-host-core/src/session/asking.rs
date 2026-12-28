@@ -152,6 +152,15 @@ fn closes_below_rule(lines: &[&str]) -> bool {
     })
 }
 
+pub fn hint_below_input_box(screen: &str) -> bool {
+    let lines = screen_lines(screen);
+    lines
+        .iter()
+        .rev()
+        .take_while(|line| !line.trim_start().starts_with('─'))
+        .any(|line| has_hint(line))
+}
+
 pub fn is_asking(screen: &str) -> bool {
     let lines = screen_lines(screen);
     if lines.is_empty() || rewind::input_box_is_live(screen) {

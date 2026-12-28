@@ -193,6 +193,20 @@ pub fn render_dialog(header: &str, options: &[&str], selected: usize) -> String 
 /// 受諾の選択肢が選ばれたことを示すマーカー。
 pub const BYPASS_ACCEPTED_MARKER: &str = "[fake-claude] bypass-accepted";
 
+/// 本物の入力欄を挟む線。欄より狭い端末でも折り返さない長さにする。
+pub const INPUT_BOX_RULE: &str = "────────────────────";
+
+/// 作業ディレクトリにこのファイルがあると、本物と同じように振る舞う入力欄を出す
+/// （打った文が欄に入り、確定で消える）。中身は空白で区切った次の指定。
+///
+/// - `boot=<ミリ秒>`：起こしてからこの間は欄を出さず、届いた確定を捨てる
+/// - `dialog=<ミリ秒>`：起こしてからこの間は、欄の代わりに選ぶ画面を出す
+/// - `swallow=<回数>`：欄が出た後、この回数の確定を捨てる
+/// - `then=other`／`then=dialog`：確定を1回受けた後、別の文が欄に入る／選ぶ画面になる
+pub const INPUT_BOX_MARKER_FILE: &str = ".fake-claude-box";
+/// 本物と同じ入力欄を出しているときに、起きたことを1件ずつ書く行頭。
+pub const BOX_EVENT_PREFIX: &str = "[fake-claude] box: ";
+
 /// モードの正規値からフッタの語句を引く。
 pub fn footer_for(mode: &str) -> &'static str {
     FOOTER_LABELS
