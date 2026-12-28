@@ -3307,6 +3307,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "DB への書き込みが遅れているときは、サブエージェントの一覧と中身を、列に積んだ分を待ってから返す"
+gate        = "unit"
+tests       = [{ file = "server/crates/server-core/tests/registry.rs", name = "サブエージェントの一覧と中身は列に積んだ分が書かれるのを待ってから読む" }]
+breaks_when = "registry.rs の wait_queued_briefly を何もせず返すようにする"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "Esc で閉じた @ の候補は、利用者が文字を変えたときには同じ文字へ打ち戻しても開き直る"
 gate        = "unit"
 tests       = [
@@ -4646,6 +4654,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "指示を取り消したとき、まだ1文字も書いていなければ書かず、書いた後なら確定を押し直さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "起動を待つ間に取り消した指示は書かず_先に届いた取り消しも後の送信を止める" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "書いた後に取り消した指示は_確定を押し直さない" },
+]
+breaks_when = "session/mod.rs の is_cancelled を常に偽にする"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "探す欄がある設定の画面（/config）でも、矢印を押すとサーバーの返事を待たずに印が動く"
 gate        = "unit"
 tests       = [
@@ -4972,6 +4991,25 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "番号で始まる指示が入力欄に残ったときは、選ぶ画面と読まずに確定を押し直す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "番号で始まる指示が残れば_選ぶ画面と読まずに確定を押し直す" },
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "番号で始まる文は入力欄と読み_下に操作の案内がある連番は一覧と読む" },
+]
+breaks_when = "rewind.rs の input_box_is_live を、1行目が番号なら入力欄でないと読む形へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "番号を付けて送ったとき、送れた・断られたの結果は、頼んだ接続にだけ番号つきで返る"
+gate        = "unit"
+tests       = [{ file = "server/crates/core/tests/send_queue.rs", name = "番号を付けた送信は頼んだ接続にだけ結果が番号つきで返り_起動を待つ間の取り消しは書かない" }]
+breaks_when = "server-core の ws.rs で、送れたときの input_sent を返す行を止める"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "畳みの行は、まとめた中身の先頭が思考でもツールでも、挟む回答・発言の行と同じ深さ（同じ左端）に置く。中身の行は元の深さのまま"
 gate        = "unit"
 tests       = [
@@ -5106,6 +5144,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "確認の画面が開いていて入力欄が出ていないときは、指示の本文も確定も書かずに断る"
+gate        = "unit"
+tests       = [{ file = "server/crates/session-host-core/tests/session_submit.rs", name = "確認の画面が開いたら_次の指示も確定も書かずに断る" }]
+breaks_when = "session/mod.rs の await_writable_screen を、画面を見ずに真を返すようにする"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "確認への答えを取り消したとき・通ったのに確認が残ったとき、書いた理由や選んだ答えごとカードへ戻る"
 gate        = "unit"
 tests       = [
@@ -5198,6 +5244,17 @@ tests       = [
   { file = "web/src/components/TerminalPane/CopyAsk.test.tsx", name = "押しても写せなかったときは、字を選んで取れるように、閉じるまで残す" },
 ]
 breaks_when = "1つずつ当てた：osc52.ts でカードの一致を見ない（2件が赤）／文書の焦点を見ない（1件）／離した時刻を見ない（1件）／いつでも ask を返す（1件）／TerminalPane.tsx で隠れているかを見ない（1件）／CopyAsk.tsx で時間切れを付けない・失敗しても時間切れにする（各1件）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末の入力欄に文が残っているときは、カーソルが行の頭や途中でも残さず消し、消せないなら断る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "カーソルが行の頭や途中に居て1行に縮んでも_残らず消す" },
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "消しても中身が変わらなければ_消せなかったと返して巻き戻しも止める" },
+]
+breaks_when = "rewind.rs の leave_one_input_row で、最後に前の行を消す打鍵を外す。または、1行にできなくても成功を返す"
 verified    = true
 
 [[entry]]
