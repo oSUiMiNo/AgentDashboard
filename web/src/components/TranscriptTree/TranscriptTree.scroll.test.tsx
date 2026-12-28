@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Node, TreeNode } from '@/lib/protocol'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 
@@ -236,6 +236,38 @@ describe('「最新へ」のボタン', () => {
     値.scrollTop = 600
     fireEvent.scroll(箱)
     expect(screen.queryByTestId('transcript-to-latest')).toBeNull()
+  })
+
+  it('末尾に居る時に行が増えたら、背が落ち着くまで末尾へ寄せ続ける。上を読んでいる時は寄せない', async () => {
+    await 行を出す()
+    const 箱 = screen.getByTestId('transcript-tree')
+    const 値: 寸法 = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }
+    寸法を偽る(箱, 値)
+    fireEvent.scroll(箱)
+    const コマ = () => act(async () => { await new Promise((解決) => requestAnimationFrame(解決)) })
+    for (let i = 0; i < 40; i += 1) await コマ()
+
+    記録.寄せた.length = 0
+    act(() => appendNodes(CARD, 会話('a4')))
+    await 行が出るまで(4)
+    // 入力欄が縮んで上へ詰められるのと、吹き出しが伸びるのが同じコマで起きる
+    値.scrollHeight = 1180
+    値.scrollTop = 660
+    記録.寄せた.length = 0
+    await コマ()
+    await コマ()
+    expect(記録.寄せた.length).toBeGreaterThan(0)
+
+    値.scrollTop = 780
+    for (let i = 0; i < 40; i += 1) await コマ()
+    値.scrollTop = 100
+    fireEvent.scroll(箱)
+    記録.寄せた.length = 0
+    act(() => appendNodes(CARD, 会話('a5')))
+    await 行が出るまで(5)
+    await コマ()
+    await コマ()
+    expect(記録.寄せた).toHaveLength(0)
   })
 
   it('履歴が0件なら出さない', () => {

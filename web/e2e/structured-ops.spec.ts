@@ -6,6 +6,7 @@ import {
   absorb,
   archiveAll,
   dequeue,
+  popAll,
   enqueue,
   fireHook,
   holdTouch,
@@ -274,7 +275,7 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     const sent = await takeSentFrames(page)
     expect(sent.keys).toHaveLength(1)
     await showTerminal(page)
-    await dequeue(page)
+    await popAll(page)
     await showTranscript(page)
 
     await expect(page.getByTestId('composer-input')).toHaveValue('あとで直して')
@@ -288,7 +289,7 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     await page.getByTestId('composer-input').fill('書きかけ')
     await page.getByTestId('queued-cancel').click()
     await showTerminal(page)
-    await dequeue(page)
+    await popAll(page)
     await showTranscript(page)
     await expect(page.getByTestId('composer-input')).toHaveValue('書きかけ\nあとで直して')
   })

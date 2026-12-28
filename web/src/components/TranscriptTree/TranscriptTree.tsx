@@ -133,12 +133,20 @@ export function TranscriptTree({
     読まれていない待ちは末尾に居続けるので、続きはその上へ入る。`followOnAppend` は末尾の行が
     替わった時しか動かず、入った行の高さの分だけ末尾から離れて残る。
     末尾に居たかは、新しい並びを仮想化へ渡す前に聞く。
+
+    **末尾に増えた時も、しばらく見届ける。** 送った瞬間は、背の高い下書きが消えて入力欄が縮み、
+    同じコマで吹き出しが本当の高さへ伸びる。`followOnAppend` が寄せるのは増えた時の1回だけなので、
+    会話が1画面に満たないと、縮んだ分だけ上へ詰められて末尾から離れて残る。
   */
+  const 末尾に居る = useRef(true)
   const 前の並び = useRef<{ count: number; last: string | number | null }>({ count: 0, last: null })
   const 末尾の鍵 = items.length > 0 ? itemKey(items.length - 1) : null
   const 上に入った =
     末尾の鍵 !== null && 末尾の鍵 === 前の並び.current.last && items.length > 前の並び.current.count &&
     !anchorSuppressed && (仮想化.current?.isAtEnd(END_THRESHOLD) ?? false)
+  const 末尾に増えた =
+    前の並び.current.last !== null && 末尾の鍵 !== 前の並び.current.last && items.length > 前の並び.current.count &&
+    !anchorSuppressed && 末尾に居る.current && (仮想化.current?.isAtEnd(END_THRESHOLD) ?? false)
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
@@ -175,7 +183,6 @@ export function TranscriptTree({
     スクロールのたびに描き直すと、数万行の仮想化には重い。
   */
   const [続きがある, set続きがある] = useState(false)
-  const 末尾に居る = useRef(true)
   const 末尾かを見る = useCallback(() => {
     const box = scrollRef.current
     if (!box) {
@@ -190,7 +197,7 @@ export function TranscriptTree({
   useLayoutEffect(() => {
     前の並び.current = { count: items.length, last: 末尾の鍵 }
     const box = scrollRef.current
-    if (!上に入った || !box || box.clientHeight === 0) {
+    if ((!上に入った && !末尾に増えた) || !box || box.clientHeight === 0) {
       return
     }
     virtualizer.scrollToEnd({ behavior: 'auto' })

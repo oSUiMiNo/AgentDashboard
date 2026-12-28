@@ -19,7 +19,8 @@
 //!   hook <名前> [JSON]  注入された settings のフックを実際に起動する
 //!   jsonl <元ファイル> [行数]  フックが運ぶトランスクリプトへ JSONL を追記する
 //!   queue <本文>  待ち行列へ1件入れる（`queue-operation` の `enqueue` を書く）
-//!   dequeue       待ち行列から1件取り出す（本文を持たない）
+//!   dequeue       待ち行列から1件取り出す（読まれた。本文を持たない）
+//!   popall        待ち行列を全部引き戻す（↑ で入力欄へ戻した。本文を持たない）
 //!   absorbed <本文>  作業の途中に読まれた指示を、本物と同じ2行で書く（`\n` は改行になる）
 //!   said <本文>   読まれた指示を、本物の発言レコードとして書く
 //!   copy <本文>   本物が文字を写すときと同じ、コピーの合図（OSC 52）を流す
@@ -52,11 +53,11 @@ use testkit::fake_claude::{
     CYCLE_MODES, DEQUEUED_MARKER, DUMP_END_MARKER, ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN,
     FOOTER_PREFIX, HOOK_FAILED_PREFIX, HOOK_SENT_PREFIX, INPUT_BOX_LOG_FILE, INPUT_BOX_MARKER_FILE,
     INPUT_BOX_RULE, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX, MODEL_SET_PREFIX,
-    MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER, QUEUED_PREFIX, READY_MARKER,
-    RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX, STATUS_LINE_SENT_PREFIX,
-    TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE, TRUST_NOTICE,
-    TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines, render_dialog,
-    resolve_model,
+    MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER, POPPED_MARKER, QUEUED_PREFIX,
+    READY_MARKER, RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX,
+    STATUS_LINE_SENT_PREFIX, TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE,
+    TRUST_NOTICE, TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines,
+    render_dialog, resolve_model,
 };
 
 /// 起動時に受け取った、フック実行に必要な情報。
@@ -844,10 +845,14 @@ fn main() {
             continue;
         }
 
-        // 待ち行列から取り出す（読まれた／取り消された）。**本文は持たない**
-        if line.trim() == "dequeue" {
-            append_queue(&injected, "dequeue", None);
-            let _ = writeln!(out, "{DEQUEUED_MARKER}");
+        // 待ち行列から取り出す（読まれた＝`dequeue`、引き戻した＝`popAll`）。**本文は持たない**
+        if let Some((operation, marker)) = match line.trim() {
+            "dequeue" => Some(("dequeue", DEQUEUED_MARKER)),
+            "popall" => Some(("popAll", POPPED_MARKER)),
+            _ => None,
+        } {
+            append_queue(&injected, operation, None);
+            let _ = writeln!(out, "{marker}");
             let _ = out.flush();
             hook(&mut out, &injected, "Stop");
             continue;

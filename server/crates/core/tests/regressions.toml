@@ -4222,6 +4222,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話の末尾を見ている時に、画像や数行の文を送っても、入力欄が縮んだ分だけ末尾から離れて残らない（上を読んでいる時は動かさない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "末尾に居る時に行が増えたら、背が落ち着くまで末尾へ寄せ続ける。上を読んでいる時は寄せない" },
+]
+breaks_when = "TranscriptTree.tsx の、並びが替わった時の見届け（末尾に増えた）を外すと、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "会話の自動の要約が始まった後に発言を取り消したとき、要約と次の発言を残して、その発言だけを畳む"
 gate        = "unit"
 tests       = [

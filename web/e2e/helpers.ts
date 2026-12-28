@@ -762,7 +762,13 @@ export async function enqueue(page: Page, text: string) {
   await expectTerminalToContain(page, `[fake-claude] queued: ${text}`)
 }
 
-/** 擬似 claude に、待ち行列から1件取り出させる（読まれた／取り消された）。 */
+/** 擬似 claude に、待ち行列を全部引き戻させる（↑ で入力欄へ戻した）。 */
+export async function popAll(page: Page) {
+  await typeLine(page, 'popall')
+  await expectTerminalToContain(page, '[fake-claude] popped all')
+}
+
+/** 擬似 claude に、待ち行列から1件取り出させる（読まれた）。 */
 export async function dequeue(page: Page) {
   await typeLine(page, 'dequeue')
   await expectTerminalToContain(page, '[fake-claude] dequeued')

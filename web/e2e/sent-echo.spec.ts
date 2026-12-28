@@ -48,8 +48,8 @@ const 残り = (page: Page) =>
 
 const 履歴の行数 = 16
 
-/** 親子でつながった8往復と、そのあとに送る指示の記録。 */
-function 記録を作る(info: TestInfo, 次の指示: string, 前に続く返事 = 0): string {
+/** 親子でつながった往復（ふつうは8往復）と、そのあとに送る指示の記録。 */
+function 記録を作る(info: TestInfo, 次の指示: string, 前に続く返事 = 0, 行数 = 履歴の行数): string {
   const lines: string[] = []
   let parent: string | null = null
   const add = (type: 'user' | 'assistant', content: unknown) => {
@@ -58,7 +58,7 @@ function 記録を作る(info: TestInfo, 次の指示: string, 前に続く返�
     lines.push(JSON.stringify({ type, uuid, parentUuid: parent, timestamp, message: { content } }))
     parent = uuid
   }
-  for (let at = 1; at <= 履歴の行数 / 2; at += 1) {
+  for (let at = 1; at <= 行数 / 2; at += 1) {
     add('user', `前の指示 ${at}`)
     add('assistant', [{ type: 'text', text: `前の返事 ${at}` }])
   }
@@ -69,16 +69,16 @@ function 記録を作る(info: TestInfo, 次の指示: string, 前に続く返�
   return path
 }
 
-async function 開く(page: Page, 記録: string) {
+async function 開く(page: Page, 記録: string, 行数 = 履歴の行数) {
   await openDashboard(page)
   const tile = await spawnSession(page)
   const card = (await tile.getAttribute('data-card-id'))!
   await openSession(page, tile)
   await showTerminal(page)
   await fireHook(page, 'SessionStart')
-  await writeTranscript(page, 記録, 履歴の行数)
+  await writeTranscript(page, 記録, 行数)
   await showTranscript(page)
-  await expect(page.getByTestId('user-bubble').filter({ hasText: '前の指示 8' })).toBeVisible()
+  await expect(page.getByTestId('user-bubble').filter({ hasText: `前の指示 ${行数 / 2}` })).toBeVisible()
   await expect.poll(() => 残り(page)).toBeLessThanOrEqual(1)
   return card
 }
@@ -173,3 +173,20 @@ test('画像つきは押した瞬間に入力欄が空になり、絵は読み�
   expect(frames[0]!.queued).toEqual([true])
   expect(await 残り(page)).toBeLessThanOrEqual(1)
 })
+
+for (const 往復 of [3, 4, 5]) {
+  test(`会話がまだ短い時（${往復}往復）に、画像と数行の文を送っても、末尾が見えている`, async ({ page }, info) => {
+    await 開く(page, 記録を作る(info, '次', 0, 往復 * 2), 往復 * 2)
+    const path = info.outputPath('pic.png')
+    await page.screenshot({ path, clip: { x: 0, y: 0, width: 200, height: 200 } })
+    await page.getByTestId('composer-file').setInputFiles([path])
+    await expect(page.getByTestId('composer-attachment')).toHaveCount(1)
+    await page.getByTestId('composer-input').fill('一行目です。\n二行目です。\n\n    字下げの四行目です。\n五行目です。')
+    await page.waitForTimeout(500)
+    await page.getByRole('button', { name: '送信' }).click()
+    await expect(page.getByTestId('composer-input')).toHaveValue('')
+    await page.waitForTimeout(1500)
+    expect(await 残り(page)).toBeLessThanOrEqual(1)
+    await expect(page.getByTestId('transcript-to-latest')).toHaveCount(0)
+  })
+}
