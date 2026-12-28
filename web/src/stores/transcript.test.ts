@@ -626,16 +626,15 @@ describe('活動をまとめた行', () => {
       appendNodes(CARD, [
         node('k1', null, { kind: 'thinking', text: '考え中' }),
         node('t1', 'k1', tool('pending')),
-        node('a1', null, { kind: 'assistant_text', markdown: '途中の発言' }),
+        said('a1'),
         node('t2', 'a1', tool('pending')),
         node('k2', 't2', { kind: 'thinking', text: '次の考え' }),
         node('t3', 'k2', tool('pending')),
-        node('a2', 't3', { kind: 'assistant_text', markdown: '次の発言' }),
+        node('a2', 't3', { kind: 'assistant_text', text: '次の発言' }),
         node('t4', 'a2', tool('ok')),
       ])
-      const summaries = rowsOf(CARD).filter((row) => row.kind === 'activity')
-      expect(summaries.length).toBeGreaterThanOrEqual(2)
-      expect(rowsOf(CARD).map((row) => row.depth)).toEqual(rowsOf(CARD).map(() => 0))
+      expect(rowsOf(CARD).filter((row) => row.depth !== 0).map((row) => [row.id, row.depth])).toEqual([])
+      expect(rowsOf(CARD).filter((row) => row.kind === 'activity').length).toBeGreaterThanOrEqual(2)
     })
 
     it('まとめ行の開閉が、ノードの開閉と混ざらない', () => {

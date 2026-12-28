@@ -3915,6 +3915,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "作業が動いている最中のまとめ行（「実行中 1件」など）が並ぶとき、直前が思考でも発言でもツールでも、全部同じ段に置く"
+gate        = "unit"
+tests       = [{ file = "web/src/stores/transcript.test.ts", name = "動いている最中のまとめ行は、親が思考でも発言でも無しでも、終わった行と同じ段に並ぶ" }]
+breaks_when = "transcript.ts を直す前の版（2808ece7）へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "作業の途中に読まれた追加の指示は、灰色の行から青い吹き出しに変わり、読み込み直しても残る"
 gate        = "e2e"
 tests       = [

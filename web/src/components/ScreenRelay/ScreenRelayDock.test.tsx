@@ -1321,6 +1321,8 @@ describe('閉じる操作の前後で打った字を落とさない', () => {
 
   it('次の窓が出た後は、何も打っていなければ字を貯めず、次に打った字はすぐ端末へ送る', async () => {
     await open()
+    const decidedAt = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => decidedAt)
     type('Enter')
     act(() => patchSessionRelay(CARD, next))
     await waitFor(() => expect(screen.queryByTestId('relay-sent')).toBeNull())
