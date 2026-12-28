@@ -273,10 +273,7 @@ describe('「最新へ」のボタン', () => {
     expect(記録.寄せた).toHaveLength(0)
   })
 
-  it.each([
-    ['待っている指示の下に操作が出て背が伸びたら、末尾へ寄せる', node('q1', { kind: 'queued_message', text: 'あとで', taken: false }), true],
-    ['ほかの行が伸びた時は、寄せない（利用者が開け閉めした物かもしれない）', 会話('a4')[0]!, false],
-  ])('%s', async (_名, 最後の行, 寄せる) => {
+  async function 最後の行が伸びたら寄せるか(最後の行: TreeNode) {
     await 行を出す()
     act(() => appendNodes(CARD, [最後の行]))
     await 行が出るまで(4)
@@ -291,7 +288,15 @@ describe('「最新へ」のボタン', () => {
     act(() => 記録.仮想化!.resizeItem(3, 260))
     await コマ()
     await コマ()
-    expect(記録.寄せた.length > 0).toBe(寄せる)
+    return 記録.寄せた.length > 0
+  }
+
+  it('待っている指示の下に操作が出て背が伸びたら、末尾へ寄せる', async () => {
+    expect(await 最後の行が伸びたら寄せるか(node('q1', { kind: 'queued_message', text: 'あとで', taken: false }))).toBe(true)
+  })
+
+  it('ほかの行が伸びた時は、寄せない（利用者が開け閉めした物かもしれない）', async () => {
+    expect(await 最後の行が伸びたら寄せるか(会話('a4')[0]!)).toBe(false)
   })
 
   it('履歴が0件なら出さない', () => {

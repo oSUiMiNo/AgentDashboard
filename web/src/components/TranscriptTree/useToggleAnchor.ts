@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { useKeptEffect } from '@/lib/pjtTabScope'
 import type { CardId } from '@/lib/protocol'
-import { SETTLE_FRAME_LIMIT, planBodyToggle, settled } from '@/lib/tailAnchor'
+import { SETTLE_CALM_FRAMES, SETTLE_FRAME_LIMIT, planBodyToggle, settled } from '@/lib/tailAnchor'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
 import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound } from '@/stores/transcript'
 
@@ -130,7 +130,8 @@ export function useToggleAnchor({
   useKeptEffect(() => reset, [cardId, reset])
 
   /*
-    **抑制を下ろす。** 総高が2フレーム続けて同じになったら落ち着いたとみなす。
+    **抑制を下ろす。** 総高が [`SETTLE_CALM_FRAMES`] フレーム続けて同じなら落ち着いたとみなす。
+    1回の一致で下ろすと、開いた箱の測り直しがその直後に届き、末尾の近くでは見出しが2px 動く。
 
     **上限フレームは保険ではなく必須**——落ち着かない本文で下りないまま残ると、
     そこから先の追記を追わなくなる。上限で必ず下ろすので、最悪でも
@@ -146,6 +147,7 @@ export function useToggleAnchor({
     }
     let frame = 0
     let 前の高さ = -1
+    let 続いた = 0
     let id = 0
     const 見る = () => {
       const container = scrollRef.current
@@ -161,7 +163,8 @@ export function useToggleAnchor({
       if (container && 戻す先.current !== null) {
         container.scrollTop = 戻す先.current
       }
-      if (settled(前の高さ, 高さ, frame, SETTLE_FRAME_LIMIT)) {
+      続いた = settled(前の高さ, 高さ, frame, SETTLE_FRAME_LIMIT) ? 続いた + 1 : 0
+      if (続いた >= SETTLE_CALM_FRAMES || frame >= SETTLE_FRAME_LIMIT) {
         戻す先.current = null
         setSuppressed(false)
         return

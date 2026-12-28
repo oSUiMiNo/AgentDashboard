@@ -3452,7 +3452,7 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "↑ で戻した指示が、行き違いで先に端末へ届いていたら、入力欄へ戻した文を引っ込めて知らせる（同じ指示を二重に送らせない）"
+behavior    = "↑ で戻した指示が、行き違いで先に端末へ届いていたときは、入力欄へ戻した文を引っ込めて知らせる（同じ指示を二重に送らせない）"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "↑ で戻した指示が、先に端末へ届いていたら、戻した文を引っ込めて知らせる" },
@@ -4222,7 +4222,7 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "会話の末尾を見ている時に、待っている指示の下へ「取消」「今送る」が後から出たら、入力欄の後ろに隠さず末尾まで送る（利用者が開け閉めする行が伸びた時は送らない）"
+behavior    = "会話の末尾を見ている時に、待っている指示の下へ「取消」「今送る」が後から出たときは、入力欄の後ろに隠さず末尾まで送る（利用者が開け閉めする行が伸びた時は送らない）"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "待っている指示の下に操作が出て背が伸びたら、末尾へ寄せる" },
@@ -4251,6 +4251,16 @@ tests       = [
   { file = "web/src/lib/rewound.test.ts", name = "同じ記録の画像も一緒に畳む" },
 ]
 breaks_when = "thread.rs の withdraw_unread を外すと取り消しの印が空で落ち、rewound.ts の withdrawn を空にすると畳んだ物が空で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "会話の見える高さがとても低いとき（画面の高さ270px）も、開いた畳みの中身は2行分が読める"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "会話の見える高さがとても低い（画面の高さ270px）ときも、開いた畳みの中身が2行分は読める" },
+]
+breaks_when = "index.css の [data-fold-body] の max-height から min(2.75rem, …) の下限を外すと、名指しの試験が落ちる（見える中身が 6px になる。壊して確かめた）"
 verified    = true
 
 [[entry]]

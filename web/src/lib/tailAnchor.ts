@@ -65,6 +65,9 @@ export function settled(prev: number, next: number, frames: number, limit: numbe
   return (prev === next && prev >= 0) || frames >= limit
 }
 
+/** 開け閉めの後、総高がこの数だけ続けて同じなら、位置の抑制を下ろす。 */
+export const SETTLE_CALM_FRAMES = 6
+
 /** 総高が落ち着いたとみなすまでに待つフレーム数の上限。 */
 export const SETTLE_FRAME_LIMIT = 20
 
