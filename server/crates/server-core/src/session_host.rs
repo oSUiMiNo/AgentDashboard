@@ -270,6 +270,7 @@ pub trait SessionHost: Send + Sync + 'static {
         card_id: CardId,
         text: String,
         attachments: Vec<String>,
+        attachments_at: Vec<Option<u32>>,
         confirm: bool,
     ) -> Result<(), String>;
 

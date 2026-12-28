@@ -328,6 +328,8 @@ pub enum ClientMessage {
         /// 丸ごと解けなくなる。
         #[serde(default)]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments_at: Vec<Option<u32>>,
     },
     Resize {
         card_id: CardId,
@@ -1111,11 +1113,13 @@ mod tests {
                 card_id,
                 text: "/rewind".to_string(),
                 attachments: Vec::new(),
+                attachments_at: Vec::new(),
             },
             ClientMessage::SendInput {
                 card_id,
                 text: "これを見て".to_string(),
                 attachments: vec!["/state/attachments/x/20260902-010203-a1b2c3d4.png".to_string()],
+                attachments_at: vec![Some(2)],
             },
             ClientMessage::Resize {
                 card_id,

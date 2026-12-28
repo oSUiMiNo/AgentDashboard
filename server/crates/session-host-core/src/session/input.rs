@@ -35,13 +35,14 @@
 //! 単一行が1つの指示として届くこと」を置いてある。
 
 use super::permission::{squeeze, strip_ansi};
+use std::collections::BTreeSet;
 
 /// bracketed paste の開始と終了。
 const PASTE_BEGIN: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
 
 /// 送信の確定。ターミナルの Enter は LF ではなく CR。
-const SUBMIT: &str = "\r";
+pub(super) const SUBMIT: &str = "\r";
 
 /// 入力行を消す（readline の kill-line、`Ctrl+U`）。
 ///
@@ -110,6 +111,72 @@ fn compose(body: String, attachments: &[String]) -> String {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Text(Vec<u8>),
+    Images { body: Vec<u8>, paths: Vec<String> },
+}
+
+pub fn has_positions(attachments: &[String], at: &[Option<u32>]) -> bool {
+    at.iter().take(attachments.len()).any(Option::is_some)
+}
+
+pub fn encode_pieces(text: &str, attachments: &[String], at: &[Option<u32>]) -> Vec<Piece> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut loose = Vec::new();
+    let mut placed = Vec::new();
+    for (index, path) in attachments.iter().enumerate() {
+        match at.get(index).copied().flatten() {
+            Some(position) => placed.push(((position as usize).min(chars.len()), path.clone())),
+            None => loose.push(path.clone()),
+        }
+    }
+    placed.sort_by_key(|(position, _)| *position);
+
+    let mut pieces = Vec::new();
+    if !loose.is_empty() {
+        pieces.push(Piece::Images {
+            body: paste(&compose(String::new(), &loose)),
+            paths: loose,
+        });
+    }
+    let mut from = 0;
+    for (position, path) in placed {
+        let splits_crlf = position > 0
+            && chars.get(position - 1) == Some(&'\r')
+            && chars.get(position) == Some(&'\n');
+        let cut = if splits_crlf { position - 1 } else { position };
+        push_text(
+            &mut pieces,
+            normalize(&chars[from..cut].iter().collect::<String>()),
+        );
+        pieces.push(Piece::Images {
+            body: paste(&path),
+            paths: vec![path],
+        });
+        from = cut;
+    }
+    push_text(
+        &mut pieces,
+        sanitize(&chars[from..].iter().collect::<String>()),
+    );
+
+    if let Some(Piece::Text(body) | Piece::Images { body, .. }) = pieces.first_mut() {
+        body.splice(0..0, CLEAR_LINE.bytes());
+    }
+    pieces
+}
+
+fn paste(body: &str) -> Vec<u8> {
+    format!("{PASTE_BEGIN}{body}{PASTE_END}").into_bytes()
+}
+
+fn push_text(pieces: &mut Vec<Piece>, body: String) {
+    if !body.is_empty() {
+        pieces.push(Piece::Text(paste(&body)));
+    }
+}
+
 /// 画面に出る添付の印（設計§7-1）。
 ///
 /// claude は貼り付けから画像を拾うと、入力欄へ `[Image #1]` のようなチップを出す。
@@ -130,11 +197,27 @@ pub fn count_image_marks(screen: &str) -> usize {
     plain.matches(&squeeze(IMAGE_MARK).to_lowercase()).count()
 }
 
+pub fn image_mark_numbers(screen: &str) -> BTreeSet<u64> {
+    let plain = squeeze(&strip_ansi(screen)).to_lowercase();
+    let mark = squeeze(IMAGE_MARK).to_lowercase();
+    plain
+        .match_indices(&mark)
+        .filter_map(|(at, _)| {
+            let (number, _) = plain[at + mark.len()..].split_once(']')?;
+            number.parse().ok()
+        })
+        .collect()
+}
+
 /// 改行コードを LF に揃え、ESC を落とし、末尾の空行を落とす。
 ///
 /// 末尾の改行を落とすのは、送信そのものが最後に CR を付けるため。残したままだと
 /// 「本文の終わりの空行」と「送信の確定」が二重になり、CLI 側で余分な改行が入る。
 fn sanitize(text: &str) -> String {
+    normalize(text).trim_end_matches('\n').to_string()
+}
+
+fn normalize(text: &str) -> String {
     let mut body = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -150,7 +233,7 @@ fn sanitize(text: &str) -> String {
             _ => body.push(ch),
         }
     }
-    body.trim_end_matches('\n').to_string()
+    body
 }
 
 #[cfg(test)]
@@ -337,6 +420,154 @@ mod tests {
         let (body, submit) = encode_parts_with("", &[]);
         assert!(body.is_empty(), "空送信で入力行に触っている: {body:?}");
         assert_eq!(submit, b"\r");
+    }
+
+    fn pieces(text: &str, attachments: &[&str], at: &[Option<u32>]) -> Vec<String> {
+        let owned: Vec<String> = attachments.iter().map(|p| (*p).to_string()).collect();
+        encode_pieces(text, &owned, at)
+            .into_iter()
+            .map(|piece| {
+                let (kind, body) = match piece {
+                    Piece::Text(body) => ("文", body),
+                    Piece::Images { body, .. } => ("画像", body),
+                };
+                let body = String::from_utf8(body)
+                    .expect("UTF-8 のまま")
+                    .replace('\u{15}', "^U")
+                    .replace(PASTE_BEGIN, "[")
+                    .replace(PASTE_END, "]");
+                format!("{kind}{body}")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn 位置の有無は添付と並ぶ分だけを見る() {
+        let one = ["/a.png".to_string()];
+        assert!(!has_positions(&one, &[]));
+        assert!(!has_positions(&one, &[None]));
+        assert!(!has_positions(&one, &[None, Some(1)]));
+        assert!(!has_positions(&[], &[Some(0)]));
+        assert!(has_positions(&one, &[Some(0)]));
+    }
+
+    #[test]
+    fn 位置のある画像は文と交互に並ぶ() {
+        type 行 = (
+            &'static str,
+            &'static [&'static str],
+            &'static [Option<u32>],
+            &'static [&'static str],
+        );
+        let 表: &[行] = &[
+            (
+                "前後",
+                &["/a.png"],
+                &[Some(0)],
+                &["画像^U[/a.png]", "文[前後]"],
+            ),
+            (
+                "前後",
+                &["/a.png"],
+                &[Some(1)],
+                &["文^U[前]", "画像[/a.png]", "文[後]"],
+            ),
+            (
+                "前後",
+                &["/a.png"],
+                &[Some(2)],
+                &["文^U[前後]", "画像[/a.png]"],
+            ),
+            (
+                "前後",
+                &["/a.png", "/b.png"],
+                &[Some(1), Some(1)],
+                &["文^U[前]", "画像[/a.png]", "画像[/b.png]", "文[後]"],
+            ),
+            (
+                "前中後",
+                &["/b.png", "/a.png"],
+                &[Some(2), Some(1)],
+                &[
+                    "文^U[前]",
+                    "画像[/a.png]",
+                    "文[中]",
+                    "画像[/b.png]",
+                    "文[後]",
+                ],
+            ),
+            (
+                "前後",
+                &["/a.png", "/b.png", "/c.png"],
+                &[None, Some(1)],
+                &["画像^U[/a.png\n/c.png]", "文[前]", "画像[/b.png]", "文[後]"],
+            ),
+            (
+                "あ😀い",
+                &["/a.png"],
+                &[Some(2)],
+                &["文^U[あ😀]", "画像[/a.png]", "文[い]"],
+            ),
+            (
+                "1行\r\n2行",
+                &["/a.png"],
+                &[Some(4)],
+                &["文^U[1行\n]", "画像[/a.png]", "文[2行]"],
+            ),
+            (
+                "1行\r\n2行",
+                &["/a.png"],
+                &[Some(3)],
+                &["文^U[1行]", "画像[/a.png]", "文[\n2行]"],
+            ),
+            (
+                "短い",
+                &["/a.png"],
+                &[Some(99)],
+                &["文^U[短い]", "画像[/a.png]"],
+            ),
+            (
+                "前\n\n",
+                &["/a.png"],
+                &[Some(1)],
+                &["文^U[前]", "画像[/a.png]"],
+            ),
+            (
+                "前\n",
+                &["/a.png"],
+                &[Some(2)],
+                &["文^U[前\n]", "画像[/a.png]"],
+            ),
+            (
+                "わる\u{1b}[201~い",
+                &["/a.png"],
+                &[Some(0)],
+                &["画像^U[/a.png]", "文[わる[201~い]"],
+            ),
+            ("", &["/a.png"], &[Some(0)], &["画像^U[/a.png]"]),
+        ];
+        for (text, attachments, at, 期待) in 表 {
+            assert_eq!(
+                pieces(text, attachments, at),
+                *期待,
+                "{text:?} {attachments:?} {at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn 印の番号を重ねずに拾う() {
+        let 番号 = |screen: &str| image_mark_numbers(screen).into_iter().collect::<Vec<_>>();
+        assert_eq!(番号("[Image #4] 文 [Image #4] [Image #12]"), [4, 12]);
+        assert_eq!(
+            番号("\u{1b}[36m[Image\u{1b}[1C#5]\u{1b}[0m [Ima\r\nge #6]"),
+            [5, 6]
+        );
+        assert_eq!(番号("[Image #1"), Vec::<u64>::new());
+        assert_eq!(
+            番号("[Image #N] [Image: source: /a.png]"),
+            Vec::<u64>::new()
+        );
     }
 
     #[test]

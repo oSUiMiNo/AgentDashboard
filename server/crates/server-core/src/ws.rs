@@ -1347,6 +1347,7 @@ async fn handle_request(
             card_id,
             text,
             attachments,
+            attachments_at,
         } => {
             if !state.agent.exists(card_id) {
                 send_error(
@@ -1360,7 +1361,7 @@ async fn handle_request(
             }
             if let Err(message) = state
                 .agent
-                .send_input(card_id, text, attachments, false)
+                .send_input(card_id, text, attachments, attachments_at, false)
                 .await
             {
                 send_error(outbound, Some(card_id), message, ErrorKind::SendInput).await;

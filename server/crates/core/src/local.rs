@@ -353,6 +353,7 @@ impl SessionHost for LocalSessionHost {
         card_id: CardId,
         text: String,
         attachments: Vec<String>,
+        attachments_at: Vec<Option<u32>>,
         confirm: bool,
     ) -> Result<(), String> {
         let session = self
@@ -364,7 +365,9 @@ impl SessionHost for LocalSessionHost {
         let outcome = if confirm {
             session.send_command_confirmed(&text).await
         } else {
-            session.send_instruction_with(&text, &attachments).await
+            session
+                .send_instruction_at(&text, &attachments, &attachments_at)
+                .await
         };
         outcome.map_err(|err| format!("指示を送れませんでした: {err:#}"))
     }

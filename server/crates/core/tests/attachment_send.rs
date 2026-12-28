@@ -262,3 +262,91 @@ async fn 添付が無い送信は待たされない() {
         "添付0枚なのに待っている（{かかった:?}）"
     );
 }
+
+async fn 位置つき(
+    session: &session_host_core::session::Session,
+    本文: &str,
+    添付: &[&str],
+    位置: &[u32],
+) -> anyhow::Result<()> {
+    let 添付: Vec<String> = 添付.iter().map(|path| (*path).to_string()).collect();
+    let 位置: Vec<Option<u32>> = 位置.iter().copied().map(Some).collect();
+    session.send_instruction_at(本文, &添付, &位置).await
+}
+
+#[tokio::test]
+async fn 文の途中の画像は文と交互に届く() {
+    let manager = common::manager();
+    let (session, mut watcher) = common::start_session(&manager).await;
+
+    位置つき(&session, "前中後", &["/tmp/a.png", "/tmp/b.png"], &[1, 2])
+        .await
+        .expect("印が出るので送れること");
+
+    watcher
+        .wait_for("received: 前[Image #1] 中[Image #2] 後")
+        .await;
+}
+
+#[tokio::test]
+async fn 人が打った印が混ざっても画像の印が出るまで進まない() {
+    let manager = common::manager();
+    let (session, mut watcher) = common::start_session(&manager).await;
+
+    session
+        .send_instruction_with("", &[画像パス("first")])
+        .await
+        .expect("1枚目の番号を使い切ること");
+    watcher
+        .wait_for(&format!("received: {}", 画像パス("first")))
+        .await;
+
+    位置つき(
+        &session,
+        "[Image #1] 前中後",
+        &["/tmp/a.png", "/tmp/b.png"],
+        &[12, 13],
+    )
+    .await
+    .expect("印が出るので送れること");
+
+    watcher
+        .wait_for("received: [Image #1] 前[Image #2] 中[Image #3] 後")
+        .await;
+}
+
+#[tokio::test]
+async fn 文の途中の画像が読めなければ確定を送らない() {
+    let manager = common::manager_with(SessionHostConfig {
+        attachment_mark_wait_ms: 1500,
+        ..Default::default()
+    });
+    let (session, mut watcher) = common::start_session(&manager).await;
+
+    let err = 位置つき(
+        &session,
+        "前中後",
+        &["/tmp/a.png", "/tmp/notanimage.txt"],
+        &[1, 2],
+    )
+    .await
+    .expect_err("2枚目の印が出ないので断ること");
+
+    let 文 = format!("{err:#}");
+    assert!(
+        文.contains("2 枚ぶん出ませんでした（出たのは 1 枚"),
+        "枚数が分からない: {文}"
+    );
+    assert!(
+        文.contains("確定は送っていません"),
+        "確定を送っていないことを言っていない: {文}"
+    );
+    watcher
+        .wait_for(testkit::fake_claude::CANCELLED_MARKER)
+        .await;
+    assert!(
+        !watcher.seen().contains("received:"),
+        "断ったのに確定が送られている:\n{}",
+        watcher.seen()
+    );
+}

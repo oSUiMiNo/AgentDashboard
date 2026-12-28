@@ -1803,6 +1803,7 @@ fn apply_command(
             card_id,
             text,
             attachments,
+            attachments_at,
             confirm,
         } => {
             let manager = Arc::clone(manager);
@@ -1819,7 +1820,9 @@ fn apply_command(
                 let 送った = if confirm {
                     session.send_command_confirmed(&text).await
                 } else {
-                    session.send_instruction_with(&text, &attachments).await
+                    session
+                        .send_instruction_at(&text, &attachments, &attachments_at)
+                        .await
                 };
                 if let Err(err) = 送った {
                     report_error(

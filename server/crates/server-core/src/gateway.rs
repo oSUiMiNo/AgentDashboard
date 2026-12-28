@@ -2041,6 +2041,7 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         card_id: CardId,
         text: String,
         attachments: Vec<String>,
+        attachments_at: Vec<Option<u32>>,
         confirm: bool,
     ) -> Result<(), String> {
         self.relay(
@@ -2049,6 +2050,7 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
                 card_id,
                 text,
                 attachments,
+                attachments_at,
                 confirm,
             },
         )
@@ -3806,6 +3808,7 @@ mod envelope_tests {
             card_id: CardId::new(),
             text: "こんにちは".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
             confirm: false,
         }));
         let bytes = bus::encode_json(Uuid::new_v4(), &command);

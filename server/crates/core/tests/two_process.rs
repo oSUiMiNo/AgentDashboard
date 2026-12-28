@@ -370,6 +370,7 @@ async fn ペアリングして起動しフックまで通る() {
             card_id,
             text: "hook UserPromptSubmit".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
         })
         .await;
 

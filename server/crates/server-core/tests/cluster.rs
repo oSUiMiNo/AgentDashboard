@@ -1075,7 +1075,13 @@ async fn 跨いで届いた取り下げを約束の列に積めなければ_PC_�
 
         // B の書き手を止め、約束の列（深さ1）を害の無い取り下げで埋める（Close で埋めない）
         RemoteSessionHost::new(Arc::clone(&b.hub))
-            .send_input(外す, "x".repeat(4 * 1024 * 1024), Vec::new(), false)
+            .send_input(
+                外す,
+                "x".repeat(4 * 1024 * 1024),
+                Vec::new(),
+                Vec::new(),
+                false,
+            )
             .await
             .expect("宛先が引けること");
         let deadline = tokio::time::Instant::now() + TIMEOUT;
@@ -1283,7 +1289,13 @@ async fn 別のインスタンスに繋がった_PC_へ指示が届く() {
         let (a, _b, mut agent, card_id, _account) = split(&backend.db, &broker).await;
 
         RemoteSessionHost::new(Arc::clone(&a.hub))
-            .send_input(card_id, "こんにちは".to_string(), Vec::new(), false)
+            .send_input(
+                card_id,
+                "こんにちは".to_string(),
+                Vec::new(),
+                Vec::new(),
+                false,
+            )
             .await
             .expect("指示を出せること");
 
@@ -1365,7 +1377,13 @@ async fn 連絡係が切れている間の跨ぎの指示は理由を返す() {
 
         broker.cut();
         let err = RemoteSessionHost::new(Arc::clone(&a.hub))
-            .send_input(card_id, "届かない".to_string(), Vec::new(), false)
+            .send_input(
+                card_id,
+                "届かない".to_string(),
+                Vec::new(),
+                Vec::new(),
+                false,
+            )
             .await
             .expect_err("断られること");
         assert!(

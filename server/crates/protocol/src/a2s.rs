@@ -889,6 +889,8 @@ pub enum ServerToAgent {
         /// 隠す側へ寄せるなら `SessionMeta` に能力の欄を足す配線が要る（利用者の判断待ち）。
         #[serde(default)]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments_at: Vec<Option<u32>>,
         /// **届いたことを確かめてから確定するか**（ブランチ設計§3-7）。
         ///
         /// 人が押した送信は偽でよい——**届かなければ画面を見ている本人が気づく**。
@@ -1585,6 +1587,7 @@ mod tests {
                 card_id,
                 text: "/rewind".to_string(),
                 attachments: Vec::new(),
+                attachments_at: Vec::new(),
                 // 段取りが撃つ側。**届いたことを確かめる**（ブランチ設計§3-7）
                 confirm: true,
             },
@@ -1592,6 +1595,7 @@ mod tests {
                 card_id,
                 text: "これを見て".to_string(),
                 attachments: vec!["/state/attachments/x/20260902-010203-a1b2c3d4.png".to_string()],
+                attachments_at: vec![Some(2), None],
                 // 人が押した送信。確かめない
                 confirm: false,
             },

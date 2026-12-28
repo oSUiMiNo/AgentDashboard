@@ -1028,6 +1028,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
             card_id,
             "x".repeat(8 * 1024 * 1024),
             Vec::new(),
+            Vec::new(),
             false,
         )
         .await
@@ -1057,6 +1058,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
                 &browser,
                 card_id,
                 NOKORI.to_string(),
+                Vec::new(),
                 Vec::new(),
                 false,
             )
@@ -1249,6 +1251,7 @@ async fn 照合のときだけ約束の列が満杯でも外したカードの�
             &browser,
             外す,
             "x".repeat(8 * 1024 * 1024),
+            Vec::new(),
             Vec::new(),
             false,
         )

@@ -52,7 +52,7 @@ use protocol::{
 use pty::{PtyExit, PtyProcess};
 use std::path::Path;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -268,6 +268,14 @@ const ATTACHMENT_TAIL: usize = 256 * 1024;
 pub(crate) fn 印を待つ上限(基本: Duration, 合計バイト: u64) -> Duration {
     let 足す = Duration::from_millis((合計バイト / (1024 * 1024)).saturating_mul(100));
     基本 + 足す.min(Duration::from_secs(60))
+}
+
+fn 添付の合計バイト(paths: &[String]) -> u64 {
+    paths
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+        .sum()
 }
 
 /// 一覧が消えたと認めるまでに要る、続けて見えなかった回数（設計§14 読み替え5）。
@@ -1814,7 +1822,7 @@ impl Session {
         // **書く直前に目印を打つ。** これより後に届いたものだけが「この切替への反応」で、
         // 前回の切替で出た確認ダイアログの残骸は目印より前に落ちる
         let mark = self.scrollback_mark();
-        self.write_instruction_now(&model::switch_command(target), &[])
+        self.write_instruction_now(&model::switch_command(target), &[], &[])
             .await
             .map_err(|err| ModelSwitchError::Write(format!("{err:#}")))?;
         self.store_model_requested(Some(target.clone()));
@@ -2040,7 +2048,7 @@ impl Session {
             .begin_send()
             .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
         let since = self.scrollback_mark();
-        self.write_instruction_now(effort::OPEN_COMMAND, &[])
+        self.write_instruction_now(effort::OPEN_COMMAND, &[], &[])
             .await
             .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
         let result = self.drive_effort_slider(level, since).await;
@@ -2442,16 +2450,30 @@ impl Session {
         text: &str,
         attachments: &[String],
     ) -> anyhow::Result<()> {
-        self.write_instruction(text, attachments).await?;
+        self.send_instruction_at(text, attachments, &[]).await
+    }
+
+    pub async fn send_instruction_at(
+        &self,
+        text: &str,
+        attachments: &[String],
+        at: &[Option<u32>],
+    ) -> anyhow::Result<()> {
+        self.write_instruction(text, attachments, at).await?;
         if relay::opens_dialog(text) {
             self.follow_after_command();
         }
         Ok(())
     }
 
-    async fn write_instruction(&self, text: &str, attachments: &[String]) -> anyhow::Result<()> {
+    async fn write_instruction(
+        &self,
+        text: &str,
+        attachments: &[String],
+        at: &[Option<u32>],
+    ) -> anyhow::Result<()> {
         let _screen = self.screen_after_drive().await?;
-        self.write_instruction_now(text, attachments).await
+        self.write_instruction_now(text, attachments, at).await
     }
 
     async fn screen_after_drive(&self) -> anyhow::Result<tokio::sync::MutexGuard<'_, ()>> {
@@ -2472,19 +2494,23 @@ impl Session {
         &self,
         text: &str,
         attachments: &[String],
+        at: &[Option<u32>],
     ) -> anyhow::Result<()> {
         let _sending = self.begin_send()?;
+        if input::has_positions(attachments, at) {
+            let pieces = input::encode_pieces(text, attachments, at);
+            self.clear_wrapped_input_rows().await;
+            self.write_pieces(text, &pieces).await?;
+            self.refuse_while_rewinding()?;
+            return self.write_input(input::SUBMIT.as_bytes());
+        }
         let (body, submit) = input::encode_parts_with(text, attachments);
         // 印を数えるのは**書いたあとに届いたぶんだけ**にする。末尾から探すと、前回の
         // 送信で出た印に当たって「もう出ている」と誤って進む（`answer_switch_confirmation`
         // が同じ理由で目印を使っている）。添付が無いなら覗きもしない
         let since = (!attachments.is_empty()).then(|| self.scrollback_mark());
         // 印を待つ上限は、添付の合計の大きさで伸ばす（大きい画像は claude が読み終えるのが遅い）
-        let 合計: u64 = attachments
-            .iter()
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .map(|meta| meta.len())
-            .sum();
+        let 合計 = 添付の合計バイト(attachments);
         if !body.is_empty() {
             self.clear_wrapped_input_rows().await;
             self.write_input(&body)?;
@@ -2504,6 +2530,66 @@ impl Session {
         }
         self.refuse_while_rewinding()?;
         self.write_input(&submit)
+    }
+
+    async fn write_pieces(&self, text: &str, pieces: &[input::Piece]) -> anyhow::Result<()> {
+        let typed = input::image_mark_numbers(text);
+        let start = self.scrollback_mark();
+        let want = pieces
+            .iter()
+            .map(|piece| match piece {
+                input::Piece::Text(_) => 0,
+                input::Piece::Images { paths, .. } => paths.len(),
+            })
+            .sum::<usize>();
+        let mut seen = BTreeSet::new();
+        let mut got = 0;
+        for piece in pieces {
+            match piece {
+                input::Piece::Text(body) => {
+                    self.write_input(body)?;
+                    tokio::time::sleep(INSTRUCTION_SETTLE).await;
+                }
+                input::Piece::Images { body, paths } => {
+                    seen.extend(input::image_mark_numbers(
+                        &self.scrollback_since(start, ATTACHMENT_TAIL),
+                    ));
+                    let since = self.scrollback_mark();
+                    self.write_input(body)?;
+                    let wait =
+                        印を待つ上限(self.attachment_mark_wait, 添付の合計バイト(paths));
+                    let started = tokio::time::Instant::now();
+                    let deadline = started + wait;
+                    let mut arrived = BTreeSet::new();
+                    let mut fresh = 0;
+                    while fresh < paths.len() {
+                        if tokio::time::Instant::now() >= deadline {
+                            return Err(self
+                                .give_up_on_image_marks(want, got + fresh, started)
+                                .await);
+                        }
+                        tokio::time::sleep(ATTACHMENT_STEP).await;
+                        arrived.extend(input::image_mark_numbers(
+                            &self.scrollback_since(since, ATTACHMENT_TAIL),
+                        ));
+                        fresh = arrived
+                            .iter()
+                            .filter(|number| !seen.contains(*number) && !typed.contains(*number))
+                            .count();
+                    }
+                    tracing::info!(
+                        card_id = %self.card_id,
+                        want = paths.len(),
+                        got = fresh,
+                        waited_ms = started.elapsed().as_millis() as u64,
+                        "添付の印が出そろいました"
+                    );
+                    got += paths.len();
+                    seen.extend(arrived);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 入力欄に残っている文が端末の幅で何行にも折り返されているとき、**最後の行以外**を消す。
@@ -2673,6 +2759,15 @@ impl Session {
             }
         }
 
+        Err(self.give_up_on_image_marks(want, got, started).await)
+    }
+
+    async fn give_up_on_image_marks(
+        &self,
+        want: usize,
+        got: usize,
+        started: tokio::time::Instant,
+    ) -> anyhow::Error {
         // 諦める。**確定は送らない**——パスの文字列だけが本文として送られる結末は、
         // 完了条件がいちばん嫌っている形（設計§7-2）
         let folded = self.fold_input().await;
@@ -2691,7 +2786,7 @@ impl Session {
             "画像の印が {want} 枚ぶん出ませんでした（出たのは {got} 枚。待ったのは {:.1} 秒）。確定は送っていません",
             started.elapsed().as_secs_f64()
         );
-        Err(anyhow::anyhow!(if folded {
+        anyhow::anyhow!(if folded {
             format!("{状況}。入力欄は畳んであるので、そのままもう一度送れます")
         } else {
             format!(
@@ -2699,7 +2794,7 @@ impl Session {
                  **このまま送ると同じ画像が二重に添付されます**。\
                  ターミナルビューで Esc を2回押して入力欄を空にしてから送り直してください"
             )
-        }))
+        })
     }
 
     /// 端末側の入力欄を畳む（設計§21 読み替え3）。畳めたら `true`。
@@ -7199,6 +7294,8 @@ mod tests {
             // 呼び手へ返り、`local.rs` / `link.rs` が `ServerMessage::Error` へ
             // 移して画面まで運ぶ（`send_instruction_with` と同じ道）
             "self.write_input(&submit)?;", // send_command_confirmed
+            "self.write_input(body)?;",    // write_pieces
+            "return self.write_input(input::SUBMIT.as_bytes());", // write_instruction_now
             // 巻き戻しの状態機械が1手ずつ送る口。失敗は呼び手（`rewind::run`）が
             // 結果の `ok:false` へ移して画面まで運ぶ
             "self.write_input(bytes)", // rewind::Terminal::press

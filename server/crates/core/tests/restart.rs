@@ -389,8 +389,14 @@ async fn 眠っているカードへの送信と切替は眠っていると言�
         ("write_input", host.write_input(card_id, b"x")),
         (
             "send_input",
-            host.send_input(card_id, "こんにちは".to_string(), Vec::new(), false)
-                .await,
+            host.send_input(
+                card_id,
+                "こんにちは".to_string(),
+                Vec::new(),
+                Vec::new(),
+                false,
+            )
+            .await,
         ),
         (
             "set_permission_mode",
@@ -521,8 +527,14 @@ async fn 呼び戻す先の無いカードは起こし直せない() {
     // 製品の経路では作れない状態なので、記録へ直に1枚置いて作る。
     let server = common::TestServer::start_with(config_for("revive-noid")).await;
     let (session, _watcher) = common::start_session(&server.manager).await;
-    let listed = server
+    server
         .wait_for_listed("1枚出る", |listed| listed.len() == 1)
+        .await;
+    session.kill();
+    let listed = server
+        .wait_for_listed("終わる", |listed| {
+            listed.len() == 1 && matches!(listed[0].status, protocol::SessionStatus::Ended { .. })
+        })
         .await;
 
     let mut 呼び戻し先なし = listed[0].clone();
@@ -553,7 +565,6 @@ async fn 呼び戻す先の無いカードは起こし直せない() {
         err.to_string().contains("呼び戻す先"),
         "理由が「戻す先が無い」と読めない: {err}"
     );
-    session.kill();
 }
 
 #[tokio::test]

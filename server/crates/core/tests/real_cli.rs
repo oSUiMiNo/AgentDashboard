@@ -1187,6 +1187,109 @@ async fn 添付した画像は本物のclaudeに画像として届く() {
         .expect("片付けられること");
 }
 
+#[tokio::test]
+#[ignore = "本物の claude を起動し、アカウントのクォータを消費する（make test-cli）"]
+async fn 文の途中へ入れた画像が本物のclaudeにその順で届く() {
+    let dir = WorkDir::new("attachment-inline");
+    let state_dir = dir.path().join("state");
+    let config = Config {
+        state_dir: Some(state_dir.clone()),
+        ..Config::default()
+    };
+    let wrapper = claude_wrapper(
+        &dir,
+        &["--setting-sources", "project,local", "--model", "haiku"],
+    );
+    let server = common::TestServer::start_with_parser_and_program(
+        config,
+        wrapper.to_string_lossy().into_owned(),
+    )
+    .await;
+
+    let session = server
+        .manager
+        .spawn(&dir.as_str())
+        .expect("セッションを起動できること");
+    let mut watcher = common::Watcher::attach(&session);
+    accept_trust_prompt_if_any(&session, &mut watcher).await;
+    wait_for_status(&session, SessionStatus::WaitingInput).await;
+    watcher.wait_for("❯").await;
+
+    let 画像 = std::fs::read(合言葉の画像(&dir, "ZEBRA")).expect("作った画像を読めること");
+    let 置く = || {
+        session_host_core::attachments::write_blob(
+            &state_dir,
+            session.card_id,
+            "image/png",
+            &画像,
+            90,
+            1 << 30,
+            200 * 1024 * 1024,
+        )
+        .expect("添付を置けること")
+        .path
+    };
+    let 添付 = vec![置く(), 置く()];
+
+    let 前 = "一つ目は";
+    let 中 = "で、二つ目は";
+    let 後 = "です。返事は「はい」の1語だけにしてください。";
+    let 位置 = |text: &str| Some(text.chars().count() as u32);
+    session
+        .send_instruction_at(
+            &format!("{前}{中}{後}"),
+            &添付,
+            &[位置(前), 位置(&format!("{前}{中}"))],
+        )
+        .await
+        .expect("印が出て確定まで進むこと");
+
+    let deadline = Instant::now() + CLI_TIMEOUT;
+    let 発言 = loop {
+        let nodes = server.transcript_of(session.card_id);
+        let 画像の数 = nodes
+            .iter()
+            .filter(|node| matches!(node.node, protocol::Node::Image { .. }))
+            .count();
+        let 発言 = nodes.iter().find_map(|node| match &node.node {
+            protocol::Node::UserMessage { text, .. } if text.contains(前) => Some(text.clone()),
+            _ => None,
+        });
+        if let Some(発言) = 発言
+            && 画像の数 >= 2
+        {
+            assert_eq!(画像の数, 2, "画像の数が違います: {発言:?}");
+            break 発言;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "画像2枚つきの発言が記録に現れません:\n{}",
+            watcher.seen()
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    println!("記録の発言: {発言:?}");
+
+    let mut 残り = 発言.as_str();
+    for 目印 in [前, "[Image #", 中, "[Image #", 後] {
+        let at = 残り
+            .find(目印)
+            .unwrap_or_else(|| panic!("{目印:?} がこの順に在りません: {発言:?}"));
+        残り = &残り[at + 目印.len()..];
+    }
+
+    wait_for_status(&session, SessionStatus::WaitingInput).await;
+    session
+        .send_instruction("/exit")
+        .await
+        .expect("端末へ書き込めること");
+    wait_for_status(&session, SessionStatus::Ended { ok: true }).await;
+    server
+        .manager
+        .archive(session.card_id)
+        .expect("片付けられること");
+}
+
 /// 合言葉を焼き込んだ PNG を作る。
 ///
 /// **`ffmpeg` で作る。** この環境には ImageMagick も PIL も無い（フェーズ1 で確認済み）。
@@ -2383,6 +2486,7 @@ async fn リモートの画面越しに権限確認へ答えると作業中へ�
             card_id: card.card_id,
             text: "report.txt というファイルを作って、中身は ok の1行にして。".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
         })
         .await;
 
@@ -2444,6 +2548,7 @@ async fn リモートの画面越しに_rewind_のメニューを操作できる
             card_id: card.card_id,
             text: "「あお」とだけ答えて。説明は不要。".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
         })
         .await;
     browser
@@ -2458,6 +2563,7 @@ async fn リモートの画面越しに_rewind_のメニューを操作できる
             card_id: card.card_id,
             text: "/rewind".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
         })
         .await;
     browser.wait_for_screen("rewind").await;
@@ -2829,6 +2935,7 @@ async fn 版を消しても生きているセッションのフックは届き�
             card_id: card.card_id,
             text: "1+1 は？ 数字だけ答えて".to_string(),
             attachments: Vec::new(),
+            attachments_at: Vec::new(),
         })
         .await;
 

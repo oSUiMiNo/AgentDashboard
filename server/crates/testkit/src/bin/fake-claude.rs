@@ -363,6 +363,9 @@ fn main() {
     let mut image_marks = 0usize;
     // 貼り付けで受け取り、まだ確定していない画像の置き場所
     let mut pending_images: Vec<String> = Vec::new();
+    let mut composed = String::new();
+    let mut late_chips = String::new();
+    let mut pastes = 0usize;
     // 記録に書いたターンの数。レコードの `uuid` と `promptId` を分けるための連番
     let mut image_turns = 0usize;
     // `said` で書いた発言の数。こちらも `uuid` を分けるための連番
@@ -370,7 +373,8 @@ fn main() {
     // `replied` で書いたアシスタント本文の数。同じく `uuid` を分けるための連番
     let mut replied_turns = 0usize;
 
-    for input in InputReader::new() {
+    let mut reader = InputReader::new();
+    while let Some(input) = reader.next() {
         let line = match input {
             // Shift+Tab。モードを1つ進めてフッタを出し直す
             Input::Cycle => {
@@ -423,23 +427,55 @@ fn main() {
             }
             // 貼り付けから拾った画像のぶんだけチップを出す。**番号は通し**で、
             // セッションを跨いでも振り直さない（本物の実測・設計§21 読み替え1）
-            Input::PasteEnd(images) => {
-                // 本物はディスクから読んで縮めるので、すぐには出ない
-                std::thread::sleep(IMAGE_DELAY);
-                for _ in &images {
-                    image_marks += 1;
-                    let _ = write!(out, "[Image #{image_marks}]");
+            Input::PasteEnd { images, tail } => {
+                pastes += 1;
+                let carried = std::mem::take(&mut late_chips);
+                if images.is_empty() {
+                    composed.push_str(&tail);
+                    composed.push_str(&carried);
+                } else {
+                    // 本物はディスクから読んで縮めるので、すぐには出ない
+                    std::thread::sleep(IMAGE_DELAY);
+                    composed.push_str(&carried);
+                    let chips: Vec<String> = images
+                        .iter()
+                        .map(|_| {
+                            image_marks += 1;
+                            format!("[Image #{image_marks}]")
+                        })
+                        .collect();
+                    let spaced: String = chips.iter().map(|chip| format!("{chip} ")).collect();
+                    if reader.next_paste_waiting() {
+                        late_chips = spaced;
+                    } else {
+                        composed.push_str(&spaced);
+                        if pastes == 1 {
+                            let _ = write!(out, "{}", chips.concat());
+                        }
+                    }
+                    // 確定が来るまで抱えておく。**記録は確定したターンのぶんだけ**書く
+                    // ——チップが出た時点で書くと、送らずに畳んだぶんまで履歴に残る
+                    pending_images.extend(images);
+                }
+                if pastes >= 2 {
+                    let _ = writeln!(out, "\n> {composed}");
                 }
                 let _ = out.flush();
-                // 確定が来るまで抱えておく。**記録は確定したターンのぶんだけ**書く
-                // ——チップが出た時点で書くと、送らずに畳んだぶんまで履歴に残る
-                pending_images = images;
+                continue;
+            }
+            Input::ClearLine => {
+                composed.clear();
+                late_chips.clear();
+                pastes = 0;
                 continue;
             }
             // 入力欄が畳まれた。**チップごと消える**のが `Ctrl+U` との違い
             Input::Cancel => {
                 // 送らずに畳んだので、記録にも残さない
                 pending_images.clear();
+                composed.clear();
+                late_chips.clear();
+                pastes = 0;
                 let _ = writeln!(out, "{CANCELLED_MARKER}");
                 let _ = out.flush();
                 continue;
@@ -447,6 +483,12 @@ fn main() {
             Input::Line(line) => line,
         };
         let line = line.trim_end_matches('\r');
+        let whole = std::mem::take(&mut composed) + &std::mem::take(&mut late_chips);
+        let line = if std::mem::take(&mut pastes) >= 2 {
+            whole.as_str()
+        } else {
+            line
+        };
 
         // 信頼の確認が出ている間は、CR（いま選ばれているものを確定）だけを受ける。
         // 本物は番号を持たない並びなので、番号は受けない
@@ -1204,11 +1246,16 @@ enum Input {
     Up,
     /// 下矢印（`ESC [ B`）。選択ダイアログの選択を1つ進める
     Down,
-    /// 貼り付けが終わった（`ESC [ 2 0 1 ~`）。中身は**行末が画像の拡張子だった行**。
+    /// 貼り付けが終わった（`ESC [ 2 0 1 ~`）。`images` は**行末が画像の拡張子だった行**、
+    /// `tail` は貼られた中身の、最後の改行より後ろ。
     ///
     /// 本物は貼り付けを受け取った時点でディスクから画像を読み、入力欄へチップを出す
     /// （画像添付 設計§1-1）。**確定より前に出る**ので、送る側はこれを見てから確定できる。
-    PasteEnd(Vec<String>),
+    PasteEnd {
+        images: Vec<String>,
+        tail: String,
+    },
+    ClearLine,
     /// `Esc` を2回。本物はこれで入力欄が畳まれる（画像添付 設計§21 読み替え3）。
     ///
     /// **`Ctrl+U` とは別物。** あちらはテキストしか消さず、添付のチップは残る。
@@ -1247,7 +1294,11 @@ fn pasted_images(body: &str) -> Vec<String> {
 ///
 /// 行編集を切ってあるので、1バイトずつ届く。改行を待たずに制御シーケンスを拾えるのが要点。
 struct InputReader {
+    chunk: Vec<u8>,
+    read: usize,
+    filled: usize,
     buffer: Vec<u8>,
+    paste_from: usize,
     /// 貼り付けの最中に見つけた画像のパス。
     ///
     /// **貼り付けの終わりでまとめて数えられない。** この読み手は貼り付けの中の改行も
@@ -1260,23 +1311,58 @@ struct InputReader {
 impl InputReader {
     fn new() -> Self {
         Self {
+            chunk: vec![0; 64 * 1024],
+            read: 0,
+            filled: 0,
             buffer: Vec::new(),
+            paste_from: 0,
             pasted: Vec::new(),
         }
     }
 
     /// いま溜まっている断片が画像なら覚える。
     fn 拾う(&mut self) {
-        let fragment = String::from_utf8_lossy(&self.buffer).into_owned();
+        let fragment = self.fragment();
         self.pasted.extend(pasted_images(&fragment));
     }
 
+    fn fragment(&self) -> String {
+        let from = self.paste_from.min(self.buffer.len());
+        String::from_utf8_lossy(&self.buffer[from..]).into_owned()
+    }
+
     fn read_byte(&mut self) -> Option<u8> {
-        let mut byte = [0u8; 1];
-        match std::io::stdin().read(&mut byte) {
-            Ok(0) | Err(_) => None,
-            Ok(_) => Some(byte[0]),
+        if self.read == self.filled && !self.fill() {
+            return None;
         }
+        self.read += 1;
+        Some(self.chunk[self.read - 1])
+    }
+
+    fn fill(&mut self) -> bool {
+        match std::io::stdin().read(&mut self.chunk) {
+            Ok(0) | Err(_) => false,
+            Ok(filled) => {
+                self.read = 0;
+                self.filled = filled;
+                true
+            }
+        }
+    }
+
+    fn next_paste_waiting(&mut self) -> bool {
+        #[cfg(unix)]
+        if self.read == self.filled {
+            let mut stdin = libc::pollfd {
+                fd: 0,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut stdin, 1, 0) } > 0 {
+                self.fill();
+            }
+        }
+        self.chunk[self.read..self.filled].first() == Some(&0x1b)
     }
 }
 
@@ -1308,7 +1394,11 @@ impl Iterator for InputReader {
             match byte {
                 // 入力行を消す（Ctrl+U）。本物の TUI と同じく、溜めていた本文を捨てる。
                 // ダッシュボードは指示を送る前にこれを打つ（設計§18）
-                0x15 => self.buffer.clear(),
+                0x15 => {
+                    self.buffer.clear();
+                    self.paste_from = 0;
+                    return Some(Input::ClearLine);
+                }
                 // ESC で始まる並び。`[Z` が Shift+Tab、`CR` が改行で、他は解釈して捨てる
                 0x1b => match self.read_byte()? {
                     // `Esc` を2回。入力欄を畳む（画像添付 設計§21 読み替え3）。
@@ -1316,6 +1406,7 @@ impl Iterator for InputReader {
                     0x1b => {
                         self.buffer.clear();
                         self.pasted.clear();
+                        self.paste_from = 0;
                         return Some(Input::Cancel);
                     }
                     // Shift+Enter（と Option+Enter）。**確定ではなく改行**。
@@ -1333,14 +1424,16 @@ impl Iterator for InputReader {
                         // 貼り付けの終わり。**ここで拾う**——確定の CR より前に出さないと、
                         // 送る側が「印を見てから確定する」道を確かめられない
                         // 貼り付けの始まり。前の貼り付けの拾い物を持ち越さない
-                        "200~" => self.pasted.clear(),
+                        "200~" => {
+                            self.pasted.clear();
+                            self.paste_from = self.buffer.len();
+                        }
                         "201~" => {
                             // 最後の断片はまだ行になっていないので、ここで拾う
                             self.拾う();
                             let images = std::mem::take(&mut self.pasted);
-                            if !images.is_empty() {
-                                return Some(Input::PasteEnd(images));
-                            }
+                            let tail = self.fragment();
+                            return Some(Input::PasteEnd { images, tail });
                         }
                         _ => {}
                     },
@@ -1352,6 +1445,7 @@ impl Iterator for InputReader {
                     self.拾う();
                     let line =
                         String::from_utf8_lossy(&std::mem::take(&mut self.buffer)).into_owned();
+                    self.paste_from = 0;
                     return Some(Input::Line(line));
                 }
                 other => self.buffer.push(other),

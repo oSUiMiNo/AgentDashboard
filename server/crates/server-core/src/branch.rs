@@ -302,7 +302,13 @@ impl Branch {
         // `/branch` がエラーも出ないまま消え、7分待って初めて気づいた
         tracing::info!(card_id = %self.card_id, "/branch を撃ちます");
         self.agent
-            .send_input(self.card_id, "/branch".to_string(), Vec::new(), true)
+            .send_input(
+                self.card_id,
+                "/branch".to_string(),
+                Vec::new(),
+                Vec::new(),
+                true,
+            )
             .await
             .map_err(|reason| format!("枝分かれを頼めませんでした：{reason}"))?;
         tracing::info!(card_id = %self.card_id, "/branch が届きました。枝になるのを待ちます");
