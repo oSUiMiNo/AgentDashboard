@@ -66,14 +66,17 @@ test('短い畳みは、開いても中で送らない', async ({ page }, info) 
 })
 
 test('中を送った位置は、カードが画面の外へ出て作り直されても残る', async ({ page }, info) => {
-  await 畳みを開く(page, info, (input, past) => {
-    長い作業(input, past)
-    for (let i = 0; i < 24; i++) {
-      input.push([answer(`次の依頼 ${i}`)], undefined, past, true)
-      input.push([answer(`次の回答 ${i}\n\n二つ目の段落です。`)], undefined, past)
-    }
-  })
+  await page.setViewportSize({ width: 1100, height: 760 })
+  const input = await live(page, info)
+  const past = Date.now() - 120000
+  長い作業(input, past)
+  for (let i = 0; i < 24; i++) {
+    input.push([answer(`次の依頼 ${i}`)], undefined, past, true)
+    input.push([answer(`次の回答 ${i}\n\n二つ目の段落です。`)], undefined, past)
+  }
+  await input.send()
   const tree = page.getByTestId('transcript-tree')
+  await expect(tree.getByText('次の回答 23')).toBeInViewport(arrived)
   await tree.evaluate(el => { el.scrollTop = 0 })
   await page.locator(fold).getByRole('button').click()
   const 箱 = page.locator(scroller)
