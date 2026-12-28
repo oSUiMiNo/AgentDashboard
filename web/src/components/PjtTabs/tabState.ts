@@ -8,6 +8,13 @@ import { getSessions } from '@/stores/sessions'
 
 export type PjtTabState = 'ask' | 'error' | 'new' | 'running'
 
+export const STATE_WORD: Record<PjtTabState, string> = {
+  ask: '確認待ち',
+  error: 'エラー',
+  new: '新着',
+  running: '動いている',
+}
+
 /** 強い順 */
 const ORDER: readonly PjtTabState[] = ['ask', 'error', 'new', 'running']
 

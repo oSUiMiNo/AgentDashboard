@@ -9,13 +9,8 @@ import { useGrip } from '@/lib/useGrip'
 import type { Bound } from '@/lib/useReorder'
 import { useSettingsStore } from '@/stores/settings'
 
-import { usePjtTabState, type PjtTabState } from './tabState'
-
-const STATE_WORD: Record<Exclude<PjtTabState, 'running'>, string> = {
-  ask: '確認待ち',
-  new: '新着',
-  error: 'エラー',
-}
+import { StateMark } from './StateMark'
+import { STATE_WORD, usePjtTabState } from './tabState'
 
 interface Props {
   tabKey: string
@@ -108,7 +103,7 @@ export function PjtTabRow({
         className="pjt-tab-main"
         data-pjt-row=""
         tabIndex={tabIndex}
-        title={[name, project, pc].filter(Boolean).join('\n')}
+        title={[name, project, pc, state && STATE_WORD[state]].filter(Boolean).join('\n')}
         aria-current={selected ? 'page' : undefined}
         onFocus={onFocus}
         onClick={(event) => {
@@ -129,18 +124,7 @@ export function PjtTabRow({
         </span>
         {number && <span className="pjt-number">{number}</span>}
         {pc && <span className="pjt-pc">{pc}</span>}
-        {state !== null && (
-          <span className="pjt-mark">
-            {state === 'running' ? (
-              <>
-                <span aria-hidden className="pjt-ring" />
-                <span className="sr-only">動いている</span>
-              </>
-            ) : (
-              STATE_WORD[state]
-            )}
-          </span>
-        )}
+        {state !== null && <StateMark state={state} />}
       </button>
       <RemoveConfirm
         問い="タブを閉じますか"
