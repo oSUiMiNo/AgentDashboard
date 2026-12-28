@@ -517,6 +517,8 @@ export async function spawnSession(
     await 箱を開く(page)
     await expect(tile).toBeAttached({ timeout: 1_000 })
   }).toPass()
+  // 「ほか N」は起こしたカードと同時に出るので、付いたのを見てからもう一度開く
+  await 箱を開く(page)
   return tile
 }
 
