@@ -5456,6 +5456,17 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "送ったばかりの吹き出しやまだ読まれていない待ちが末尾にある間に、その上へ続きが入ったとき、末尾を見ていたなら末尾のまま追い、上を読んでいるなら位置を動かさない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/sent-echo.spec.ts", name = "吹き出しより上に続きが届いても、末尾を見ていれば末尾のまま" },
+  { file = "web/e2e/sent-echo.spec.ts", name = "上を読んでいる間に、吹き出しより上へ続きが届いても、読んでいる所は動かない" },
+]
+breaks_when = "TranscriptTree.tsx の「上に入った」を、いつも偽にする（1本目が、入った行の高さの分だけ末尾から離れて落ちる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送った指示がまだ読まれていないとき、吹き出しの地を、読まれた後の青より暗い青にし、灰色には寄せない"
 gate        = "unit"
 tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.queued.test.tsx", name = "待機中の地は、読まれた後の青より暗い青で、灰色には寄せない" }]

@@ -130,6 +130,27 @@ test('吹き出しより上に続きが届いても、末尾を見ていれば�
   await expect(吹き出し).toBeInViewport()
 })
 
+test('上を読んでいる間に、吹き出しより上へ続きが届いても、読んでいる所は動かない', async ({ page }, info) => {
+  const 文 = '作業中に送る指示'
+  const 記録 = 記録を作る(info, 文, 3)
+  const card = await 開く(page, 記録)
+  await page.getByTestId('composer-input').fill(文)
+  await page.getByRole('button', { name: '送信' }).click()
+  await expect(page.getByTestId('user-bubble').filter({ hasText: 文 })).toBeInViewport()
+  const 箱 = page.getByTestId('transcript-tree')
+  await 箱.hover()
+  await page.mouse.wheel(0, -400)
+  await expect.poll(() => 残り(page)).toBeGreaterThan(300)
+  await page.waitForTimeout(400)
+  const 前 = await 箱.evaluate((box) => box.scrollTop)
+
+  await 命令を送る(page, card, `jsonl ${記録} ${履歴の行数 + 3}`)
+
+  await expect(page.getByText('作業の続き 3', { exact: true })).toBeAttached()
+  await page.waitForTimeout(600)
+  expect(Math.abs((await 箱.evaluate((box) => box.scrollTop)) - 前)).toBeLessThanOrEqual(1)
+})
+
 test('画像つきは押した瞬間に入力欄が空になり、絵は読み込み中に戻らない', async ({ page }, info) => {
   const 文 = '画像つきの指示'
   await 開く(page, 記録を作る(info, 文))

@@ -362,6 +362,17 @@ export function TranscriptTree({
     const row = rows[index]
     return (row?.kind === 'node' ? row.key : undefined) ?? row?.id ?? index
   }, [rows])
+  /*
+    **末尾の行が残ったまま、その上に行が入った時も末尾を追う。** 送ったばかりの吹き出しや
+    読まれていない待ちは末尾に居続けるので、続きはその上へ入る。`followOnAppend` は末尾の行が
+    替わった時しか動かず、入った行の高さの分だけ末尾から離れて残る。
+    末尾に居たかは、新しい並びを仮想化へ渡す前に聞く。
+  */
+  const 前の並び = useRef<{ count: number; last: string | number | null }>({ count: 0, last: null })
+  const 末尾の鍵 = rows.length > 0 ? itemKey(rows.length - 1) : null
+  const 上に入った =
+    末尾の鍵 !== null && 末尾の鍵 === 前の並び.current.last && rows.length > 前の並び.current.count &&
+    !anchorSuppressed && (仮想化.current?.isAtEnd(END_THRESHOLD) ?? false)
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -406,6 +417,17 @@ export function TranscriptTree({
     }
     set続きがある(続き)
   }, [])
+  useLayoutEffect(() => {
+    前の並び.current = { count: rows.length, last: 末尾の鍵 }
+    const box = scrollRef.current
+    if (!上に入った || !box || box.clientHeight === 0) {
+      return
+    }
+    virtualizer.scrollToEnd({ behavior: 'auto' })
+    末尾を見届ける.current?.()
+    末尾を見届ける.current = keepAtEnd(box, () => virtualizer.scrollToEnd({ behavior: 'auto' }))
+    // 並びが替わった描画でだけ動かす
+  }, [rows])
   // 裏の PJT タブでは仮想化が送る箱を手放し、その間に増えた行を追わない。
   // 末尾に居たまま移ったなら、戻った時に新しい末尾へ寄せる
   const 一度隠れた = useRef(false)
