@@ -4043,6 +4043,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "同じフォルダに、大文字と小文字を区別しない Mac と Windows で同じ物になる名前のファイルがあるとき、配る前の試験で止める"
+gate        = "unit"
+tests       = [{ file = "web/src/fileNames.test.ts", name = "同じフォルダに、Mac と Windows で同じ物になる名前を並べない" }]
+breaks_when = "web/src/components/ScreenRelay/amendState.ts の名前を relayAmend.ts へ戻す（RelayAmend.tsx と、拡張子を省いた名前が重なる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "同じ文の行が2つある画面で行を押したとき、押した行の順番で相手を決める"
 gate        = "unit"
 tests       = [

@@ -1,5 +1,5 @@
 import { MessageBox } from '@/components/PromptDock/parts'
-import type { AmendSide } from './relayAmend'
+import type { AmendSide } from './amendState'
 
 const WORDS: Record<AmendSide, { label: string; send: string }> = {
   yes: { label: '許可して、次にすることを伝える', send: '許可する' },

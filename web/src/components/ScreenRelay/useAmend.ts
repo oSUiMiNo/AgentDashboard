@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import type { RelayKeyName } from '@/lib/protocol'
 import { textKeys } from '@/lib/relayKeys'
 import type { ParsedRelay } from '@/lib/relayScreen'
-import { amendState, amendTarget, amendText, type AmendSide } from './relayAmend'
+import { amendState, amendTarget, amendText, type AmendSide } from './amendState'
 
 export const AMEND_WAIT_MS = 4_000
 export const AMEND_REFUSED = 'ターミナルが受け取りませんでした'
