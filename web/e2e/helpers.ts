@@ -519,6 +519,9 @@ export async function spawnSession(
   }).toPass()
   // 「ほか N」は起こしたカードと同時に出るので、付いたのを見てからもう一度開く
   await 箱を開く(page)
+  // 起動の欄は箱の中の次の行に開くので、押した指の下に新しいカードが出る。
+  // 載せたままだと動きが鎮まるので、外へどける
+  await page.mouse.move(0, 0)
   return tile
 }
 
