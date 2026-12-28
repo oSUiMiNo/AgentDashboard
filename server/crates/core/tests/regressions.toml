@@ -2059,6 +2059,19 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "横に並んだセッションとファイルの面のどれかを触ったとき、最後に触った1つだけに印が付く。面の外を触っても、閉じたメニューが焦点を返しても動かない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/useActivePane.test.tsx", name = "面の中の、焦点を取れない所を押しても付き、隣を押すと1つだけが移る" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "面の外（サイドバー）を押しても、印は動かない" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "隣を押した直後に、閉じたメニューが元の面へ焦点を返しても、押した面のまま" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "ファイルを選んだとき、ファイルの面へ移る。同じ回数のままの描き直しでは動かない" },
+]
+breaks_when = "useActivePane.ts の onFocusIn から pressed の比べを外すと、3本目が落ちる（2026-12-28 に確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "畳んだ箱でセッションの名前を打っている間に、隠れたカードが確認待ちになっても、入力欄と打った字が消えない"
 gate        = "unit"
 tests       = [

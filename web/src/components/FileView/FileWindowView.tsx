@@ -433,11 +433,11 @@ export function FileWindowView({
   }
 
   return (
-    <div data-testid="file-window" data-path={path}>
+    <div data-testid="file-window" data-path={path} className="*:px-2">
       <div
         data-testid="file-window-bar"
         data-file-find-skip
-        className="bg-background sticky top-0 z-10 flex flex-wrap items-center gap-2 py-1 text-xs"
+        className="file-window-bar sticky top-0 z-10 flex flex-wrap items-center gap-2 py-1 text-xs"
       >
         <span data-testid="file-window-position" className="tabular-nums">
           {formatBytes(here)} / {formatBytes(bytes)}（{percent}%）
