@@ -824,7 +824,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
             {waiting !== null
               ? 待ちの文言(waiting)
               : 選択.kind === 'card'
-                ? `${選択.ids.length}枚を選んでいます（起こせるのは ${起こせる.length}枚／走っている ${選択.ids.length - 起こせる.length}枚は触りません）`
+                ? `${選択.ids.length}枚を選んでいます・起こせるのは ${起こせる.length}枚・走っている ${選択.ids.length - 起こせる.length}枚は触りません`
                 : `${選択.ids.length}枠を選んでいます`}
           </span>
           {waiting !== null && (
@@ -852,7 +852,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                   aria-label={選択.kind === 'card' ? '選んだカードを1つ前へ' : '選んだ枠を1つ上へ'}
                   title={
                     選択.kind === 'card'
-                      ? '選んだカードを1つ前へ動かします（掴んで運ぶのと同じ結果になります）'
+                      ? '選んだカードを1つ前へ動かします。掴んで運ぶのと同じ結果になります'
                       : text.moveUpTitle
                   }
                   onClick={() => {
@@ -871,7 +871,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                   aria-label={選択.kind === 'card' ? '選んだカードを1つ後ろへ' : '選んだ枠を1つ下へ'}
                   title={
                     選択.kind === 'card'
-                      ? '選んだカードを1つ後ろへ動かします（掴んで運ぶのと同じ結果になります）'
+                      ? '選んだカードを1つ後ろへ動かします。掴んで運ぶのと同じ結果になります'
                       : text.moveDownTitle
                   }
                   onClick={() => {
@@ -890,7 +890,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                 data-testid="bulk-revive"
                 disabled={起こせる.length === 0 || asking}
                 aria-label={`選んだうち、止まっている ${起こせる.length}枚を起こす`}
-                title={`選んだうち、止まっている ${起こせる.length}枚を起こします（走っているセッションには触りません）`}
+                title={`選んだうち、止まっている ${起こせる.length}枚を起こします。走っているセッションには触りません`}
                 onClick={() => {
                   void 押した(起こせる)
                 }}
@@ -927,7 +927,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                 }
                 title={
                   選択.kind === 'card'
-                    ? '選んだカードを一覧から外します（動いているものは止めます。履歴は残ります）'
+                    ? '選んだカードを一覧から外します。動いているものは止めます。履歴は残ります'
                     : text.bulkRemoveTitle
                 }
               >

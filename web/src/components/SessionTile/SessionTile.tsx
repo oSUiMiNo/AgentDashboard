@@ -750,10 +750,11 @@ export function SessionTile({
           {isHookSilent(session) && (
             <span
               data-testid="hook-warning"
-              title="設定の注入が効いていない可能性があります"
               className="text-xs text-amber-400"
+              title="設定が効いていないかもしれません"
             >
               フック未受信
+              <span className="sr-only">設定が効いていないかもしれません</span>
             </span>
           )}
 
@@ -1093,7 +1094,7 @@ export function SessionTile({
             type="button"
             data-testid="archive-card"
             data-no-grab=""
-            title="カードを一覧から外します（履歴は残ります）"
+            title="カードを一覧から外します。履歴は残ります"
             aria-label="終了"
             onClick={(event) => {
               event.stopPropagation()
