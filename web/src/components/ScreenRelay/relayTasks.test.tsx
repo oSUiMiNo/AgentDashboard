@@ -68,3 +68,32 @@ it('作業の一覧で行を選んですぐ止めるときは、行に着いて�
   expect(sent[0]).toMatch(/^stop@\d+:● sleep 20 を流す係 +running · Haiku 5\.5 \(xhigh\)$/u)
   vi.useRealTimers()
 })
+
+it('作業のコマンドと出力は、状態や時間に似た字があっても訳さず、改行と字下げのまま出す', () => {
+  const text = [
+    '  done',
+    '  shell',
+    '',
+    '  Status:   completed',
+    '  Runtime:  1m 2s',
+    '  Command:  for f in a b; do',
+    '              echo running',
+    '            done',
+    '',
+    '  Output',
+    '  running tests',
+    '    failed: 2',
+    '',
+    '',
+    '  done',
+    '  20s',
+    '',
+    '  ← to go back · x to stop · enter/space to close · esc to close',
+  ].join('\n')
+  render(<LivePanel cardId="c" relay={{ text, requested_at: 1, rev: 1, decides: true }} />)
+  const card = screen.getByTestId('screen-relay')
+  expect(within(card).getByTestId('relay-title').textContent).toBe('done')
+  expect([...card.querySelectorAll('dd')].slice(0, 2).map((value) => value.textContent)).toEqual(['終わりました', '1分2秒'])
+  expect(within(card).getByTestId('relay-command').textContent).toBe('for f in a b; do\n  echo running\ndone')
+  expect(within(card).getByTestId('relay-screen').textContent).toBe('running tests\n  failed: 2\n\n\ndone\n20s')
+})

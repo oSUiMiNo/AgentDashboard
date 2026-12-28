@@ -1,6 +1,6 @@
 import { OptionRow } from '@/components/DecisionCard/OptionRow'
 import type { ParsedRelay, RelayOption, RelaySlider } from '@/lib/relayScreen'
-import { labelOf, optionWordsOf, wordsOf, type Label, type Special } from './relayWords'
+import { isQuestion, labelOf, optionWordsOf, wordsOf, type Label, type Special } from './relayWords'
 
 function More({
   label,
@@ -50,6 +50,8 @@ export function RelayChoices({
   onReveal: (direction: 'up' | 'down') => void
 }) {
   const utterances = /^(Rewind$|Resume session\b)/u.test(screen.title ?? '')
+  const question = isQuestion(screen)
+  const plugins = screen.title === 'Plugins'
   const tabbable = target >= 0 && target < screen.options.length ? target : 0
   const row = (option: RelayOption, index: number) => {
     const at = index === target
@@ -57,8 +59,15 @@ export function RelayChoices({
     const hint = hintOf(index)
     const bare = !screen.checkbox && option.number === null
     const said = utterances && option.number === null && option.name !== '(current)'
-    const words: Label = said ? { name: optionWordsOf(option.name, special) } : labelOf(optionWordsOf(option.name, special))
-    const detail = [words.note, option.detail === '' ? undefined : wordsOf(option.detail)].filter(Boolean).join('・')
+    const asked = question && !/^(Type something\.|Chat about this)$/u.test(option.name)
+    const written = said || plugins || asked
+    const words: Label = asked
+      ? labelOf(option.name, (part) => part)
+      : written
+        ? { name: option.name }
+        : labelOf(optionWordsOf(option.name, special))
+    const described = option.detail === '' ? undefined : question || plugins ? option.detail : wordsOf(option.detail)
+    const detail = [words.note, described].filter(Boolean).join('・')
     return (
       <OptionRow
         key={`${option.number ?? index}:${option.name}`}
@@ -73,7 +82,7 @@ export function RelayChoices({
         recommended={words.badge === 'おすすめ'}
         buttonProps={{
           className: bare ? 'relay-bare' : undefined,
-          'data-user-text': said ? '' : undefined,
+          'data-user-text': written ? '' : undefined,
           role: screen.checkbox ? 'checkbox' : 'radio',
           'aria-checked': marked,
           'aria-current': at ? 'true' : undefined,

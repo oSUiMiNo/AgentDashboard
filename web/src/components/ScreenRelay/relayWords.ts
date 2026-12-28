@@ -32,7 +32,7 @@ const TITLES: [RegExp, string][] = [
   [/^MCP servers$/u, 'MCP サーバー'],
   [/^Memory$/u, '覚えておく指示'],
   [/^(Settings|Config)$/u, '設定'],
-  [/^Background\b/u, '裏で動いている作業'],
+  [/^Background( tasks)?$/u, '裏で動いている作業'],
   [/^Rewind$/u, '巻き戻す地点を選ぶ'],
   [/^Hooks$/u, 'フックの一覧'],
   [/^Skills$/u, 'スキルの一覧'],
@@ -214,6 +214,9 @@ const PATTERNS: [RegExp, string][] = [
   [/^(\d+) tools$/u, '道具 $1個'],
   [/^Earlier in this session \((\d+)\)$/u, 'この会話の前の作業 $1件'],
   [/^(\d+) (?:background tasks?|shells?|(?:background )?agents?|monitors?)$/u, '動いている作業 $1件'],
+]
+
+const STATE_PATTERNS: [RegExp, string][] = [
   [/^running\b/u, '動いています'],
   [/^(?:completed|done)\b/u, '終わりました'],
   [/^failed\b/u, '失敗しました'],
@@ -226,6 +229,10 @@ const PATTERNS: [RegExp, string][] = [
 export function wordsOf(text: string): string {
   if (Object.hasOwn(TEXTS, text)) return TEXTS[text]
   return PATTERNS.reduce((said, [pattern, to]) => said.replace(pattern, to), text)
+}
+
+export function stateWordsOf(value: string): string {
+  return STATE_PATTERNS.reduce((said, [pattern, to]) => said.replace(pattern, to), value)
 }
 
 const PAIR_NAMES: Record<string, string> = {
@@ -243,7 +250,9 @@ export function pairNameOf(name: string): string {
 }
 
 export function pairValueOf(name: string, value: string): string {
-  return name === 'By default' && Object.hasOwn(PAIR_VALUES, value) ? PAIR_VALUES[value] : wordsOf(value)
+  if (name === 'By default') return Object.hasOwn(PAIR_VALUES, value) ? PAIR_VALUES[value] : value
+  if (name === 'Status' || name === 'Runtime') return wordsOf(stateWordsOf(value))
+  return name === 'Extension' ? wordsOf(value) : value
 }
 
 const SETTING_NAMES: Record<string, string> = {
@@ -375,14 +384,14 @@ export interface Label {
   badge?: string
 }
 
-export function labelOf(text: string): Label {
+export function labelOf(text: string, said: (part: string) => string = wordsOf): Label {
   const tail = /\s*›$/u.exec(text)?.[0] ?? ''
   const split = splitName(text.slice(0, text.length - tail.length))
   const standard = split.note !== undefined && /^(?:default|既定)$/iu.test(split.note)
   const badge = split.recommended ? 'おすすめ' : standard ? '既定' : undefined
   return {
-    name: wordsOf(split.name) + tail,
-    ...(split.note === undefined || standard ? {} : { note: wordsOf(split.note) }),
+    name: said(split.name) + tail,
+    ...(split.note === undefined || standard ? {} : { note: said(split.note) }),
     ...(badge === undefined ? {} : { badge }),
   }
 }
@@ -422,6 +431,18 @@ export function actionWordsOf(label: string): { name: string; state?: string } {
 
 function says(screen: ParsedRelay, pattern: RegExp): boolean {
   return screen.lines.some((line) => pattern.test(line))
+}
+
+export function isTaskDetail(screen: ParsedRelay): boolean {
+  return (
+    screen.title !== 'Background' &&
+    screen.actions.some((action) => action.key === 'left') &&
+    screen.lines.some((line) => /^\s*Status:\s+(?:running|completed|done|failed|killed|stopped)\b/u.test(line))
+  )
+}
+
+export function isQuestion(screen: ParsedRelay): boolean {
+  return screen.options.some((option) => /^(Type something\.|Chat about this)$/u.test(option.name))
 }
 
 function specialOf(screen: ParsedRelay): Special {
@@ -476,9 +497,10 @@ export function windowHead(screen: ParsedRelay): WindowHead {
   if (title === 'Rewind' && says(screen, /Restore to the point (before|after) you sent/u)) {
     return { ...base, title: says(screen, /Summarizing\u2026/u) ? '要約しています' : 'どこまで戻しますか？' }
   }
+  if (isTaskDetail(screen)) return { ...base, known: false, title: title ?? RELAY_TITLE }
   const servers = /^(\d+) new MCP servers? found/u.exec(title ?? '')
   if (servers) return { ...base, icon: 'plug', title: `新しい MCP サーバーが${servers[1]}個あります` }
-  if (screen.options.some((option) => /^(Type something\.|Chat about this)$/u.test(option.name))) {
+  if (isQuestion(screen)) {
     return { ...base, icon: 'question', kind: 'Claude からの質問', title: title ?? RELAY_TITLE }
   }
   if (title === null || !/^[\p{L}\p{N}"'「『（(]/u.test(title)) return { ...base, known: false, title: RELAY_TITLE }
