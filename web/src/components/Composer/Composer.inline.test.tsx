@@ -1,13 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from './Composer'
-import { requestQueueFill, requestRewoundTextRestore } from '@/lib/composerBridge'
+import { requestQueueFill, requestRewoundTextRestore, resetComposerRestoredMarks } from '@/lib/composerBridge'
 import { dropDraft, putDraft } from '@/lib/drafts'
 import * as hostfs from '@/lib/hostfs'
 import { isInlineMark } from '@/lib/inlineImages'
-import type { CardId } from '@/lib/protocol'
+import type { CardId, NodeId } from '@/lib/protocol'
 import { forgetHarvests } from '@/lib/slashHarvest'
 import { clearSessions, setCardError } from '@/stores/sessions'
+import { resetUnreadSends } from '@/lib/unreadSends'
+import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
 const CARD = '11111111-2222-3333-4444-555555555555' as CardId
@@ -17,6 +19,10 @@ let sendInput: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   sendInput = vi.fn(() => true)
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0)
+    return 0
+  })
   useWsStore.setState({ sendInput } as never)
   let made = 0
   vi.stubGlobal('URL', {
@@ -33,9 +39,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetUnreadSends()
+  resetComposerRestoredMarks()
   dropDraft(CARD, null)
   forgetHarvests()
   clearSessions()
+  clearAllTranscripts()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -55,7 +64,7 @@ function 打つ(value: string) {
 async function 付ける(count = 1) {
   const files = Array.from(
     { length: count },
-    (_, at) => new File([new Uint8Array(8)], `${at + 1}.png`, { type: 'image/png' }),
+    (_, at) => new File([new Uint8Array(8 + at)], `${at + 1}.png`, { type: 'image/png' }),
   )
   await act(async () => {
     fireEvent.change(screen.getByTestId('composer-file'), { target: { files } })
@@ -221,12 +230,177 @@ describe('文の途中へ入れる', () => {
     expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
   })
 
-  it('戻せる画像が無い文からは、画像の番号の字だけを外す', () => {
+  it('戻せる画像が無い文は、番号の字も消さずにそのまま入れる', () => {
     置く()
-    act(() => void requestQueueFill(CARD, ['[Image #3] これを見て']))
-    expect(欄().value).toBe('これを見て')
+    act(() => void requestQueueFill(CARD, ['[Image #3] の字を消して']))
+    expect(欄().value).toBe('[Image #3] の字を消して')
     打つ('')
-    act(() => void requestRewoundTextRestore(CARD, 'ここの[Image #4] を直して'))
-    expect(欄().value).toBe('ここのを直して')
+    act(() => void requestRewoundTextRestore(CARD, '『[Image #1]』の字を消して'))
+    expect(欄().value).toBe('『[Image #1]』の字を消して')
+  })
+
+  it('文の中で付けた順と逆に隣り合わせても、見えている順で送る', async () => {
+    vi.mocked(hostfs.uploadAttachment).mockImplementation(async (_host, _card, bytes) => ({
+      path: `/state/${bytes.size}.png`,
+      media_type: 'image/png',
+      bytes: bytes.size,
+    }))
+    置く()
+    打つ('前後')
+    await 付ける(2)
+    入れる(1, 1)
+    入れる(0, 2)
+    await 送る()
+
+    expect(sendInput).toHaveBeenCalledWith(CARD, '前後', ['/state/9.png', '/state/8.png'], [1, 1])
+  })
+})
+
+describe('写して貼る', () => {
+  function 板() {
+    const data = new Map<string, string>()
+    return {
+      files: [],
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+    }
+  }
+
+  it('切り取って貼ると画像ごと移り、ふつうの字には印を出さない', async () => {
+    置く()
+    打つ('あいう')
+    await 付ける()
+    入れる(0, 1)
+    const clipboardData = 板()
+
+    欄().setSelectionRange(0, 2)
+    fireEvent.cut(欄(), { clipboardData })
+    expect(欄().value).toBe('いう')
+    expect(clipboardData.getData('text/plain')).toBe('あ')
+
+    欄().setSelectionRange(2, 2)
+    fireEvent.paste(欄(), { clipboardData })
+    expect(素の文()).toBe('いうあ')
+    expect([...欄().value].findIndex(isInlineMark)).toBe(3)
+  })
+
+  it('別の入力欄へ貼ると、その欄の画像には化けない', async () => {
+    const 元 = 置く()
+    打つ('青')
+    await 付ける()
+    入れる(0, 1)
+    const clipboardData = 板()
+    欄().setSelectionRange(0, 欄().value.length)
+    fireEvent.copy(欄(), { clipboardData })
+    const 印 = [...欄().value].find(isInlineMark)!
+
+    render(<Composer cardId={'99999999-2222-3333-4444-555555555555' as CardId} status={{ kind: 'waiting_input' }} host="local" />)
+    const [, 先] = screen.getAllByTestId('composer-input') as HTMLTextAreaElement[]
+    await act(async () => {
+      fireEvent.change(screen.getAllByTestId('composer-file')[1]!, {
+        target: { files: [new File([new Uint8Array(8)], 'red.png', { type: 'image/png' })] },
+      })
+    })
+    fireEvent.paste(先!, { clipboardData })
+
+    expect(先!.value).toBe('青')
+    expect(clipboardData.getData('application/x-agentdashboard-inline')).toContain(印)
+    元.unmount()
+  })
+})
+
+describe('読まれる前の送信の画像', () => {
+  const 読まれた = (text: string, id: string) =>
+    act(() => {
+      appendNodes(CARD, [{ id: id as NodeId, parent: null, node: { kind: 'user_message', text }, ts: 0, branch: 0 }])
+    })
+
+  async function 付けて送る(text: string) {
+    打つ(text)
+    await 付ける()
+    入れる(0, text.length)
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('composer'))
+    })
+  }
+
+  it('時間が経っていても、書きかけがあっても、待ち2件の取消で画像ごと戻る', async () => {
+    vi.useFakeTimers()
+    try {
+      置く()
+      await 付けて送る('一つ目')
+      await 付けて送る('二つ目')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      打つ('書きかけ')
+
+      act(() => void requestQueueFill(CARD, ['一つ目[Image #1]', '二つ目[Image #2]']))
+
+      expect(素の文()).toBe('書きかけ\n一つ目\n二つ目')
+      expect(印を数える()).toBe(2)
+      expect(screen.getAllByTestId('composer-attachment')).toHaveLength(2)
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('画面を移って入力欄が作り直されても、待ちの取消で画像ごと戻る', async () => {
+    const 前の画面 = 置く()
+    await 付けて送る('一つ目')
+    前の画面.unmount()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+
+    置く()
+    act(() => void requestQueueFill(CARD, ['一つ目[Image #1]']))
+    expect(素の文()).toBe('一つ目')
+    expect(印を数える()).toBe(1)
+    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
+  })
+
+  it('同じ文の「画像あり」と「画像なし」が待っていても、画像はあるほうへ戻る', async () => {
+    置く()
+    await 付けて送る('見て')
+    act(() => void requestQueueFill(CARD, ['見て[Image #1]', '見て']))
+    expect([...欄().value].map((char) => (isInlineMark(char) ? '□' : char)).join('')).toBe('見て□\n見て')
+  })
+
+  it('画像だけの指示を ↑ で戻した後に、同じ待ちの取消が届いても、番号の字を足さない', async () => {
+    置く()
+    await 付ける()
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('composer'))
+    })
+    act(() => 欄().focus())
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
+    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
+    act(() => void requestQueueFill(CARD, ['[Image #1]']))
+    expect(欄().value).toBe('')
+    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
+  })
+
+  it('画像だけの指示が続いても、読まれた順に1枚ずつ絵を捨て、残りは戻せる', async () => {
+    vi.useFakeTimers()
+    try {
+      置く()
+      for (let at = 0; at < 2; at += 1) {
+        await 付ける()
+        await act(async () => {
+          fireEvent.submit(screen.getByTestId('composer'))
+        })
+      }
+      読まれた('[Image #1]', 'u1')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(11 * 60_000)
+      })
+
+      expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([['blob:preview-1']])
+      act(() => void requestQueueFill(CARD, ['[Image #2]']))
+      expect(欄().value).toBe('')
+      expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

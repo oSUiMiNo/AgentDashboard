@@ -31,6 +31,7 @@ interface Session {
   startY: number
   x: number
   y: number
+  動いた: boolean
   end: () => void
 }
 
@@ -110,19 +111,23 @@ export function useImageDrag({ formRef, inputRef, layerRef, onDrop }: Args) {
       frame = requestAnimationFrame(送る)
       const now = session.current
       const input = inputRef.current
-      if (now === null || input === null || now.phase !== 'dragging' || hitAt(now) === null) return
+      if (now === null || input === null || now.phase !== 'dragging') return
+      let 描き直す = now.動いた
+      now.動いた = false
       const box = input.getBoundingClientRect()
       const edge = Math.min(EDGE_PX, box.height / 3)
       const over = now.y < box.top + edge ? now.y - (box.top + edge) : Math.max(0, now.y - (box.bottom - edge))
       if (over === 0) {
         端に来た時 = null
-        return
+      } else if (hitAt(now) !== null) {
+        端に来た時 ??= time
+        if (time - 端に来た時 >= EDGE_DWELL_MS) {
+          const before = input.scrollTop
+          input.scrollTop = before + Math.sign(over) * Math.min(10, 2 + Math.abs(over) / 3)
+          if (input.scrollTop !== before) 描き直す = true
+        }
       }
-      端に来た時 ??= time
-      if (time - 端に来た時 < EDGE_DWELL_MS) return
-      const before = input.scrollTop
-      input.scrollTop = before + Math.sign(over) * Math.min(10, 2 + Math.abs(over) / 3)
-      if (input.scrollTop !== before) 描く()
+      if (描き直す) 描く()
     }
 
     const begin = (now: Session) => {
@@ -138,6 +143,7 @@ export function useImageDrag({ formRef, inputRef, layerRef, onDrop }: Args) {
       if (now === null || moved.pointerId !== now.pointerId || now.phase === 'cancelled') return
       now.x = moved.clientX
       now.y = moved.clientY
+      now.動いた = true
       const far = Math.hypot(now.x - now.startX, now.y - now.startY)
       if (now.phase === 'pressed') {
         if (!now.touch && far >= MOUSE_START_PX) begin(now)
@@ -145,7 +151,6 @@ export function useImageDrag({ formRef, inputRef, layerRef, onDrop }: Args) {
       } else if (now.phase === 'armed' && far > 3) {
         begin(now)
       }
-      描く()
     }
     const up = (released: PointerEvent) => {
       const now = session.current
@@ -188,6 +193,7 @@ export function useImageDrag({ formRef, inputRef, layerRef, onDrop }: Args) {
       startY: event.clientY,
       x: event.clientX,
       y: event.clientY,
+      動いた: false,
       end: () => {
         if (hold !== null) clearTimeout(hold)
         if (frame !== null) cancelAnimationFrame(frame)

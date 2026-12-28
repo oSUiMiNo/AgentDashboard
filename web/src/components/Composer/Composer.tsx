@@ -67,7 +67,15 @@
  * 再掲すると同じ文が上下に2つ並ぶ。
  */
 
-import { type ReactNode, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ClipboardEvent as ReactClipboardEvent,
+  type ReactNode,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { ImagePreview } from '@/components/ImagePreview'
 import { Button } from '@/components/ui/button'
 import { PlusGlyph, SendGlyph } from '@/components/ui/glyphs'
@@ -90,13 +98,20 @@ import {
   isInlineMark,
   keepKnownMarks,
   marksAsSpaces,
-  nextInlineMark,
   normalizeInlineInput,
+  orderForSending,
   splitInlineMarks,
-  withoutAnySentMarks,
   withoutInlineMarks,
 } from '@/lib/inlineImages'
-import { sameSentText } from '@/lib/sentText'
+import { takeInlineMark, 頁の名 } from '@/lib/inlineMarkPool'
+import {
+  addUnreadSend,
+  dropUnreadSend,
+  dropUnreadSendsOf,
+  findUnreadSends,
+  holdPreviews,
+  type UnreadSend,
+} from '@/lib/unreadSends'
 import { uploadAttachment } from '@/lib/hostfs'
 import {
   appendQueuedToDraft,
@@ -154,6 +169,7 @@ import { useKeptEffect, usePjtHiddenCheck, usePjtScreenKey } from '@/lib/pjtTabS
  */
 const RESTORE_WINDOW_MS = 20_000
 const COMMAND_LINE = /^\/[^\s/]+(?:\s|$)/u
+const 写しの型 = 'application/x-agentdashboard-inline'
 
 function watchCardWindow(cardId: CardId, onOpen: () => void): () => void {
   const openedAt = () => {
@@ -194,11 +210,33 @@ function 打ったことにして書き換える(field: HTMLTextAreaElement, nex
   return done === true && field.value === next
 }
 
+function 印ごと写す(event: ReactClipboardEvent<HTMLTextAreaElement>): boolean {
+  const field = event.currentTarget
+  const 選んだ = field.value.slice(field.selectionStart, field.selectionEnd)
+  if (![...選んだ].some(isInlineMark)) return false
+  event.preventDefault()
+  event.clipboardData.setData('text/plain', withoutInlineMarks(選んだ, 'all'))
+  event.clipboardData.setData(写しの型, JSON.stringify({ page: 頁の名, text: 選んだ }))
+  return true
+}
+
+function この頁の写し(data: DataTransfer): string | null {
+  const raw = data.getData(写しの型)
+  if (!raw) return null
+  try {
+    const { page, text } = JSON.parse(raw) as { page?: unknown; text?: unknown }
+    return page === 頁の名 && typeof text === 'string' ? text : null
+  } catch {
+    return null
+  }
+}
+
 /** 送ったものの控え。断りが届いたらこれを画面へ戻す。 */
 interface 控え {
   text: string
   平文: string
   attachments: Attachment[]
+  送信: UnreadSend | null
   /** 窓を閉じるための時計。差し替え・解決・畳みのときに止める */
   timer: ReturnType<typeof setTimeout>
   /**
@@ -259,7 +297,6 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const text = keepKnownMarks(下書き, 印)
   const 下書きの今 = useRef(下書き)
   下書きの今.current = 下書き
-  const 使った印 = useRef(new Set<string>())
   const [選択, set選択] = useState<{ start: number; end: number } | null>(null)
   // 運んでいる最中。二度押しで同じ画像を2回置かせない
   const [sending, setSending] = useState(false)
@@ -272,6 +309,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const [trouble, setTrouble] = useState<{ id: string; text: string }[]>([])
   // 送ったものの控え。**断られたら戻す**（設計§7-2）
   const 控え中 = useRef<控え | null>(null)
+  const 絵の持ち主 = useRef({})
+  const 戻している絵 = useRef(new Set<Attachment>())
+  const 片付いた = useRef(false)
+  const [, set片付けの回] = useState(0)
   const ended = isEnded(status)
   // 打てるものの一覧。**集めるのは1回だけ**——打鍵のたびにディスクを舐めると、
   // この機械では106件ぶんの読み取りが毎回走る
@@ -299,7 +340,21 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // 「宛先が分からない」という枝は作らない（作っても一度も通らない）
   const 添付できる = !ended
 
-  /** 控えを畳む。**絵もここで捨てる**——捨てる場所を散らすと必ず取り残しが出る */
+  const 片付けを頼む = () => set片付けの回((now) => now + 1)
+
+  const 絵を持つ = (入力欄の絵: readonly Attachment[]) =>
+    holdPreviews(絵の持ち主.current, [
+      ...入力欄の絵,
+      ...戻している絵.current,
+      ...(控え中.current?.attachments ?? []),
+    ])
+
+  const 絵を戻す = (画像: readonly Attachment[]) => {
+    for (const one of 画像) 戻している絵.current.add(one)
+    絵を持つ(attachments)
+    setAttachments((now) => [...now, ...画像])
+  }
+
   const 控えを捨てる = () => {
     const held = 控え中.current
     if (held === null) {
@@ -308,9 +363,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     控え中.current = null
     clearTimeout(held.timer)
     held.見張りを外す()
-    for (const one of held.attachments) {
-      releasePreview(one)
-    }
+    片付けを頼む()
   }
 
   /**
@@ -323,7 +376,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
    * **文も添付も同じ経路で戻る。** 添付の実体はサーバ側に残っている（掃除される
    * のはセッションを畳むときで、送信では消えない）ので、戻したらそのまま送り直せる。
    */
-  const 控えを戻す = (経路: '断り' | '↑' | 'Esc' | '取消' = '断り'): boolean => {
+  const 控えを戻す = (経路: '断り' | '↑' | 'Esc' = '断り'): boolean => {
     const held = 控え中.current
     if (held === null) {
       return false
@@ -331,20 +384,18 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (held.読まれた && 経路 !== 'Esc') {
       return false
     }
-    控え中.current = null
-    clearTimeout(held.timer)
-    held.見張りを外す()
+    控えを捨てる()
     // **打ち直しの途中なら邪魔しない。** 押したあとに書き始めた文のほうが新しい
     if (text !== '' || attachments.length > 0) {
-      for (const one of held.attachments) {
-        releasePreview(one)
-      }
       return false
     }
     setText(held.text)
-    setAttachments(held.attachments)
+    絵を戻す(held.attachments)
+    if (held.送信 !== null) {
+      dropUnreadSend(held.送信)
+    }
     if (経路 === '↑' || 経路 === 'Esc') {
-      markComposerRestored(cardId, held.平文)
+      markComposerRestored(cardId, held.平文, held.attachments.length)
       withdrawSent(cardId, held.平文)
     }
     return true
@@ -383,19 +434,19 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   }
 
   const 待ちの本文を入れる = (texts: readonly string[]) => {
+    const 見つけた = findUnreadSends(cardId, texts)
     const held = 控え中.current
-    if (held !== null && held.attachments.length === 0 && texts.some((one) => one.trim() === held.平文.trim())) {
+    if (held !== null && held.送信 === null && texts.some((one) => one.trim() === held.平文.trim())) {
       控えを捨てる()
     }
-    const 画像ごと戻せる =
-      held !== null &&
-      held.attachments.length > 0 &&
-      texts.length === 1 &&
-      text === '' &&
-      attachments.length === 0 &&
-      sameSentText(texts[0]!, held.平文)
-    if (!画像ごと戻せる || !控えを戻す('取消')) {
-      setText(appendQueuedToDraft(text, texts.map(withoutAnySentMarks)))
+    const 本文 = texts.map((one, at) => 見つけた[at]?.text ?? one).filter((one) => one !== '')
+    setText(appendQueuedToDraft(text, 本文))
+    const 画像 = 見つけた.flatMap((sent) => sent?.attachments ?? [])
+    if (画像.length > 0) 絵を戻す(画像)
+    for (const sent of 見つけた) {
+      if (sent === undefined) continue
+      dropUnreadSend(sent)
+      if (控え中.current?.送信 === sent) 控えを捨てる()
     }
     inputRef.current?.focus()
   }
@@ -404,7 +455,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (text !== '' || attachments.length > 0) {
       return false
     }
-    setText(withoutAnySentMarks(restored))
+    setText(restored)
     const active = document.activeElement
     const typingElsewhere =
       active instanceof HTMLElement &&
@@ -455,27 +506,24 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     [cardId],
   )
 
-  // 畳まれるときも控えを捨てる。**残すと `blob:` がブラウザの中に溜まる**
-  useKeptEffect(() => 控えを捨てる, [])
-
-  // 置いたままの添付も、畳まれるときに捨てる。
-  //
-  // **控えとは別の集合である。** 控えは「送ったが断られるかもしれないぶん」で、こちらは
-  // 「まだ送っていないぶん」——付けたまま別の画面へ移ると、こちらだけが残る。
-  // 送った時点で `attachments` は空になり中身は控えへ移るので、**二重に捨てることは無い**。
-  //
-  // ref を経由するのは、後始末が**畳まれた瞬間の中身**を要るため。依存に
-  // `attachments` を置くと、付け外しのたびに後始末が走って捨ててはいけないものまで捨てる
-  const 置いたまま = useRef<Attachment[]>([])
-  置いたまま.current = attachments
-  useKeptEffect(
-    () => () => {
-      for (const one of 置いたまま.current) {
-        releasePreview(one)
-      }
-    },
-    [],
-  )
+  // 置いたままの添付と控えの絵は、畳まれるときに手放す。まだ読まれていない送信の絵は
+  // `lib/unreadSends.ts` が持ち続け、画面を移った後の取り消しでも戻せる
+  useLayoutEffect(() => {
+    for (const one of attachments) 戻している絵.current.delete(one)
+    絵を持つ(attachments)
+  })
+  useKeptEffect(() => {
+    片付いた.current = false
+    return () => {
+      片付いた.current = true
+      控えを捨てる()
+      戻している絵.current.clear()
+      holdPreviews(絵の持ち主.current, [])
+    }
+  }, [])
+  useEffect(() => {
+    if (ended) dropUnreadSendsOf(cardId)
+  }, [ended, cardId])
 
   // 抱えている間だけ、台帳へ1行置く（`lib/composerBusy.ts`）。**版が切り替わったとき、
   // このタブが自分で読み直してよいか**の判定に使う——添付は読み直すと消えるので、
@@ -637,18 +685,22 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const 印の今 = useRef(印)
   印の今.current = 印
 
+  const 欄を書き換える = (field: HTMLTextAreaElement, next: string, at: number) => {
+    field.focus()
+    if (next !== field.value && !打ったことにして書き換える(field, next)) {
+      field.value = next
+      setText(next)
+      履歴の巡り.current = null
+    }
+    field.setSelectionRange(at, at)
+    setCaret(at)
+  }
+
   const 文へ入れる = (mark: string, index: number) => {
     const field = inputRef.current
     if (field === null || field.disabled || !印の今.current.includes(mark)) return
     const 次 = insertInlineMark(field.value, mark, index)
-    field.focus()
-    if (次.text !== field.value && !打ったことにして書き換える(field, 次.text)) {
-      field.value = 次.text
-      setText(次.text)
-      履歴の巡り.current = null
-    }
-    field.setSelectionRange(次.caret, 次.caret)
-    setCaret(次.caret)
+    欄を書き換える(field, 次.text, 次.caret)
   }
 
   const drag = useImageDrag({ formRef, inputRef, layerRef, onDrop: 文へ入れる })
@@ -664,13 +716,11 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     const { accepted, rejected } = await pickImages(files, {
       送り先: 'attachment',
     })
-    const 付ける = accepted.map((one) => {
-      const 今の下書き = 下書きの今.current
-      const mark =
-        nextInlineMark([...使った印.current], 今の下書き) ?? nextInlineMark(印の今.current, 今の下書き)
-      if (mark !== null) 使った印.current.add(mark)
-      return { ...one, mark }
-    })
+    if (片付いた.current) {
+      accepted.forEach(releasePreview)
+      return
+    }
+    const 付ける = accepted.map((one) => ({ ...one, mark: takeInlineMark(下書きの今.current) }))
     setAttachments((now) => [...now, ...付ける])
     setTrouble(rejected.map((text) => ({ id: 鍵を採る(), text })))
   }
@@ -684,13 +734,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (mark && text.includes(mark)) {
       setText(withoutInlineMarks(text, [mark]))
     }
-    setAttachments((now) => {
-      const 出す = now.find((one) => one.id === id)
-      if (出す) {
-        releasePreview(出す)
-      }
-      return now.filter((one) => one.id !== id)
-    })
+    setAttachments((now) => now.filter((one) => one.id !== id))
   }
 
   const submit = async () => {
@@ -698,13 +742,15 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return
     }
 
+    const 並び = orderForSending(text, attachments)
+
     // **押してから運ぶ。** 先に運んでおくと、外したときに置いたものが残る（§2）
     let paths: string[] = []
     if (attachments.length > 0) {
       setSending(true)
       try {
         paths = []
-        for (const one of attachments) {
+        for (const one of 並び) {
           const written = await uploadAttachment(host, cardId, one.bytes)
           paths.push(written.path)
         }
@@ -732,7 +778,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
 
     const { text: 平文, at: 位置 } = splitInlineMarks(
       text,
-      attachments.map((one) => one.mark ?? null),
+      並び.map((one) => one.mark ?? null),
     )
     const 置く位置: [] | [(number | null)[]] = 位置.some((one) => one !== null) ? [位置] : []
 
@@ -759,17 +805,24 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     // **控えを取る。絵はまだ捨てない**（設計§7-2——断られたらそのまま戻せること）。
     // 前の控えが残っていれば、そちらはもう戻す相手が居ないので畳む
     控えを捨てる()
+    const 送信 = attachments.length > 0 ? addUnreadSend({ cardId, plain: 平文, text, attachments }) : null
+    const 貼る回数 =
+      置く位置.length > 0
+        ? 位置.filter((one) => one !== null).length + (位置.includes(null) ? 1 : 0)
+        : 0
     // **控えを先に置いてから見張りを付ける。** 逆にすると、見張りが即座に当たった
     // ときに畳む相手（`控え中.current`）がまだ居ない
     const held: 控え = {
       text,
       平文,
       attachments,
+      送信,
       timer: setTimeout(
         控えを捨てる,
         控えを持つ長さ(
           RESTORE_WINDOW_MS,
           attachments.reduce((sum, one) => sum + one.bytes.size, 0),
+          貼る回数,
         ),
       ),
       見張りを外す: () => {},
@@ -783,6 +836,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     const 発言の見張りを外す = watchUserMessage(cardId, 平文, 読まれたことにする)
     const 窓の見張りを外す = COMMAND_LINE.test(平文)
       ? watchCardWindow(cardId, () => {
+          if (held.送信 !== null) dropUnreadSend(held.送信)
           if (控え中.current === held) 控えを捨てる()
         })
       : () => {}
@@ -878,7 +932,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               // **札の形にする。** 絵だけを並べると、何を付けたのかが名前で確かめられない
               // （メッセンジャーの見せ方に揃えた・利用者の指定 2026-09-03）
               className={`border-border bg-card composer-inline-card relative flex w-[7.5rem]
-                flex-col gap-1 rounded-lg border p-2 ${掴める ? 'cursor-grab' : ''}`}
+                flex-col gap-1 rounded-lg border p-2 ${掴める && one.mark ? 'cursor-grab' : ''}`}
             >
               {/* **絵は切り抜かない。** 横長の画像で端が切れると、何を付けたのかが
                   確かめられない。`object-contain` で全体を入れ、余りは地の色で埋める */}
@@ -896,7 +950,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                   event.preventDefault()
                   文へ入れる(one.mark, inputRef.current?.selectionEnd ?? text.length)
                 }}
-                className={`${掴める ? 'cursor-grab ' : ''}bg-muted/40 focus-visible:ring-ring flex h-20 items-center
+                className={`${掴める && one.mark ? 'cursor-grab ' : ''}bg-muted/40 focus-visible:ring-ring flex h-20 items-center
                   justify-center overflow-hidden rounded transition-opacity
                   hover:opacity-80 focus-visible:ring-2 focus-visible:outline-none
                   active:opacity-60`}
@@ -1037,15 +1091,39 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
             )
           }}
           onBlur={() => set選択(null)}
+          onCopy={(event) => void 印ごと写す(event)}
+          onCut={(event) => {
+            const field = event.currentTarget
+            const { selectionStart, selectionEnd } = field
+            if (field.disabled || !印ごと写す(event)) return
+            欄を書き換える(
+              field,
+              field.value.slice(0, selectionStart) + field.value.slice(selectionEnd),
+              selectionStart,
+            )
+          }}
           // 貼り付け。**PC の Ctrl+V もスマホの長押し貼り付けも、ここへ来る**（§9）
           onPaste={(event) => {
             const files = [...event.clipboardData.files]
-            if (files.length === 0) {
+            if (files.length > 0) {
+              // 画像が来たときだけ既定を止める。字を貼る動きは邪魔しない
+              event.preventDefault()
+              受け取る(files)
               return
             }
-            // 画像が来たときだけ既定を止める。字を貼る動きは邪魔しない
+            const 写し = この頁の写し(event.clipboardData)
+            if (写し === null) return
             event.preventDefault()
-            受け取る(files)
+            const field = event.currentTarget
+            const { selectionStart, selectionEnd } = field
+            const 中身 = keepKnownMarks(写し, 印の今.current)
+            const 次 = normalizeInlineInput(
+              field.value,
+              field.value.slice(0, selectionStart) + 中身 + field.value.slice(selectionEnd),
+              selectionStart + 中身.length,
+              印の今.current,
+            )
+            欄を書き換える(field, 次.text, 次.caret)
           }}
           onKeyDown={(event) => {
             // 候補の一覧が出ている間だけの押し分け（設計§7）。**必ず最初に見る。**

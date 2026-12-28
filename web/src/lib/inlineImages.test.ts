@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   insertInlineMark,
   keepNewestMarks,
-  nextInlineMark,
+  orderForSending,
   sentMarkImages,
   splitInlineMarks,
   withoutInlineMarks,
@@ -13,10 +13,9 @@ const A = String.fromCodePoint(0xe900)
 const B = String.fromCodePoint(0xe901)
 
 describe('入力欄の中の画像の印', () => {
-  it('印は、付いている画像と文に無い物を順に採る', () => {
-    expect(nextInlineMark([])).toBe(A)
-    expect(nextInlineMark([A])).toBe(B)
-    expect(nextInlineMark([], `前の${A}`)).toBe(B)
+  it('送る順は、文に入れていない画像が付けた順、そのあと文に入れた画像が文の順', () => {
+    const images = [{ mark: A }, { mark: null }, { mark: B }, { mark: '\ue902' }]
+    expect(orderForSending(`前${B}${A}後`, images).map((one) => one.mark)).toEqual([null, '\ue902', B, A])
   })
 
   it('送る文から印を外し、画像ごとの位置を文字の数で返す', () => {

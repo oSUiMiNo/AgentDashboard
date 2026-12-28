@@ -1,20 +1,17 @@
-const FIRST = 0xe900
-const LAST = 0xe9ff
+export const FIRST_MARK = 0xe900
+export const LAST_MARK = 0xe9ff
 const SENT_MARK = /\[Image #(\d+)\]/gu
 
 export const INLINE_THUMB = 'inline-block size-[1em] shrink-0 overflow-hidden rounded-[0.2em]'
 
 export function isInlineMark(char: string): boolean {
   const code = char.codePointAt(0) ?? 0
-  return code >= FIRST && code <= LAST
+  return code >= FIRST_MARK && code <= LAST_MARK
 }
 
-export function nextInlineMark(used: readonly string[], text = ''): string | null {
-  for (let code = FIRST; code <= LAST; code += 1) {
-    const char = String.fromCodePoint(code)
-    if (!used.includes(char) && !text.includes(char)) return char
-  }
-  return null
+export function orderForSending<T extends { mark?: string | null }>(text: string, images: readonly T[]): T[] {
+  const 場所 = (one: T) => (one.mark ? text.indexOf(one.mark) : -1)
+  return [...images].sort((a, b) => 場所(a) - 場所(b))
 }
 
 export function splitInlineMarks(

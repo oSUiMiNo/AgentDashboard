@@ -22,6 +22,7 @@ import {
   requestRewoundTextRestore,
   resetComposerRestoredMarks,
 } from '@/lib/composerBridge'
+import { resetUnreadSends } from '@/lib/unreadSends'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -64,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   forgetHarvests()
   resetComposerRestoredMarks()
+  resetUnreadSends()
   clearSessions()
   clearAllTranscripts()
   vi.restoreAllMocks()
@@ -528,11 +530,11 @@ describe('断られたら戻す', () => {
       })
       expect(screen.queryByTestId('composer-attachments')).toBeNull()
 
-      // 窓を閉じる。ここで控えの絵が捨てられる
+      // 窓を閉じる。読まれていないので、絵は待ちの取消のために残る
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20_000)
       })
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:preview')
 
       // そのあとに断りが来ても、もう戻さない
       act(() => setCardError(CARD, 'ずっと後の断り'))
@@ -560,21 +562,17 @@ describe('断られたら戻す', () => {
       })
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(20_000)
+        await vi.advanceTimersByTimeAsync(20_999)
       })
-      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:preview')
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1_000)
-      })
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+      act(() => setCardError(CARD, '画像の印が出ませんでした', 'send_input'))
+      expect(screen.getAllByTestId('composer-attachment-remove')).toHaveLength(1)
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('畳まれるとき、控えの絵を捨てる', async () => {
-    // 残すとブラウザの中に溜まる（`FileView` が後始末で捨てているのと同じ約束）
+  it('畳まれた後は、送った絵を読まれるまで持ち、読まれたら捨てる', async () => {
+    // 読まれる前なら、画面を移った後の取り消しでも画像ごと戻す
     置けたことにする()
     const view = render(<Composer cardId={CARD} status={動いている} host={HOST} />)
     await 選ぶ([画像()])
@@ -584,6 +582,12 @@ describe('断られたら戻す', () => {
     )
 
     view.unmount()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    act(() => {
+      appendNodes(CARD, [
+        { id: 'u-read', parent: null, node: { kind: 'user_message', text: '[Image #1]', is_meta: false }, ts: 1 } as never,
+      ])
+    })
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
   })
 

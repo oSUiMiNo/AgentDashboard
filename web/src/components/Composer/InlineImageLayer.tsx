@@ -47,6 +47,15 @@ interface Boundary {
   line: number
 }
 
+interface Measured {
+  text: string
+  width: number
+  版: number
+  line: number
+  top: number
+  rows: Map<number, Boundary[]>
+}
+
 const COPIED = [
   'font-family',
   'font-size',
@@ -147,6 +156,7 @@ export function InlineImageLayer({
   const mirrorRef = useRef<HTMLDivElement>(null)
   const [placed, setPlaced] = useState<Placed[]>([])
   const [版, set版] = useState(0)
+  const 覚え = useRef<Measured | null>(null)
 
   const 合わせる = () => {
     const input = inputRef.current
@@ -211,26 +221,45 @@ export function InlineImageLayer({
     }
   }, [inputRef, boxRef])
 
+  const 測る = (width: number): Measured | null => {
+    const input = inputRef.current
+    const mirror = mirrorRef.current
+    if (input === null || mirror === null) return null
+    const known = 覚え.current
+    if (known !== null && known.text === text && known.width === width && known.版 === 版) return known
+    if (!合わせる()) return null
+    const { line, top } = 寸法(input)
+    const rows = new Map<number, Boundary[]>()
+    for (const one of 境目の一覧(mirror, text, line, top)) {
+      const row = rows.get(one.line)
+      if (row === undefined) rows.set(one.line, [one])
+      else row.push(one)
+    }
+    覚え.current = { text, width, 版, line, top, rows }
+    return 覚え.current
+  }
+
   useImperativeHandle(ref, () => ({
     hit: (x, y, slack) => {
       const input = inputRef.current
-      const mirror = mirrorRef.current
-      if (input === null || mirror === null) return null
+      if (input === null) return null
       const box = input.getBoundingClientRect()
       if (x < box.left - slack || x > box.right + slack || y < box.top - slack || y > box.bottom + slack) {
         return null
       }
-      if (!合わせる()) return null
-      const { line, top } = 寸法(input)
-      const found = 境目の一覧(mirror, input.value, line, top)
-      if (found.length === 0) return null
+      const width = input.clientWidth
+      if (width === 0) return null
+      const known = 測る(width)
+      if (known === null || known.rows.size === 0) return null
+      const { line, top, rows } = known
       const inside = Math.min(Math.max(y, box.top + 1), box.bottom - 1)
       const row = Math.floor((inside - box.top + input.scrollTop - top) / line)
-      const near = found.reduce((best, one) => (Math.abs(one.line - row) < Math.abs(best - row) ? one.line : best), found[0]!.line)
+      let near = row
+      if (!rows.has(near)) {
+        near = [...rows.keys()].reduce((best, one) => (Math.abs(one - row) < Math.abs(best - row) ? one : best))
+      }
       const column = x - box.left
-      const best = found
-        .filter((one) => one.line === near)
-        .reduce((a, b) => (Math.abs(b.x - column) < Math.abs(a.x - column) ? b : a))
+      const best = rows.get(near)!.reduce((a, b) => (Math.abs(b.x - column) < Math.abs(a.x - column) ? b : a))
       return {
         index: best.index,
         x: box.left + best.x,

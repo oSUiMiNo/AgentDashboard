@@ -13,6 +13,7 @@
  */
 
 import { いまの画像の上限, 上限を読み直す } from '@/lib/imageUploadLimit'
+import { freeInlineMark } from '@/lib/inlineMarkPool'
 import { 大きすぎる画像の文, type 送り先 } from '@/lib/uploadTrouble'
 
 /**
@@ -187,4 +188,5 @@ export async function pickImages(
  */
 export function releasePreview(attachment: Attachment): void {
   URL.revokeObjectURL(attachment.preview)
+  if (attachment.mark) freeInlineMark(attachment.mark)
 }

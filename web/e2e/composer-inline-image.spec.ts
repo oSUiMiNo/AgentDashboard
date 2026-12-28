@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { archiveAll, openDashboard, openSession, spawnSession } from './helpers'
 
@@ -132,6 +133,33 @@ test('マウスで札を文の途中へ運び、移して、位置を付けて�
   expect(sent[0]!.attachments_at![0]).toBe(9)
   expect(sent[0]!.attachments_at![1]).toBeGreaterThan(30)
   await expect(input).toHaveValue('')
+})
+
+test('付けた順と逆に隣り合わせた2枚は、見えている順で送る', async ({ page }, info) => {
+  const sent = 送った便を集める(page)
+  const 置いた大きさ = new Map<string, number>()
+  page.on('response', async (response) => {
+    if (!response.url().includes('/attachments?card=')) return
+    const written = (await response.json()) as { path: string; bytes: number }
+    置いた大きさ.set(written.path, written.bytes)
+  })
+  const input = await 開いて画像を付ける(page, info, 2)
+  const 大きさ = [0, 1].map((at) => statSync(info.outputPath(`pic${at}.png`)).size)
+  expect(大きさ[0], '2枚を大きさで見分ける').not.toBe(大きさ[1])
+  await input.fill('前後')
+  for (const [nth, at] of [[1, 1], [0, 2]] as const) {
+    await input.evaluate((el: HTMLTextAreaElement, at) => el.setSelectionRange(at, at), at)
+    await page.getByTestId('composer-attachment-open').nth(nth).press('Alt+Enter')
+  }
+  await expect(input).toHaveValue(new RegExp(`^前${印.source}${印.source}後$`, 'u'))
+
+  await input.press('Control+Enter')
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]!.text).toBe('前後')
+  expect(sent[0]!.attachments_at).toEqual([1, 1])
+  await expect
+    .poll(() => sent[0]!.attachments!.map((path) => 置いた大きさ.get(path)))
+    .toEqual([大きさ[1], 大きさ[0]])
 })
 
 test('長い文をスクロールしても、小さい絵は字に付いていく', async ({ page }, info) => {

@@ -1,4 +1,5 @@
 import type { CardId } from '@/lib/protocol'
+import { sameSentText } from '@/lib/sentText'
 
 export interface ComposerHandle {
   /** 裏の画面に残してある入力欄か（`lib/pjtTabScope`） */
@@ -18,9 +19,9 @@ function normalized(text: string): string {
   return text.trim()
 }
 
-export function markComposerRestored(cardId: CardId, text: string): void {
+export function markComposerRestored(cardId: CardId, text: string, images = 0): void {
   const key = normalized(text)
-  if (key === '') {
+  if (key === '' && images === 0) {
     return
   }
   const now = Date.now()
@@ -34,7 +35,7 @@ function takeUnrestored(cardId: CardId, texts: readonly string[]): string[] {
   const marks = (restoredMarks.get(cardId) ?? []).filter((mark) => now - mark.at < RESTORED_MARK_MS)
   const rest: string[] = []
   for (const text of texts) {
-    const at = marks.findIndex((mark) => mark.text === normalized(text))
+    const at = marks.findIndex((mark) => sameSentText(normalized(text), mark.text))
     if (at >= 0) {
       marks.splice(at, 1)
     } else {

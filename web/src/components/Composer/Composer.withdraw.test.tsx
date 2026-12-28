@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from './Composer'
 import { resetComposerRestoredMarks } from '@/lib/composerBridge'
+import { resetUnreadSends } from '@/lib/unreadSends'
 import { dropDraft } from '@/lib/drafts'
 import * as slashCandidates from '@/lib/slashCandidates'
 import * as terminalBridge from '@/lib/terminalBridge'
@@ -29,6 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetComposerRestoredMarks()
+  resetUnreadSends()
   clearAllTranscripts()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
