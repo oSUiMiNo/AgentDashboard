@@ -45,7 +45,7 @@ import type { ComponentProps } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
-import type { CardId, Node, SubagentProgress, TreeNode } from '@/lib/protocol'
+import type { CardId, Node, NodeId, SubagentProgress, TreeNode } from '@/lib/protocol'
 import { runningModelName } from '@/lib/models'
 import { useSharedBlob } from '@/lib/sharedBlob'
 import { INLINE_THUMB, hasSentMarks, sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
@@ -74,7 +74,7 @@ import {
   originOf,
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
-import { getNode, ownerCardOf, toggleCommand, toggleRaw, useSubagents } from '@/stores/transcript'
+import { getNode, ownerCardOf, toggleCommand, toggleRaw, useRunningNow, useSubagents } from '@/stores/transcript'
 import { toolInputCopyOf, toolOutputOf, toolResultCopyOf, type ToolOutput } from '@/lib/toolText'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { handbackAgentOf, machineShapeOf } from '@/lib/machineMessage'
@@ -224,17 +224,12 @@ function toolMark(node: Node): string {
   }
 }
 
-function RunningMark({ cardId, node }: { cardId: CardId; node: Node }) {
-  const pending = node.kind === 'tool_call' && node.status === 'pending'
-  const running = pending || (node.kind === 'subagent' && node.progress?.outcome === 'running')
+function RunningMark({ cardId, id, node }: { cardId: CardId; id: NodeId; node: Node }) {
   const kind = useSessionCard(ownerCardOf(cardId))?.status.kind
-  if (!running) {
-    return null
-  }
-  if (kind === 'working' || kind === 'waiting_subagents') {
+  if (useRunningNow(cardId, [id], kind)) {
     return <RunningRing className="self-center" />
   }
-  return pending ? (
+  return node.kind === 'tool_call' && node.status === 'pending' ? (
     <span data-testid="tool-status" className="text-muted-foreground">
       …
     </span>
@@ -320,7 +315,7 @@ export const TranscriptRow = memo(function TranscriptRow({
     return <FoldEnd row={row} onToggle={() => onToggle(row)} />
   }
   if (row.kind === 'activity') {
-    return <ActivityHeader row={row} onToggle={() => onToggle(row)} />
+    return <ActivityHeader cardId={cardId} row={row} onToggle={() => onToggle(row)} />
   }
   if (row.kind === 'diff-preview') {
     return <DiffPreview cardId={cardId} row={row as DiffPreviewRow} onToggle={() => onToggle(row)} />
@@ -430,8 +425,10 @@ function RewoundHeader({
  * **箱に入れない。** 吹き出しは利用者の発言だけに使い、活動は通常のウェイトと
  * くすんだ前景色で従に見せる（設計§5-3）。
  */
-function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => void }) {
+function ActivityHeader({ cardId, row, onToggle }: { cardId: CardId; row: ActivityRow; onToggle: () => void }) {
   const done = activitySummary(row.counts)
+  const kind = useSessionCard(ownerCardOf(cardId))?.status.kind
+  const running = useRunningNow(cardId, row.runningIds ?? [], kind, true)
   return (
     <div
       data-testid="transcript-row"
@@ -450,7 +447,7 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
       >
         <span className="text-fold-muted min-w-0 shrink truncate">
           {row.waiting}
-          {row.running && <RunningRing className="ml-1.5 align-[-0.06em]" />}
+          {running && <RunningRing className="ml-1.5 align-[-0.06em]" />}
           {done !== '' && (row.waiting ? `・${done}` : done)}
         </span>
         {row.failed > 0 && (
@@ -510,7 +507,7 @@ function NodeRowView({
       {/* **種別名は等幅の札で分ける**（未知のレコード）。
           括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
       {recordTypeTag(row.node)}
-      <RunningMark cardId={cardId} node={row.node} />
+      <RunningMark cardId={cardId} id={row.id} node={row.node} />
       {mark && (
         <span
           data-testid="tool-status"

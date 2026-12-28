@@ -25,6 +25,7 @@ import {
 import { RunningRing } from '@/components/ui/RunningRing'
 import type { CardId, NodeId } from '@/lib/protocol'
 import { formatDateTime, formatSentAt } from '@/lib/time'
+import { useSessionCard } from '@/stores/sessions'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
 
 const TOOL_WORD: Record<string, string> = {
@@ -97,6 +98,8 @@ function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
 
 function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls }) {
   const summary = useChangedFiles(cardId)
+  const status = useSessionCard(cardId)?.status.kind
+  const moving = status === 'working' || status === 'waiting_subagents'
   const items: PickItem[] = summary.files.map((file) => ({
     key: file.path,
     search: file.path,
@@ -137,7 +140,7 @@ function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls
           )}
           {summary.pending > 0 && (
             <p data-testid="changed-files-pending" className="text-muted-foreground px-2 text-xs">
-              <RunningRing className="mr-1.5 align-[-0.1em]" />
+              {moving && <RunningRing className="mr-1.5 align-[-0.1em]" />}
               実行中の編集 {summary.pending} 件は、終わると加わります
             </p>
           )}
