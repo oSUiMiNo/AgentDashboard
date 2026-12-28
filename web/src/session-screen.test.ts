@@ -218,8 +218,8 @@ describe('APIのエラーの地（§14-2）', () => {
     const 濃さ = /var\(--color-red-400\)\s+(\d+)%/.exec(規則![1])
     expect(濃さ, '地の濃さが読み取れない').not.toBeNull()
     expect(Number(濃さ![1])).toBeLessThanOrEqual(20)
-    // 地を持たせたぶん、字が縁に貼り付かないよう縦の余白を足す
-    expect(規則![1]).toContain('padding:')
+    // 地を持たせたぶん、字が縁に貼り付かないよう、吹き出しと同じ余白を足す
+    expect(INDEX).toMatch(/\.speech-bubble,\n\.body-shell-error\.body-shell \{[^}]*padding:/)
   })
 
   it('縁も影も足していない（§33 を踏まない）', () => {
@@ -359,10 +359,10 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
     expect(ROW.match(/row-shell/g) ?? []).toHaveLength(5)
     expect(ROW).toContain('speech-bubble row-shell')
     expect(ROW).toContain('body-shell row-shell')
-    expect(ROW).toContain('row-shell mt-1 ml-6 space-y-2')
+    expect(ROW).toContain('row-shell mt-1 ml-2 space-y-2')
     // **器ごとに名指しで見る。** 以前は `row-shell[^"]*max-h-64` という緩い並びで
     // 見ていたが、コメント中の語をまたいで一致し、**器を消しても緑**になっていた
-    expect(ROW).toContain('record-scope row-shell mt-1 ml-6 text-xs')
+    expect(ROW).toContain('record-scope row-shell mt-1 ml-2 text-xs')
     expect(ROW).toContain('max-h-64 overflow-auto')
   })
 
@@ -374,9 +374,9 @@ describe('選択の印（§5-3・2026-09-06 に器から記号へ移した）', 
   })
 
   it('押せない見出しは、乗せても明るくならない', () => {
-    // 2026-12-03。開けない行（子の無い思考・画像など）の見出しは札にすぎない。素の `hover:` だと
+    // 2026-12-03。開けない行（画像など）の見出しは札にすぎない。素の `hover:` だと
     // `disabled` でも明るくなり、押せるものに見える（ガイドラインの床「押せないものを押せる見た目にしない」）
-    expect(ROW).toContain('enabled:hover:bg-muted/40 flex items-start gap-2')
+    expect(ROW).toContain('enabled:hover:bg-muted/40 flex w-full items-start gap-2')
   })
 })
 

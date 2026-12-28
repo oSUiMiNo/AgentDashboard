@@ -158,7 +158,7 @@ export function foldMotion(card: string, layer: HTMLElement) {
       }
       const half = motion.ghostHeight / 2
       const top = Math.max(region.top + half, Math.min(region.bottom - half, from.top + Math.min(motion.ghostHeight, from.height / 2)))
-      const inset = ('depth' in source.row ? source.row.depth * 18 : 0) + (source.row.kind === 'diff-preview' ? 86 : 54)
+      const inset = ('depth' in source.row ? source.row.depth * 18 : 0) + (source.row.kind === 'diff-preview' ? 72 : 54)
       const left = Math.min(region.right - region.width * .65, from.left + inset)
       ghost.style.cssText = `left:${left - region.left}px;top:${top - region.top - half}px`
       layer.append(ghost)

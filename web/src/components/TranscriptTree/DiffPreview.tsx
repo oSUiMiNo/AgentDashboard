@@ -134,7 +134,7 @@ export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: Di
       style={{ paddingLeft: `${row.depth * 1.25}rem` }}
       className="py-0.5 text-sm"
     >
-      <div className="ml-6">
+      <div className="ml-2">
         <div className="text-muted-foreground mb-0.5 flex items-baseline gap-1 text-xs">
           <button
             type="button"
