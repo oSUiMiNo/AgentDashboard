@@ -1723,6 +1723,28 @@ describe('まとめて操作の帯', () => {
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('走っている 1枚は触りません')
   })
 
+  it('1枚だけ選んでいる時に矢印で隣へ移ると、選ぶ相手もいっしょに移る。2枚以上なら、焦点だけが動く', async () => {
+    applySessionSnapshot([meta('a'), meta('b')])
+    renderGrid()
+    const tiles = screen.getAllByTestId('session-tile')
+    const [first, second] = tiles.map((tile) => tile.dataset.cardId!)
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const at = tiles.indexOf(this)
+      return at < 0 ? new DOMRect(0, 0, 800, 600) : new DOMRect(at * 220, 0, 200, 99)
+    })
+    await userEvent.click(tiles[0])
+    tiles[0].focus()
+    fireEvent.keyDown(tiles[0], { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tiles[1])
+    expect(getSelection().ids).toEqual([second])
+
+    act(() => toggleSelect('card', first))
+    fireEvent.keyDown(tiles[1], { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tiles[0])
+    expect(getSelection().ids).toHaveLength(2)
+    rects.mockRestore()
+  })
+
   it('走っているカードしか選んでいなければ、電源マークは押せない', async () => {
     applySessionSnapshot([meta('a', { status: { kind: 'working' } })])
     renderGrid()

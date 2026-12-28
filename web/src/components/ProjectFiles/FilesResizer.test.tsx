@@ -152,6 +152,16 @@ describe('掴む', () => {
     expect(moves[0].edge).toBe('folder')
   })
 
+  it('焦点を置いて ←→ を押すと、16px ずつ変わって、その場で覚える', () => {
+    const { 縁, moves, grabs } = 置く('folder', 320)
+    expect(縁).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(縁, { key: 'ArrowRight' })
+    fireEvent.keyDown(縁, { key: 'ArrowLeft' })
+    fireEvent.keyDown(縁, { key: 'ArrowDown' })
+    expect(moves.map((move) => move.width)).toEqual([336, 304])
+    expect(grabs).toEqual(['grab', 'drop', 'grab', 'drop'])
+  })
+
   it('一度動き出したら、しきい値の内側へ戻っても動き続ける', () => {
     // 超えたり戻ったりで幅が跳ねないように、`moved` は戻さない
     const { 縁, moves } = 置く('folder', 320)

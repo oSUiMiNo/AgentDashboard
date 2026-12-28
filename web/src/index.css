@@ -2142,6 +2142,7 @@ section[data-reorder-kind='section'] ~ section[data-reorder-kind='section']::aft
 }
 
 [data-testid='files-resizer']:hover > .rail-divider-line,
+[data-testid='files-resizer']:focus-visible > .rail-divider-line,
 [data-testid='files-resizer'][data-dragging='true'] > .rail-divider-line {
   --divider-ink: var(--primary);
 }

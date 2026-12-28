@@ -84,7 +84,7 @@
  */
 
 import { motion } from 'motion/react'
-import type { CSSProperties, RefObject } from 'react'
+import { useEffect, type CSSProperties, type RefObject } from 'react'
 import { FolderTree } from '@/components/FolderBrowser/FolderTree'
 import { useOpenIn } from '@/components/OpenIn/useOpenIn'
 import { useMarkSidebarShown } from '@/components/PjtTabs/sidebarShown'
@@ -92,6 +92,7 @@ import { FilesResizer } from '@/components/ProjectFiles/FilesResizer'
 import { Button } from '@/components/ui/button'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import type { PanelEdge } from '@/lib/panelWidth'
+import { useStableCallback } from '@/lib/useStableCallback'
 
 /**
  * 滑る速さ。180〜300ms の中（設計§6）——速すぎると出たことに気づかず、遅いと待たされる。
@@ -165,6 +166,17 @@ export function Sidebar({
   const 開く口 = useOpenIn(host)
   // PJT タブの列の選んでいる1枚が、つながる先の面の色を知る
   useMarkSidebarShown()
+  const close = useStableCallback(onClose)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (globalThis.matchMedia?.('(min-width: 768px)').matches !== false) return
+      event.preventDefault()
+      close()
+    }
+    globalThis.addEventListener('keydown', onKeyDown)
+    return () => globalThis.removeEventListener('keydown', onKeyDown)
+  }, [close])
   return (
     <>
       {/*

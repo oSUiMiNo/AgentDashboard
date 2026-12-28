@@ -38,6 +38,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { CSSProperties } from 'react'
 import { PANEL_GAP_PX, passedThreshold, widthFromDrag, type PanelEdge } from '@/lib/panelWidth'
 import { useCoarsePointer } from '@/lib/pointer'
@@ -58,6 +59,7 @@ export const RESIZER_HIT_PX = 8
  * 規定があることを根拠にする。同じく実機で決め直す。
  */
 export const RESIZER_HIT_COARSE_PX = 24
+const KEY_STEP_PX = 16
 
 /**
  * 触り方の指定。**クラス名ではなく素のスタイルで書く**——綴りを間違えても黙って効かなく
@@ -141,6 +143,15 @@ export function FilesResizer({
     }
   }, [dragging])
 
+  const widthAfter = (from: number, delta: number) =>
+    widthFromDrag(
+      edge,
+      from,
+      delta,
+      globalThis.innerWidth - pjtTabsInset(usePjtTabs.getState(), globalThis.innerWidth),
+      taken,
+    )
+
   const hit = coarse ? RESIZER_HIT_COARSE_PX : RESIZER_HIT_PX
   const 線の位置 = edge === 'file' ? PANEL_GAP_PX / 2 : 0
   const 右端 = edge === 'file' ? Math.min(線の位置 + hit / 2, PANEL_GAP_PX) : hit / 2
@@ -150,6 +161,8 @@ export function FilesResizer({
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-valuenow={Math.round(width)}
+      tabIndex={0}
       data-testid="files-resizer"
       data-edge={edge}
       data-dragging={dragging ? 'true' : 'false'}
@@ -157,7 +170,7 @@ export function FilesResizer({
         **狭い画面には出さない**（設計§2）。両方とも全幅で被さるので、引っぱる縁が
         物理的に存在しない。`md` は JS から読まない——`hidden md:block` で足りる
       */
-      className="group/resizer absolute inset-y-0 z-10 hidden cursor-col-resize md:block"
+      className="group/resizer absolute inset-y-0 z-10 hidden cursor-col-resize outline-none md:block"
       // 当たり判定の幅と位置は指かマウスかで変わるので、クラスではなく素のスタイルで渡す
       style={{ ...GRIP_STYLE, width: `${hit}px`, right: `${-右端}px` }}
       onPointerDown={(event) => {
@@ -193,13 +206,17 @@ export function FilesResizer({
         }
         held.moved = true
         // **測るのはここ。** 決めるのは `panelWidth.ts` の純関数（設計§4）
-        onMove(edge, widthFromDrag(
-          edge,
-          held.width,
-          delta,
-          globalThis.innerWidth - pjtTabsInset(usePjtTabs.getState(), globalThis.innerWidth),
-          taken,
-        ))
+        onMove(edge, widthAfter(held.width, delta))
+      }}
+      onKeyDown={(event) => {
+        const delta = event.key === 'ArrowLeft' ? -KEY_STEP_PX : event.key === 'ArrowRight' ? KEY_STEP_PX : 0
+        if (delta === 0) {
+          return
+        }
+        event.preventDefault()
+        onGrab()
+        flushSync(() => onMove(edge, widthAfter(width, delta)))
+        onDrop()
       }}
       /*
         **契機を1つずつ別の行に書く。** まとめると、1通り壊しただけで全部落ちて、
@@ -217,7 +234,7 @@ export function FilesResizer({
       */}
       <span
         aria-hidden
-        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 w-px -translate-x-1/2`}
+        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-focus-visible/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-focus-visible/resizer:w-0.5 group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 w-px -translate-x-1/2`}
         style={{ left: `${線の位置 - 右端 + hit}px` }}
       />
     </div>

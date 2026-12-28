@@ -12,7 +12,7 @@
 import { requestOpenFile } from '@/lib/openFile'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { fireEvent, act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, useRef, type ReactElement, type ReactNode } from 'react'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
@@ -855,6 +855,27 @@ describe('狭い窓の膜', () => {
 
     await userEvent.click(await screen.findByTestId('sidebar-scrim'))
 
+    expect(toggles).toEqual(['toggle'])
+  })
+
+  it('縁に焦点を置いて → を押した幅を、そのまま覚える', async () => {
+    置く()
+    const edge = (await screen.findAllByTestId('files-resizer')).find((each) => each.dataset.edge === 'folder')!
+    const before = Number(edge.getAttribute('aria-valuenow'))
+    fireEvent.keyDown(edge, { key: 'ArrowRight' })
+    expect(Number(edge.getAttribute('aria-valuenow'))).toBe(before + 16)
+    expect(localStorage.getItem('agentdashboard.project-files-width')).toContain(String(before + 16))
+  })
+
+  it('膜が出ている狭い窓では、Esc で畳む。広い窓では何もしない', async () => {
+    const { toggles } = 置く()
+    await screen.findByTestId('sidebar-scrim')
+    const original = globalThis.matchMedia
+    globalThis.matchMedia = ((query: string) => ({ ...original(query), matches: true })) as typeof globalThis.matchMedia
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(toggles).toEqual([])
+    globalThis.matchMedia = original
+    fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(toggles).toEqual(['toggle'])
   })
 
