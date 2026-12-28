@@ -116,6 +116,7 @@ import { uploadAttachment } from '@/lib/hostfs'
 import {
   appendQueuedToDraft,
   READ_HOLD_MS,
+  sendsBehindWork,
   shouldRestoreOnEsc,
   turnRunning,
 } from '@/lib/escRestore'
@@ -143,6 +144,7 @@ import { BUILTIN_COMMANDS } from '@/lib/builtinCommands'
 import { restoreQueuedImages } from '@/lib/queuedImages'
 import { preplaceBlob } from '@/lib/sharedBlob'
 import type { QueuedImages } from '@/lib/composerBridge'
+import { sameSentText } from '@/lib/sentText'
 import { useAuthStore } from '@/stores/auth'
 import {
   clearCardNotices,
@@ -153,7 +155,7 @@ import {
   subscribeSessionChanges,
 } from '@/stores/sessions'
 import { dropSentEcho, dropSentEchoesOf, sentEchoesOf, type SentEcho } from '@/stores/sentEcho'
-import { addSentEcho, humanPromptTexts, watchUserMessage, withdrawSent } from '@/stores/transcript'
+import { addSentEcho, humanPromptTexts, queuedItems, watchUserMessage, withdrawSent } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
 import { InlineImageLayer, type MarkLayerHandle } from './InlineImageLayer'
@@ -314,6 +316,7 @@ interface 控え {
   見張りを外す: () => void
   読まれた: boolean
   稼働を見た: boolean
+  作業の後ろへ送った: boolean
   送った時刻: number
 }
 
@@ -487,6 +490,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       shouldRestoreOnEsc({
         held: held !== null,
         read: held?.読まれた ?? false,
+        queued:
+          held !== null &&
+          (held.作業の後ろへ送った || queuedItems(cardId).some((one) => sameSentText(one.text.trim(), held.平文.trim()))),
         composerEmpty: text === '' && attachments.length === 0,
         statusKind: status.kind,
         sinceSentMs: held === null ? Number.POSITIVE_INFINITY : Date.now() - held.送った時刻,
@@ -1007,6 +1013,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       見張りを外す: () => {},
       読まれた: false,
       稼働を見た: false,
+      作業の後ろへ送った: sendsBehindWork(status.kind),
       送った時刻: Date.now(),
     }
     控え中.current = held

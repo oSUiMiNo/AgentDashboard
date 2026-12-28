@@ -906,6 +906,28 @@ describe('Esc で入力欄へ戻す（構造化ビュー強化 設計§4-1）', 
     }
   })
 
+  it('作業中に送って待っている指示は、Esc で止めても入力欄へ戻さない（止めると Claude がその場で読む）', async () => {
+    状態つきで置く({ kind: 'working' })
+    await 送る('待っている指示')
+    expect(Escを押す()).toBe(true)
+    let 戻った = true
+    act(() => {
+      戻った = requestEscRestore(CARD)
+    })
+    expect(戻った).toBe(false)
+    expect(入力欄の字()).toBe('')
+  })
+
+  it('送った時は静かでも、待ちの行に入った指示は Esc で戻さない', async () => {
+    状態つきで置く(動いている)
+    await 送る('後ろで待つ指示')
+    act(() => {
+      appendNodes(CARD, [{ id: 'q1' as NodeId, parent: null, node: { kind: 'queued_message', text: '後ろで待つ指示', taken: false }, ts: 1, branch: 0 }])
+    })
+    expect(Escを押す()).toBe(true)
+    expect(入力欄の字()).toBe('')
+  })
+
   it('読まれたあとの ↑ は戻さない（↑ の意味は変えない）', async () => {
     状態つきで置く({ kind: 'working' })
     await 送る('読まれた')

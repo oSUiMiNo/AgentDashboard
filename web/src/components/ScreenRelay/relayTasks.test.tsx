@@ -22,6 +22,14 @@ it('裏で動いている作業の一覧は、端末の英語を残さず、止�
   expect(card).toHaveTextContent('動いています · Haiku 5.5 xhigh')
 })
 
+it('終わった作業の行も、端末の英語と印を残さず、モデルの名前を分けない', () => {
+  const card = cardOf('tasks-completed')
+  expect(card.textContent).not.toMatch(/shell|Completed|done|✔/u)
+  expect(card).toHaveTextContent('動いている作業 1件')
+  expect(card).toHaveTextContent('終わった作業')
+  expect(card).toHaveTextContent('終わりました · Haiku 5.5 xhigh')
+})
+
 it('裏で動いている作業の行だけに、回る輪を付ける', () => {
   const card = cardOf('tasks-running')
   const moving = [...card.querySelectorAll('.relay-line')].filter((row) => row.querySelector('.running-ring'))

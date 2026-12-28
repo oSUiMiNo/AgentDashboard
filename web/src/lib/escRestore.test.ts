@@ -9,6 +9,7 @@ import {
 const 基準: Parameters<typeof shouldRestoreOnEsc>[0] = {
   held: true,
   read: false,
+  queued: false,
   composerEmpty: true,
   statusKind: 'waiting_input',
   sinceSentMs: 300,
@@ -18,6 +19,8 @@ describe('shouldRestoreOnEsc の条件表', () => {
   const 表: Array<[string, Partial<typeof 基準>, boolean]> = [
     ['控えが生きていて、入力欄が空で、まだ読まれていない', {}, true],
     ['控えが無い', { held: false }, false],
+    ['まだ読まれていないが、作業の後ろで待っている', { queued: true, statusKind: 'working' }, false],
+    ['待っていた指示が読まれて、作業中', { read: true, queued: true, statusKind: 'working' }, true],
     ['入力欄に字がある', { composerEmpty: false }, false],
     ['読まれた・作業中', { read: true, statusKind: 'working' }, true],
     ['読まれた・許可待ち（作業の途中）', { read: true, statusKind: 'waiting_permission' }, true],

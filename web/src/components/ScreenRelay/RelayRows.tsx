@@ -25,6 +25,8 @@ const SEARCH_HINT = /^(type to search|Search\b.*…)$/iu
 const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
 const RUNNING = /\S\s{2,}running(?= · |$)/u
+const TASK = /\S\s{2,}(?:running|completed|done|failed|killed|stopped)(?= · |$)/u
+const TASK_MARK = /^[●✔✘✗✖]\s+/u
 const COLUMNS = /\S\s{2,}\S/u
 
 function textStartOf(line: string): number {
@@ -73,7 +75,7 @@ function cellsOf(line: string): [Label, Label] {
   const [name, ...rest] = text.split(/\s{2,}/u)
   const earlier = /^Earlier in this session \((\d+)\)$/u.exec(name)
   if (earlier) return [{ name: 'この会話の前の作業', badge: earlier[1] }, { name: '' }]
-  const values = RUNNING.test(line.trimEnd()) ? rest.map((value) => value.replace(/ \((\w+)\)$/u, ' $1')) : rest
+  const values = TASK.test(line.trimEnd()) ? rest.map((value) => value.replace(/ \((\w+)\)$/u, ' $1')) : rest
   return [labelOf(wordsOf(name)), labelOf(values.map(valueWordsOf).join(' '))]
 }
 
@@ -101,6 +103,7 @@ function originalOf(line: string): string | undefined {
 function Cells({ line, marked, detail }: { line: string; marked: Marked; detail: string }) {
   const [name, value] = marked === 'settings' ? settingCells(line) : cellsOf(line)
   const running = RUNNING.test(line.trimEnd())
+  const task = TASK.test(line.trimEnd())
   const server = marked ? SERVER.exec(name.name) : null
   const status = server && marked === 'servers' ? serverOf(server[1], value.name) : null
   const off = server !== null && marked === 'skills' && server[1] !== '\u2714'
@@ -108,7 +111,7 @@ function Cells({ line, marked, detail }: { line: string; marked: Marked; detail:
   const note = [name.note, value.note, detail].filter(Boolean).join('・')
   return (
     <>
-      <span className="relay-cell">{server ? server[2] : running ? name.name.replace(/^●\s+/u, '') : name.name}</span>
+      <span className="relay-cell">{server ? server[2] : task ? name.name.replace(TASK_MARK, '') : name.name}</span>
       {status ? (
         <span className="relay-value" data-state={status.state}>
           {status.words}

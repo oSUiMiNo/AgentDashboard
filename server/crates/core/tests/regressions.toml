@@ -3203,6 +3203,7 @@ behavior    = "/tasks で裏の作業の窓を開いたとき、端末の英語�
 gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "裏で動いている作業の一覧は、端末の英語を残さず、止めるボタンを出す" },
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "終わった作業の行も、端末の英語と印を残さず、モデルの名前を分けない" },
   { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業を1つ開いた窓は、項目と値に分け、「閉じる」の下に一覧へ戻るボタンを出す" },
 ]
 breaks_when = "1つずつ当てた：relayWords.ts の「background tasks」の置き換えを消す（一覧の試験が落ちる）／RelayRows.tsx の leadOf を 0 にする・relayScreen.ts の「←」のボタンを外す（どちらも1件の中身の試験が落ちる）"

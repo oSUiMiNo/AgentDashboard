@@ -14,9 +14,16 @@ export function turnRunning(kind: SessionStatus['kind']): boolean {
   )
 }
 
+/** 今送った文が、走っている作業の後ろで待つことになる状態か */
+export function sendsBehindWork(kind: SessionStatus['kind']): boolean {
+  return kind === 'working' || kind === 'stalled'
+}
+
 export interface EscRestoreInput {
   held: boolean
   read: boolean
+  /** 走っている作業の後ろで待っている指示か。止めると、Claude がその場で読む */
+  queued: boolean
   composerEmpty: boolean
   statusKind: SessionStatus['kind']
   sinceSentMs: number
@@ -27,7 +34,7 @@ export function shouldRestoreOnEsc(input: EscRestoreInput): boolean {
     return false
   }
   if (!input.read) {
-    return true
+    return !input.queued
   }
   return turnRunning(input.statusKind) || input.sinceSentMs <= ESC_RECENT_MS
 }
