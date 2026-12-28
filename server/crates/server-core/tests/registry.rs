@@ -4241,3 +4241,60 @@ async fn 同じ段階の自己修復の知らせは短い間に積み直さな�
         backend.finish().await;
     }
 }
+
+#[tokio::test]
+async fn サブエージェントの一覧と中身は列に積んだ分が書かれるのを待ってから読む() {
+    for backend in common::backends("subagentlag").await {
+        let registry = std::sync::Arc::new(
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("記録層を立てられること"),
+        );
+        let card_id = CardId::new();
+        registry.apply(&local(), upsert(card_id)).await;
+
+        let mut agent = text_node("agent:a1");
+        agent.node = Node::Subagent {
+            agent_type: "Explore".to_string(),
+            spawn_depth: 1,
+            progress: None,
+        };
+        let mut queued = None;
+        registry.transcript_ahead(
+            &local(),
+            card_id,
+            ServerMessage::TranscriptAppend {
+                card_id,
+                nodes: vec![agent],
+                snapshot: None,
+                more: None,
+            },
+            |line| queued = Some(line),
+        );
+        let queued = queued.expect("列へ積まれる");
+
+        let writer = {
+            let registry = std::sync::Arc::clone(&registry);
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                registry.apply_queued(&local(), queued).await;
+            })
+        };
+        let account = server_core::db::LOCAL_ACCOUNT_ID;
+        let (roster, tree) = tokio::join!(
+            registry.subagents(account, card_id),
+            registry.subagent_tree(account, card_id, NodeId("agent:a1".to_string())),
+        );
+        writer.await.expect("書き手が終わる");
+
+        let roster = roster.expect("一覧が読める");
+        assert!(
+            roster.nodes.iter().any(|node| node.id.0 == "agent:a1"),
+            "[{}] 列に在る分が一覧に出ていない",
+            backend.name
+        );
+        assert!(tree.is_ok(), "[{}] 中身が読めない", backend.name);
+
+        backend.finish().await;
+    }
+}

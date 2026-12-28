@@ -31,7 +31,7 @@ use crate::{
         AccountEvent, PageError, RecordsView, SessionRecord, SessionRegistry, SubagentRoster,
         SubagentTree, TranscriptPage,
     },
-    session_host::SessionHost,
+    session_host::{SendOutcome, SessionHost},
     transcript::history_messages,
 };
 use axum::{
@@ -95,9 +95,23 @@ const PENDING_OPS_KEPT: usize = 64;
 /// 1回しか出ず、後の知らせには番号が無いので、捨てられると CLI は時間切れになる。捨てられた
 /// と分かったら、ここにある番号の答えを記録層の控えから引き直して送る（[`pump_events`]）。
 #[derive(Clone, Default)]
-struct PendingOps(Arc<Mutex<VecDeque<OpId>>>);
+struct PendingOps(Arc<Mutex<VecDeque<OpId>>>, Arc<Mutex<VecDeque<OpId>>>);
 
 impl PendingOps {
+    fn add_input(&self, op: OpId) {
+        let mut ops = self.1.lock().expect("ロックが壊れていない");
+        ops.push_back(op);
+        while ops.len() > PENDING_OPS_KEPT {
+            ops.pop_front();
+        }
+    }
+
+    fn take_input(&self, op: OpId) -> bool {
+        let mut ops = self.1.lock().expect("ロックが壊れていない");
+        let at = ops.iter().position(|kept| *kept == op);
+        at.and_then(|at| ops.remove(at)).is_some()
+    }
+
     fn add(&self, op: OpId) {
         let mut ops = self.0.lock().expect("ロックが壊れていない");
         if ops.contains(&op) {
@@ -760,7 +774,7 @@ async fn handle_request(
                 kind: ErrorKind::NotFound,
                 busy: None,
                 withdrawn: None,
-                ops: request_op(&request).into_iter().collect(),
+                ops: refusal_op(&request).into_iter().collect(),
             },
         )
         .await;
@@ -1398,17 +1412,23 @@ async fn handle_request(
             text,
             attachments,
             attachments_at,
+            op,
         } => {
             if !state.agent.exists(card_id) {
-                send_error(
+                send_error_for(
                     outbound,
-                    Some(card_id),
+                    card_id,
                     bodiless_reason(state, identity, card_id, Attempt::Send),
                     ErrorKind::SendInput,
+                    op.into_iter().collect(),
                 )
                 .await;
                 return;
             }
+            if let Some(op) = op {
+                pending.add_input(op);
+            }
+            let pending = pending.clone();
             let agent = Arc::clone(&state.agent);
             let outbound = outbound.downgrade();
             sends.retain(|_, send| !send.is_finished());
@@ -1419,16 +1439,46 @@ async fn handle_request(
                 {
                     tracing::error!(%card_id, "前の指示の送信が壊れました: {err}");
                 }
-                if let Err(message) = agent
-                    .send_input(card_id, text, attachments, attachments_at, false)
-                    .await
-                    && let Some(outbound) = outbound.upgrade()
-                {
-                    send_error(&outbound, Some(card_id), message, ErrorKind::SendInput).await;
+                let outcome = agent
+                    .send_input(card_id, text, attachments, attachments_at, false, op)
+                    .await;
+                let Some(outbound) = outbound.upgrade() else {
+                    return;
+                };
+                match outcome {
+                    Ok(SendOutcome::Sent) => {
+                        if let Some(op) = op
+                            && pending.take_input(op)
+                        {
+                            send_json(&outbound, ServerMessage::InputSent { card_id, op }).await;
+                        }
+                    }
+                    Ok(SendOutcome::Cancelled | SendOutcome::Relayed) => {}
+                    Err(message) => {
+                        send_error_for(
+                            &outbound,
+                            card_id,
+                            message,
+                            ErrorKind::SendInput,
+                            op.into_iter().collect(),
+                        )
+                        .await;
+                    }
                 }
             });
             sends.insert(card_id, send);
         }
+
+        ClientMessage::CancelInput { card_id, op } => {
+            state.agent.cancel_input(card_id, op);
+        }
+    }
+}
+
+fn refusal_op(request: &ClientMessage) -> Option<protocol::ws::OpId> {
+    match request {
+        ClientMessage::SendInput { op, .. } => *op,
+        _ => request_op(request),
     }
 }
 
@@ -1463,6 +1513,7 @@ fn target_card(request: &ClientMessage) -> Option<CardId> {
         | ClientMessage::RelayKey { card_id, .. }
         | ClientMessage::Rewind { card_id, .. }
         | ClientMessage::SendInput { card_id, .. }
+        | ClientMessage::CancelInput { card_id, .. }
         | ClientMessage::Resize { card_id, .. }
         | ClientMessage::PtyFlow { card_id, .. }
         | ClientMessage::ReviveSession { card_id, .. }
@@ -1626,6 +1677,11 @@ async fn pump_events(
         match received {
             Ok(event) => {
                 if event.account_id != account_id {
+                    continue;
+                }
+                if let ServerMessage::InputSent { op, .. } = &event.message
+                    && !pending.take_input(*op)
+                {
                     continue;
                 }
                 pending.settle(&event.message);

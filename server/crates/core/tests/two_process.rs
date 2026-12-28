@@ -371,6 +371,7 @@ async fn ペアリングして起動しフックまで通る() {
             text: "hook UserPromptSubmit".to_string(),
             attachments: Vec::new(),
             attachments_at: Vec::new(),
+            op: None,
         })
         .await;
 
@@ -864,6 +865,7 @@ async fn 起動を待つ間の指示はpc側でも届いた順に送る() {
                 text: text.to_string(),
                 attachments: Vec::new(),
                 attachments_at: Vec::new(),
+                op: None,
             })
             .await;
     }

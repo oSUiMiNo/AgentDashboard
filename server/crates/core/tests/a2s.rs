@@ -831,6 +831,7 @@ async fn ブラウザからの指示が_PC_まで届く() {
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("指示を送れること");
@@ -3077,6 +3078,7 @@ async fn 約束を積めないときは理由が残って畳まれる() {
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");
@@ -3184,6 +3186,7 @@ async fn 生存確認を積めないときも理由が残る() {
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");
@@ -3957,6 +3960,7 @@ async fn 指示の列が詰まっていても外した知らせは_PC_へ届き�
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");
@@ -3972,6 +3976,7 @@ async fn 指示の列が詰まっていても外した知らせは_PC_へ届き�
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
             .await
             .expect("深さぶんは積めること");
@@ -4130,6 +4135,7 @@ async fn 取り下げの知らせを約束の列にも積めなければ届け�
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");

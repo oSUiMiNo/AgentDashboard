@@ -378,12 +378,28 @@ pub fn plain_input_visible(screen: &str) -> bool {
 pub fn input_box_is_live(screen: &str) -> bool {
     let lines = clean_lines(screen);
     input_box_bounds(&lines).is_some_and(|(top, bottom)| {
-        lines[top + 1..bottom].first().is_some_and(|first| {
-            first
-                .strip_prefix('❯')
-                .is_some_and(|typed| numbered_label(typed.trim_start()).is_none())
+        let body = &lines[top + 1..bottom];
+        body.first().is_some_and(|first| {
+            first.starts_with('!')
+                || first.strip_prefix('❯').is_some_and(|typed| {
+                    !is_choice_list(typed.trim_start(), &body[1..])
+                        || !super::asking::hint_below_input_box(screen)
+                })
         })
     })
+}
+
+fn is_choice_list(first: &str, rest: &[&str]) -> bool {
+    let Some(next) = list_number(first).map(|number| number.saturating_add(1)) else {
+        return false;
+    };
+    rest.iter()
+        .any(|line| list_number(line.trim_start()) == Some(next))
+}
+
+fn list_number(content: &str) -> Option<u32> {
+    numbered_label(content)?;
+    content.split_once('.')?.0.parse().ok()
 }
 
 pub fn error_line(screen: &str) -> Option<String> {
@@ -527,25 +543,26 @@ async fn finish_aborted<T: Terminal>(
     }
 }
 
-/// 入力欄に残っている文を、最後の1行だけにする。
+/// 入力欄に残っている文を消し切る。
 ///
 /// claude の入力欄は、`Ctrl+U` を1回押すごとに画面の1行を消し、**行の頭では手前の改行を消す**。
 /// 改行のある文は1行につき2回要るので、行の数だけ押すと先頭が残り、次に送る文の前へ付く。
-/// 押した回数ではなく、画面の入力欄が1行になったことで終わりを決める。`Ctrl+U` で縮まないのは
-/// カーソルが途中の行に居るときで、後ろは `Ctrl+K` で消す。
+/// 押した回数ではなく、画面の入力欄が1行になるまで、中身が変わる間は押し続ける。`Ctrl+U` で
+/// 縮まないのはカーソルが途中の行に居るときで、後ろは `Ctrl+K` で消す。1行になった後も、
+/// カーソルが行の途中でありうるので、後ろと前を必ず両方消す。
 pub async fn leave_one_input_row<T: Terminal>(
     terminal: &T,
     step: Duration,
 ) -> anyhow::Result<bool> {
     let mut presses = 0;
+    let mut rows = input_box_rows(&terminal.screen());
     for key in [KEY_CLEAR_LINE, KEY_CLEAR_AFTER] {
-        let mut rows = input_box_height(&terminal.screen());
         let mut unchanged_since = tokio::time::Instant::now();
-        while rows > 1 && presses < INPUT_CLEAR_PRESSES {
+        while rows.len() > 1 && presses < INPUT_CLEAR_PRESSES {
             terminal.press(key)?;
             presses += 1;
             tokio::time::sleep(step).await;
-            let now = input_box_height(&terminal.screen());
+            let now = input_box_rows(&terminal.screen());
             if now != rows {
                 rows = now;
                 unchanged_since = tokio::time::Instant::now();
@@ -553,36 +570,36 @@ pub async fn leave_one_input_row<T: Terminal>(
                 break;
             }
         }
-        if rows <= 1 {
-            if key == KEY_CLEAR_AFTER {
-                terminal.press(key)?;
-                tokio::time::sleep(step).await;
-            }
-            return Ok(true);
-        }
     }
-    Ok(false)
+    if rows.len() > 1 {
+        return Ok(false);
+    }
+    for key in [KEY_CLEAR_AFTER, KEY_CLEAR_LINE] {
+        terminal.press(key)?;
+        tokio::time::sleep(step).await;
+    }
+    Ok(true)
 }
 
-fn input_box_height(screen: &str) -> usize {
+fn input_box_rows(screen: &str) -> Vec<String> {
     let lines = clean_lines(screen);
-    let Some(bottom) = lines.iter().rposition(|line| is_separator(line)) else {
-        return 0;
-    };
-    let Some(top) = lines[..bottom].iter().rposition(|line| is_separator(line)) else {
-        return 0;
-    };
-    bottom - top - 1
+    input_box_bounds(&lines).map_or_else(Vec::new, |(top, bottom)| {
+        lines[top + 1..bottom]
+            .iter()
+            .map(|line| line.to_string())
+            .collect()
+    })
 }
 
 async fn clear_input_rows<T: Terminal>(terminal: &T, timing: &Timing) -> Result<(), String> {
-    let unwritable = |err: anyhow::Error| format!("端末へ書き込めませんでした: {err:#}");
-    leave_one_input_row(terminal, timing.paste_settle)
-        .await
-        .map_err(unwritable)?;
-    terminal.press(KEY_CLEAR_LINE).map_err(unwritable)?;
-    tokio::time::sleep(timing.paste_settle).await;
-    Ok(())
+    match leave_one_input_row(terminal, timing.paste_settle).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(
+            "入力欄に残っていた文を消せませんでした。ターミナルで入力欄を空にしてから、もう一度どうぞ"
+                .to_string(),
+        ),
+        Err(err) => Err(format!("端末へ書き込めませんでした: {err:#}")),
+    }
 }
 
 async fn open_menu<T: Terminal>(terminal: &T, timing: &Timing) -> Result<Menu, String> {
@@ -1180,14 +1197,14 @@ mod tests {
     fn 入力欄の高さは_折り返した行も_改行の後の空の行も数える() {
         let bar = "─".repeat(40);
         let wrapped = format!("{bar}\n❯ あいう\n  えおか\n  きくけ\n{bar}\n  ⏵⏵ bypass\n");
-        assert_eq!(input_box_height(&wrapped), 3);
+        assert_eq!(input_box_rows(&wrapped).len(), 3);
         let one = format!("{bar}\n❯ あいう\n{bar}\n");
-        assert_eq!(input_box_height(&one), 1);
+        assert_eq!(input_box_rows(&one).len(), 1);
         let after_newline = format!("{bar}\n❯ あいう\n\n{bar}\n");
-        assert_eq!(input_box_height(&after_newline), 2);
+        assert_eq!(input_box_rows(&after_newline).len(), 2);
         let empty = format!("{bar}\n❯\n{bar}\n");
-        assert_eq!(input_box_height(&empty), 1);
-        assert_eq!(input_box_height("入力欄の枠が無い画面\n"), 0);
+        assert_eq!(input_box_rows(&empty).len(), 1);
+        assert_eq!(input_box_rows("入力欄の枠が無い画面\n").len(), 0);
     }
 
     struct Editor {
@@ -1276,7 +1293,6 @@ mod tests {
                     .await
                     .unwrap()
             );
-            editor.press(KEY_CLEAR_LINE).unwrap();
             assert_eq!(editor.text(), "", "{text:?} が残っている");
         }
     }
@@ -1292,25 +1308,61 @@ mod tests {
         assert_eq!(editor.text(), "");
     }
 
-    #[tokio::test]
-    async fn 入力欄が1行なら_1度も押さない() {
-        struct Untouched;
-        impl Terminal for Untouched {
+    #[tokio::test(start_paused = true)]
+    async fn カーソルが行の頭や途中に居て1行に縮んでも_残らず消す() {
+        for (text, cursor) in [("AAA\nBBB", 4), ("AAABBB", 3), ("1行だけ", 0)] {
+            let editor = Editor::new(text, cursor);
+            assert!(
+                leave_one_input_row(&editor, Duration::from_millis(30))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(editor.text(), "", "{text:?} が残っている");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn 消しても中身が変わらなければ_消せなかったと返して巻き戻しも止める() {
+        struct Stuck;
+        impl Terminal for Stuck {
             fn screen(&self) -> String {
-                Editor::new("1行だけ", 0).screen()
+                Editor::new("消えない\n文", 0).screen()
             }
             fn columns(&self) -> u16 {
                 40
             }
             fn press(&self, _: &[u8]) -> anyhow::Result<()> {
-                anyhow::bail!("押さないはず")
+                Ok(())
             }
         }
         assert!(
-            leave_one_input_row(&Untouched, Duration::ZERO)
+            !leave_one_input_row(&Stuck, Duration::from_millis(30))
                 .await
                 .unwrap()
         );
+        assert!(
+            clear_input_rows(&Stuck, &Timing::default()).await.is_err(),
+            "消し残したまま /rewind を打たない"
+        );
+    }
+
+    #[test]
+    fn 番号で始まる文は入力欄と読み_下に操作の案内がある連番は一覧と読む() {
+        let bar = "─".repeat(40);
+        for (body, footer, expected) in [
+            ("❯ 1. この部分を直して", "  ? for shortcuts", true),
+            (
+                "❯ 1. 手順を書いて\n  2. 試験も書いて",
+                "  ? for shortcuts",
+                true,
+            ),
+            ("❯ 1. Yes\n  2. No", "  Esc to cancel", false),
+            ("! ls -la", "  ! for bash mode", true),
+            ("  Do you want to proceed?", "  Esc to cancel", false),
+        ] {
+            let screen = format!("{bar}\n{body}\n{bar}\n{footer}\n");
+            assert_eq!(input_box_is_live(&screen), expected, "{body:?}");
+        }
     }
 
     #[test]

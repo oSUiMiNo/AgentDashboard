@@ -41,6 +41,7 @@ draw_slider() {
   printf '\033[6;%dH\xe2\x96\xb2\033[7;30Hlow     medium     high     xhigh      max      tab to toggle' $((30 + offsets[at]))
   printf '\033[9;3H\xe2\x86\x90/\xe2\x86\x92 to adjust \xc2\xb7 '"$hint"' \xc2\xb7 esc to cancel'
 }
+box() { printf '────────────────────\r\n❯ \r\n────────────────────\r\n'; }
 draw() {
   printf '\033[H\033[2J'
   printf 'previous output\r\n\xe2\x9d\xaf /model\r\n'
@@ -63,7 +64,7 @@ note() {
   printf '%s\n' "$1" >>"$keys"
   if ((open)); then draw; fi
 }
-printf '────────────────────\r\n❯ \r\n────────────────────\r\n'
+box
 echo "[fake-claude] ready"
 while IFS= read -rsn1 -d '' ch; do
   if [[ $ch == $'\033' ]]; then
@@ -72,7 +73,7 @@ while IFS= read -rsn1 -d '' ch; do
     if [[ $c2 != "[" ]]; then
       if ((slider)); then slider=0; note esc; fi
       open=0
-      printf '\033[H\033[2J[closed]\r\n'
+      printf '\033[H\033[2J[closed]\r\n'; box
       continue
     fi
     seq=""
@@ -95,8 +96,8 @@ while IFS= read -rsn1 -d '' ch; do
       *) note "csi$seq" ;;
     esac
   elif ((slider)); then
-    if [[ $ch == s ]] && ((at < 4)); then slider=0; note "s:${levels[at]}"; printf '\033[H\033[2J[set]\r\n'; fi
-    if [[ $ch == $'\r' || $ch == $'\n' ]]; then slider=0; note "enter:${levels[at]}"; printf '\033[H\033[2J[set]\r\n'; fi
+    if [[ $ch == s ]] && ((at < 4)); then slider=0; note "s:${levels[at]}"; printf '\033[H\033[2J[set]\r\n'; box; fi
+    if [[ $ch == $'\r' || $ch == $'\n' ]]; then slider=0; note "enter:${levels[at]}"; printf '\033[H\033[2J[set]\r\n'; box; fi
   elif [[ $ch == $'\r' || $ch == $'\n' ]]; then
     case "$buf" in
       /model) open=1; cursor=0; stuck=0; log=""; draw ;;
@@ -125,7 +126,7 @@ while IFS= read -rsn1 -d '' ch; do
            buf=""; continue
          fi
          note enter; if ((slow)); then sleep 0.1; fi
-         if ((closer)); then open=0; printf '\033[H\033[2J[closed]\r\n'; fi ;;
+         if ((closer)); then open=0; printf '\033[H\033[2J[closed]\r\n'; box; fi ;;
     esac
     buf=""
   elif [[ $ch == $'\025' ]]; then
@@ -183,6 +184,12 @@ async fn 起こす(名: &str) -> 画面 {
 impl 画面 {
     async fn 指示(&self, text: &str) {
         self.session.send_instruction(text).await.expect("送れる");
+    }
+
+    fn 打つ(&self, text: &str) {
+        self.session
+            .write_input(format!("{text}\r").as_bytes())
+            .expect("打てる");
     }
 
     async fn 待つ(&mut self, expected: impl Fn(&ScreenRelay) -> bool) -> ScreenRelay {
@@ -409,7 +416,7 @@ async fn decideは項目まで着けなければ何も確定せずに断る() {
     let relay = 画面.開く("/model").await;
     let haiku = 行番号(&relay, "4.  Haiku");
 
-    画面.指示("/stuck").await;
+    画面.打つ("/stuck");
     tokio::time::sleep(Duration::from_millis(700)).await;
     画面
         .押す(&format!("decide@{haiku}:4.  Haiku"), &relay)
@@ -471,7 +478,7 @@ async fn pickは同じ行が2つ_無い行_動かない画面を断る() {
     let err = 画面.押す("pick:5.  Luna", &relay).expect_err("無い");
     assert!(err.contains("動かせませんでした"), "{err}");
 
-    画面.指示("/stuck").await;
+    画面.打つ("/stuck");
     tokio::time::sleep(Duration::from_millis(700)).await;
     画面
         .押す("pick:4.  Haiku", &relay)
@@ -634,7 +641,7 @@ async fn 描き直しの途中に押したキーは描き終わってから届�
     let relay = 画面.開く("/model").await;
     tokio::time::sleep(Duration::from_millis(3_600)).await;
 
-    画面.指示("half").await;
+    画面.打つ("half");
     let deadline = Instant::now() + Duration::from_secs(5);
     while 画面.session.rendered_screen().contains("Select model") {
         assert!(Instant::now() < deadline, "描きかけにならない");

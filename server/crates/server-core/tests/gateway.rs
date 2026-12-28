@@ -1030,6 +1030,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");
@@ -1061,6 +1062,7 @@ async fn 指示が詰まっても_ack_は捨てられず先に出て線も切れ
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
             .await
             .expect("宛先が引けること");
@@ -1254,6 +1256,7 @@ async fn 照合のときだけ約束の列が満杯でも外したカードの�
             Vec::new(),
             Vec::new(),
             false,
+            None,
         )
         .await
         .expect("宛先が引けること");

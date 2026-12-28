@@ -356,6 +356,12 @@ command = "session branch"
 
 [[entry]]
 kind = "ws"
+target = "ClientMessage::CancelInput"
+skip = true
+reason = "画面の取消の操作。CLI の送信は撃った端末がそのまま終わりを待つので、取り消す口は要らない"
+
+[[entry]]
+kind = "ws"
 target = "ClientMessage::Kill"
 command = "session kill"
 

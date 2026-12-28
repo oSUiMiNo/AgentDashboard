@@ -47,12 +47,20 @@ async fn 一番速い送信(
     for 回 in 1..=5 {
         let 文 = format!("{本文}{回}");
         let 始め = Instant::now();
-        session
-            .send_instruction(&文)
-            .await
-            .expect("指示を送れること");
-        最短 = 最短.min(始め.elapsed());
-        watcher.wait_for(&format!("received: {文}")).await;
+        let 届き = format!("received: {文}");
+        let ((), 届くまで) = tokio::join!(
+            async {
+                session
+                    .send_instruction(&文)
+                    .await
+                    .expect("指示を送れること");
+            },
+            async {
+                watcher.wait_for(&届き).await;
+                始め.elapsed()
+            }
+        );
+        最短 = 最短.min(届くまで);
         if 最短 < Duration::from_millis(200) {
             break;
         }
