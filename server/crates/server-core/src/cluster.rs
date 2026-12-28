@@ -151,17 +151,20 @@ async fn events_loop(
 /// **戻ってきたら DB を読み直す**（設計§9-1 の規約）。自動再購読は購読を張り直すだけで、
 /// 切れている間に流れたものは埋めてくれない——購読が戻ったことと、中身が揃っていることは
 /// 別の話になる。
+///
+/// **読み直すかは「変わった知らせが来て、いま繋がっている」で決める。** 切れてすぐ戻ると、
+/// ここが見る前に値が元へ戻る（読み直しの途中は特に長い）。前に見た値と比べて決めると、
+/// その切れ目を見落とす。知らせは値が変わった時にしか来ないので、間に必ず切れている。
 async fn watch_state(registry: Arc<SessionRegistry>, mut state: watch::Receiver<BusState>) {
-    let mut previous = *state.borrow();
+    let mut previous = *state.borrow_and_update();
     while state.changed().await.is_ok() {
         let current = *state.borrow_and_update();
-        if previous == current {
-            continue;
+        if previous != current {
+            // 画面へ出す。**症状が「一部だけ古い」という分かりにくい形**になるので、
+            // 何が止まっているのかを利用者が読み解けるようにする（設計§12）
+            registry.announce(banner(current));
         }
-        // 画面へ出す。**症状が「一部だけ古い」という分かりにくい形**になるので、
-        // 何が止まっているのかを利用者が読み解けるようにする（設計§12）
-        registry.announce(banner(current));
-        if previous == BusState::Degraded && current == BusState::Ok {
+        if current == BusState::Ok {
             tracing::info!("連絡係が戻りました。記録を読み直します");
             registry.resnapshot().await;
         }

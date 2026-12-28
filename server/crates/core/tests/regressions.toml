@@ -2004,6 +2004,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "連絡係が切れてすぐ戻ったときも、記録を読み直し、外したカードがほかのサーバーの画面に残らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/tests/cluster.rs", name = "切れてすぐ戻っても記録を読み直す" },
+]
+breaks_when = "cluster.rs の watch_state で、前に見た値と同じなら何もしない形へ戻すと「読み直しでの SessionRemoved が届きませんでした」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "長い会話を開いた直後、行の高さの実測で位置が詰められたのと同じコマで続きの履歴が届いたときも、末尾まで送る"
 gate        = "unit"
 tests       = [

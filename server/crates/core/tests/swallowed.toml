@@ -222,6 +222,13 @@ class = "by-design"
 reason = "畳む前の待ち合わせ。相手のタスクが既に落ちていることを意味するだけで、閉じる処理の中で言うことが無い"
 
 [[entry]]
+path = "server/crates/server-core/src/ws.rs"
+fn = "until_queued_is_written"
+expr = '''outbound.reserve_many(outbound.max_capacity()).await'''
+class = "by-design"
+reason = "失敗するのは相手が畳まれた時だけ。続く履歴の送りも同じ理由で失敗し、そこで終わる"
+
+[[entry]]
 path = "server/crates/session-host-core/src/compact.rs"
 fn = "clear_attempt"
 expr = '''std::fs::remove_file(attempt_path(state_dir))'''

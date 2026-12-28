@@ -24,9 +24,11 @@ use protocol::{
     CardId, Node, NodeId, ProjectId, SessionMeta, SessionStatus, TreeNode,
     ws::{ErrorKind, ServerMessage},
 };
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 use server_core::{
     bus::{Bus, memory::MemoryBroker},
     cluster,
+    db::entity,
     gateway::{RemoteSessionHost, SessionHostHub},
     registry::{AccountEvent, NoticeLimits, RecordsView, ReportOrigin, SessionRegistry},
     session_host::SessionHost as _,
@@ -531,6 +533,43 @@ async fn 切れている間に外されたカードは戻ったときに消え�
             "[{}] 外したカードが手元に残っている",
             backend.name
         );
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 切れてすぐ戻っても記録を読み直す() {
+    // 見張りが動く前に「切れた → 戻った」が済むと、値だけ見ても切れたことが分からない
+    for backend in common::backends("cluster-blink").await {
+        let broker = MemoryBroker::new();
+        let a = instance(&backend.db, &broker).await;
+        let b = instance(&backend.db, &broker).await;
+        b.attach_browser(account()).await;
+        let mut events = b.subscribe_events();
+
+        let card_id = CardId::new();
+        a.apply(&local(), upsert(card_id)).await;
+        wait_event(&mut events, "B へのカードの到着", |message| {
+            matches!(message, ServerMessage::SessionUpsert { session } if session.card_id == card_id)
+        })
+        .await;
+
+        // 外した知らせは B に届かず、DB にだけ残った形
+        entity::sessions::Entity::update_many()
+            .col_expr(entity::sessions::Column::Archived, Expr::value(true))
+            .filter(entity::sessions::Column::CardId.eq(card_id.0))
+            .exec(&backend.db)
+            .await
+            .expect("外した印を書けること");
+
+        // 間に `await` を挟まない。見張りは戻った後の値しか見られない
+        broker.cut();
+        broker.restore();
+        wait_event(&mut events, "読み直しでの SessionRemoved", |message| {
+            matches!(message, ServerMessage::SessionRemoved { card_id: id } if *id == card_id)
+        })
+        .await;
 
         backend.finish().await;
     }
