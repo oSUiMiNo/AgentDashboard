@@ -1800,7 +1800,9 @@ test('読まれたあと、同じ本文が2つ並ばない', async ({ page }) =>
   await expect(
     page.locator('[data-testid="transcript-row"][data-kind="queued_message"]'),
   ).toHaveCount(0, 届くまで)
-  await expect(page.getByText('イシューの設計を進めて')).toHaveCount(1, 届くまで)
+  // **見えている字だけを数える。** 裏に回した端末は WebGL を手放して DOM で描くので、
+  // 打ち込んだ文が隠れた端末の中にも残る
+  await expect(page.getByText('イシューの設計を進めて').filter({ visible: true })).toHaveCount(1, 届くまで)
 })
 
 /**
