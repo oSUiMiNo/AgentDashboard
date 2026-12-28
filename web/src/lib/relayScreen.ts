@@ -688,11 +688,18 @@ function readTaskDetail(all: string[]): ParsedRelay | null {
   return null
 }
 
+function startsAside(all: string[]): boolean {
+  let size = all.length
+  while (size > 0 && all[size - 1].trim() === '') size -= 1
+  const whole = all.slice(0, size)
+  return readAside(whole, footerStart(whole)) !== null
+}
+
 export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): ParsedRelay {
   const all = text.replace(/\r/g, '').split('\n')
   const detail = readTaskDetail(all)
   if (detail) return detail
-  const offset = Math.max(all.findLastIndex((line) => BOUNDARY.test(line)) + 1, windowUnderEcho(all))
+  const offset = startsAside(all) ? 0 : Math.max(all.findLastIndex((line) => BOUNDARY.test(line)) + 1, windowUnderEcho(all))
   const shown = all.slice(offset)
   while (shown.length > 0 && shown[shown.length - 1].trim() === '') shown.pop()
   const idle = idleCursors(shown, styled, offset)

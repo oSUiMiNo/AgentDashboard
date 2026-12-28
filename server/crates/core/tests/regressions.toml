@@ -3175,6 +3175,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "/btw の答えに窓の境目や罫線に似た行があるとき、答えのまま出し、番号の行を選択肢にしない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayAside.test.tsx", name = "横道の答えに窓の境目や罫線に似た行があるときも、答えのまま出し、選択肢にしない" },
+]
+breaks_when = "relayScreen.ts の startsAside を通さず窓を切ると落ちる（直す前の版で確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "/btw（横道の質問）を打ったとき、Claude が作業中でも、質問と答えに分かれたカードが出て、答えの中の番号や会話の文を選択肢にしない"
 gate        = "unit"
 tests       = [
