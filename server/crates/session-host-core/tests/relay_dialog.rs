@@ -63,6 +63,7 @@ note() {
   printf '%s\n' "$1" >>"$keys"
   if ((open)); then draw; fi
 }
+printf '────────────────────\r\n❯ \r\n────────────────────\r\n'
 echo "[fake-claude] ready"
 while IFS= read -rsn1 -d '' ch; do
   if [[ $ch == $'\033' ]]; then
