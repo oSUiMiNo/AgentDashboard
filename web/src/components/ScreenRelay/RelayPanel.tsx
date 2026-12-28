@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/DecisionCard/DecisionPair'
+import { walkPair, type PairChoice } from '@/components/DecisionCard/pairWalk'
 import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import {
@@ -27,6 +28,7 @@ import { readPermissionDialog, subChoiceOf } from '@/lib/relayPermission'
 import { closesWindow, parseRelayScreen, pickOf, spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
 import { getCardNotices, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
+import { RelayAmend } from './RelayAmend'
 import { RelayChoices, RelayLevels } from './RelayChoices'
 import { RelayAdjust, RelayControls } from './RelayControls'
 import { followed, shownIndex, stepFrom, type LocalMark, type MarkItem } from './relayMark'
@@ -36,6 +38,7 @@ import { RelayBlocks, type LineRows } from './RelayRows'
 import { RelayScreenText } from './RelayScreenText'
 import { movementWordsOf, optionWordsOf, permissionHead, RELAY_TITLE, tabNameOf, windowHead } from './relayWords'
 import { readRewindConfirm } from './rewindConfirm'
+import { useAmend } from './useAmend'
 import { useClosingHold } from './useClosingHold'
 import { useRelayKeyboard } from './useRelayKeyboard'
 
@@ -389,10 +392,30 @@ export function LivePanel({
       else button.removeAttribute('aria-keyshortcuts')
     })
   })
-  const gate = useDecisionGate(
-    cardId,
-    `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`,
-  )
+  const identity = `${relay.requested_at}|${named}|${permission?.heading ?? ''}|${JSON.stringify(permission?.body ?? null)}`
+  const gate = useDecisionGate(cardId, identity)
+  const yesNo = permission
+    ? { yes: screen.options.indexOf(permission.yes), no: screen.options.indexOf(permission.no) }
+    : special
+      ? {
+          yes: screen.options.findIndex((option) => /^Yes\b/u.test(option.name)),
+          no: screen.options.findIndex((option) => /^(No|Not now)\b/u.test(option.name)),
+        }
+      : null
+  const under: Record<'yes' | 'no', number[]> = permission
+    ? { yes: permission.yesSubs.map((option) => screen.options.indexOf(option)), no: [] }
+    : {
+        yes: [],
+        no: screen.options.flatMap((_, index) => (index === yesNo?.yes || index === yesNo?.no ? [] : [index])),
+      }
+  const choiceOf = (index: number): PairChoice | null => {
+    if (yesNo === null) return null
+    if (index === yesNo.yes) return { side: 'yes', sub: -1 }
+    if (index === yesNo.no) return { side: 'no', sub: -1 }
+    if (under.yes.includes(index)) return { side: 'yes', sub: under.yes.indexOf(index) }
+    return under.no.includes(index) ? { side: 'no', sub: under.no.indexOf(index) } : null
+  }
+  const optionAt = ({ side, sub }: PairChoice) => (sub < 0 ? yesNo![side] : under[side][sub])
   const sendingRefusal = sending === null ? undefined : notices.find((notice) => notice.seq > sending.seq)?.message
   const waiting = sending !== null && sending.stamp === stamp && sendingRefusal === undefined ? sending : null
   const showing = sending !== null && (sending.aim || sending.stamp === stamp) && sendingRefusal === undefined ? sending : null
@@ -672,7 +695,8 @@ export function LivePanel({
     else press('enter')
   }
   const tap = (key: RelayKeyName) => {
-    if (!gate.locked('pointer')) press(key)
+    if (key === 'tab' && amendable) openAmend('pointer')
+    else if (!gate.locked('pointer')) press(key)
   }
   const pad = (key: RelayKeyName) => {
     const arrow = key === 'up' || key === 'down'
@@ -706,6 +730,51 @@ export function LivePanel({
       decide(cursorAt)
     }
   }, [stamp, shown])
+
+  const amendable =
+    extended &&
+    permission !== null &&
+    cursorAt >= 0 &&
+    screen.actions.some((action) => action.key === 'tab' && action.verb === 'amend')
+  const amend = useAmend({
+    screen,
+    identity,
+    stamp,
+    cursorAt,
+    fading,
+    latestSeq,
+    refusalSince: (seq) => notices.find((notice) => notice.seq > seq)?.message,
+    send: transmit,
+    aim: (index) => {
+      if (index === cursorAt) return
+      markAt(index)
+      syncTo(index)
+    },
+    finish: () => {
+      stopSync()
+      setMark(null)
+      sent.current = null
+      press('enter')
+    },
+    fail: (message) => {
+      stopSync()
+      setAsked(null)
+      setMark(null)
+      sent.current = null
+      if (message !== null) setRefused(message)
+    },
+  })
+  const amending = amend.side !== null && !collapsed
+  const openAmend = (by: 'key' | 'pointer') => {
+    if (fading || gate.locked(by)) return
+    setRefused(null)
+    amend.open(yesNo !== null && shown === yesNo.no ? 'no' : 'yes')
+  }
+  const closeAmend = () => {
+    amend.back()
+    setRefused(null)
+    panel.current?.focus({ preventScroll: true })
+  }
 
   const here = (label: string) => `${place}:${label}`
   const arm = (label: string, clicks: number) => {
@@ -770,10 +839,26 @@ export function LivePanel({
   }
   const strike = (key: RelayKeyName) => {
     if (fading || collapsed) return
+    if (amending) {
+      if (key === 'esc') closeAmend()
+      return
+    }
+    if (key === 'tab' && amendable) {
+      openAmend('key')
+      return
+    }
     const granting = shifting && key === 'shift+tab'
     const deciding = granting || key === 'enter' || key === 'esc' || key === 'space' || /^(text:)?[1-9]$/u.test(key)
     const young = (granting || !STEERS.has(key)) && performance.now() - fresh.current < FRESH_MS
     if ((deciding || young) && gate.locked('key', young)) return
+    const vertical = key === 'up' || key === 'down'
+    const paged = cursorAt < 0 || screen.moreAbove || screen.moreBelow
+    if (yesNo !== null && (key === 'left' || key === 'right' || (vertical && !paged))) {
+      const next = walkPair(choiceOf(shown), key, { yes: under.yes.length, no: under.no.length })
+      const index = next === null ? shown : optionAt(next)
+      if (index !== shown) markAt(index)
+      return
+    }
     if ((key === 'up' || key === 'down') && items.length > 0 && cursorAt >= 0) {
       move(key)
       return
@@ -838,6 +923,7 @@ export function LivePanel({
   }
 
   const onDockKey = (key: DockKey, event: KeyboardEvent) => {
+    if (amending && key !== 'esc') return false
     if ((key === 'up' || key === 'down') && scroll(event.key)) return true
     const name = (key.startsWith('digit:') ? key.slice('digit:'.length) : key) as RelayKeyName
     if (!extended && !supportedByOldHost(name)) return false
@@ -855,7 +941,12 @@ export function LivePanel({
     screen.search ||
     (!structured && slider === null && permission === null) ||
     screen.options[screen.cursor]?.name.startsWith('Type something') === true
+  const tabListed =
+    screen.actions.some((action) => action.key === 'tab' || action.key === 'shift+tab') ||
+    screen.movement.some((line) => /tab/iu.test(line))
   const { hasKeys, panelProps, inputProps } = useRelayKeyboard(panel, input, {
+    leaves: (key) => !typing && !tabListed && (key === 'tab' || (key === 'shift+tab' && !shifting)),
+    amending,
     coarse,
     typing: typing || collapsed,
     extended,
@@ -924,60 +1015,54 @@ export function LivePanel({
   }
   const pair = () => {
     if (!paired) return null
-    if (permission) {
-      const command = permission.body?.kind === 'code' ? permission.body.text : null
-      const yesAt = screen.options.indexOf(permission.yes)
-      const noAt = screen.options.indexOf(permission.no)
-      const subAt = permission.yesSubs.map((option) => screen.options.indexOf(option))
-      const subs: SubAction[] = permission.yesSubs.map((option, nth) => ({
-        ...subChoiceOf(option, command),
-        ...(permission.kind === 'fetch' && subChoiceOf(option, command).code ? { tail: 'の読み取り' } : {}),
-        testId: 'relay-option',
-        disabled: fading,
-        onDecide: pressPair(subAt[nth]),
-      }))
-      const cursor: DecisionCursor =
-        shown === yesAt ? 'yes' : shown === noAt ? 'no' : subAt.includes(shown) ? { side: 'yes', sub: subAt.indexOf(shown) } : null
-      return (
-        <DecisionPair
-          yes={{ label: '許可', testId: 'relay-option', disabled: fading, onDecide: pressPair(yesAt), subs }}
-          no={{ label: '拒否', testId: 'relay-option', tone: 'deny', disabled: fading, onDecide: pressPair(noAt) }}
-          cursor={cursor}
-          hideEsc={permission.agentType != null}
-          onFocusSide={(side) => markAt(side === 'yes' ? yesAt : side === 'no' ? noAt : subAt[side.sub])}
-        />
-      )
-    }
-    if (special) {
-      const yesAt = screen.options.findIndex((option) => /^Yes\b/u.test(option.name))
-      const noAt = screen.options.findIndex((option) => /^(No|Not now)\b/u.test(option.name))
-      const rest = screen.options.flatMap((option, index) => (index === yesAt || index === noAt ? [] : [{ option, index }]))
-      const subs: SubAction[] = rest.map(({ option, index }) => ({
+    if (yesNo !== null) {
+      const at = choiceOf(shown)
+      const cursor: DecisionCursor = at === null ? null : at.sub < 0 ? at.side : at
+      const onFocusSide = (side: 'yes' | 'no' | PairChoice) => markAt(typeof side === 'string' ? yesNo[side] : optionAt(side))
+      if (permission) {
+        const command = permission.body?.kind === 'code' ? permission.body.text : null
+        const subs: SubAction[] = permission.yesSubs.map((option, nth) => ({
+          ...subChoiceOf(option, command),
+          ...(permission.kind === 'fetch' && subChoiceOf(option, command).code ? { tail: 'の読み取り' } : {}),
+          testId: 'relay-option',
+          disabled: fading,
+          onDecide: pressPair(under.yes[nth]),
+        }))
+        return (
+          <DecisionPair
+            yes={{ label: '許可', testId: 'relay-option', disabled: fading, onDecide: pressPair(yesNo.yes), subs }}
+            no={{ label: '拒否', testId: 'relay-option', tone: 'deny', disabled: fading, onDecide: pressPair(yesNo.no) }}
+            cursor={cursor}
+            hideEsc={permission.agentType != null}
+            onFocusSide={onFocusSide}
+          />
+        )
+      }
+      const subs: SubAction[] = under.no.map((index) => ({
         icon: 'check',
-        label: optionWordsOf(option.name, special),
+        label: optionWordsOf(screen.options[index].name, special),
         testId: 'relay-option',
         disabled: fading,
         onDecide: pressPair(index),
       }))
-      const restAt = rest.map(({ index }) => index)
       return (
         <DecisionPair
           yes={{
-            label: optionWordsOf(screen.options[yesAt].name, special),
+            label: optionWordsOf(screen.options[yesNo.yes].name, special),
             testId: 'relay-option',
             disabled: fading,
-            onDecide: pressPair(yesAt),
+            onDecide: pressPair(yesNo.yes),
           }}
           no={{
-            label: optionWordsOf(screen.options[noAt].name, special),
+            label: optionWordsOf(screen.options[yesNo.no].name, special),
             testId: 'relay-option',
             tone: 'plain',
             disabled: fading,
-            onDecide: pressPair(noAt),
+            onDecide: pressPair(yesNo.no),
             subs,
           }}
-          cursor={shown === yesAt ? 'yes' : shown === noAt ? 'no' : restAt.includes(shown) ? { side: 'no', sub: restAt.indexOf(shown) } : null}
-          onFocusSide={(side) => markAt(side === 'yes' ? yesAt : side === 'no' ? noAt : restAt[side.sub])}
+          cursor={cursor}
+          onFocusSide={onFocusSide}
         />
       )
     }
@@ -1063,6 +1148,27 @@ export function LivePanel({
                 </button>
               )}
             </div>
+          ) : amending ? (
+            <>
+              {refused !== null && (
+                <p role="alert" data-testid="relay-refused" className="relay-warning">
+                  {refused}
+                </p>
+              )}
+              <RelayAmend
+                side={amend.side!}
+                text={amend.text}
+                sending={amend.sending}
+                disabled={fading}
+                onChange={amend.write}
+                onSubmit={() => {
+                  if (gate.locked('pointer')) return
+                  setRefused(null)
+                  amend.submit()
+                }}
+                onBack={closeAmend}
+              />
+            </>
           ) : (
             <>
               {refused !== null && (

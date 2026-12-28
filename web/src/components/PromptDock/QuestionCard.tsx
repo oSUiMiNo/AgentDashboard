@@ -1,4 +1,5 @@
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { OptionRow } from '@/components/DecisionCard/OptionRow'
 import { splitName } from '@/components/DecisionCard/splitName'
@@ -49,6 +50,7 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
   const [drafts, setDrafts] = useState<(QuestionDraft | null)[]>(() => restored?.drafts ?? items.map(() => null))
   const [active, setActive] = useState(restored?.active ?? 0)
   const [cursors, setCursors] = useState<number[]>(() => items.map(() => 0))
+  const [summaryAt, setSummaryAt] = useState<number | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const coarse = useCoarsePointer()
   const keyboard = useKeyboardInUse()
@@ -64,6 +66,9 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
   const ready = multi ? touched : answered
   const allReady = ready.length > 0 && ready.every(Boolean)
   const firstPending = ready.indexOf(false)
+  const summaryEnd = allReady ? items.length : items.length - 1
+  const summaryCursor = Math.min(summaryEnd, summaryAt ?? (allReady ? items.length : firstPending))
+  const enterOnSend = !onSummary || summaryCursor === items.length
 
   const draft = item ? (effective[active] ?? EMPTY_DRAFT) : EMPTY_DRAFT
   const freeIndex = item?.options.length ?? 0
@@ -100,18 +105,20 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
     const has = draft.picked.includes(label)
     update({ ...draft, picked: has ? draft.picked.filter((entry) => entry !== label) : [...draft.picked, label] })
   }
+  const focusInput = () => requestAnimationFrame(() => input.current?.focus())
   const chooseFree = (focus: boolean) => {
     if (!item) return
     point(freeIndex)
     const on = item.multiSelect ? !draft.otherOn : true
     update({ picked: item.multiSelect ? draft.picked : [], otherOn: on, otherText: draft.otherText })
-    if (on && focus) requestAnimationFrame(() => input.current?.focus())
+    if (on && focus) focusInput()
   }
 
   const goTo = (index: number) => {
     const own = panel.current
     const holder = document.activeElement
     if (own && holder instanceof HTMLElement && own.contains(holder)) own.focus({ preventScroll: true })
+    setSummaryAt(null)
     setActive(index)
   }
   const submit = () => {
@@ -139,9 +146,15 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
   const move = (step: number) => {
     if (!item) return
     const next = Math.min(freeIndex, Math.max(0, (selected < 0 ? 0 : selected) + step))
-    if (item.multiSelect) point(next)
-    else if (next === freeIndex) chooseFree(false)
-    else pick(next)
+    if (!item.multiSelect) {
+      if (next === freeIndex) chooseFree(true)
+      else pick(next)
+      return
+    }
+    point(next)
+    if (next !== freeIndex) return
+    if (draft.otherOn) focusInput()
+    else panel.current?.focus({ preventScroll: true })
   }
 
   const onKey = (key: DockKey): boolean => {
@@ -151,8 +164,13 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
       goTo(Math.min(summaryIndex, Math.max(0, active + (key === 'left' ? -1 : 1))))
       return true
     }
+    if (onSummary && (key === 'up' || key === 'down')) {
+      setSummaryAt(Math.min(summaryEnd, Math.max(0, summaryCursor + (key === 'up' ? -1 : 1))))
+      return true
+    }
     if (key === 'enter') {
-      if (item && draft.otherOn && draft.otherText.trim() === '' && !answered[active]) input.current?.focus()
+      if (onSummary && summaryCursor < items.length) goTo(summaryCursor)
+      else if (item && draft.otherOn && draft.otherText.trim() === '' && !answered[active]) input.current?.focus()
       else advance()
       return true
     }
@@ -169,6 +187,39 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
   }
   const panel = useCardKeys(prompt, gate, onKey, (key) => !!item && (key === 'space' || key.startsWith('digit:')))
 
+  const startTyping = (event: KeyboardEvent<HTMLElement>) => {
+    if (!item?.multiSelect || selected !== freeIndex) return
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    if ((event.target as HTMLElement).closest('input, textarea')) return
+    if (event.key !== 'Process' && (event.key.length !== 1 || /^[ 1-9]$/u.test(event.key))) return
+    if (!draft.otherOn) flushSync(() => update({ ...draft, otherOn: true }))
+    input.current?.focus()
+  }
+  const leaveInput = () => panel.current?.focus({ preventScroll: true })
+  const typeKeys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    const empty = draft.otherText === ''
+    if (event.key === 'ArrowUp' && freeIndex > 0) {
+      event.preventDefault()
+      leaveInput()
+      if (item?.multiSelect) point(freeIndex - 1)
+      else pick(freeIndex - 1)
+    } else if (multi && empty && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault()
+      goTo(Math.max(0, active + (event.key === 'ArrowLeft' ? -1 : 1)))
+    } else if (event.key === 'Enter' && !event.repeat) {
+      event.preventDefault()
+      if (draft.otherText.trim() === '' && !answered[active]) return
+      leaveInput()
+      advance()
+    } else if (event.key === 'Escape' && !event.repeat) {
+      event.preventDefault()
+      event.stopPropagation()
+      leaveInput()
+    }
+  }
+
   const next = multi && !onSummary
   const tabbable = Math.max(0, selected)
   const tabIndexOf = (index: number) => (item?.multiSelect || tabbable === index ? undefined : -1)
@@ -182,7 +233,7 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
       title={onSummary ? '答えを確かめて送る' : (item?.question ?? '質問')}
       arming={gate.arming}
       held={gate.held}
-      sectionProps={sectionProps(prompt, panel)}
+      sectionProps={{ ...sectionProps(prompt, panel), onKeyDown: startTyping }}
       aside={
         multi || (prompt.waiting ?? 0) > 0 ? (
           <>
@@ -230,12 +281,16 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
               type="button"
               data-testid={next ? 'prompt-next' : 'prompt-submit'}
               disabled={next ? !answered[active] : !allReady}
-              aria-keyshortcuts="Enter"
+              aria-keyshortcuts={enterOnSend ? 'Enter' : undefined}
+              data-on={onSummary ? keyboard && summaryCursor === items.length : undefined}
+              onFocus={(event) => {
+                if (onSummary && event.currentTarget.matches(':focus-visible')) setSummaryAt(items.length)
+              }}
               onClick={advance}
               className="decision-send"
             >
               {next ? '次へ' : '送る'}
-              {!coarse && (
+              {!coarse && enterOnSend && (
                 <span aria-hidden className="decision-kbds">
                   <kbd className="decision-kbd">Enter</kbd>
                 </span>
@@ -253,7 +308,15 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
         <ul data-testid="prompt-summary" className="decision-opts">
           {items.map((entry, index) => (
             <li key={index}>
-              <button type="button" onClick={() => goTo(index)} className="decision-summary">
+              <button
+                type="button"
+                data-on={keyboard && summaryCursor === index}
+                onFocus={(event) => {
+                  if (event.currentTarget.matches(':focus-visible')) setSummaryAt(index)
+                }}
+                onClick={() => goTo(index)}
+                className="decision-summary"
+              >
                 <span className="decision-opt-detail">{entry.question}</span>
                 <span className="decision-opt-name">
                   {ready[index]
@@ -265,6 +328,11 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                       ))
                     : 'まだ選んでいません'}
                 </span>
+                {!coarse && summaryCursor === index && (
+                  <span aria-hidden className="decision-kbds">
+                    <kbd className="decision-kbd">Enter</kbd>
+                  </span>
+                )}
               </button>
             </li>
           ))}
@@ -334,18 +402,7 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                 value={draft.otherText}
                 placeholder="ここに書いて答える"
                 onChange={(event) => update({ ...draft, otherText: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    panel.current?.focus({ preventScroll: true })
-                    advance()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    panel.current?.focus({ preventScroll: true })
-                  }
-                }}
+                onKeyDown={typeKeys}
                 className="decision-input decision-input-line"
               />
             )}

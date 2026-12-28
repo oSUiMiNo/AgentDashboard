@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CodeSurface, DiffSurface } from '@/components/DecisionCard/CodeSurface'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair } from '@/components/DecisionCard/DecisionPair'
+import { walkPair } from '@/components/DecisionCard/pairWalk'
 import { NoticePlane } from '@/components/DecisionCard/NoticePlane'
 import { commandRisk } from '@/lib/commandRisk'
 import { languageOf } from '@/lib/highlight'
@@ -13,7 +14,6 @@ import {
   Waiting,
   cardLabel,
   cursorOf,
-  moveChoice,
   sectionProps,
   useCardKeys,
   type CardProps,
@@ -177,7 +177,7 @@ export function PermissionCard({ prompt, restore, refusal, gate, onAnswer }: Car
       deny()
       return true
     }
-    const next = moveChoice(choice, key, { yes: suggestions.length, no: 1 })
+    const next = walkPair(choice, key, { yes: suggestions.length, no: 1 })
     if (!next) return false
     setMoved(next)
     return true

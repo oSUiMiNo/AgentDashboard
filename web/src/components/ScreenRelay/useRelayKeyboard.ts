@@ -37,9 +37,13 @@ export function useRelayKeyboard(
     asked,
     onKey,
     onScroll,
+    leaves,
+    amending,
     rev,
     hold,
   }: {
+    leaves: (key: RelayKeyName) => boolean
+    amending: boolean
     rev: number | null | undefined
     hold: ReturnType<typeof useClosingHold>
     coarse: boolean
@@ -98,6 +102,7 @@ export function useRelayKeyboard(
         if (!event.currentTarget.contains(event.relatedTarget)) setHasKeys(false)
       },
       onClick: (event: MouseEvent<HTMLElement>) => {
+        if (amending) return
         const selection = window.getSelection()
         if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
         const typing = (event.target as HTMLElement).closest('[data-typing]') !== null
@@ -106,6 +111,14 @@ export function useRelayKeyboard(
       onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
         const target = event.target as HTMLElement
+        if (amending) {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            onKey('esc')
+          }
+          return
+        }
         const listening = target === input.current || target === panel.current
         if (!listening && (event.key === 'Enter' || event.key === ' ') && target.matches('button, summary')) {
           return
@@ -121,7 +134,7 @@ export function useRelayKeyboard(
           return
         }
         const key = relayKeyOf(event, extended)
-        if (key === null) return
+        if (key === null || leaves(key)) return
         event.preventDefault()
         event.stopPropagation()
         if (event.repeat && (key === 'enter' || key === 'esc')) return

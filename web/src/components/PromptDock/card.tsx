@@ -1,4 +1,5 @@
 import { useRef, type RefObject } from 'react'
+import type { PairChoice } from '@/components/DecisionCard/pairWalk'
 import { useBornAt, useDockKeys, type DecisionGate, type DockKey } from '@/lib/dockKeys'
 import type { PendingPrompt, PromptAnswer } from '@/lib/protocol'
 import { promptStatusLabel } from '@/lib/protocol'
@@ -53,22 +54,7 @@ export function Refused({ refusal }: { refusal: string | null }) {
   ) : null
 }
 
-export type Choice = { side: 'yes' | 'no'; sub: number }
-
-export function moveChoice(choice: Choice, key: DockKey, subs: { yes: number; no: number }): Choice | null {
-  switch (key) {
-    case 'left':
-      return { side: 'yes', sub: -1 }
-    case 'right':
-      return { side: 'no', sub: -1 }
-    case 'up':
-      return { side: choice.side, sub: Math.max(-1, choice.sub - 1) }
-    case 'down':
-      return { side: choice.side, sub: Math.min(subs[choice.side] - 1, choice.sub + 1) }
-    default:
-      return null
-  }
-}
+export type Choice = PairChoice
 
 export function cursorOf(choice: Choice) {
   return choice.sub < 0 ? choice.side : choice

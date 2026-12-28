@@ -1148,6 +1148,7 @@ button.decision-path:hover {
 }
 
 .decision-summary {
+  position: relative;
   display: flex;
   width: 100%;
   flex-direction: column;
@@ -1161,6 +1162,21 @@ button.decision-path:hover {
 
 .decision-summary:hover {
   background: color-mix(in srgb, var(--foreground) 11%, var(--popover));
+}
+
+@media (any-pointer: fine) {
+  .decision-summary {
+    padding-right: 4.25rem;
+  }
+}
+
+.decision-summary[data-on='true'] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent-solid) 80%, var(--popover));
+}
+
+.decision-send[data-on='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
 }
 
 .decision-ghost {

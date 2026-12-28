@@ -138,7 +138,9 @@ export function MessageBox({
   placeholder,
   label,
   testId,
+  readOnly,
 }: {
+  readOnly?: boolean
   value: string
   onChange: (value: string) => void
   onSubmit: () => void
@@ -158,6 +160,7 @@ export function MessageBox({
       aria-label={label}
       value={value}
       rows={3}
+      readOnly={readOnly}
       placeholder={placeholder}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {

@@ -954,14 +954,14 @@ describe('台への焦点', () => {
     press('Enter')
     expect(sent()).toEqual([])
     time = 36_000
-    press('Tab')
+    press('s')
     await other('Next page', 3)
     time = 36_200
     press('Enter')
-    expect(sent()).toEqual(['tab'])
+    expect(sent()).toEqual(['text:s'])
     time = 37_100
     press('Enter')
-    expect(sent()).toEqual(['tab', 'enter'])
+    expect(sent()).toEqual(['text:s', 'enter'])
   })
 
   it('焦点が本文か body にあるときも移す', async () => {
@@ -1913,5 +1913,176 @@ describe('キーで焦点を置いた行', () => {
     expect(screen.getAllByTestId('relay-option')[at + 1]).toHaveAttribute('aria-current', 'true')
     expect(document.activeElement).not.toBe(rows[at])
     expect(document.activeElement).toBe(screen.getByTestId('screen-relay'))
+  })
+})
+
+describe('大きい2つのボタンを矢印で歩く', () => {
+  const onButton = () => rows().find((one) => one.getAttribute('data-on') === 'true')!.textContent
+  const BASH = v358('permission-bash-short')
+
+  it('許可の窓は 許可 → 下の小さい物 → 拒否 の順に ↑↓、← → は大きいボタンへ。矢印は端末へ送らない', async () => {
+    await show(live(BASH))
+    const walk = (key: string) => {
+      press(key)
+      return onButton()
+    }
+    expect(onButton()).toContain('許可')
+    expect(walk('ArrowDown')).toContain('次から聞かないbash cmd.txt')
+    expect(walk('ArrowDown')).toContain('自動モードに切り替えて許可')
+    expect(walk('ArrowDown')).toContain('拒否')
+    expect(walk('ArrowDown')).toContain('拒否')
+    expect(walk('ArrowUp')).toContain('自動モードに切り替えて許可')
+    expect(walk('ArrowLeft')).toContain('許可')
+    expect(walk('ArrowRight')).toContain('拒否')
+    expect(walk('ArrowRight')).toContain('拒否')
+    expect(sent().filter((key) => !key.startsWith('pick@'))).toEqual([])
+  })
+
+  it('信用の窓は、端末の並びと逆でも → が右の「やめて終わる」、← が左の「信用して進む」', async () => {
+    await show(live(v358('trust-folder')))
+    press('ArrowLeft')
+    expect(onButton()).toContain('信用して進む')
+    press('ArrowRight')
+    expect(onButton()).toContain('やめて終わる')
+    press('ArrowUp')
+    expect(onButton()).toContain('信用して進む')
+    press('ArrowDown')
+    expect(onButton()).toContain('やめて終わる')
+    expect(sent().filter((key) => !key.startsWith('pick@'))).toEqual([])
+  })
+})
+
+describe('一言そえて答えるは、手元の入力欄', () => {
+  const BASH = v358('permission-bash-short')
+  const at = (cursor: 1 | 4, one = 'Yes', four = 'No') =>
+    BASH.replace(' ❯ 1. Yes', `${cursor === 1 ? ' ❯' : '  '} 1. ${one}`).replace('   4. No', `${cursor === 4 ? ' ❯' : '  '} 4. ${four}`)
+  const box = () => screen.getByTestId('relay-amend') as HTMLTextAreaElement
+  const write = (text: string) => fireEvent.change(box(), { target: { value: text } })
+  const submit = () => fireEvent.click(screen.getByTestId('relay-amend-send'))
+  const terminal = (text: string, rev: number, extra: Partial<ScreenRelay> = {}) =>
+    act(() => patchSessionRelay(CARD, live(text.replace(' tab to amend ·', ''), { rev, ...extra })))
+
+  it('Tab でも押しても、端末へは送らずに入力欄へ。Esc と「戻る」は元のカードへ、書いた字は残る', async () => {
+    await show(live(BASH))
+    expect(press('Tab')).toBe(false)
+    expect(sent()).toEqual([])
+    expect(box()).toHaveAccessibleName('許可して、次にすることを伝える')
+    expect(document.activeElement).toBe(box())
+    expect(screen.getByTestId('relay-amend-send')).toHaveTextContent('許可する')
+    write('先に一覧を見せて')
+    fireEvent.keyDown(box(), { key: 'Escape' })
+    expect(screen.queryByTestId('relay-amend')).toBeNull()
+    fireEvent.click(keyButton('tab')!)
+    expect(box()).toHaveValue('先に一覧を見せて')
+    fireEvent.click(screen.getByTestId('relay-amend-back'))
+    expect(rows().length).toBeGreaterThan(0)
+    expect(sent()).toEqual([])
+  })
+
+  it('入力欄の字は、端末へ送らない', async () => {
+    await show(live(BASH))
+    press('Tab')
+    for (const key of ['a', '1', ' ', 'Enter', 'ArrowUp', 'Tab']) fireEvent.keyDown(box(), { key })
+    expect(sent()).toEqual([])
+    expect(box()).toBeInTheDocument()
+  })
+
+  it('許可に一言：tab → 名前が変わったら字 → 打った字が出たら enter', async () => {
+    await show(live(BASH))
+    press('Tab')
+    write('終わったら\n知らせて')
+    submit()
+    await sentBecomes(['tab'])
+    terminal(at(1, 'Yes, and tell Claude what to do next'), 2)
+    await sentBecomes(['tab', 'text:終わったら 知らせて'])
+    terminal(at(1, 'Yes, 終わったら'), 3)
+    expect(sent()).toHaveLength(2)
+    terminal(at(1, 'Yes, 終わったら 知らせて'), 4)
+    await sentBecomes(['tab', 'text:終わったら 知らせて', 'enter'])
+    expect(screen.getByTestId('relay-sent')).toBeInTheDocument()
+  })
+
+  it('印が拒否なら拒否に添える。印を端末で合わせてから tab。折り返した続きまで見て決める', async () => {
+    await show(live(BASH))
+    press('ArrowRight')
+    press('Tab')
+    expect(box()).toHaveAccessibleName('拒否して、代わりにすることを伝える')
+    expect(screen.getByTestId('relay-amend-send')).toHaveTextContent('拒否する')
+    const text = '今は実行しないで、先にフォルダの中身を一覧で見せて。そのあとで同じ結果を画面に出すだけの形に書き直して、もう一度たずねてください。'
+    write(text)
+    submit()
+    await waitFor(() => expect(sent().at(-1)).toMatch(/^pick@/u))
+    expect(sent()).not.toContain('tab')
+    terminal(at(4).replace('   1. Yes', '   1. Yes'), 2)
+    await waitFor(() => expect(sent().at(-1)).toBe('tab'))
+    terminal(at(4, 'Yes', 'No, and tell Claude what to do differently'), 3)
+    await waitFor(() => expect(sent().at(-1)).toMatch(/^text:/u))
+    expect(sent().filter((key) => key.startsWith('text:')).map((key) => key.slice(5)).join('')).toBe(text)
+    terminal(at(4, 'Yes', `No, ${text.slice(0, 40)}`), 4)
+    expect(sent()).not.toContain('enter')
+    terminal(at(4, 'Yes', `No, ${text.slice(0, 40)}\n          ${text.slice(40)}`), 5)
+    await waitFor(() => expect(sent().at(-1)).toBe('enter'))
+  })
+
+  it('4秒たっても次の形にならなければ止めて断り、書いた字は残す', async () => {
+    await show(live(BASH))
+    press('Tab')
+    write('先に見せて')
+    vi.useFakeTimers()
+    submit()
+    expect(sent()).toEqual(['tab'])
+    act(() => vi.advanceTimersByTime(4_100))
+    expect(screen.getByTestId('relay-refused')).toHaveTextContent('ターミナルが受け取りませんでした')
+    expect(box()).toHaveValue('先に見せて')
+    terminal(at(1, 'Yes, and tell Claude what to do next'), 2)
+    expect(sent()).toEqual(['tab'])
+    expect(document.activeElement).toBe(box())
+  })
+
+  it('送る前に別の確認に替わったら、入力欄を閉じる', async () => {
+    await show(live(BASH))
+    press('Tab')
+    write('先に見せて')
+    act(() => patchSessionRelay(CARD, live(BASH.replace('bash cmd.txt\n╌', 'rm -r build\n╌'), { rev: 2 })))
+    await waitFor(() => expect(screen.queryByTestId('relay-amend')).toBeNull())
+    expect(sent()).toEqual([])
+  })
+
+  it('送りかけて端末に字が残ったまま「戻る」と、tab を送って消す', async () => {
+    await show(live(BASH))
+    press('Tab')
+    write('先に見せて')
+    submit()
+    await sentBecomes(['tab'])
+    terminal(at(1, 'Yes, and tell Claude what to do next'), 2)
+    await sentBecomes(['tab', 'text:先に見せて'])
+    fireEvent.click(screen.getByTestId('relay-amend-back'))
+    expect(sent()).toEqual(['tab', 'text:先に見せて', 'tab'])
+  })
+
+  it('途中で別の確認に替わったら、送らずに閉じる', async () => {
+    await show(live(BASH))
+    press('Tab')
+    write('先に見せて')
+    submit()
+    await sentBecomes(['tab'])
+    terminal(BASH.replace('bash cmd.txt\n╌', 'rm -r build\n╌'), 2)
+    await waitFor(() => expect(screen.queryByTestId('relay-amend')).toBeNull())
+    expect(sent()).toEqual(['tab'])
+  })
+})
+
+describe('端末の案内に Tab が無い確認では、Tab をブラウザに任せる', () => {
+  it.each(['trust-folder', 'permission-webfetch'])('%s', async (name) => {
+    await show(live(v358(name)))
+    expect(press('Tab')).toBe(true)
+    expect(press('Tab', { shiftKey: true })).toBe(true)
+    expect(sent()).toEqual([])
+  })
+
+  it('案内が「shift+tab」の許可の窓では、Shift+Tab は今までどおり送る', async () => {
+    await show(live(v358('permission-edit')))
+    press('Tab', { shiftKey: true })
+    expect(sent()).toEqual(['shift+tab'])
   })
 })

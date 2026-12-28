@@ -215,3 +215,125 @@ describe('複数選択の「いまの行」と「選んだ行」', () => {
     expect(css).not.toContain("\n.decision-opt[data-on='true'] {")
   })
 })
+
+const on = () =>
+  [...screen.getByTestId('prompt-dock').querySelectorAll('.decision-summary, .decision-send')].findIndex(
+    (button) => button.getAttribute('data-on') === 'true',
+  )
+
+const badge = () =>
+  [...screen.getByTestId('prompt-dock').querySelectorAll('.decision-summary, .decision-send')].findIndex((button) =>
+    button.textContent?.includes('Enter'),
+  )
+
+const free = () => screen.getByTestId('prompt-free-input') as HTMLInputElement
+
+function inside(key: string, init: KeyboardEventInit = {}) {
+  act(() => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init })
+    vi.advanceTimersByTime(50)
+  })
+}
+
+describe('まとめの画面を矢印で歩く', () => {
+  beforeEach(() => {
+    show([numbered(1), numbered(2)])
+  })
+
+  it('全部答えてあれば最初の印は「送る」。↑↓ で行と行き来し、Enter は印の物を決める', () => {
+    press('Enter')
+    press('Enter')
+    expect(title()).toBe('答えを確かめて送る')
+    expect(on()).toBe(2)
+    expect(badge()).toBe(2)
+    press('ArrowDown')
+    expect(on()).toBe(2)
+    press('ArrowUp')
+    press('ArrowUp')
+    press('ArrowUp')
+    expect(on()).toBe(0)
+    expect(badge()).toBe(0)
+    press('Enter')
+    expect(title()).toBe('質問1：どれにしますか？')
+    expect(onAnswer).not.toHaveBeenCalled()
+  })
+
+  it('まだがあれば最初の印は最初の未回答の行。押せない「送る」には乗らない', () => {
+    press('Enter')
+    press('ArrowRight')
+    press('ArrowRight')
+    expect(title()).toBe('答えを確かめて送る')
+    expect(on()).toBe(1)
+    expect(badge()).toBe(1)
+    press('ArrowDown')
+    expect(on()).toBe(1)
+    press('ArrowUp')
+    expect(on()).toBe(0)
+    press('Enter')
+    expect(title()).toBe('質問1：どれにしますか？')
+  })
+})
+
+describe('「自分で書く」を矢印で使う', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame'] })
+    vi.setSystemTime(clock)
+  })
+
+  it('1つだけ選ぶ質問は、矢印で来たら入力欄へ焦点。↑ で上へ戻り、書いた字は残る', () => {
+    show([numbered(1)])
+    press('ArrowDown')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    expect(document.activeElement).toBe(free())
+    fireEvent.change(free(), { target: { value: '別の案' } })
+    inside('ArrowUp', { isComposing: true })
+    expect(document.activeElement).toBe(free())
+    inside('ArrowUp')
+    expect(screen.queryByTestId('prompt-free-input')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('prompt-choice')[1]).toHaveAttribute('data-on', 'true')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    expect(free()).toHaveValue('別の案')
+  })
+
+  it('空の入力欄の Enter は、焦点を入力欄に残す', () => {
+    show([numbered(1)])
+    press('ArrowDown')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    act(() => free().focus())
+    inside('Enter')
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(free())
+  })
+
+  it('空の入力欄の ← → は前後の質問へ。字があれば字の中を動くだけ', () => {
+    show([numbered(1), numbered(2)])
+    press('ArrowDown')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    fireEvent.change(free(), { target: { value: 'あ' } })
+    inside('ArrowRight')
+    expect(title()).toBe('質問1：どれにしますか？')
+    fireEvent.change(free(), { target: { value: '' } })
+    inside('ArrowRight')
+    expect(title()).toBe('質問2：どれにしますか？')
+  })
+
+  it('いくつでも選ぶ質問は、来ただけでは付けない。字を打ち始めたら付けて入力欄へ', () => {
+    show([numbered(1, true)])
+    press('ArrowDown')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    expect(screen.queryByTestId('prompt-free-input')).not.toBeInTheDocument()
+    inside('a')
+    expect(screen.getByTestId('prompt-free-toggle')).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(free())
+    inside('ArrowUp')
+    expect(screen.getAllByTestId('prompt-choice')[1]).toHaveAttribute('data-on', 'true')
+    press('ArrowDown')
+    act(() => vi.advanceTimersByTime(50))
+    expect(document.activeElement).toBe(free())
+  })
+})

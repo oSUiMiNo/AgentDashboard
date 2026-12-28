@@ -901,6 +901,25 @@ describe('キー', () => {
     expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'allow', suggestion: 0 })
   })
 
+  it('↓ は 許可 → 許可の下 → 拒否 → 拒否の下。↑ は逆で、端は止まる', async () => {
+    await show(bashPermission)
+    const walked = ['prompt-allow-suggestion', 'prompt-deny', 'prompt-deny-reason-toggle', 'prompt-deny-reason-toggle']
+    for (const testId of walked) {
+      press('ArrowDown')
+      expect(screen.getByTestId(testId)).toHaveAttribute('data-on', 'true')
+    }
+    for (const testId of ['prompt-deny', 'prompt-allow-suggestion', 'prompt-allow', 'prompt-allow']) {
+      press('ArrowUp')
+      expect(screen.getByTestId(testId)).toHaveAttribute('data-on', 'true')
+    }
+  })
+
+  it('許可の下に何も無くても、↓ で拒否へ移る', async () => {
+    await show({ ...bashPermission, suggestions: [] })
+    press('ArrowDown')
+    expect(screen.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+  })
+
   it('Esc は拒否', async () => {
     await show(bashPermission)
     press('Escape')
