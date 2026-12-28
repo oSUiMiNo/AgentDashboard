@@ -3251,6 +3251,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "/tasks の一覧で、作業の名前の中に続けた空白があるとき、名前を切らず状態だけを右に分ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業の名前の中に続けた空白があるときも、名前を切らず、状態だけを右に分ける" },
+]
+breaks_when = "直す前の RelayRows.tsx に戻すと落ちる（名前が echo \"one で切れる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "1つの依頼の畳みを開いたとき、途中の報告はそのまま読め、その間の作業は小さい畳みに分かれ、全体が面で包まれて終わりのボタンで閉じられる。開いて読んでいる間に次の返事が届いても閉じず、検索からは小さい畳みの奥まで開ける"
 gate        = "unit"
 tests       = [

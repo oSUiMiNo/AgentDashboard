@@ -160,6 +160,15 @@ it('作業の出力の字下げと中の罫線を、端末に出ているとお�
   expect(card).toHaveTextContent('動いている時間')
 })
 
+it('作業の名前の中に続けた空白があるときも、名前を切らず、状態だけを右に分ける', () => {
+  const all = screenOf('tasks-running')
+  expect(all).toContain('sleep 60            running')
+  const card = shownCard(all.replace('sleep 60            running', 'echo "one  two"     running').split(/^─{40,}\n/mu).at(-1)!)
+  const row = [...card.querySelectorAll('.relay-line')].find((one) => one.textContent?.startsWith('echo'))!
+  expect(row.querySelector('.relay-cell')?.textContent).toBe('echo "one  two"')
+  expect(row.querySelector('.relay-value')?.textContent).toBe('動いています')
+})
+
 it('サブエージェントの詳細で指示の文が選択肢の行に似ているときも、「止める」は x だけを送る', () => {
   vi.useFakeTimers()
   const prompt = ['❯ first', '  second', '1. third', RULE]
