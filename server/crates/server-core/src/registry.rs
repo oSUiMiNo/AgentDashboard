@@ -47,7 +47,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -262,6 +262,8 @@ pub struct SessionRecord {
     meta: Mutex<SessionMeta>,
     /// 直近ぶんの写し（設計§3-3）。真実は DB
     window: Mutex<TranscriptWindow>,
+    /// 履歴を作り直した回数（[`Self::resets`]）
+    resets: AtomicU64,
     /// 画面向けの履歴の配信（[`RecordsView::Screen`]）。**購読しているクライアントにだけ**
     /// 流す（一覧の配信とは別口）
     screen_tx: broadcast::Sender<Arc<String>>,
@@ -311,6 +313,7 @@ impl SessionRecord {
             account_id,
             meta: Mutex::new(meta),
             window: Mutex::new(TranscriptWindow::new(window_nodes)),
+            resets: AtomicU64::new(0),
             screen_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
             full_tx: broadcast::channel(TRANSCRIPT_QUEUE_MESSAGES).0,
             next_seq: tokio::sync::Mutex::new(next_seq),
@@ -364,6 +367,28 @@ impl SessionRecord {
         match view {
             RecordsView::Screen => window.screen_snapshot(),
             RecordsView::Full => window.snapshot(),
+        }
+    }
+
+    /// 履歴を空にする。**作り直しの回数もここで数える**（[`Self::resets`]）。
+    pub(crate) fn clear_window(&self) {
+        let mut window = self.window.lock().expect("ロックが壊れていない");
+        self.resets.fetch_add(1, Ordering::Relaxed);
+        window.clear();
+    }
+
+    /// 履歴を作り直した回数。取りこぼした購読者が「作り直しの知らせも落としたか」を見分ける。
+    pub(crate) fn resets(&self) -> u64 {
+        self.resets.load(Ordering::Relaxed)
+    }
+
+    /// 写しがどこまでの出来事を含むか。作り直しの知らせに添える。
+    pub(crate) fn history_through_ms(&self) -> Option<i64> {
+        let meta = self.meta();
+        if meta.agent_id.is_some() {
+            Some(meta.last_activity_at)
+        } else {
+            Some(crate::db::now_ms())
         }
     }
 
@@ -2471,7 +2496,7 @@ impl SessionRegistry {
                 let Some(record) = self.owned(account_id, card_id) else {
                     return;
                 };
-                record.window.lock().expect("ロックが壊れていない").clear();
+                record.clear_window();
                 record.fanout(&ServerMessage::TranscriptReset {
                     card_id,
                     history_through_ms,
@@ -3936,7 +3961,7 @@ impl SessionRegistry {
             // 全部消したので番号も最初から。残すと、次のノードが遠い番号から始まる
             *next = 0;
         }
-        record.window.lock().expect("ロックが壊れていない").clear();
+        record.clear_window();
         // 作り直しと追記は**同じ列**を通る（連絡係が順序を守る）。逆になると、
         // 消したはずの履歴が残ったまま続きが積まれる（設計§6-2）
         let message = ServerMessage::TranscriptReset {

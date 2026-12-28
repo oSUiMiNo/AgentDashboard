@@ -1353,12 +1353,9 @@ async fn handle_request(
                 .await;
                 return;
             };
-            let meta = record.meta();
-            let history_through_ms = if meta.agent_id.is_some() {
-                Some(meta.last_activity_at)
-            } else {
-                Some(crate::db::now_ms())
-            };
+            // 購読より先に控える。間に作り直しが挟まっても、余分に1回作り直すだけで済む
+            let resets = record.resets();
+            let history_through_ms = record.history_through_ms();
             let (snapshot, receiver) = record.subscribe_transcript(history.view);
             // パーサが縮退しているならその旨も伝える（開いた直後に分かるように）
             if let Some(parser_state) = state.agent.parser_state() {
@@ -1377,9 +1374,11 @@ async fn handle_request(
             let task = tokio::spawn(feed_transcript(
                 record,
                 history.view,
+                resets,
                 history_through_ms,
                 snapshot,
                 receiver,
+                outbound.clone(),
                 history.sender.clone(),
             ));
             transcripts.insert(card_id, task);
@@ -1694,24 +1693,39 @@ async fn stop_transcript(transcripts: &mut HashMap<CardId, JoinHandle<()>>, card
     }
 }
 
-/// 購読を始めた1カードの履歴を、順に送る。**作り直し → 写し → 続き。**
+/// いま積まれている便が、すべて書き込み口へ渡るまで待つ。
+///
+/// 履歴は別の待ち行列なので、放っておくと先に積んだ一覧を追い越す。画面は一覧に載った
+/// 会話の番号が変わると「これから作り直しが来る」と読んで続きを捨てるので、**作り直しが
+/// 先に着くと、その会話は二度と更新されない**。空きを全部もらえた時が、前の便が捌けた時。
+async fn until_queued_is_written(outbound: mpsc::Sender<Message>) {
+    // 相手が畳まれていれば失敗する。その時は履歴の側も送れずに終わる
+    let _ = outbound.reserve_many(outbound.max_capacity()).await;
+}
+
+/// 購読を始めた1カードの履歴を、順に送る。**先に積まれた便 → 作り直し → 写し → 続き。**
 ///
 /// まず作り直しを指示してから中身を送る。こうすると再購読が冪等になり、開き直しても
 /// 順序や展開状態が混ざらない。続きの追記は写しを送り終えてから汲むので、追い越さない。
+/// `outbound` は待つためだけに受け取る（[`until_queued_is_written`]）。
+#[allow(clippy::too_many_arguments)]
 async fn feed_transcript(
     record: Arc<SessionRecord>,
     view: RecordsView,
+    resets: u64,
     history_through_ms: Option<i64>,
     snapshot: Vec<TreeNode>,
     nodes: broadcast::Receiver<Arc<String>>,
+    outbound: mpsc::Sender<Message>,
     history: mpsc::Sender<Message>,
 ) {
+    until_queued_is_written(outbound).await;
     let reset = ServerMessage::TranscriptReset {
         card_id: record.card_id,
         history_through_ms,
     };
     if send_json(&history, reset).await && send_history(&history, record.card_id, snapshot).await {
-        pump_transcript(record, view, nodes, history).await;
+        pump_transcript(record, view, resets, nodes, history).await;
     }
 }
 
@@ -1737,10 +1751,15 @@ async fn send_history(
 ///
 /// [`pump_terminal`] と対称。違いは復帰の仕方で、履歴は**同じIDのノードは上書き**という
 /// 約束（設計§4）があるため、取りこぼしたらウィンドウ全体を送り直せば収束する。
-/// 端末のように「途中を落とすと表示が割れる」性質が無いので、作り直しの指示は要らない。
+/// 端末のように「途中を落とすと表示が割れる」性質が無いので、ふつうは作り直しの指示は要らない。
+///
+/// **落とした中に作り直しがあった時だけは、作り直しから送り直す。** 送り直した写しには、
+/// 消えた行が載っていないだけで「消えた」とは書いていないので、画面に残ってしまう。
+/// `resets` は、いま相手に渡っている写しを取った時の、作り直しの回数。
 async fn pump_transcript(
     record: Arc<SessionRecord>,
     view: RecordsView,
+    mut resets: u64,
     mut nodes: broadcast::Receiver<Arc<String>>,
     history: mpsc::Sender<Message>,
 ) {
@@ -1756,7 +1775,24 @@ async fn pump_transcript(
                 }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                let snapshot = record.snapshot_for(view);
+                let now = record.resets();
+                let snapshot = if now == resets {
+                    record.snapshot_for(view)
+                } else {
+                    resets = now;
+                    let history_through_ms = record.history_through_ms();
+                    // 残りの便は作り直しの前の物を含みうるので、受け口ごと取り直す
+                    let (snapshot, receiver) = record.subscribe_transcript(view);
+                    nodes = receiver;
+                    let reset = ServerMessage::TranscriptReset {
+                        card_id: record.card_id,
+                        history_through_ms,
+                    };
+                    if !send_json(&history, reset).await {
+                        break;
+                    }
+                    snapshot
+                };
                 if !send_history(&history, record.card_id, snapshot).await {
                     break;
                 }
@@ -2572,6 +2608,7 @@ mod tests {
         let task = tokio::spawn(pump_transcript(
             Arc::clone(&record),
             RecordsView::Screen,
+            record.resets(),
             receiver,
             outbound,
         ));
@@ -2601,6 +2638,60 @@ mod tests {
             }
             other => panic!("写し直しではない便が先に届いた: {other:?}"),
         }
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn 取りこぼした中に作り直しがあれば作り直しから送り直す() {
+        let card_id = CardId::new();
+        let record = 試験用の記録(card_id);
+        記録へ積む(&record, vec![試験用のノード("消える行")]);
+        let resets = record.resets();
+        let (_snapshot, receiver) = record.subscribe_transcript(RecordsView::Screen);
+        // 送り手がまだ読んでいない間に、作り直しと、待ち行列を超える追記が続く
+        record.clear_window();
+        record.fanout(&ServerMessage::TranscriptReset {
+            card_id,
+            history_through_ms: Some(1),
+        });
+        for i in 0..(crate::registry::TRANSCRIPT_QUEUE_MESSAGES + 8) {
+            記録へ積む(&record, vec![試験用のノード(&format!("n{i}"))]);
+        }
+        let (outbound, mut sent) = mpsc::channel(64);
+        let task = tokio::spawn(pump_transcript(
+            Arc::clone(&record),
+            RecordsView::Screen,
+            resets,
+            receiver,
+            outbound,
+        ));
+
+        assert!(
+            matches!(
+                次の便(&mut sent).await,
+                ServerMessage::TranscriptReset { .. }
+            ),
+            "消えた行が画面に残る"
+        );
+        let ServerMessage::TranscriptAppend {
+            nodes, snapshot, ..
+        } = 次の便(&mut sent).await
+        else {
+            panic!("写しが届かない");
+        };
+        assert_eq!(snapshot, Some(true));
+        assert!(nodes.iter().all(|node| node.id.0 != "消える行"));
+
+        // 送り直した後は、古い便を挟まずに続きへ戻る
+        記録へ積む(&record, vec![試験用のノード("続き")]);
+        let ServerMessage::TranscriptAppend {
+            nodes, snapshot, ..
+        } = 次の便(&mut sent).await
+        else {
+            panic!("続きが届かない");
+        };
+        assert_eq!(snapshot, None);
+        assert_eq!(nodes[0].id.0, "続き");
         task.abort();
     }
 
@@ -2647,6 +2738,12 @@ mod tests {
     /// 窓いっぱいの大きい履歴を持つ記録と、購読を始めた送り手。待ち行列は1通ぶんで、
     /// 読み出さない限り送り手は先へ進めない。
     fn 大きい履歴を送り始める() -> (Arc<SessionRecord>, mpsc::Receiver<Message>, JoinHandle<()>) {
+        履歴を送り始める(mpsc::channel(1).0)
+    }
+
+    fn 履歴を送り始める(
+        outbound: mpsc::Sender<Message>,
+    ) -> (Arc<SessionRecord>, mpsc::Receiver<Message>, JoinHandle<()>) {
         let record = 試験用の記録(CardId::new());
         記録へ積む(
             &record,
@@ -2657,12 +2754,39 @@ mod tests {
         let task = tokio::spawn(feed_transcript(
             Arc::clone(&record),
             RecordsView::Screen,
+            record.resets(),
             Some(1),
             snapshot,
             receiver,
+            outbound,
             history,
         ));
         (record, sent, task)
+    }
+
+    #[tokio::test]
+    async fn 履歴は先に積まれた一覧の便が捌けるまで始まらない() {
+        let (outbound, mut waiting) = mpsc::channel(8);
+        for text in ["一覧1", "一覧2"] {
+            outbound.send(Message::text(text)).await.expect("積める");
+        }
+        let (_record, mut sent, task) = 履歴を送り始める(outbound.clone());
+        for _ in 0..2 {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), sent.recv())
+                    .await
+                    .is_err(),
+                "一覧が残っているのに履歴が始まった"
+            );
+            waiting.recv().await.expect("一覧が届く");
+        }
+        assert!(matches!(
+            次の便(&mut sent).await,
+            ServerMessage::TranscriptReset { .. }
+        ));
+        // 待つために取った空きは返す
+        outbound.try_send(Message::text("次")).expect("積める");
+        task.abort();
     }
 
     #[tokio::test]
