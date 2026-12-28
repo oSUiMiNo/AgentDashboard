@@ -382,8 +382,20 @@ fn main() {
     // `replied` で書いたアシスタント本文の数。同じく `uuid` を分けるための連番
     let mut replied_turns = 0usize;
 
+    let mut dialog_drawn = false;
+    let mut erased_once = false;
     let mut reader = InputReader::new();
-    while let Some(input) = reader.next() {
+    loop {
+        let dialog_open = dialog_drawn
+            || awaiting_accept
+            || awaiting_trust.is_some()
+            || awaiting_model_choice.is_some();
+        if !box_shown && !dialog_open {
+            let _ = write!(out, "{}", redraw_box());
+            let _ = out.flush();
+            box_shown = true;
+        }
+        let Some(input) = reader.next() else { break };
         let line = match input {
             // Shift+Tab。モードを1つ進めてフッタを出し直す
             Input::Cycle => {
@@ -474,6 +486,7 @@ fn main() {
                     let _ = writeln!(out, "\n> {composed}");
                 }
                 let _ = out.flush();
+                box_shown = false;
                 continue;
             }
             Input::ClearLine => {
@@ -496,7 +509,10 @@ fn main() {
             Input::Line(line) => line,
         };
         if std::mem::take(&mut box_shown) {
-            let _ = write!(out, "{}", erase_startup_box());
+            let _ = write!(out, "{}", erase_box());
+            if !std::mem::replace(&mut erased_once, true) {
+                let _ = writeln!(out);
+            }
             let _ = out.flush();
         }
         let line = line.trim_end_matches('\r');
@@ -780,22 +796,26 @@ fn main() {
         }
 
         if let Some(rest) = line.strip_prefix("tree ") {
+            dialog_drawn = is_dialog(rest);
             tree_block(&mut out, rest.trim_end());
             continue;
         }
 
         if line == "ask" {
+            dialog_drawn = true;
             tree_block(&mut out, ASK_DIALOG);
             continue;
         }
 
         if line == "unask" {
+            dialog_drawn = false;
             tree_block(&mut out, &"|".repeat(ASK_DIALOG.matches('|').count()));
             continue;
         }
 
         if let Some(rest) = line.strip_prefix("overdraw ") {
             let (size, pinned) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+            dialog_drawn |= is_dialog(pinned);
             overdraw(&mut out, size.parse::<usize>().unwrap_or(0), pinned);
             continue;
         }
@@ -917,8 +937,18 @@ fn startup_box() -> String {
     format!("{INPUT_BOX_RULE}\n❯ \n{INPUT_BOX_RULE}\n")
 }
 
-fn erase_startup_box() -> &'static str {
-    "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8\n"
+fn is_dialog(drawn: &str) -> bool {
+    drawn.contains('❯') || drawn.contains("Esc to")
+}
+
+fn redraw_box() -> String {
+    format!(
+        "\x1b7\x1b[1;1H{INPUT_BOX_RULE}\x1b[K\x1b[2;1H❯ \x1b[K\x1b[3;1H{INPUT_BOX_RULE}\x1b[K\x1b8"
+    )
+}
+
+fn erase_box() -> &'static str {
+    "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8"
 }
 
 fn run_input_box(out: &mut impl Write, spec: &str) {
@@ -938,6 +968,7 @@ fn run_input_box(out: &mut impl Write, spec: &str) {
     let boot_until = std::time::Duration::from_millis(number("boot")).max(dialog_until);
     let mut swallow = number("swallow");
     let mut then = value("then");
+    let mut on_paste = value("paste");
 
     let _ = Command::new("stty")
         .args(["-icanon", "-echo", "min", "1", "time", "0"])
@@ -1018,7 +1049,10 @@ fn run_input_box(out: &mut impl Write, spec: &str) {
             Input::PasteEnd { tail, .. } if choosing => {
                 events.push(format!("{BOX_EVENT_PREFIX}paste-in-dialog {tail}"));
             }
-            Input::PasteEnd { tail, .. } => composed.push_str(&tail),
+            Input::PasteEnd { tail, .. } => {
+                composed.push_str(&tail);
+                dialog_after_submit |= on_paste.take().as_deref() == Some("dialog");
+            }
             Input::ClearLine => composed.clear(),
             Input::Line(_) if choosing => {
                 events.push(format!("{BOX_EVENT_PREFIX}enter-in-dialog"));

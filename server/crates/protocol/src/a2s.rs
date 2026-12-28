@@ -716,6 +716,10 @@ pub enum AgentMessage {
         card_id: CardId,
         op: crate::ws::OpId,
     },
+    InputSent {
+        card_id: CardId,
+        op: crate::ws::OpId,
+    },
     /// モデルの表（§13-4）。接続直後と、変化した時だけ送る。定期送信はしない。
     ///
     /// 中身をこのクレートの型にしないのは、**サーバが解釈しないため**。受け取った形の
@@ -902,6 +906,12 @@ pub enum ServerToAgent {
         /// **確かめが効かないだけで壊れはしない**。
         #[serde(default)]
         confirm: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<crate::ws::OpId>,
+    },
+    CancelInput {
+        card_id: CardId,
+        op: crate::ws::OpId,
     },
     SetPermissionMode {
         card_id: CardId,
@@ -1590,6 +1600,7 @@ mod tests {
                 attachments_at: Vec::new(),
                 // 段取りが撃つ側。**届いたことを確かめる**（ブランチ設計§3-7）
                 confirm: true,
+                op: None,
             },
             ServerToAgent::SendInput {
                 card_id,
@@ -1598,6 +1609,11 @@ mod tests {
                 attachments_at: vec![Some(2), None],
                 // 人が押した送信。確かめない
                 confirm: false,
+                op: Some(crate::ws::OpId::new()),
+            },
+            ServerToAgent::CancelInput {
+                card_id,
+                op: crate::ws::OpId::new(),
             },
             ServerToAgent::SetPermissionMode {
                 card_id,

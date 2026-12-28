@@ -891,6 +891,7 @@ pub async fn send_input(
         // 添付付き送信の CLI 一括実行はスコープ外）。置くのは `session attach` が担う
         attachments: Vec::new(),
         attachments_at: Vec::new(),
+        op: None,
     })
     .await?;
     let outcome = if wait_turn {

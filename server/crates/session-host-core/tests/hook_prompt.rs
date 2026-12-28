@@ -1098,7 +1098,9 @@ async fn 端末の窓が消えて作業中なら表示を下ろし窓が戻れ�
     assert_eq!(session.status(), protocol::SessionStatus::WaitingPermission);
 
     let 作業中 = format!("tree {}|✽ Ebbing… (3s)", "|".repeat(20));
-    session.send_instruction(&作業中).await.expect("描けること");
+    session
+        .write_input(format!("{作業中}\r").as_bytes())
+        .expect("描けること");
     掃きながら待つ(&manager, "表示が下りない", || {
         session.meta().pending_prompt.is_none()
     })
@@ -1107,8 +1109,7 @@ async fn 端末の窓が消えて作業中なら表示を下ろし窓が戻れ�
     assert!(session.meta().pending_prompt.is_none());
 
     session
-        .send_instruction(&窓を描く指示("ls"))
-        .await
+        .write_input(format!("{}\r", 窓を描く指示("ls")).as_bytes())
         .expect("描けること");
     掃きながら待つ(&manager, "表示が戻らない", || {
         session.meta().pending_prompt.is_some()

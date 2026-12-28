@@ -19,19 +19,19 @@
 
 use bytes::Bytes;
 use protocol::{
-    CardId, ModelId, PermissionMode, ws::ErrorKind, ws::ParserState, ws::ServerMessage,
+    CardId, ModelId, PermissionMode, ws::ErrorKind, ws::OpId, ws::ParserState, ws::ServerMessage,
 };
 use server_core::{
     lane::QueuedTranscript,
     refusal::{self, Attempt},
     registry::SessionRegistry,
-    session_host::SessionHost,
+    session_host::{SendOutcome, SessionHost},
 };
 use session_host_core::{
     events::{EventSink, LocalEventBus, TranscriptReport},
     offsets::OffsetStore,
     parser::ParserSupervisor,
-    session::{self, SessionManager},
+    session::{self, Delivery, SessionManager},
 };
 use std::{
     sync::Arc,
@@ -356,7 +356,8 @@ impl SessionHost for LocalSessionHost {
         attachments: Vec<String>,
         attachments_at: Vec<Option<u32>>,
         confirm: bool,
-    ) -> Result<(), String> {
+        op: Option<OpId>,
+    ) -> Result<SendOutcome, String> {
         let session = self
             .manager
             .get(card_id)
@@ -364,13 +365,26 @@ impl SessionHost for LocalSessionHost {
         // **確かめる送信は添付を運ばない。** 段取りが撃つのはスラッシュコマンドだけで、
         // 添付の印を待つ処理と二重に画面を覗く意味が無い（ブランチ設計§3-7）
         let outcome = if confirm {
-            session.send_command_confirmed(&text).await
+            session
+                .send_command_confirmed(&text)
+                .await
+                .map(|()| SendOutcome::Sent)
         } else {
             session
-                .send_instruction_at(&text, &attachments, &attachments_at)
+                .send_instruction_for(&text, &attachments, &attachments_at, op)
                 .await
+                .map(|delivery| match delivery {
+                    Delivery::Written => SendOutcome::Sent,
+                    Delivery::Cancelled => SendOutcome::Cancelled,
+                })
         };
         outcome.map_err(|err| format!("指示を送れませんでした: {err:#}"))
+    }
+
+    fn cancel_input(&self, card_id: CardId, op: OpId) {
+        if let Some(session) = self.manager.get(card_id) {
+            session.cancel_input(op);
+        }
     }
 
     async fn set_permission_mode(

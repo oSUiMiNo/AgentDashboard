@@ -78,6 +78,13 @@ pub struct ReviveRequest {
     pub op: Option<protocol::ws::OpId>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendOutcome {
+    Sent,
+    Cancelled,
+    Relayed,
+}
+
 #[async_trait::async_trait]
 pub trait SessionHost: Send + Sync + 'static {
     // --- 生存確認 -------------------------------------------------------------
@@ -272,7 +279,10 @@ pub trait SessionHost: Send + Sync + 'static {
         attachments: Vec<String>,
         attachments_at: Vec<Option<u32>>,
         confirm: bool,
-    ) -> Result<(), String>;
+        op: Option<protocol::ws::OpId>,
+    ) -> Result<SendOutcome, String>;
+
+    fn cancel_input(&self, card_id: CardId, op: protocol::ws::OpId);
 
     /// 権限モードの切替（TUI へのキー送出なので時間がかかる）。
     async fn set_permission_mode(

@@ -330,6 +330,12 @@ pub enum ClientMessage {
         attachments: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments_at: Vec<Option<u32>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        op: Option<OpId>,
+    },
+    CancelInput {
+        card_id: CardId,
+        op: OpId,
     },
     Resize {
         card_id: CardId,
@@ -550,7 +556,10 @@ pub enum ServerMessage {
     ///
     /// フロー制御のしきい値は `config.toml`（設計§12）にあるがウォーターマークの判定は
     /// ブラウザ側で行うため、値を渡さないと設定が効かない。
-    Hello { flow_high: usize, flow_low: usize },
+    Hello {
+        flow_high: usize,
+        flow_low: usize,
+    },
     /// セッション1枚分の情報。新規・更新の区別なく全体を送る。
     ///
     /// # なぜ `Box` なのか
@@ -559,12 +568,20 @@ pub enum ServerMessage {
     /// 64件×クライアント数）。[`SessionMeta`] は他のバリアントより桁違いに大きいので、
     /// 直に持つと `Status` のような小さな知らせまで同じ大きさで積まれることになる。
     /// JSON の形は変わらない（`Box` は透過的に直列化される）ので、線の上は同じ。
-    SessionUpsert { session: Box<SessionMeta> },
+    SessionUpsert {
+        session: Box<SessionMeta>,
+    },
     /// カードが一覧から消えたことを伝える（`archive` の結果）。
     ///
     /// 消えたことを伝える手段が無いと、`archive` したブラウザ以外の画面にカードが
     /// 残り続けてしまう。
-    SessionRemoved { card_id: CardId },
+    SessionRemoved {
+        card_id: CardId,
+    },
+    InputSent {
+        card_id: CardId,
+        op: OpId,
+    },
     /// 状態だけの差分更新。実装はフェーズ2
     Status {
         card_id: CardId,
@@ -714,14 +731,20 @@ pub enum ServerMessage {
     ///
     /// **`agent_id` は PC の自己申告ではなく、サーバが接続から決める。** PC がこの種別を
     /// 名乗ってきても受け口は捨てる（他の PC の在否を偽れる道を作らないため）。
-    AgentPresence { agent_id: AgentId, connected: bool },
+    AgentPresence {
+        agent_id: AgentId,
+        connected: bool,
+    },
     /// そのセッションの費用と手間だけの差分更新（status 設計「便」）。
     ///
     /// 上の [`ServerMessage::RateLimits`] と**同じ payload から届くが、属する相手が違う**。
     /// 費用はセッションごとの値なので、**こちらはカード宛**である。
     ///
     /// 正本は [`SessionMeta::cost`]。これは一部だけ更新する近道である。
-    SessionCost { card_id: CardId, cost: SessionCost },
+    SessionCost {
+        card_id: CardId,
+        cost: SessionCost,
+    },
     /// 履歴の追記。
     ///
     /// **同じ [`NodeId`] のノードは上書き（upsert）として扱うこと。**「追記」という名だが
@@ -823,12 +846,16 @@ pub enum ServerMessage {
     ///
     /// **記録へ書けてから配る。** 書けなかったものを配ると、画面には出ているのに
     /// 読み込み直すと消える——嘘をつくことになる。
-    ProjectUpsert { project: ProjectView },
+    ProjectUpsert {
+        project: ProjectView,
+    },
     /// PJT 枠が消えたことを伝える。
     ///
     /// 消したブラウザ以外の画面にも届ける必要があるので、`SessionRemoved` と同じ形で
     /// 用意してある。
-    ProjectRemoved { project_id: uuid::Uuid },
+    ProjectRemoved {
+        project_id: uuid::Uuid,
+    },
     /// グループの一覧を丸ごと配る。**あわせて変わった枠も同じ1通で運ぶ。**
     ///
     /// 別々の便にすると、受け手はグループと所属が食い違う途中の姿を描く（並べ直しでは
@@ -1139,12 +1166,18 @@ mod tests {
                 text: "/rewind".to_string(),
                 attachments: Vec::new(),
                 attachments_at: Vec::new(),
+                op: None,
             },
             ClientMessage::SendInput {
                 card_id,
                 text: "これを見て".to_string(),
                 attachments: vec!["/state/attachments/x/20260902-010203-a1b2c3d4.png".to_string()],
                 attachments_at: vec![Some(2)],
+                op: Some(OpId::new()),
+            },
+            ClientMessage::CancelInput {
+                card_id,
+                op: OpId::new(),
             },
             ClientMessage::Resize {
                 card_id,
@@ -1437,6 +1470,10 @@ mod tests {
                 session: Box::new(sample_meta()),
             },
             ServerMessage::SessionRemoved { card_id },
+            ServerMessage::InputSent {
+                card_id,
+                op: OpId::new(),
+            },
             ServerMessage::Status {
                 card_id,
                 status: SessionStatus::Ended { ok: true },

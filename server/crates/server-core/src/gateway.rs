@@ -23,6 +23,7 @@ use crate::{
     bus::{self, BusState},
     db::{self, pairing},
     registry::{ReportOrigin, SessionRegistry},
+    session_host::SendOutcome,
 };
 use axum::{
     extract::{
@@ -2043,7 +2044,8 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
         attachments: Vec<String>,
         attachments_at: Vec<Option<u32>>,
         confirm: bool,
-    ) -> Result<(), String> {
+        op: Option<protocol::ws::OpId>,
+    ) -> Result<SendOutcome, String> {
         self.relay(
             card_id,
             ServerToAgent::SendInput {
@@ -2052,8 +2054,16 @@ impl crate::session_host::SessionHost for RemoteSessionHost {
                 attachments,
                 attachments_at,
                 confirm,
+                op,
             },
         )
+        .map(|()| SendOutcome::Relayed)
+    }
+
+    fn cancel_input(&self, card_id: CardId, op: protocol::ws::OpId) {
+        if let Err(message) = self.relay(card_id, ServerToAgent::CancelInput { card_id, op }) {
+            tracing::debug!(%card_id, message, "取り消しを PC へ渡せませんでした");
+        }
     }
 
     async fn set_permission_mode(
@@ -3693,6 +3703,12 @@ async fn handle_report(
             hub.registry.answer_revive(origin, card_id, op);
         }
 
+        AgentMessage::InputSent { card_id, op } => {
+            hub.registry
+                .apply(origin, ServerMessage::InputSent { card_id, op })
+                .await;
+        }
+
         // 問いへの答え（イシューグループ_2026_0805_0514 設計§7）。
         //
         // **まず自分が待っていないかを見る。** 渡せなければ、問うたのは別の
@@ -3811,6 +3827,7 @@ mod envelope_tests {
             attachments: Vec::new(),
             attachments_at: Vec::new(),
             confirm: false,
+            op: Some(protocol::ws::OpId::new()),
         }));
         let bytes = bus::encode_json(Uuid::new_v4(), &command);
         let (_, back) = bus::decode_json::<SessionHostCommand>(&bytes).expect("読めること");

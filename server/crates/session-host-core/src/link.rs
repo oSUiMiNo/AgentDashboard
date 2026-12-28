@@ -33,7 +33,9 @@
 use crate::{
     events::{EventSink, LocalEventBus, TranscriptReport},
     offsets::OffsetStore,
-    session::{ALREADY_REVIVING, ReviveContention, SessionManager, TOO_MANY_REVIVE_REQUESTS},
+    session::{
+        ALREADY_REVIVING, Delivery, ReviveContention, SessionManager, TOO_MANY_REVIVE_REQUESTS,
+    },
 };
 use futures_util::{SinkExt as _, StreamExt as _};
 use protocol::{
@@ -440,6 +442,10 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
         ServerMessage::ParserStatus { state, detail } => AgentMessage::ParserStatus {
             state: *state,
             detail: detail.clone(),
+        },
+        ServerMessage::InputSent { card_id, op } => AgentMessage::InputSent {
+            card_id: *card_id,
+            op: *op,
         },
         ServerMessage::Selfheal { phase, detail } => AgentMessage::Selfheal {
             phase: *phase,
@@ -1813,6 +1819,7 @@ fn apply_command(
             attachments,
             attachments_at,
             confirm,
+            op,
         } => {
             let manager = Arc::clone(manager);
             sends.retain(|_, send| !send.is_finished());
@@ -1824,31 +1831,41 @@ fn apply_command(
                     tracing::error!(%card_id, "前の指示の送信が壊れました: {err}");
                 }
                 let Some(session) = manager.get(card_id) else {
-                    report_error(
-                        &manager,
-                        card_id,
-                        NOT_FOUND.to_string(),
-                        ErrorKind::NotFound,
-                    );
+                    report_send_error(&manager, card_id, NOT_FOUND, ErrorKind::NotFound, op);
                     return;
                 };
                 let 送った = if confirm {
-                    session.send_command_confirmed(&text).await
+                    session
+                        .send_command_confirmed(&text)
+                        .await
+                        .map(|()| Delivery::Written)
                 } else {
                     session
-                        .send_instruction_at(&text, &attachments, &attachments_at)
+                        .send_instruction_for(&text, &attachments, &attachments_at, op)
                         .await
                 };
-                if let Err(err) = 送った {
-                    report_error(
+                match 送った {
+                    Ok(Delivery::Written) => {
+                        if let Some(op) = op {
+                            manager.broadcast(ServerMessage::InputSent { card_id, op });
+                        }
+                    }
+                    Ok(Delivery::Cancelled) => {}
+                    Err(err) => report_send_error(
                         &manager,
                         card_id,
-                        format!("指示を送れませんでした: {err:#}"),
+                        &format!("指示を送れませんでした: {err:#}"),
                         ErrorKind::SendInput,
-                    );
+                        op,
+                    ),
                 }
             });
             sends.insert(card_id, send);
+        }
+        ServerToAgent::CancelInput { card_id, op } => {
+            if let Some(session) = manager.get(card_id) {
+                session.cancel_input(op);
+            }
         }
         ServerToAgent::SetPermissionMode { card_id, mode } => {
             let manager = Arc::clone(manager);
@@ -2166,6 +2183,23 @@ fn report_error(manager: &Arc<SessionManager>, card_id: CardId, message: String,
         busy: None,
         withdrawn: None,
         ops: Vec::new(),
+    });
+}
+
+fn report_send_error(
+    manager: &Arc<SessionManager>,
+    card_id: CardId,
+    message: &str,
+    kind: ErrorKind,
+    op: Option<protocol::ws::OpId>,
+) {
+    manager.broadcast(ServerMessage::Error {
+        card_id: Some(card_id),
+        message: message.to_string(),
+        kind,
+        busy: None,
+        withdrawn: None,
+        ops: op.into_iter().collect(),
     });
 }
 

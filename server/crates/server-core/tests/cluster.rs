@@ -1122,6 +1122,7 @@ async fn 跨いで届いた取り下げを約束の列に積めなければ_PC_�
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
             .await
             .expect("宛先が引けること");
@@ -1336,6 +1337,7 @@ async fn 別のインスタンスに繋がった_PC_へ指示が届く() {
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
             .await
             .expect("指示を出せること");
@@ -1424,6 +1426,7 @@ async fn 連絡係が切れている間の跨ぎの指示は理由を返す() {
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
             .await
             .expect_err("断られること");

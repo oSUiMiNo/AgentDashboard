@@ -395,8 +395,10 @@ async fn 眠っているカードへの送信と切替は眠っていると言�
                 Vec::new(),
                 Vec::new(),
                 false,
+                None,
             )
-            .await,
+            .await
+            .map(drop),
         ),
         (
             "set_permission_mode",

@@ -17,8 +17,7 @@ fn フック(manager: &SessionManager, session: &Arc<Session>, event: HookEvent)
 
 async fn 画面を動かす(session: &Session, command: &str) {
     session
-        .send_instruction(command)
-        .await
+        .write_input(format!("{command}\r").as_bytes())
         .expect("擬似 claude へ命令を送れること");
     tokio::time::sleep(Duration::from_millis(500)).await;
 }

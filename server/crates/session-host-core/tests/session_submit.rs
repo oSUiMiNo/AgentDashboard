@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use protocol::ws::OpId;
 use session_host_core::config::SessionHostConfig;
 use session_host_core::session::{
-    INPUT_BOX_WAIT_REFUSED, SUBMIT_UNCONFIRMED, Session, SessionManager,
+    DIALOG_OPEN_REFUSED, Delivery, INPUT_BOX_WAIT_REFUSED, SUBMIT_UNCONFIRMED, Session,
+    SessionManager,
 };
 use testkit::fake_claude::{BOX_EVENT_PREFIX, INPUT_BOX_MARKER_FILE, READY_MARKER};
 
@@ -154,4 +156,107 @@ async fn 上限まで入力欄が出なければ書かずに断る() {
     assert_eq!(format!("{error}"), INPUT_BOX_WAIT_REFUSED);
     assert!(!fake.session.scrollback_text().contains("書かれない指示"));
     assert_eq!(fake.count("enter-dropped"), 0);
+}
+
+#[tokio::test]
+async fn 起動を待つ間に取り消した指示は書かず_先に届いた取り消しも後の送信を止める() {
+    let fake = FakeBox::start("cancel-boot", "boot=2000").await;
+    let (waiting, early) = (OpId::new(), OpId::new());
+    let session = Arc::clone(&fake.session);
+    let sending = tokio::spawn(async move {
+        session
+            .send_instruction_for("起動待ちで取り消す指示", &[], &[], Some(waiting))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    fake.session.cancel_input(waiting);
+
+    assert_eq!(
+        sending.await.expect("終わること").expect("断りではない"),
+        Delivery::Cancelled
+    );
+    fake.session.cancel_input(early);
+    assert_eq!(
+        fake.session
+            .send_instruction_for("先に取り消された指示", &[], &[], Some(early))
+            .await
+            .expect("断りではない"),
+        Delivery::Cancelled
+    );
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+
+    assert!(!fake.session.scrollback_text().contains("取り消す指示"));
+    assert!(!fake.session.scrollback_text().contains("取り消された指示"));
+    assert_eq!(fake.count("enter-"), 0, "確定を書いた");
+}
+
+#[tokio::test]
+async fn 書いた後に取り消した指示は_確定を押し直さない() {
+    let fake = FakeBox::start("cancel-written", "swallow=100").await;
+    let op = OpId::new();
+    let session = Arc::clone(&fake.session);
+    let sending = tokio::spawn(async move {
+        session
+            .send_instruction_for("書いた後に取り消す指示", &[], &[], Some(op))
+            .await
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fake.count("enter-ignored") == 0 {
+        assert!(Instant::now() < deadline, "確定が届かない");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    fake.session.cancel_input(op);
+
+    assert_eq!(
+        sending.await.expect("終わること").expect("断りではない"),
+        Delivery::Written
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fake.count("enter-ignored"), 1, "取り消した後に押し直した");
+}
+
+#[tokio::test]
+async fn 確認の画面が開いたら_次の指示も確定も書かずに断る() {
+    let config = SessionHostConfig {
+        input_box_wait_ms: 500,
+        ..SessionHostConfig::default()
+    };
+    for (name, spec) in [
+        ("after-submit", "then=dialog"),
+        ("after-paste", "paste=dialog"),
+    ] {
+        let fake = FakeBox::start_with(name, spec, config.clone()).await;
+        if spec == "then=dialog" {
+            fake.session
+                .send_instruction("窓を開く指示")
+                .await
+                .expect("送れること");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+
+        let error = fake
+            .session
+            .send_instruction("窓へは書かない指示")
+            .await
+            .expect_err("断りが返ること");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(format!("{error}"), DIALOG_OPEN_REFUSED, "{name}");
+        assert_eq!(fake.count("enter-in-dialog"), 0, "{name}: 窓へ確定を書いた");
+        assert_eq!(fake.count("paste-in-dialog"), 0, "{name}: 窓へ文を書いた");
+    }
+}
+
+#[tokio::test]
+async fn 番号で始まる指示が残れば_選ぶ画面と読まずに確定を押し直す() {
+    let fake = FakeBox::start("numbered", "swallow=1").await;
+
+    fake.session
+        .send_instruction("1. この部分を直して")
+        .await
+        .expect("送れること");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(fake.count("enter-ignored"), 1);
+    assert_eq!(fake.received(), ["1. この部分を直して"]);
 }
