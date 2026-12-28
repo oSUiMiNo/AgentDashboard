@@ -20,7 +20,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { CardId, Node, NodeId, SessionStatus, TreeNode } from '@/lib/protocol'
+import type { CardId, Node, NodeId, QueuedImage, SessionStatus, TreeNode } from '@/lib/protocol'
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
@@ -30,6 +30,7 @@ import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, quotes, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
+import { recordKeyOf } from '@/lib/rewound'
 import { sameSentText } from '@/lib/sentText'
 import { imageNodesOf, imagesByMessage } from '@/lib/messageImages'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
@@ -38,6 +39,17 @@ import { hasContextUsageHead } from '@/lib/machineMessage'
 import { isMachine } from '@/lib/messageOrigin'
 import { dueAt, held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
 import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
+import {
+  claimSentEcho,
+  onSentEchoChange,
+  putSentEcho,
+  resetSentEchoes,
+  SENT_ECHO_PREFIX,
+  sentEchoesOf,
+  settleSentEcho,
+  type SentEcho,
+  type SentEchoInit,
+} from './sentEcho'
 import type {
   ChangeCount,
   DiffPreviewRow,
@@ -62,6 +74,8 @@ import {
 export interface NodeRow {
   kind: 'node'
   id: NodeId
+  /** 行の器の鍵。送った控えと入れ替わった行は、控えの鍵を引き継ぐ */
+  key?: string
   node: Node
   ts: number
   /**
@@ -268,6 +282,8 @@ interface CardState {
    * 困る形になる。
    */
   bodyOpen: Set<string>
+  /** 送った控えと入れ替わった行の、行の鍵（ノードID → 控えのID） */
+  echoKeys: Map<NodeId, string>
   /**
    * 打ったスラッシュコマンドの中身を開いている行（鍵は実ノードのID）。
    *
@@ -348,6 +364,7 @@ function stateOf(cardId: CardId): CardState {
       children: new Map(),
       expanded: new Set(),
       bodyOpen: new Set(),
+      echoKeys: new Map(),
       commandOpen: new Set(),
       expandedActivity: new Set(),
       expandedFolds: new Set(),
@@ -975,6 +992,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     if (cached && cached.depth === depth && cached.expanded === state.expanded.has(id) &&
       cached.bodyOpen === state.bodyOpen.has(id) && cached.commandOpen === state.commandOpen.has(id) &&
       cached.rawOpen === state.rawOpen.has(id) && cached.branch === branchOf(state, id) &&
+      cached.key === state.echoKeys.get(id) &&
       sameImages(cached.images, images)) {
       rows.push(cached)
       remember(cached)
@@ -998,6 +1016,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const row: NodeRow = {
       kind: 'node',
       id,
+      key: state.echoKeys.get(id),
       node: node.node,
       ts: node.ts,
       branch: branchOf(state, id),
@@ -1220,7 +1239,61 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     0,
   )
   flushRun()
+  for (const echo of sentEchoesOf(cardId)) rows.push(echoRowOf(state, echo, latest))
   return rows
+}
+
+const echoRows = new WeakMap<SentEcho, NodeRow>()
+
+/** 送ったがまだ記録が届いていない文の行。見た目は未読の待ちと同じ */
+function echoRowOf(state: CardState, echo: SentEcho, branch: number): NodeRow {
+  const bodyOpen = state.bodyOpen.has(echo.id)
+  const cached = echoRows.get(echo)
+  if (cached && cached.bodyOpen === bodyOpen && cached.branch === branch) return cached
+  const node: Node = { kind: 'queued_message', text: echo.text, taken: false, images: [...echo.images] }
+  const row: NodeRow = {
+    kind: 'node', id: echo.id, node, ts: echo.at, branch, depth: 0, expandable: false, expanded: false,
+    hasChildren: false, foldable: foldsByLength(node) && shouldFoldBodyOf(node), bodyOpen,
+    commandOpen: false, rawOpen: false,
+  }
+  echoRows.set(echo, row)
+  return row
+}
+
+onSentEchoChange((cardId) => {
+  const state = cards.get(cardId)
+  if (!state) return
+  state.flat = null
+  notify(cardId)
+})
+
+/** 送った瞬間の吹き出しを出す。届いている記録の最大の `ts` と、その時刻の ID を控える */
+export function addSentEcho(cardId: CardId, init: Omit<SentEchoInit, 'cardId' | 'after' | 'known'>): SentEcho {
+  const state = stateOf(cardId)
+  let after = 0
+  let known = new Set<NodeId>()
+  const note = (item: TreeNode) => {
+    if (!(item.ts >= after)) return
+    if (item.ts > after) known = new Set()
+    after = item.ts
+    known.add(item.id)
+  }
+  for (const item of state.byId.values()) note(item)
+  for (const batch of pending.get(cardId) ?? []) for (const item of batch.nodes) note(item)
+  return putSentEcho({ ...init, cardId, after, known })
+}
+
+/** 控えを本物の行に引き継ぐ。行の鍵を残すので、器は作り直されない */
+function swapSentEchoes(state: CardState, claimed: readonly [SentEcho, NodeId][], batches: readonly Batch[]) {
+  for (const [echo, id] of claimed) {
+    state.echoKeys.set(id, echo.id)
+    if (state.bodyOpen.has(echo.id)) state.bodyOpen.add(id)
+    const paths = new Map<NodeId, string | null>()
+    for (const batch of batches) for (const item of batch.nodes) {
+      if (item.node.kind === 'image' && recordKeyOf(item.id) === recordKeyOf(id)) paths.set(item.id, item.node.path)
+    }
+    settleSentEcho(echo, [...paths.values()])
+  }
 }
 
 function notify(cardId: string) {
@@ -1339,11 +1412,14 @@ function flush() {
     let changed = false
     let pendingSince: number | null = null
     const presented = new Set([...state.reveal.entries].filter(([, entry]) => entry.phase !== 'held').map(([id]) => id))
+    const claimed: [SentEcho, NodeId][] = []
     batches.forEach(({ nodes, source, epoch, at }, index) => {
       if (epoch === state.reveal.epoch) for (const node of nodes) {
         const old = state.byId.get(node.id)
         if (old?.node.kind === 'tool_call' && old.node.status !== 'pending' &&
           node.node.kind === 'tool_call' && node.node.status === 'pending') continue
+        const echo = claimSentEcho(cardId, node, old)
+        if (echo) claimed.push([echo, node.id])
         upsert(state, node)
         reconcileReveal(state, node, old, source)
         pendingSince ??= at
@@ -1357,6 +1433,7 @@ function flush() {
       resolveHeld(state, at)
     })
     if (!changed) continue
+    swapSentEchoes(state, claimed, batches)
     state.subagents = null
     state.todos = null
     state.rewindTargets = null
@@ -1438,6 +1515,8 @@ export function resetTranscript(cardId: CardId) {
   pendingRewound.delete(cardId)
   phaseOverrides.delete(cardId)
   disposeEpoch(cardId)
+  // 送った控えはつなぎ直しでも残すので、行の器を作り直す
+  if (sentEchoesOf(cardId).length > 0) stateOf(cardId)
   notify(cardId)
 }
 
@@ -1620,6 +1699,7 @@ export function clearAllTranscripts() {
   pending.clear()
   phaseOverrides.clear()
   clearWithdrawals()
+  resetSentEchoes()
   scheduled = false
 }
 
@@ -2091,15 +2171,15 @@ function isAsked(state: CardState, id: string): boolean {
   return node?.kind === 'queued_message' && !isMachine(node)
 }
 
-export function queuedItems(cardId: CardId): { id: string; text: string }[] {
+export function queuedItems(cardId: CardId): { id: string; text: string; images?: QueuedImage[] }[] {
   const state = cards.get(cardId)
   if (!state) {
     return []
   }
-  const items: { id: string; text: string }[] = []
+  const items: { id: string; text: string; images?: QueuedImage[] }[] = []
   for (const [id, item] of state.byId) {
     if (item.node.kind === 'queued_message' && !item.node.taken && !isMachine(item.node)) {
-      items.push({ id, text: item.node.text })
+      items.push({ id, text: item.node.text, images: item.node.images })
     }
   }
   return items
@@ -2130,6 +2210,7 @@ export function queuedTailIdOf(rows: readonly FlatRow[]): string | null {
       if (row.asked) return row.id
       continue
     }
+    if (row.id.startsWith(SENT_ECHO_PREFIX)) continue
     if (row.kind !== 'node' || row.node.kind !== 'queued_message') return null
     if (!isMachine(row.node)) return row.id
   }

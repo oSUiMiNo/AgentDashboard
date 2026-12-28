@@ -78,7 +78,8 @@ import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { handbackAgentOf, machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
 import { ContextUsageCard } from './ContextUsageCard'
-import { QueuedActions } from './QueuedActions'
+import { QueuedActions, SentEchoActions } from './QueuedActions'
+import { SENT_ECHO_PREFIX } from '@/stores/sentEcho'
 import { useOpenSubagent } from '@/lib/subagentSheetContext'
 import { DiffPreview } from './DiffPreview'
 import { DiffView } from './DiffView'
@@ -530,6 +531,7 @@ function NodeRowView({
     <div
       data-testid="transcript-row"
       data-kind={row.node.kind}
+      data-echo={row.id.startsWith(SENT_ECHO_PREFIX) ? 'true' : undefined}
       data-depth={row.depth}
       // **開けるかどうかを出す。** `data-expanded` は開けない行でも `true` になりうるので、
       // これだけを見て「開いている」と読むと**ほぼ全部の行に当たる**（実際に踏んだ——
@@ -558,9 +560,12 @@ function NodeRowView({
             head
           )}
           {body}
-          {row.node.kind === 'queued_message' && (
-            <QueuedActions cardId={cardId} rowId={row.id} />
-          )}
+          {row.node.kind === 'queued_message' &&
+            (row.id.startsWith(SENT_ECHO_PREFIX) ? (
+              <SentEchoActions cardId={cardId} rowId={row.id} />
+            ) : (
+              <QueuedActions cardId={cardId} rowId={row.id} />
+            ))}
         </>
       )}
     </div>

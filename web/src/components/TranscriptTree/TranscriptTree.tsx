@@ -303,7 +303,10 @@ export function TranscriptTree({
     }
   }, [cardId])
 
-  const itemKey = useCallback((index: number) => rows[index]?.id ?? index, [rows])
+  const itemKey = useCallback((index: number) => {
+    const row = rows[index]
+    return (row?.kind === 'node' ? row.key : undefined) ?? row?.id ?? index
+  }, [rows])
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,

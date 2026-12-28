@@ -92,7 +92,7 @@ import { applyAtPick } from '@/lib/atMention'
 import type { AtCandidate } from '@/lib/atCandidates'
 import { markComposerRestored, registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
-import { useDraft } from '@/lib/drafts'
+import { putDraft, readDraft, useDraft } from '@/lib/drafts'
 import {
   insertInlineMark,
   isInlineMark,
@@ -139,6 +139,10 @@ import {
 } from '@/lib/slashCandidates'
 import { collectCandidates, keptHarvest } from '@/lib/slashHarvest'
 import { sendTerminalKey } from '@/lib/terminalBridge'
+import { BUILTIN_COMMANDS } from '@/lib/builtinCommands'
+import { restoreQueuedImages } from '@/lib/queuedImages'
+import { preplaceBlob } from '@/lib/sharedBlob'
+import type { QueuedImages } from '@/lib/composerBridge'
 import { useAuthStore } from '@/stores/auth'
 import {
   clearCardNotices,
@@ -148,7 +152,8 @@ import {
   getSessionCard,
   subscribeSessionChanges,
 } from '@/stores/sessions'
-import { humanPromptTexts, watchUserMessage, withdrawSent } from '@/stores/transcript'
+import { dropSentEcho, dropSentEchoesOf, type SentEcho } from '@/stores/sentEcho'
+import { addSentEcho, humanPromptTexts, watchUserMessage, withdrawSent } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
 import { InlineImageLayer, type MarkLayerHandle } from './InlineImageLayer'
@@ -184,6 +189,61 @@ function watchCardWindow(cardId: CardId, onOpen: () => void): () => void {
     }
   })
   return stop
+}
+
+/** 組み込みのスラッシュコマンドは、記録に残らないか終わってから残るので、控えを出さない */
+function isEchoed(平文: string, images: number): boolean {
+  const name = /^\/([^\s/]+)(?:\s|$)/u.exec(平文.trim())?.[1]
+  if (name !== undefined && BUILTIN_COMMANDS.some((command) => command.name === name)) return false
+  return 平文.trim() !== '' || images > 0
+}
+
+/** 控えの吹き出しに出す文。文の中へ置いた画像は、記録と同じ `[Image #N]` にする */
+function echoTextOf(平文: string, 位置: readonly (number | null)[]): string {
+  const chars = [...平文]
+  const placed = 位置.flatMap((at, index) => (at === null ? [] : [{ at, index }]))
+  for (const { at, index } of placed.sort((a, b) => b.at - a.at || b.index - a.index)) {
+    chars.splice(at, 0, `[Image #${index + 1}]`)
+  }
+  return chars.join('')
+}
+
+/**
+ * 送った瞬間の吹き出しを出す。絵は手元の写しで見せる。
+ *
+ * `置いた` には、PC へ運んだ後の置き場所を渡す（本物の行が、その名で絵を引く）。
+ */
+function 吹き出しを出す(
+  cardId: CardId,
+  host: string,
+  draft: string,
+  並び: readonly Attachment[],
+): { echo: SentEcho; 置いた: (path: string, at: number) => void } | null {
+  const { text: 平文, at: 位置 } = splitInlineMarks(draft, 並び.map((one) => one.mark ?? null))
+  if (!isEchoed(平文, 並び.length)) return null
+  const 鍵 = 鍵を採る()
+  const owner = {}
+  holdPreviews(owner, 並び)
+  const 手放す手: (() => void)[] = []
+  const 置く = (path: string, at: number) => 手放す手.push(preplaceBlob(host, path, 並び[at]!.bytes))
+  const images = 並び.map((_, at) => ({ path: `sent-echo/${鍵}/${at}`, number: at + 1 }))
+  images.forEach(({ path }, at) => 置く(path, at))
+  const echo = addSentEcho(cardId, {
+    plain: 平文,
+    draft,
+    text: echoTextOf(平文, 位置),
+    images,
+    attachments: 並び,
+    adopt: (paths) =>
+      paths.forEach((path, at) => {
+        if (path !== null && 並び[at] !== undefined) preplaceBlob(host, path, 並び[at]!.bytes)()
+      }),
+    onGone: () => {
+      手放す手.forEach((release) => release())
+      holdPreviews(owner, [])
+    },
+  })
+  return { echo, 置いた: 置く }
 }
 
 function 打ったことにして書き換える(field: HTMLTextAreaElement, next: string): boolean {
@@ -237,6 +297,8 @@ interface 控え {
   平文: string
   attachments: Attachment[]
   送信: UnreadSend | null
+  /** 出している控えの吹き出し（`stores/sentEcho`） */
+  吹き出し: string | null
   /** 窓を閉じるための時計。差し替え・解決・畳みのときに止める */
   timer: ReturnType<typeof setTimeout>
   /**
@@ -311,6 +373,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const 控え中 = useRef<控え | null>(null)
   const 絵の持ち主 = useRef({})
   const 戻している絵 = useRef(new Set<Attachment>())
+  const 運んでいる絵 = useRef<readonly Attachment[]>([])
+  const 添付の今 = useRef(attachments)
+  添付の今.current = attachments
   const 片付いた = useRef(false)
   const [, set片付けの回] = useState(0)
   const ended = isEnded(status)
@@ -346,12 +411,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     holdPreviews(絵の持ち主.current, [
       ...入力欄の絵,
       ...戻している絵.current,
+      ...運んでいる絵.current,
       ...(控え中.current?.attachments ?? []),
     ])
 
   const 絵を戻す = (画像: readonly Attachment[]) => {
     for (const one of 画像) 戻している絵.current.add(one)
-    絵を持つ(attachments)
+    絵を持つ(添付の今.current)
     setAttachments((now) => [...now, ...画像])
   }
 
@@ -385,12 +451,16 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return false
     }
     控えを捨てる()
-    // **打ち直しの途中なら邪魔しない。** 押したあとに書き始めた文のほうが新しい
-    if (text !== '' || attachments.length > 0) {
+    // **打ち直しの途中なら邪魔しない。** 押したあとに書き始めた文のほうが新しい。
+    // 画像つきは運んでいる間に打てるので、打った文の後ろへつないで戻す
+    const 打ち直し中 = text !== '' || attachments.length > 0
+    if (打ち直し中 && held.attachments.length === 0) {
+      if (held.吹き出し !== null) dropSentEcho(held.吹き出し)
       return false
     }
-    setText(held.text)
+    setText(appendQueuedToDraft(text, [held.text].filter(Boolean)))
     絵を戻す(held.attachments)
+    if (held.吹き出し !== null) dropSentEcho(held.吹き出し)
     if (held.送信 !== null) {
       dropUnreadSend(held.送信)
     }
@@ -433,15 +503,55 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     held.稼働を見た = turnRunning(statusRef.current.kind)
   }
 
-  const 待ちの本文を入れる = (texts: readonly string[]) => {
+  const 待ちの本文を入れる = (texts: readonly string[], images?: QueuedImages) => {
     const 見つけた = findUnreadSends(cardId, texts)
+    // 手元の控えが無い文（ページを開き直した後など）の絵は、PC から取り直す
+    if (images?.some((one, at) => 見つけた[at] === undefined && one && one.length > 0)) {
+      void 絵を取り直して入れる(texts, images, 見つけた)
+      return
+    }
+    待ちを入れる(texts, 見つけた, [])
+  }
+
+  const 絵を取り直して入れる = async (
+    texts: readonly string[],
+    images: QueuedImages,
+    見つけた: readonly (UnreadSend | undefined)[],
+  ) => {
+    let 使った印 = 下書きの今.current
+    const 本文 = [...texts]
+    const 取れた絵: Attachment[] = []
+    let 失敗 = 0
+    for (const [at, one] of texts.entries()) {
+      const wanted = images[at]
+      if (見つけた[at] !== undefined || !wanted?.length) continue
+      const got = await restoreQueuedImages(host, one, wanted, 使った印)
+      本文[at] = got.text
+      使った印 += got.attachments.map((image) => image.mark ?? '').join('')
+      取れた絵.push(...got.attachments)
+      失敗 += got.failed
+    }
+    if (片付いた.current) {
+      取れた絵.forEach(releasePreview)
+      putDraft(cardId, account, appendQueuedToDraft(readDraft(cardId, account), 本文.filter(Boolean)))
+      return
+    }
+    手元の操作.current.待ちを入れる(本文, 見つけた, 取れた絵)
+    if (失敗 > 0) setTrouble([{ id: 鍵を採る(), text: `画像を${失敗}枚戻せませんでした` }])
+  }
+
+  const 待ちを入れる = (
+    texts: readonly string[],
+    見つけた: readonly (UnreadSend | undefined)[],
+    取れた絵: readonly Attachment[],
+  ) => {
     const held = 控え中.current
     if (held !== null && held.送信 === null && texts.some((one) => one.trim() === held.平文.trim())) {
       控えを捨てる()
     }
     const 本文 = texts.map((one, at) => 見つけた[at]?.text ?? one).filter((one) => one !== '')
     setText(appendQueuedToDraft(text, 本文))
-    const 画像 = 見つけた.flatMap((sent) => sent?.attachments ?? [])
+    const 画像 = [...見つけた.flatMap((sent) => sent?.attachments ?? []), ...取れた絵]
     if (画像.length > 0) 絵を戻す(画像)
     for (const sent of 見つけた) {
       if (sent === undefined) continue
@@ -470,15 +580,30 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     return true
   }
 
-  const 手元の操作 = useRef({ 控えを戻す, Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる })
-  手元の操作.current = { 控えを戻す, Escで戻す, 待ちの本文を入れる, 巻き戻した本文を入れる }
+  /** 「まだ届いていないようです」の行から、文と画像を戻す */
+  const 届かない文を戻す = (echo: SentEcho) => {
+    const held = 控え中.current
+    if (held?.吹き出し === echo.id) {
+      if (held.送信 !== null) dropUnreadSend(held.送信)
+      控えを捨てる()
+    }
+    setText(appendQueuedToDraft(text, [echo.draft].filter(Boolean)))
+    絵を戻す(echo.attachments)
+    dropSentEcho(echo.id)
+    inputRef.current?.focus()
+  }
+
+  const 操作 = { 控えを戻す, Escで戻す, 待ちの本文を入れる, 待ちを入れる, 届かない文を戻す, 巻き戻した本文を入れる }
+  const 手元の操作 = useRef(操作)
+  手元の操作.current = 操作
   const 裏か = usePjtHiddenCheck()
   useKeptEffect(
     () =>
       registerComposer(cardId, {
         parked: 裏か,
         restoreOnEsc: () => 手元の操作.current.Escで戻す(),
-        appendQueued: (texts) => 手元の操作.current.待ちの本文を入れる(texts),
+        appendQueued: (texts, images) => 手元の操作.current.待ちの本文を入れる(texts, images),
+        restoreSent: (echo) => 手元の操作.current.届かない文を戻す(echo),
         restoreRewound: (restored) => 手元の操作.current.巻き戻した本文を入れる(restored),
       }),
     [cardId],
@@ -522,7 +647,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     }
   }, [])
   useEffect(() => {
-    if (ended) dropUnreadSendsOf(cardId)
+    if (ended) {
+      dropUnreadSendsOf(cardId)
+      dropSentEchoesOf(cardId)
+    }
   }, [ended, cardId])
 
   // 抱えている間だけ、台帳へ1行置く（`lib/composerBusy.ts`）。**版が切り替わったとき、
@@ -533,13 +661,12 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // （付け外しのたびに効果が走り、登録し直しの隙間が増える）。真偽値なら動くのは
   // 0→1 と 1→0 の2回だけで、2枚目・3枚目を足しても1枚外しても走らない。
   //
-  // **`sending` は数えない。** あれが立つのは `attachments.length > 0` の内側だけなので、
-  // ここが真なら必ず真である。判定を2本持つと、片方だけ直したときに食い違う。
+  // **`sending` も数える。** 画像つきは運んでいる間に入力欄が空になるが、読み直すと消える。
   //
   // **`控え中` も数えない。** あれは送信が通るたびに 20 秒持つが、版の入れ替えでは
   // 接続が既に切れており、控えが待っている断り（`ServerMessage::Error`）は届かない。
   // 数えると「送信直後の20秒はどのタブも読み直さない」という、誰も得しない停止になる。
-  const 抱えている = attachments.length > 0
+  const 抱えている = attachments.length > 0 || sending
   // **裏のタブに回しても札は下ろさない**（`useEffect` だと下りて、版の切り替えで添付ごと
   // 読み直される）。裏で添付が増減しても追える
   const 画面の名 = usePjtScreenKey()
@@ -737,37 +864,26 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     setAttachments((now) => now.filter((one) => one.id !== id))
   }
 
+  const 入力欄を空にする = () => {
+    履歴の巡り.current = null
+    setText('')
+    set拡大中(null)
+    setAttachments([])
+    setTrouble([])
+    inputRef.current?.focus()
+  }
+
   const submit = async () => {
     if (ended || sending) {
       return
     }
 
     const 並び = orderForSending(text, attachments)
-
-    // **押してから運ぶ。** 先に運んでおくと、外したときに置いたものが残る（§2）
-    let paths: string[] = []
-    if (attachments.length > 0) {
-      setSending(true)
-      try {
-        paths = []
-        for (const one of 並び) {
-          const written = await uploadAttachment(host, cardId, one.bytes)
-          paths.push(written.path)
-        }
-      } catch (err) {
-        // **運びに失敗したら送らない。** 添付も入力欄の中身も残す（§9-1）——
-        // ここで消すと、押し直すために画像を選び直すことになる
-        setTrouble([
-          {
-            id: 鍵を採る(),
-            text: err instanceof Error ? err.message : '画像を置けませんでした',
-          },
-        ])
-        return
-      } finally {
-        setSending(false)
-      }
-    }
+    const { text: 平文, at: 位置 } = splitInlineMarks(
+      text,
+      並び.map((one) => one.mark ?? null),
+    )
+    const 置く位置: [] | [(number | null)[]] = 位置.some((one) => one !== null) ? [位置] : []
 
     // **前の断りを消してから送る。** 残したままだと、いま送ったぶんが断られたように見える
     //
@@ -776,30 +892,67 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     // **読む前に消える**——`clearCardError` の doc がまさにこれを禁じている
     clearCardNotices(cardId, 'send_input')
 
-    const { text: 平文, at: 位置 } = splitInlineMarks(
-      text,
-      並び.map((one) => one.mark ?? null),
-    )
-    const 置く位置: [] | [(number | null)[]] = 位置.some((one) => one !== null) ? [位置] : []
-
-    // **送れたときだけ消す。** 送れていない文が消えるのが、いちばん困る形
-    if (!sendInput(cardId, 平文, paths, ...置く位置)) {
+    const つながりの断り = () =>
       // **黙って戻らない**（2026-09-06）。線が閉じていると `sendInput` は送らずに
       // 偽を返すが、ここは以前**何も出さずに戻っていた**——押した人から見ると
       // 「押したのに何も起きない」だけで、**送れていないことが画面のどこにも出ない**。
-      //
-      // **吹き出しは出ない。** 発言が青い吹き出しになるのは、claude が記録へ書いて
-      // パーサがノードを出したときだけなので、**送れていない文が読まれた顔で並ぶ
-      // ことはない**。だから足りないのは色ではなく、**断りそのもの**である。
-      //
-      // **打った文はそのまま残る**（上の早期 return が `setText('')` の手前にある）
-      // ので、線が戻ったら押し直せばよい。そのことも書いて渡す。
       pushCardNotice(
         cardId,
         '送れていません（つながりが切れています）。打った文はそのまま残してあるので、つながり直してから送り直してください',
         'send_input',
       )
-      return
+
+    // 画像つきは、押した瞬間に入力欄を空にして吹き出しを出し、それから運ぶ（§2——
+    // 先に運んでおくと、外したときに置いたものが残る）
+    let 吹き出し: ReturnType<typeof 吹き出しを出す> = null
+    const paths: string[] = []
+    if (attachments.length > 0) {
+      控えを捨てる()
+      運んでいる絵.current = attachments
+      吹き出し = 吹き出しを出す(cardId, host, text, 並び)
+      setSending(true)
+      入力欄を空にする()
+      // 運べなかった・送れなかったら戻す。その間に打ち始めた文は消さずにつなぐ
+      const 戻す = () => {
+        if (片付いた.current) {
+          putDraft(cardId, account, appendQueuedToDraft(readDraft(cardId, account), [text].filter(Boolean)))
+        } else {
+          setText(appendQueuedToDraft(下書きの今.current, [text].filter(Boolean)))
+          絵を戻す(attachments)
+        }
+        if (吹き出し !== null) dropSentEcho(吹き出し.echo.id)
+      }
+      try {
+        for (const [at, one] of 並び.entries()) {
+          const written = await uploadAttachment(host, cardId, one.bytes)
+          paths.push(written.path)
+          吹き出し?.置いた(written.path, at)
+        }
+        if (!sendInput(cardId, 平文, paths, ...置く位置)) {
+          戻す()
+          つながりの断り()
+          return
+        }
+      } catch (err) {
+        戻す()
+        setTrouble([
+          {
+            id: 鍵を採る(),
+            text: err instanceof Error ? err.message : '画像を置けませんでした',
+          },
+        ])
+        return
+      } finally {
+        運んでいる絵.current = []
+        setSending(false)
+      }
+    } else {
+      // **送れたときだけ消す。** 送れていない文が消えるのが、いちばん困る形
+      if (!sendInput(cardId, 平文, paths, ...置く位置)) {
+        つながりの断り()
+        return
+      }
+      吹き出し = 吹き出しを出す(cardId, host, text, [])
     }
 
     // **控えを取る。絵はまだ捨てない**（設計§7-2——断られたらそのまま戻せること）。
@@ -817,6 +970,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       平文,
       attachments,
       送信,
+      吹き出し: 吹き出し?.echo.id ?? null,
       timer: setTimeout(
         控えを捨てる,
         控えを持つ長さ(
@@ -837,6 +991,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     const 窓の見張りを外す = COMMAND_LINE.test(平文)
       ? watchCardWindow(cardId, () => {
           if (held.送信 !== null) dropUnreadSend(held.送信)
+          if (held.吹き出し !== null) dropSentEcho(held.吹き出し)
           if (控え中.current === held) 控えを捨てる()
         })
       : () => {}
@@ -845,12 +1000,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       窓の見張りを外す()
     }
 
-    履歴の巡り.current = null
-    setText('')
-    set拡大中(null)
-    setAttachments([])
-    setTrouble([])
-    inputRef.current?.focus()
+    if (attachments.length === 0) {
+      入力欄を空にする()
+    }
   }
 
   return (
