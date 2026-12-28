@@ -43,10 +43,12 @@ const PICK_POLL: Duration = Duration::from_millis(10);
 const PICK_LABEL_LIMIT: usize = 512;
 const TEXT_KEY_LIMIT: usize = 64;
 
-const PLACED: [(&str, Option<RelayThen>); 3] = [
+const PLACED: [(&str, Option<RelayThen>); 5] = [
     ("pick@", None),
     ("decide@", Some(RelayThen::Enter)),
     ("toggle@", Some(RelayThen::Space)),
+    ("stop@", Some(RelayThen::Stop)),
+    ("session@", Some(RelayThen::SessionOnly)),
 ];
 
 const UP: &[u8] = b"\x1b[A";
@@ -69,6 +71,8 @@ pub enum RelayPress {
 pub enum RelayThen {
     Enter,
     Space,
+    Stop,
+    SessionOnly,
 }
 
 impl RelayThen {
@@ -76,6 +80,8 @@ impl RelayThen {
         match self {
             Self::Enter => b"\r",
             Self::Space => b" ",
+            Self::Stop => b"x",
+            Self::SessionOnly => b"s",
         }
     }
 }
@@ -1994,7 +2000,17 @@ mod tests {
         ] {
             assert_eq!(parse_relay_key(broken), None, "{broken}");
         }
+        assert_eq!(
+            parse_relay_key("stop@3:● sleep 60  running"),
+            Some(RelayPress::Pick(
+                "● sleep 60  running".to_string(),
+                Some(3),
+                Some(RelayThen::Stop)
+            ))
+        );
         assert_eq!(key_name("decide@3:secret"), "decide");
+        assert_eq!(key_name("stop@3:secret"), "stop");
+        assert_eq!(key_name("session@3:secret"), "session");
         assert_eq!(key_name("toggle@3:secret"), "toggle");
     }
 

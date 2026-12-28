@@ -422,6 +422,46 @@ async fn decideは項目まで着けなければ何も確定せずに断る() {
 }
 
 #[tokio::test]
+async fn stopとsessionは項目に着いてから1文字を送り_着けなければ何も送らない() {
+    let mut 画面 = 起こす("stop").await;
+    let relay = 画面.開く("/model").await;
+
+    let haiku = 行番号(&relay, "4.  Haiku");
+    画面
+        .押す(&format!("stop@{haiku}:4.  Haiku"), &relay)
+        .expect("受け付ける");
+    let next = 画面
+        .待つ(|next| 押したキー(next).contains(&"kx".to_string()))
+        .await;
+    assert_eq!(押したキー(&next), ["B", "B", "B", "kx"]);
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let opus = 行番号(&next, "2.  Opus");
+    画面
+        .押す(&format!("session@{opus}:2.  Opus"), &next)
+        .expect("受け付ける");
+    let done = 画面
+        .待つ(|next| 押したキー(next).contains(&"ks".to_string()))
+        .await;
+    assert_eq!(カーソル行(&done), "2.  Opus");
+    assert_eq!(押したキー(&done), ["B", "B", "B", "kx", "A", "A", "ks"]);
+
+    画面.指示("/stuck").await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    画面
+        .押す(&format!("stop@{haiku}:4.  Haiku"), &done)
+        .expect("画面を見るまでは分からない");
+    assert_eq!(画面.断りを待つ().await, "その項目まで動かせませんでした");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let meta = 画面.session.meta().screen_relay.expect("出ている");
+    assert!(
+        !押したキー(&meta).contains(&"kx".to_string()),
+        "★着かないのに止めるキーを送った: {:?}",
+        押したキー(&meta)
+    );
+}
+
+#[tokio::test]
 async fn pickは同じ行が2つ_無い行_動かない画面を断る() {
     let mut 画面 = 起こす("refuse").await;
     let relay = 画面.開く("/model").await;

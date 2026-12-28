@@ -727,7 +727,7 @@ export function closesWindow(
   const ends = whole || enterEnds(screen)
   if (key === 'enter' || key.startsWith('decide@')) return ends
   if (key === 'esc') return !screen.actions.some((action) => action.key === 'esc' && action.stays)
-  if (key === 'text:s') return !searching && screen.actions.some((action) => action.key === key)
+  if (key === 'text:s' || key.startsWith('session@')) return !searching && screen.actions.some((action) => action.key === 'text:s')
   return byNumber && ends && /^[1-9]$/u.test(key)
 }
 

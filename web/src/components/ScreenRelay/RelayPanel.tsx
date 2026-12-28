@@ -86,6 +86,15 @@ const STEERS = new Set<RelayKeyName>([
 
 const JUMPS = new Set<RelayKeyName>(['tab', 'shift+tab', 'home', 'end', 'pageup', 'pagedown'])
 const SHIFT_TAB = /\(shift\+tab\)/iu
+const ON_ROW: Partial<Record<RelayKeyName, 'stop' | 'session' | 'toggle' | null>> = {
+  'text:x': 'stop',
+  'text:s': 'session',
+  space: 'toggle',
+  delete: null,
+  backspace: null,
+  'ctrl+r': null,
+  'ctrl+e': null,
+}
 
 const OFFLINE_NOTICE = 'サーバへ繋がっていないので、送れませんでした'
 
@@ -580,10 +589,25 @@ export function LivePanel({
     setMark({ pick: item.pick, line: item.line, place, follow })
   }
 
-  const press = (key: RelayKeyName, at = shown) => {
+  const onRow = (key: RelayKeyName, at: number): RelayKeyName | null => {
+    if (!extended || !Object.hasOwn(ON_ROW, key) || !screen.actions.some((action) => action.key === key)) return key
+    if (items.length === 0 || (key !== 'text:x' && cursorAt < 0)) return key
+    const item = items[at]
+    if (!item) return null
+    const placed = ON_ROW[key]
+    if (atomic && placed) return `${placed}@${screen.offset + item.line}:${item.pick}`
+    if (at === (sent.current ?? cursorAt) && rowPending < 0) return key
+    markAt(at)
+    syncTo(at)
+    return null
+  }
+
+  const press = (pressed: RelayKeyName, at = shown) => {
     if (fading) return
+    const key = onRow(pressed, at)
+    if (key === null) return
     const committing =
-      /^(decide|toggle)@/u.test(key) || ((key === 'enter' || key === 'space') && screen.actions.some((action) => action.key === key))
+      /^(decide|toggle|stop|session)@/u.test(key) || ((key === 'enter' || key === 'space') && screen.actions.some((action) => action.key === key))
     if (committing && busy()) {
       setNag(stamp)
       return
@@ -593,7 +617,7 @@ export function LivePanel({
       if (now - entered.current < DOUBLE_ENTER_MS) return
       entered.current = now
     }
-    if (!key.startsWith('decide@') && key !== 'esc') flush()
+    if (!/^(decide|stop|session)@/u.test(key) && key !== 'esc') flush()
     stopSync()
     setAsked(null)
     const closing = closesWindow(screen, key, {

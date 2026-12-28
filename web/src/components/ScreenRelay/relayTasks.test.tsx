@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { resetDockKeys } from '@/lib/dockKeys'
+import { useWsStore } from '@/stores/ws'
 import { LivePanel } from './RelayPanel'
 
 function cardOf(name: string) {
@@ -45,4 +46,25 @@ it('作業を1つ開いた窓は、項目と値に分け、「閉じる」の下
   expect(card.textContent?.match(/コマンド/gu)).toHaveLength(1)
   const buttons = within(card).getAllByRole('button').map((button) => button.querySelector('span')?.textContent ?? '')
   expect(buttons.filter((name) => /閉じる|戻る|止める/u.test(name))).toEqual(['閉じる', '戻る', '止める'])
+})
+
+it('作業の一覧で行を選んですぐ止めるときは、行に着いてから x を押す stop@ だけを送る', () => {
+  const sent: string[] = []
+  useWsStore.setState({
+    relayKey: (_card, key) => {
+      sent.push(key)
+      return true
+    },
+  })
+  vi.useFakeTimers()
+  const card = cardOf('tasks-running')
+  act(() => vi.advanceTimersByTime(5_000))
+  const row = [...card.querySelectorAll<HTMLButtonElement>('[data-testid="relay-line"]')].find((one) =>
+    one.textContent?.startsWith('sleep 20'),
+  )!
+  fireEvent.click(row, { detail: 1 })
+  fireEvent.click(within(card).getByRole('button', { name: /止める/u }))
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/^stop@\d+:● sleep 20 を流す係 +running · Haiku 5\.5 \(xhigh\)$/u)
+  vi.useRealTimers()
 })

@@ -270,6 +270,8 @@ export type RelayKeyName =
   | `pick@${number}:${string}`
   | `decide@${number}:${string}`
   | `toggle@${number}:${string}`
+  | `stop@${number}:${string}`
+  | `session@${number}:${string}`
 
 export interface RelaySpan {
   t: string
