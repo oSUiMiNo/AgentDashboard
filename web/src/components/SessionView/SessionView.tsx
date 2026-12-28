@@ -112,6 +112,12 @@ interface Props {
   /** 横並び表示（グループビュー）で使うときは幅を固定する */
   compact?: boolean
   /**
+   * 中身（履歴・端末・入力欄）を作るか。**横並びの、まだ見えていない区画だけ `false`**
+   * （`lib/useNearPanes.ts`。`DESIGN.md` §63）。器は同じ `<section>` のまま、中だけを
+   * 軽い見出しにする。
+   */
+  body?: boolean
+  /**
    * 掴み手（並べ替え設計§3-1・読み替え1）。**`session-ops` の `data-row="1"` の左端**へ
    * 置く——セッションに効く操作はそこに集まっている（`DESIGN.md` §39.2）。
    *
@@ -131,6 +137,7 @@ interface Props {
 export function SessionView({
   cardId,
   compact = false,
+  body = true,
   handle,
   rootRef,
   dragging = false,
@@ -157,7 +164,6 @@ export function SessionView({
   const session = useSessionCard(cardId)
   // 名前の番号は**一覧ぜんぶ**を見て決まる（同じ名前が複数あるときだけ付く）
   const projects = useProjects()
-  const now = useNow()
   const setNickname = useWsStore((state) => state.setNickname)
   /*
     **名前を書き換えている最中か**（名前付け設計§9-5）。`null` は「編集していない」。
@@ -295,7 +301,7 @@ export function SessionView({
     const observer = new ResizeObserver(写す)
     observer.observe(dock)
     return () => observer.disconnect()
-  }, [浮かせる])
+  }, [浮かせる, body])
 
   const 作業中 = session?.status.kind === 'working' || session?.status.kind === 'stalled'
   useEffect(() => {
@@ -411,30 +417,60 @@ export function SessionView({
     </div>
   )
 
+  // 中身を作る区画と作らない区画で、**同じ `<section>` を使う**（作り直さない）
+  const 区画 = {
+    'data-testid': 'session-view',
+    'data-rail-pane': compact ? '' : undefined,
+    'data-rail-title': compact ? 名前 : undefined,
+    'data-card-id': session.card_id,
+    'data-status': session.status.kind,
+    'data-view': view,
+    'data-dragging': dragging ? 'true' : 'false',
+    /* 並べ替えの動きは `reorder.css` が持つ（設計§7-3 の読み替え） */
+    'data-reorder-item': '',
+    'data-reorder-kind': 'section',
+    'data-reordering': reordering ? 'true' : 'false',
+    'data-quiet': quiet === 'lively' ? undefined : quiet,
+    ref: 面を控える,
+    /*
+      掴んでいる区画の浮き（縮み・傾き）は `reorder.css` が持つ（設計§15-7）。
+      **ここに `scale-`／`rotate-` を置かない**——二重に掛かる。区画は幅 672px で
+      1度傾けると角が 12px ずれるので、1.02倍ではなく 0.97倍に縮める
+      （要件「追加要望」1「同じ大きさのまま傾くので端がはみ出る」）
+    */
+    className: `flex min-h-0 flex-col gap-1 ${compact ? 'w-[42rem] shrink-0' : 'min-w-0 flex-1'}`,
+  }
+
+  if (!body) {
+    return (
+      <section {...区画}>
+        <div data-testid="session-stub" className="band-face rounded-md px-3 text-sm md:px-0">
+          <div className="ops-state-row flex items-center gap-2">
+            {handle}
+            <span
+              aria-hidden
+              className={`size-2.5 shrink-0 rounded-full ${statusTone(effectiveStatus(session))}`}
+            />
+            <span className="text-muted-foreground shrink-0">{statusLabelOf(session)}</span>
+            {セッション名.text !== null && (
+              <span
+                data-testid="session-name"
+                data-nickname={セッション名.kind}
+                className={`min-w-0 truncate text-xs ${セッション名.tone}`}
+                title={セッション名.text}
+              >
+                {セッション名.text}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
-      data-testid="session-view"
-      data-rail-pane={compact ? '' : undefined}
-      data-rail-title={compact ? 名前 : undefined}
-      data-card-id={session.card_id}
-      data-status={session.status.kind}
-      data-view={view}
-      data-dragging={dragging ? 'true' : 'false'}
-      /* 並べ替えの動きは `reorder.css` が持つ（設計§7-3 の読み替え） */
-      data-reorder-item=""
-      data-reorder-kind="section"
-      data-reordering={reordering ? 'true' : 'false'}
-      data-quiet={quiet === 'lively' ? undefined : quiet}
-      ref={面を控える}
-      /*
-        掴んでいる区画の浮き（縮み・傾き）は `reorder.css` が持つ（設計§15-7）。
-        **ここに `scale-`／`rotate-` を置かない**——二重に掛かる。区画は幅 672px で
-        1度傾けると角が 12px ずれるので、1.02倍ではなく 0.97倍に縮める
-        （要件「追加要望」1「同じ大きさのまま傾くので端がはみ出る」）
-      */
-      className={`flex min-h-0 flex-col gap-1 ${
-        compact ? 'w-[42rem] shrink-0' : 'min-w-0 flex-1'
-      }`}
+      {...区画}
     >
       {/*
         **画面の帯**（設計§17-1・`DESIGN.md` §39.2）。ここに置くのは
@@ -752,17 +788,7 @@ export function SessionView({
               **この行で唯一、放っておくだけで文字数が変わる要素。** 1秒ごとに数え直すので、
               行の中で折り返す作りだと**画面を見ているだけで行数が入れ替わる**（設計§2）
             */}
-            <span className="ops-elapsed">
-              <span aria-hidden />
-              <span
-                data-testid="elapsed"
-                className="text-muted-foreground shrink-0 text-xs"
-                // 語は説明にだけ残す（細かい修正 要件22）。カード側と同じ扱い
-                title={`最終活動 ${formatElapsed(now - session.last_activity_at)}`}
-              >
-                {formatElapsed(now - session.last_activity_at)}
-              </span>
-            </span>
+            <Elapsed at={session.last_activity_at} />
             {isHookSilent(session) && (
               <span
                 data-testid="hook-warning"
@@ -1147,6 +1173,28 @@ export function SessionView({
         </SessionRail>
       </div>
     </section>
+  )
+}
+
+/**
+ * 「最終活動 3分前」。**1秒ごとに数え直すのはここだけ**にする——区画ごと描き直すと、
+ * 並んだ区画の数だけ毎秒重くなる。
+ */
+function Elapsed({ at }: { at: number }) {
+  const now = useNow()
+  const 字 = formatElapsed(now - at)
+  return (
+    <span className="ops-elapsed">
+      <span aria-hidden />
+      <span
+        data-testid="elapsed"
+        className="text-muted-foreground shrink-0 text-xs"
+        // 語は説明にだけ残す（細かい修正 要件22）。カード側と同じ扱い
+        title={`最終活動 ${字}`}
+      >
+        {字}
+      </span>
+    </span>
   )
 }
 

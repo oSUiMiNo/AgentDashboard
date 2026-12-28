@@ -33,7 +33,7 @@
  * 完結する。配置を選んだ理由そのものなので、右側の横並びには手を入れていない。
  */
 
-import { useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { FilesToggle } from '@/components/ProjectFiles/FilesToggle'
 import { useFilesParts } from '@/components/ProjectFiles/useFilesParts'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
@@ -46,6 +46,7 @@ import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
 import { useRailPanes } from '@/lib/useRailPanes'
+import { useNearPanes } from '@/lib/useNearPanes'
 import { RAIL_LABEL } from '@/lib/railPanes'
 import { useScreenRoot } from '@/lib/screenRoot'
 import { toggleSelect } from '@/stores/selection'
@@ -56,6 +57,52 @@ interface Props {
   host: string
   project: string
 }
+
+/**
+ * 横並びの区画1つ。**`memo` で包む**——どれか1つの中身を作るたびに、並びの全部を
+ * 描き直さない（`bind` と `itemRef` は、並びが変わらない限り同じ物）。
+ */
+const GroupPane = memo(function GroupPane({
+  cardId,
+  body,
+  bind,
+  itemRef,
+  dragging,
+  reordering,
+}: {
+  cardId: string
+  body: boolean
+  bind: ReturnType<typeof useReorder<string>>['bind']
+  itemRef: ReturnType<typeof useReorder<string>>['itemRef']
+  dragging: boolean
+  reordering: boolean
+}) {
+  const rootRef = useMemo(() => itemRef(cardId), [itemRef, cardId])
+  return (
+    <SessionView
+      cardId={cardId}
+      compact
+      body={body}
+      /*
+        **横並びのときだけ掴み手を出す。** 単独のセッション専用画面には
+        並べる相手が1本も無い（設計§3-1）。置き場所は分岐させず、
+        有無だけが変わる
+      */
+      handle={
+        <ReorderHandle
+          kind="card"
+          label="このセッションを掴んで並べ替える"
+          {...bind(cardId)}
+          // 掴まずに離したら選ぶ（設計§4-4 の保険）
+          onTap={() => toggleSelect('card', cardId)}
+        />
+      }
+      rootRef={rootRef}
+      dragging={dragging}
+      reordering={reordering}
+    />
+  )
+})
 
 /**
  * 左パネルを開いているか、の置き場所。
@@ -143,6 +190,8 @@ export function GroupView({ host, project }: Props) {
     掴んでいる指の下で動かすと掴んだものがずれる
   */
   useSnapToFile(railRef, 選んだ回数, reordering)
+  // 見えている区画だけ中身を作る（`DESIGN.md` §63）
+  const built = useNearPanes(railRef, order, reordering)
 
   return (
     <section
@@ -279,25 +328,12 @@ export function GroupView({ host, project }: Props) {
             </p>
           ) : (
             order.map((cardId) => (
-              <SessionView
+              <GroupPane
                 key={cardId}
                 cardId={cardId}
-                compact
-                /*
-                  **横並びのときだけ掴み手を出す。** 単独のセッション専用画面には
-                  並べる相手が1本も無い（設計§3-1）。置き場所は分岐させず、
-                  有無だけが変わる
-                */
-                handle={
-                  <ReorderHandle
-                    kind="card"
-                    label="このセッションを掴んで並べ替える"
-                    {...bind(cardId)}
-                    // 掴まずに離したら選ぶ（設計§4-4 の保険）
-                    onTap={() => toggleSelect('card', cardId)}
-                  />
-                }
-                rootRef={itemRef(cardId)}
+                body={built(cardId)}
+                bind={bind}
+                itemRef={itemRef}
                 dragging={dragging === cardId}
                 reordering={reordering}
               />

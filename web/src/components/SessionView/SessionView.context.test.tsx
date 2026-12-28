@@ -15,7 +15,7 @@ import { settingsFixture } from '@/test/fixtures'
 const 受け取った: unknown[] = []
 
 vi.mock('@/components/TranscriptTree/TranscriptTree', () => ({
-  TranscriptTree: function 受け取るだけ() {
+  TranscriptTree: function Probe() {
     受け取った.push(useOpenSubagent())
     return null
   },
