@@ -216,6 +216,25 @@ async fn 書いた後に取り消した指示は_確定を押し直さない() {
 }
 
 #[tokio::test]
+async fn 見届けの間に端末で矢印上を押したら_確定を押し直さない() {
+    let fake = FakeBox::start("recall", "swallow=100").await;
+    let session = Arc::clone(&fake.session);
+    let sending = tokio::spawn(async move { session.send_instruction("引っ込める指示").await });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fake.count("enter-ignored") == 0 {
+        assert!(Instant::now() < deadline, "確定が届かない");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    fake.session
+        .write_terminal_input(b"\x1b[A")
+        .expect("キーを送れること");
+
+    sending.await.expect("終わること").expect("断りではない");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fake.count("enter-ignored"), 1, "引っ込めた後に押し直した");
+}
+
+#[tokio::test]
 async fn 確認の画面が開いたら_次の指示も確定も書かずに断る() {
     let config = SessionHostConfig {
         input_box_wait_ms: 500,

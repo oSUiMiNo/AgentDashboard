@@ -5734,6 +5734,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "見届けの間に端末で ↑ や Esc を押したときは、確定を押し直さない"
+gate        = "unit"
+tests       = [{ file = "server/crates/session-host-core/tests/session_submit.rs", name = "見届けの間に端末で矢印上を押したら_確定を押し直さない" }]
+breaks_when = "session/mod.rs の write_terminal_input で、引っ込めた回数を数える行を外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "記録への書き込みが遅れているとき、ターンの終わりの知らせだけは、先に積んだ会話の行より後に届く"
 gate        = "unit"
 tests       = [
