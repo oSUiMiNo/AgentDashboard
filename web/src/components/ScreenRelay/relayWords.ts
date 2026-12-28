@@ -434,11 +434,7 @@ function says(screen: ParsedRelay, pattern: RegExp): boolean {
 }
 
 export function isTaskDetail(screen: ParsedRelay): boolean {
-  return (
-    screen.title !== 'Background' &&
-    screen.actions.some((action) => action.key === 'left') &&
-    screen.lines.some((line) => /^\s*Status:\s+(?:running|completed|done|failed|killed|stopped)\b/u.test(line))
-  )
+  return screen.task !== null
 }
 
 export function isQuestion(screen: ParsedRelay): boolean {
@@ -457,6 +453,9 @@ function specialOf(screen: ParsedRelay): Special {
 
 export function windowHead(screen: ParsedRelay): WindowHead {
   const base = { icon: 'list' as const, kind: KIND, warn: false, special: null, known: true, intro: null }
+  if (isTaskDetail(screen)) {
+    return { ...base, known: false, title: screen.title?.replace(/^\p{S}\s+/u, '') ?? RELAY_TITLE }
+  }
   const special = specialOf(screen)
   if (special === 'trust') {
     return {
@@ -497,7 +496,6 @@ export function windowHead(screen: ParsedRelay): WindowHead {
   if (title === 'Rewind' && says(screen, /Restore to the point (before|after) you sent/u)) {
     return { ...base, title: says(screen, /Summarizing\u2026/u) ? '要約しています' : 'どこまで戻しますか？' }
   }
-  if (isTaskDetail(screen)) return { ...base, known: false, title: title ?? RELAY_TITLE }
   const servers = /^(\d+) new MCP servers? found/u.exec(title ?? '')
   if (servers) return { ...base, icon: 'plug', title: `新しい MCP サーバーが${servers[1]}個あります` }
   if (isQuestion(screen)) {

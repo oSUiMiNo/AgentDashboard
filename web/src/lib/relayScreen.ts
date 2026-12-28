@@ -32,7 +32,23 @@ export interface RelayAside {
   answer: string[]
 }
 
+export interface RelayTaskField {
+  name: string
+  at: number
+  from: number
+  rows: string[]
+}
+
+export interface RelayTask {
+  titleLine: number
+  indent: number
+  fields: RelayTaskField[]
+  labelled: boolean
+  output: { start: number; end: number }
+}
+
 export interface ParsedRelay {
+  task: RelayTask | null
   aside: RelayAside | null
   lines: string[]
   offset: number
@@ -85,6 +101,13 @@ const INDENTED_CURSOR = /^\s+❯/u
 const ENDING_VERBS = new Set(['confirm', 'save', 'select', 'resume', 'submit', 'apply'])
 const HEADED = /^↓\s+to\s+navigate\b/iu
 const ENTRY = /^\s*>(?:\s|$)/u
+export const TASK_STATES = 'running|completed|done|failed|killed|stopped'
+const TASK_STATUS = new RegExp(`^\\s*Status:\\s+(?:${TASK_STATES})\\b`, 'u')
+const TASK_FIELD = /^(\s*)([^\s:][^:]{0,40}):\s+(\S.*)$/u
+const TASK_OUTPUT = /^\s*(?:Output|No output yet)\s*$/u
+const TASK_BACK = /(?:^|·)\s*←\s+to\s+go back\b/iu
+const TASK_SECTION = /^\s*(?:Progress|Prompt)\s*$/u
+const TASK_HEAD_LINES = 3
 export const CHECKED = /^\[[✔x×]\]\s+/u
 export const TASK_MARK = /^[●✔✘✗×]\s+/u
 export const UNCHECKED = /^\[ \]\s+/u
@@ -576,8 +599,99 @@ function windowUnderEcho(lines: string[]): number {
   return trimRange(below, 0, footerStart(below)) ? rule + 1 : 0
 }
 
+function taskAt(lines: string[], end: number): RelayTask | null {
+  const blank = (at: number) => at < end && lines[at].trim() === ''
+  let at = 0
+  while (blank(at)) at += 1
+  const titleLine = at
+  while (at < end && at - titleLine < TASK_HEAD_LINES && !blank(at) && !TASK_STATUS.test(lines[at])) at += 1
+  if (at === titleLine || !blank(at)) return null
+  const agent = at - titleLine > 1 && lines[at - 1].includes(' · ')
+  while (blank(at)) at += 1
+  let stop = end
+  while (stop > at && lines[stop - 1].trim() === '') stop -= 1
+  if (at >= end) return null
+  const indent = indentOf(lines[at])
+  if (agent && TASK_SECTION.test(lines[at])) {
+    return { titleLine, indent, fields: [], labelled: false, output: { start: at, end: stop } }
+  }
+  if (!TASK_STATUS.test(lines[at])) return null
+  const status = at
+  const heading = lines.findIndex(
+    (line, row) =>
+      row > status && row < end && lines[row - 1].trim() === '' && indentOf(line) === indent && TASK_OUTPUT.test(line),
+  )
+  const fields: RelayTaskField[] = []
+  for (let row = status; row < (heading < 0 ? end : heading); row += 1) {
+    const found = TASK_FIELD.exec(lines[row])
+    if (found && found[1].length === indent) {
+      fields.push({ name: found[2], at: row, from: lines[row].length - found[3].length, rows: [found[3]] })
+      continue
+    }
+    const last = fields[fields.length - 1]
+    last.rows.push(lines[row].slice(Math.min(indentOf(lines[row]), last.from)))
+  }
+  const labelled = heading >= 0 && lines[heading].trim() === 'Output'
+  let start = heading < 0 ? stop : labelled ? heading + 1 : heading
+  while (start < stop && lines[start].trim() === '') start += 1
+  return { titleLine, indent, fields, labelled, output: { start, end: stop } }
+}
+
+function readTaskDetail(all: string[]): ParsedRelay | null {
+  let size = all.length
+  while (size > 0 && all[size - 1].trim() === '') size -= 1
+  const whole = all.slice(0, size)
+  const footAt = footerStart(whole)
+  const foot = whole.slice(footAt).map((line) => line.trim()).join(' ')
+  if (!TASK_BACK.test(foot)) return null
+  const heads = whole.flatMap((line, at) => (DIALOG_RULE.test(line) || BOUNDARY.test(line) ? [at + 1] : []))
+  for (const offset of [0, ...heads]) {
+    if (offset >= footAt) break
+    const lines = whole.slice(offset)
+    const task = taskAt(lines, footAt - offset)
+    if (!task) continue
+    const named = lines[task.titleLine].trim()
+    const titled = named.length <= TITLE_LIMIT
+    const footer = readFooter(foot, false, false, false)
+    markStaying(footer.actions, false)
+    return {
+      task,
+      aside: null,
+      lines,
+      offset,
+      history: null,
+      title: titled ? named.replace(/[:：]$/u, '') : null,
+      titleLine: titled ? task.titleLine : null,
+      tabs: null,
+      before: [],
+      options: [],
+      cursor: -1,
+      cursorLine: -1,
+      checkbox: false,
+      search: false,
+      entry: -1,
+      slider: null,
+      pressable: [],
+      scrolls: !/[↑↓]|arrow keys/iu.test(foot),
+      above: 0,
+      below: 0,
+      moreAbove: false,
+      moreBelow: false,
+      after: [],
+      adjust: footer.adjust,
+      actions: footer.actions,
+      movement: footer.movement,
+      heading: false,
+      valued: false,
+    }
+  }
+  return null
+}
+
 export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): ParsedRelay {
   const all = text.replace(/\r/g, '').split('\n')
+  const detail = readTaskDetail(all)
+  if (detail) return detail
   const offset = Math.max(all.findLastIndex((line) => BOUNDARY.test(line)) + 1, windowUnderEcho(all))
   const shown = all.slice(offset)
   while (shown.length > 0 && shown[shown.length - 1].trim() === '') shown.pop()
@@ -682,6 +796,7 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   markStaying(footer.actions, valued || tabs !== null)
 
   return {
+    task: null,
     aside,
     lines: shown,
     offset,

@@ -3199,6 +3199,46 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "/tasks でサブエージェントの作業を1つ開いたとき、指示の文は選択肢や行にせず、「止める」は x だけを送る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "サブエージェントの詳細で指示の文が選択肢の行に似ているときも、「止める」は x だけを送る" },
+]
+breaks_when = "直す前の relayScreen.ts などに戻すと落ちる（指示の文が部品として読まれる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "/tasks で作業を1つ開いたとき、出力が番号やカーソルの行に似ていても選択肢にせず、「止める」は x だけを送る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業の出力が番号やカーソルの行に似ているときは、選択肢にせず、「止める」は x だけを送る" },
+]
+breaks_when = "直す前の relayScreen.ts などに戻すと落ちる（出力が選択肢になる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "/tasks で作業を1つ開いたとき、出力に罫線や状態の欄に似た行があっても、カードは落ちず、欄は本物だけを読む"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業の出力に罫線と状態の欄に似た行があるときも、カードは落ちず、欄は本物だけを読む" },
+]
+breaks_when = "直す前の relayScreen.ts・RelayRows.tsx・RelayScreenText.tsx・RelayPanel.tsx・relayWords.ts に戻すと落ちる（欄が読めない）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "/tasks で作業を1つ開いたとき、出力の字下げ・罫線・空行は、端末に出ているとおりに残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業の出力の字下げと中の罫線を、端末に出ているとおりに残すとき" },
+]
+breaks_when = "直す前の relayScreen.ts などに戻すと落ちる（字下げが削られ、罫線の後ろが消える）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "/tasks で裏の作業の窓を開いたとき、端末の英語が残らず、1件の中身は項目と値に分かれ、止める・戻るを押せる"
 gate        = "unit"
 tests       = [
@@ -3206,7 +3246,7 @@ tests       = [
   { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "終わった作業の行も、端末の英語と印を残さず、モデルの名前を分けない" },
   { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業を1つ開いた窓は、項目と値に分け、「閉じる」の下に一覧へ戻るボタンを出す" },
 ]
-breaks_when = "1つずつ当てた：relayWords.ts の「background tasks」の置き換えを消す（一覧の試験が落ちる）／RelayRows.tsx の leadOf を 0 にする・relayScreen.ts の「←」のボタンを外す（どちらも1件の中身の試験が落ちる）"
+breaks_when = "1つずつ当てた：relayWords.ts の「background tasks」の置き換えを消す（一覧の試験が落ちる）／RelayPanel.tsx の screen.task の分岐を外す・relayScreen.ts の「←」のボタンを外す（どちらも1件の中身の試験が落ちる）"
 verified    = true
 
 [[entry]]
@@ -5659,7 +5699,7 @@ gate        = "unit"
 tests       = [
   { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業のコマンドと出力は、状態や時間に似た字があっても訳さず、改行と字下げのまま出す" },
 ]
-breaks_when = "RelayRows.tsx の isTaskDetail の分岐を外して組の表で出す形へ戻すと落ちる"
+breaks_when = "RelayPanel.tsx の screen.task の分岐（RelayTaskDetail を出す所）を外すと落ちる"
 verified    = true
 
 [[entry]]

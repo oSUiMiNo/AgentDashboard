@@ -2,11 +2,10 @@ import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
 import { RunningRing } from '@/components/ui/RunningRing'
 import type { RelaySpan } from '@/lib/protocol'
-import { CHECKED, spansOfLine, TASK_MARK, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
-import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, RelayTaskDetail, isPlainText, pairsOf, qrOf } from './RelayScreenText'
+import { CHECKED, spansOfLine, TASK_MARK, TASK_STATES, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
 import {
   isSettings,
-  isTaskDetail,
   labelOf,
   settingNameOf,
   settingValueOf,
@@ -35,7 +34,7 @@ const SEARCH_HINT = /^(type to search|Search\b.*…)$/iu
 const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
 const RUNNING = /\S\s{2,}running(?= · |$)/u
-const TASK = /\S\s{2,}(?:running|completed|done|failed|killed|stopped)(?= · |$)/u
+const TASK = new RegExp(`\\S\\s{2,}(?:${TASK_STATES})(?= · |$)`, 'u')
 const COLUMNS = /\S\s{2,}\S/u
 
 function textStartOf(line: string): number {
@@ -393,9 +392,6 @@ export function RelayBlocks({
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
     const qr = qrOf(lines)
     if (qr) return <RelayQr key={index} rows={qr} />
-    if (isTaskDetail(screen) && lines.some((line) => /^\s*Status:/u.test(line))) {
-      return <RelayTaskDetail key={index} screen={screen} styled={styled} start={block.start} end={block.end} />
-    }
     const lead = leadOf(lines)
     const table = pairsOf(lines.slice(lead))
     if (table) {
