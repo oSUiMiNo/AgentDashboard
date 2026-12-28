@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionMeta, SessionStatus, TreeNode } from '@/lib/protocol'
 import { applySessionSnapshot, clearSessions, upsertSession } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
-import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
+import { appendNodes, clearAllTranscripts, updateFoldStatus } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { settingsFixture } from '@/test/fixtures'
 import { TranscriptTree } from './TranscriptTree'
@@ -130,6 +130,7 @@ describe('実行中の物に付く、回る輪', () => {
   async function 道具を置く(status: SessionStatus, result: 'pending' | 'ok') {
     applySessionSnapshot([meta(status)])
     appendNodes(CARD, [行('a1'), ツール(result)])
+    updateFoldStatus(CARD, status, 0)
     render(<TranscriptTree cardId={CARD} />)
     await waitFor(() => expect(document.querySelector('[data-kind="activity"]')).not.toBeNull())
     return document.querySelector<HTMLElement>('[data-kind="activity"]')!
@@ -151,6 +152,7 @@ describe('実行中の物に付く、回る輪', () => {
     expect(document.querySelector('.running-ring')).toBeNull()
     act(() => {
       upsertSession(meta({ kind: 'working' }))
+      updateFoldStatus(CARD, { kind: 'working' }, 0)
       appendNodes(CARD, [ツール('ok')])
     })
     await waitFor(() => expect(document.body).not.toHaveTextContent('承認待ち'))

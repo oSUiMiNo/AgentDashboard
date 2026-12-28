@@ -201,8 +201,8 @@
 }
 
 /* 動いている物の印は、PJT のタブでも会話の中でも同じ輪（`components/ui/RunningRing.tsx`） */
-.mark-ring,
-.running-ring {
+.running-ring,
+.mark-ring {
   --ring-ink: var(--accent-solid);
   box-sizing: border-box;
   width: 11px;

@@ -3261,7 +3261,7 @@ tests       = [
   { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "閉じているときは、いま動いているモデルを版まで出す" },
 ]
 breaks_when = "models.ts の runningModelName の `return given` を `return withoutFamilyVersion(given)` に変え、nameFromId を通さない"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3453,7 +3453,7 @@ tests       = [
   { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "動いているモデルとエフォートを、一覧の行と中身の見出しの両方に出す" },
 ]
 breaks_when = "SubagentSheet.tsx の Facts から subagent-model の要素を外す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -3662,7 +3662,7 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "許可を待っている間と、終わった後は輪を出さない" },
 ]
 breaks_when = "TranscriptRow.tsx の RunningMark が、状態を見ずにいつも `<RunningRing>` を返し、ActivityHeader の `row.running &&` を外す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4617,7 +4617,7 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す" },
 ]
 breaks_when = "TranscriptRow.tsx の queuedImageItemsOf が、いつも空を返すようにする"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
