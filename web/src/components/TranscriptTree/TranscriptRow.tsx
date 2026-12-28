@@ -1563,7 +1563,7 @@ function ToolCallBody({
       {ask && <AskAnswerBody node={node} />}
       {!ask && (
       <div className="record-scope">
-        <ToolPartHeading name="入力" copyLabel="入力をコピー" testId="copy-tool-input" text={toolInputCopyOf(input)} />
+        <ToolPartHeading name="入力" copyLabel="入力をコピー" testId="copy-tool-input" text={toolInputCopyOf(node.name, input)} />
         {showsAsFields(input) ? (
           <div className="max-h-64 overflow-auto">
             <RecordFields value={input} />
