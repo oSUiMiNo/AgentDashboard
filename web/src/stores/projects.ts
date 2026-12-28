@@ -17,6 +17,7 @@
 import { useSyncExternalStore } from 'react'
 import { kindOf } from '@/lib/path'
 import type { ProjectKind, ProjectView } from '@/lib/protocol'
+import { applyProjectGroups, fetchPjtGroups } from '@/stores/projectGroups'
 
 /** 利用者が並べた順（`position`）のまま持つ（並べ替え設計§2-3）。 */
 let projects: ProjectView[] = []
@@ -70,12 +71,21 @@ function settleProjects() {
  * 値は自然に詰まる。ここは値の大小しか見ないので、符号を気にしなくてよい。
  */
 export function upsertProject(project: ProjectView) {
-  const at = projects.findIndex((entry) => entry.id === project.id)
-  const next =
-    at < 0
-      ? [...projects, project]
-      : projects.map((entry) => (entry.id === project.id ? project : entry))
-  projects = [...next].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  upsertProjects([project])
+}
+
+/** 何枚かをまとめて取り込む（`project_groups` の便）。知らせは1回だけ。 */
+export function upsertProjects(list: readonly ProjectView[]) {
+  if (list.length === 0) {
+    return
+  }
+  const byId = new Map(projects.map((entry) => [entry.id, entry]))
+  for (const project of list) {
+    byId.set(project.id, project)
+  }
+  projects = [...byId.values()].sort(
+    (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+  )
   notify()
 }
 
@@ -148,15 +158,24 @@ export function hasProject(host: string, path: string, kind?: ProjectKind): bool
   )
 }
 
-/** サーバから枠の一覧を取り直す。 */
+/**
+ * サーバから枠とグループの一覧を取り直す。
+ *
+ * **両方そろってから、続けて取り込む。** 片方だけ先に入ると、空のグループと
+ * グループなしの枠が一瞬描かれる。
+ */
 export async function loadProjects(): Promise<void> {
   try {
-    const response = await fetch('/api/projects')
-    if (!response.ok) {
+    const [response, groups] = await Promise.all([fetch('/api/projects'), fetchPjtGroups()])
+    const list = response.ok ? ((await response.json()) as ProjectView[]) : null
+    if (groups !== null) {
+      applyProjectGroups(groups)
+    }
+    if (list === null) {
       settleProjects()
       return
     }
-    applyProjectSnapshot((await response.json()) as ProjectView[])
+    applyProjectSnapshot(list)
   } catch {
     // 読めなくても画面は出す。枠が無い状態＝カードから逆算した箱だけが並ぶ
     settleProjects()

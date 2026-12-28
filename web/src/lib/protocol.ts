@@ -974,6 +974,11 @@ export type ServerMessage =
   | { t: 'selfheal'; phase: SelfhealPhase; detail: string | null }
   | { t: 'project_upsert'; project: ProjectView }
   | { t: 'project_removed'; project_id: string }
+  /**
+   * グループの一覧を丸ごと。**あわせて変わった枠も同じ1通で運ぶ**（別々の便だと、
+   * 所属が食い違う途中の姿を描く）。`projects` は上書き・追加で、載っていない枠は消えない。
+   */
+  | { t: 'project_groups'; groups: ProjectGroupView[]; projects?: ProjectView[] }
   | { t: 'notice_created'; notice: NoticeView; unread_count: number }
   | { t: 'notice_read'; read_at: number; unread_count: number }
   /**
@@ -1084,6 +1089,16 @@ export interface ProjectView {
    */
   position: number
   kind: ProjectKind
+  /** 入っているグループ。欄が無ければグループなし */
+  group_id?: string
+}
+
+/** PJT のグループ1つ。中身は持たない（どの枠が入るかは [`ProjectView.group_id`]）。 */
+export interface ProjectGroupView {
+  id: string
+  name: string
+  /** グループの並び。小さいほうが先 */
+  position: number
 }
 
 export type ProjectKind = 'project' | 'harness'

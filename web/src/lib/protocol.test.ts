@@ -433,6 +433,35 @@ describe('サーバと同じ JSON になること', () => {
     )
   })
 
+  it('グループの便は Rust と同じ綴りで往復する', () => {
+    // 綴りは `protocol/src/ws.rs` の「グループの便は決まった綴りで線に乗る」と対
+    const id = '00000000-0000-0000-0000-000000000000'
+    const group = { id, name: '仕事', position: 1 }
+    const only: ServerMessage = { t: 'project_groups', groups: [group] }
+    expect(JSON.stringify(only)).toBe(
+      `{"t":"project_groups","groups":[{"id":"${id}","name":"仕事","position":1}]}`,
+    )
+
+    const withProjects: ServerMessage = {
+      t: 'project_groups',
+      groups: [group],
+      projects: [
+        {
+          id,
+          host: 'local',
+          path: '/home/example/dev/app',
+          created_at: 1,
+          position: 0,
+          kind: 'project',
+          group_id: id,
+        },
+      ],
+    }
+    expect(JSON.stringify(withProjects)).toBe(
+      `{"t":"project_groups","groups":[{"id":"${id}","name":"仕事","position":1}],"projects":[{"id":"${id}","host":"local","path":"/home/example/dev/app","created_at":1,"position":0,"kind":"project","group_id":"${id}"}]}`,
+    )
+  })
+
   it('send_input', () => {
     const message: ClientMessage = {
       t: 'send_input',

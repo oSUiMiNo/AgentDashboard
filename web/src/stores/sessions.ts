@@ -58,6 +58,8 @@ export interface ProjectGrouping {
    * 「×」も出さない。そちらはカードが全部無くなれば自然に消える。
    */
   projectId?: string
+  /** 入っているグループ（`stores/projectGroups`）。無ければグループなし */
+  groupId?: string
   kind: ProjectKind
   /** その箱のカードID（作成順） */
   cards: CardId[]
@@ -314,6 +316,7 @@ function rebuildGroups() {
       host: project.host,
       project: project.path,
       projectId: project.id,
+      groupId: project.group_id,
       kind,
       cards: [],
     })
