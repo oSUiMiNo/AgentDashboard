@@ -260,7 +260,7 @@ async fn 書いた後に取り消した指示は_確定を押し直さない() {
 
     assert_eq!(
         sending.await.expect("終わること").expect("断りではない"),
-        Delivery::Written
+        Delivery::Cancelled
     );
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(fake.count("enter-ignored"), 1, "取り消した後に押し直した");

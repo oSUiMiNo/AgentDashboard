@@ -2551,14 +2551,14 @@ impl Session {
         attachments: &[String],
         after_submit: &(dyn Fn() + Sync),
         op: Option<OpId>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Delivery> {
         let taken_back = self.taken_back.load(Ordering::SeqCst);
         let before = self.box_after_submit(text, attachments);
         self.write_input(input::SUBMIT.as_bytes())?;
         after_submit();
         if before == BoxAfterSubmit::Hidden {
             tracing::debug!(card_id = %self.card_id, "入力欄の無い画面への確定なので、見届けません");
-            return Ok(());
+            return Ok(Delivery::Written);
         }
         let started = tokio::time::Instant::now();
         let mut seen_left = before == BoxAfterSubmit::Left;
@@ -2566,6 +2566,7 @@ impl Session {
         let mut left_since = None;
         let mut away_since = None;
         let mut away = 0;
+        let mut accepted = false;
         loop {
             tokio::time::sleep(CONFIRM_STEP).await;
             if matches!(self.status(), SessionStatus::Ended { .. }) {
@@ -2574,6 +2575,7 @@ impl Session {
             match self.box_after_submit(text, attachments) {
                 BoxAfterSubmit::Gone | BoxAfterSubmit::Hidden => {
                     left_since = None;
+                    accepted = true;
                     away += 1;
                     let since = *away_since.get_or_insert_with(tokio::time::Instant::now);
                     if (seen_left && away >= SUBMIT_AWAY_POLLS)
@@ -2595,8 +2597,13 @@ impl Session {
                             card_id = %self.card_id,
                             pressed,
                             waited_ms,
+                            accepted,
                             "取り消されたので、確定を押し直さずに終えます"
                         );
+                        // 一度でも文が入力欄から消えていれば届いている（端末の ↑ で呼び戻された文が見えている）
+                        if !accepted {
+                            return Ok(Delivery::Cancelled);
+                        }
                         break;
                     }
                     if pressed == SUBMIT_RETRIES {
@@ -2627,7 +2634,7 @@ impl Session {
             waited_ms = started.elapsed().as_millis() as u64,
             "確定の後の見届けを終えました"
         );
-        Ok(())
+        Ok(Delivery::Written)
     }
 
     /// 端末へキーを送り、**送れなかったことだけ**を残す（設計§10-3）。
@@ -2792,9 +2799,9 @@ impl Session {
             }
             let paths = pieces.into_iter().flat_map(input::Piece::into_paths);
             self.note_sent_images(text, paths.collect());
-            self.submit_and_watch(text, attachments, after_submit, op)
-                .await?;
-            return Ok(Delivery::Written);
+            return self
+                .submit_and_watch(text, attachments, after_submit, op)
+                .await;
         }
         let (body, submit) = input::encode_parts_with(text, attachments);
         // 印を数えるのは**書いたあとに届いたぶんだけ**にする。末尾から探すと、前回の
@@ -2837,8 +2844,7 @@ impl Session {
         }
         self.note_sent_images(text, attachments.to_vec());
         self.submit_and_watch(text, attachments, after_submit, op)
-            .await?;
-        Ok(Delivery::Written)
+            .await
     }
 
     /// 本文を書いてから確定するまでに取り消されていたら、書いた文を消す（確定は書かない）

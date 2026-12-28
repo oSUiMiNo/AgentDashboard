@@ -169,6 +169,7 @@ import {
   useUploading,
   waitingImagesOf,
   whenSent,
+  whenTooLate,
   type Outgoing,
 } from '@/stores/outbox'
 import { dropSentEcho, dropSentEchoesOf, sentEchoesOf, type SentEcho } from '@/stores/sentEcho'
@@ -482,11 +483,25 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (held.読まれた && 経路 !== 'Esc') {
       return false
     }
+    const 待たせている = 作業の後ろに居る(held)
     控えを捨てる()
     // 押したあとに書き始めた文は消さず、その後ろへつないで戻す。戻さないと、出していた
     // 吹き出しごと送った文が消える
     const { item } = held
+    const 戻す前 = 下書きの今.current
     下書きへつなぐ(item.draft)
+    const 戻した後 = 下書きの今.current
+    if (経路 === '↑' && !待たせている) {
+      whenTooLate(item.op, () => {
+        // 書き足していなければ、戻した文を引っ込める。残すと、同じ指示を二重に送る
+        if (!片付いた.current && 下書きの今.current === 戻した後) {
+          下書きの今.current = 戻す前
+          setText(戻す前)
+          setAttachments((now) => now.filter((one) => !item.attachments.includes(one)))
+        }
+        pushCardNotice(cardId, '取り消す前に、Claude へ届いていました', 'send_input')
+      })
+    }
     絵を戻す(item.attachments)
     取り消す(item)
     if (item.echo !== null) dropSentEcho(item.echo)

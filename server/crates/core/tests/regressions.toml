@@ -3452,6 +3452,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "↑ で戻した指示が、行き違いで先に端末へ届いていたら、入力欄へ戻した文を引っ込めて知らせる（同じ指示を二重に送らせない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "↑ で戻した指示が、先に端末へ届いていたら、戻した文を引っ込めて知らせる" },
+]
+breaks_when = "Composer.tsx の 控えを戻す から whenTooLate の呼び出しを外すと、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "↑ で戻した文を送り直した後に取り消すときは、その文が入力欄へ戻る"
 gate        = "unit"
 tests       = [

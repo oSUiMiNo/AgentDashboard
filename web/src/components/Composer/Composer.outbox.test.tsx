@@ -11,6 +11,7 @@ import * as terminalBridge from '@/lib/terminalBridge'
 import { resetUnreadSends } from '@/lib/unreadSends'
 import { isSendFull, resetOutbox, SENT_LIMIT } from '@/stores/outbox'
 import { SENT_ECHO_STALE_MS, sentEchoesOf } from '@/stores/sentEcho'
+import * as sessions from '@/stores/sessions'
 import { clearSessions, patchSessionRelay, upsertSession } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useSettingsStore } from '@/stores/settings'
@@ -195,6 +196,18 @@ describe('送った1件は、番号で戻す・取り消す', () => {
     expect(欄().value).toBe('取り消す')
     断る(0)
     expect(欄().value).toBe('取り消す')
+  })
+
+  it('↑ で戻した指示が、先に端末へ届いていたら、戻した文を引っ込めて知らせる', () => {
+    const 知らせ = vi.spyOn(sessions, 'pushCardNotice')
+    置く()
+    送る('もう届いている')
+    const { op } = 便('send_input')[0]!
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
+    expect(欄().value).toBe('もう届いている')
+    届く({ t: 'input_sent', card_id: CARD, op })
+    expect(欄().value).toBe('')
+    expect(知らせ).toHaveBeenCalledWith(CARD, '取り消す前に、Claude へ届いていました', 'send_input')
   })
 
   it('端末が受け取った後の ↑ は、取り消したように見せない（文は履歴として出る）', () => {

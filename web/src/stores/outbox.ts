@@ -30,10 +30,12 @@ export interface Outgoing {
 export const SENT_LIMIT = 20
 /** セッションの終わりの知らせと、送信の断りはどちらが先に届くか決まっていない */
 export const ENDED_GRACE_MS = 10_000
+const TOO_LATE_MS = 15_000
 
 const items = new Map<string, Outgoing>()
 const returned = new Set<(item: Outgoing) => void>()
 const listeners = new Set<() => void>()
+const tooLate = new Map<string, () => void>()
 const waiting = new Map<CardId, readonly Attachment[]>()
 const waitingOwners = new Map<CardId, object>()
 const NONE: readonly Attachment[] = []
@@ -102,8 +104,17 @@ export function whenSent(op: string, then: () => void): boolean {
   return true
 }
 
+/** 取り消した1件が、先に端末へ届いていたら呼ぶ */
+export function whenTooLate(op: string, then: () => void): void {
+  tooLate.set(op, then)
+  setTimeout(() => tooLate.delete(op), TOO_LATE_MS)
+}
+
 export function sentOutgoing(op: string): void {
   dropOutgoing(op)?.afterSent?.()
+  const then = tooLate.get(op)
+  tooLate.delete(op)
+  then?.()
 }
 
 export function dropOutgoing(op: string): Outgoing | undefined {
@@ -192,6 +203,7 @@ export function useUploading(cardId: CardId): boolean {
 }
 
 export function resetOutbox(): void {
+  tooLate.clear()
   for (const op of [...items.keys()]) dropOutgoing(op)
   for (const cardId of [...waiting.keys()]) keepWaiting(cardId, NONE)
 }
