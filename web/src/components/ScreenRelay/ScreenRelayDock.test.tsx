@@ -23,6 +23,7 @@ import {
   dismissRewindOutcome,
   markRewindRunning,
   resetRewindViews,
+  settleRelayRewind,
 } from '@/stores/rewind'
 import { useWsStore } from '@/stores/ws'
 import { resetDockKeys } from '@/lib/dockKeys'
@@ -1666,6 +1667,20 @@ describe('巻き戻しの確かめの窓', () => {
     act(() => patchSessionRelay(CARD, live(base.replace(line, 'Something unusual happens to the code.'), { rev: 3 })))
     await waitFor(() => expect(screen.getByTestId('relay-rewind')).toHaveTextContent('Something unusual happens to the code.'))
     expect(screen.queryByTestId('relay-screen')).toBeNull()
+  })
+
+  it.each([
+    ['会話だけを戻す', '2\\. Restore conversation', '会話を、その発言の前の状態へ巻き戻しました'],
+    ['ここから先を要約する', '4\\. Summarize from here', null],
+  ])('「%s」を決めて窓が消えたとき、会話を戻したときだけ知らせる', async (label, name, message) => {
+    await show(live(fixture('v2.1.353/screens/rewind-options-edit.txt')))
+    const row = () => rows().find((one) => one.textContent?.includes(label))!
+    fireEvent.click(row())
+    fireEvent.click(row())
+    expect(sent().at(-1)).toMatch(new RegExp(`^decide@\\d+:${name}$`, 'u'))
+    act(() => settleRelayRewind(CARD))
+    if (message === null) expect(screen.queryByTestId('rewind-outcome')).toBeNull()
+    else expect(screen.getByTestId('rewind-outcome-message')).toHaveTextContent(message)
   })
 
   it('要約の途中は「要約しています」と、やめるボタン', async () => {

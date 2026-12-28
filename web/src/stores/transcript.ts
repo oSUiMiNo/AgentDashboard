@@ -27,7 +27,7 @@ import { diffForTool } from '@/lib/diff'
 import { deriveSubagents, type SubagentEntry } from '@/lib/subagents'
 import { isReportRow, readableNodes } from '@/lib/readableNodes'
 import { fetchSubagentRoster } from '@/lib/subagentApi'
-import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
+import { computeRewindTargets, isHumanPrompt, quotes, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, rewoundIdsOf } from '@/lib/rewound'
 import { sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { sameSentText } from '@/lib/sentText'
@@ -1917,6 +1917,27 @@ export function withdrawSent(cardId: CardId, text: string) {
 
 export function getRewindTargets(cardId: CardId): ReadonlyMap<NodeId, RewindTargetInfo> {
   return rewindTargetsOf(cardId)
+}
+
+export function quotedRewindTarget(
+  cardId: CardId,
+  quote: string,
+  ago: { seconds: number; unit: number } | null,
+): RewindTargetInfo | undefined {
+  const byId = cards.get(cardId)?.byId
+  if (byId === undefined) {
+    return undefined
+  }
+  const now = Date.now() / 1000
+  const off = (info: RewindTargetInfo) =>
+    ago === null ? 0 : Math.max(0, Math.abs(now - (byId.get(info.nodeId)?.ts ?? 0) - ago.seconds) - ago.unit)
+  let found: RewindTargetInfo | undefined
+  for (const info of rewindTargetsOf(cardId).values()) {
+    if (quotes(quote, info.text) && (found === undefined || off(info) <= off(found))) {
+      found = info
+    }
+  }
+  return found
 }
 
 export function useRewindTarget(cardId: CardId, nodeId: NodeId): RewindTargetInfo | undefined {

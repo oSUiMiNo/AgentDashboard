@@ -73,7 +73,7 @@ import {
   outboxHeard,
   settlePrompt,
 } from '@/stores/promptOutbox'
-import { applyRewindOutcome } from '@/stores/rewind'
+import { applyRewindOutcome, settleRelayRewind } from '@/stores/rewind'
 import { useSettingsStore } from '@/stores/settings'
 import {
   applySessionSnapshot,
@@ -1051,6 +1051,7 @@ function handleJson(raw: string, set: SetState) {
     case 'screen_relay':
       // **`prompt` と同じ。** 消える向き（`relay: null`）も運ぶ
       patchSessionRelay(message.card_id, message.relay)
+      if (message.relay === null) settleRelayRewind(message.card_id)
       break
     case 'prompt_result':
       applyOutboxResult(message.op, message.ok, message.message)

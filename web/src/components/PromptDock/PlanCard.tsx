@@ -2,7 +2,7 @@ import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair } from '@/components/DecisionCard/DecisionPair'
-import { walkPair } from '@/components/DecisionCard/pairWalk'
+import { subsBelow, walkPair } from '@/components/DecisionCard/pairWalk'
 import { REHYPE_PLUGINS, REMARK_PLUGINS } from '@/lib/markdown'
 import type { PromptAnswer } from '@/lib/protocol'
 import {
@@ -58,7 +58,7 @@ export function PlanCard({ prompt, restore, refusal, gate, onAnswer }: CardProps
       openRevise('key')
       return true
     }
-    const next = walkPair(choice, key, { yes: 1, no: 0 })
+    const next = walkPair(choice, key, { yes: 1, no: 0 }, () => subsBelow(panel.current))
     if (!next) return false
     setMoved(next)
     return true

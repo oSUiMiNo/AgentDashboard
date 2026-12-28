@@ -7,8 +7,12 @@ import {
   applyRewindOutcome,
   dismissRewindOutcome,
   getRewindView,
+  RELAY_REWIND_WAIT_MS,
   markRewindRunning,
+  noteRelayRewind,
+  relayRewindAction,
   resetRewindViews,
+  settleRelayRewind,
 } from './rewind'
 import { appendNodes, clearAllTranscripts, getRewindTargets } from './transcript'
 
@@ -117,6 +121,86 @@ describe('巻き戻しの実行中と結果', () => {
     applyRewindOutcome(CARD, outcome())
     vi.advanceTimersByTime(REWIND_RESULT_WAIT_MS + 1)
     expect(getRewindView(CARD).outcome?.message).toBe('巻き戻しました')
+  })
+})
+
+describe('ターミナルの一覧（/rewind）から巻き戻したとき', () => {
+  const now = 1_800_000_000
+  const said = (id: string, text: string, ago: number): TreeNode => ({
+    id,
+    parent: null,
+    ts: now - ago,
+    branch: 0,
+    node: { kind: 'user_message', text },
+  })
+  const seconds = (value: number) => ({ seconds: value, unit: 1 })
+  const load = (nodes: TreeNode[]) => {
+    vi.setSystemTime(now * 1000)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0)
+      return 0
+    })
+    appendNodes(CARD, nodes)
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('窓が消えたら、選んだ発言から後ろを外し、本文を入力欄へ戻して知らせる', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    load([said('a', 'いちご', 60), said('b', 'みかんを　剥いて\n食べる', 20)])
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['a', 'b'])
+    noteRelayRewind(CARD, { action: 'restore_conversation', quote: 'みかんを　剥いて\n食べる', ago: seconds(20) })
+    expect(getRewindView(CARD).outcome).toBeNull()
+    settleRelayRewind(CARD)
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['a'])
+    expect(restore).toHaveBeenCalledWith(CARD, 'みかんを　剥いて\n食べる')
+    expect(getRewindView(CARD)).toMatchObject({ running: false, rewoundText: 'restored', outcome: { ok: true, message: '会話を、その発言の前の状態へ巻き戻しました' } })
+  })
+
+  it('同じ文の発言がいくつもあれば、窓に出ていた「◯分前」に合う物を選ぶ', () => {
+    vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    load([said('a', '続けて', 600), said('b', '続けて', 185), said('c', '続けて', 30)])
+    noteRelayRewind(CARD, { action: 'restore_both', quote: '続けて', ago: { seconds: 180, unit: 60 } })
+    settleRelayRewind(CARD)
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['a'])
+    expect(getRewindView(CARD).outcome?.message).toContain('会話とコード')
+  })
+
+  it('途中で切れた引用でも元の発言を見つけ、全文を戻す', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    load([said('a', '長い指示の始まりから終わりまで', 20)])
+    noteRelayRewind(CARD, { action: 'restore_conversation', quote: '長い指示の始まり…', ago: seconds(20) })
+    settleRelayRewind(CARD)
+    expect(restore).toHaveBeenCalledWith(CARD, '長い指示の始まりから終わりまで')
+  })
+
+  it('会話の記録に無い発言なら、行は外さず、読めた本文だけを戻す', () => {
+    const restore = vi.spyOn(bridge, 'requestRewoundTextRestore').mockReturnValue('restored')
+    load([said('a', 'いちご', 60)])
+    noteRelayRewind(CARD, { action: 'restore_conversation', quote: 'ぶどう', ago: seconds(20) })
+    settleRelayRewind(CARD)
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['a'])
+    expect(restore).toHaveBeenCalledWith(CARD, 'ぶどう')
+  })
+
+  it('選んだ後に別のキーを押した・時間が経ちすぎた・何も選んでいないときは、何もしない', () => {
+    load([said('a', 'いちご', 60)])
+    const chosen = { action: 'restore_conversation', quote: 'いちご', ago: seconds(60) } as const
+    noteRelayRewind(CARD, chosen)
+    noteRelayRewind(CARD, null)
+    settleRelayRewind(CARD)
+    noteRelayRewind(CARD, chosen)
+    vi.advanceTimersByTime(RELAY_REWIND_WAIT_MS + 1)
+    settleRelayRewind(CARD)
+    settleRelayRewind(CARD)
+    expect(getRewindView(CARD).outcome).toBeNull()
+    expect([...getRewindTargets(CARD).keys()]).toEqual(['a'])
+  })
+
+  it('会話を戻す2つの選択肢だけを拾う', () => {
+    expect(relayRewindAction('Restore code and conversation')).toBe('restore_both')
+    expect(relayRewindAction('Restore conversation')).toBe('restore_conversation')
+    for (const name of ['Restore code', 'Summarize from here', 'Never mind']) expect(relayRewindAction(name)).toBeNull()
   })
 })
 

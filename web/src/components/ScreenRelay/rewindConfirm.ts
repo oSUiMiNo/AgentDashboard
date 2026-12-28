@@ -10,6 +10,7 @@ export interface RewindOutcomeLine {
 export interface RewindConfirm {
   quote: string
   when: string | null
+  ago: { seconds: number; unit: number } | null
   outcomes: RewindOutcomeLine[]
   warning: { title: string; detail?: string } | null
 }
@@ -18,6 +19,7 @@ const INTRO = /Restore to the point (?:before|after) you sent/u
 const QUOTED = /^\s*\u2502 ?/u
 const WHEN = /^\((\d+)([smhdw]) ago\)$/u
 const UNITS: Record<string, string> = { s: '秒', m: '分', h: '時間', d: '日', w: '週間' }
+const SECONDS: Record<string, number> = { s: 1, m: 60, h: 3_600, d: 86_400, w: 604_800 }
 const SENTENCE = /(?<=\.)\s+(?=[A-Z])/u
 
 function joinedParagraph(lines: string[], width: number): string[] {
@@ -86,6 +88,7 @@ export function readRewindConfirm(screen: ParsedRelay, text: string): RewindConf
   return {
     quote: unwrapped(rows, width - 4).join('\n').trim(),
     when: age ? `${age[1]}${UNITS[age[2]]}前` : null,
+    ago: age ? { seconds: Number(age[1]) * SECONDS[age[2]], unit: SECONDS[age[2]] } : null,
     outcomes: joinedParagraph(body, width).map(outcomeOf),
     warning: warningOf(joinedParagraph(after, width)),
   }

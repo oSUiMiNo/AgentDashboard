@@ -37,6 +37,23 @@ describe('大きい2つのボタンの歩き方', () => {
     expect(walkPair(null, 'right', subs)).toEqual(at('no'))
   })
 
+  it('小さい選択肢が2つのボタンの下に並ぶ幅では、どちらのボタンからも ↓ で下へ、↑ で上のボタンへ戻る', () => {
+    const one = { yes: 2, no: 0 }
+    const below = () => true
+    expect(walkPair(at('yes'), 'down', one, below)).toEqual(at('yes', 0))
+    expect(walkPair(at('no'), 'down', one, below)).toEqual(at('yes', 0))
+    expect(walkPair(at('yes', 0), 'down', one, below)).toEqual(at('yes', 1))
+    expect(walkPair(at('yes', 1), 'down', one, below)).toEqual(at('yes', 1))
+    expect(walkPair(at('yes', 0), 'up', one, below)).toEqual(at('yes'))
+    expect(walkPair(at('no'), 'up', one, below)).toEqual(at('no'))
+    expect(walkPair(at('yes'), 'down', { yes: 0, no: 1 }, below)).toEqual(at('no', 0))
+    expect(walkPair(at('no'), 'down', { yes: 0, no: 0 }, below)).toEqual(at('no'))
+  })
+
+  it('両側に小さい選択肢があれば、狭い幅でも左から順に通る', () => {
+    expect(walkPair(at('yes', 1), 'down', subs, () => true)).toEqual(at('no'))
+  })
+
   it('矢印ではないキーは null', () => {
     expect(walkPair(at('yes'), 'enter', subs)).toBeNull()
   })

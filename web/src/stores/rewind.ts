@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { requestRewoundTextRestore } from '@/lib/composerBridge'
 import { withoutSentMarks } from '@/lib/inlineImages'
 import type { CardId, NodeId, RewindAction, RewindOutcome } from '@/lib/protocol'
-import { markRewoundPending, sentImageNumbers } from '@/stores/transcript'
+import { markRewoundPending, quotedRewindTarget, sentImageNumbers } from '@/stores/transcript'
 
 export const REWIND_RESULT_WAIT_MS = 210_000
 
@@ -22,6 +22,25 @@ export interface RewindScope {
   nodeId: NodeId
 }
 
+export interface RelayRewind {
+  action: RewindAction
+  quote: string
+  ago: { seconds: number; unit: number } | null
+}
+
+export const RELAY_REWIND_WAIT_MS = 30_000
+
+const RELAY_ACTIONS: Record<string, { action: RewindAction; message: string }> = {
+  'Restore code and conversation': {
+    action: 'restore_both',
+    message: '会話とコードを、その発言の前の状態へ巻き戻しました',
+  },
+  'Restore conversation': {
+    action: 'restore_conversation',
+    message: '会話を、その発言の前の状態へ巻き戻しました',
+  },
+}
+
 const CONVERSATION_ACTIONS: ReadonlySet<RewindAction> = new Set(['restore_both', 'restore_conversation'])
 
 const IDLE: RewindView = { running: false, outcome: null, rewoundText: 'none' }
@@ -32,6 +51,7 @@ const ops = new Map<CardId, string>()
 const scopes = new Map<CardId, RewindScope>()
 const timers = new Map<CardId, ReturnType<typeof setTimeout>>()
 const listeners = new Map<CardId, Set<() => void>>()
+const relayed = new Map<CardId, RelayRewind & { at: number }>()
 
 function notify(cardId: CardId) {
   for (const listener of listeners.get(cardId) ?? []) {
@@ -130,6 +150,39 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome, answe
   exactTexts.delete(cardId)
   const scope = scopes.get(cardId)
   scopes.delete(cardId)
+  finish(cardId, outcome, exact, scope)
+}
+
+export function relayRewindAction(option: string): RewindAction | null {
+  return RELAY_ACTIONS[option]?.action ?? null
+}
+
+export function noteRelayRewind(cardId: CardId, chosen: RelayRewind | null) {
+  if (chosen === null) {
+    relayed.delete(cardId)
+  } else {
+    relayed.set(cardId, { ...chosen, at: performance.now() })
+  }
+}
+
+export function settleRelayRewind(cardId: CardId) {
+  const chosen = relayed.get(cardId)
+  relayed.delete(cardId)
+  if (chosen === undefined || performance.now() - chosen.at > RELAY_REWIND_WAIT_MS) {
+    return
+  }
+  const target = quotedRewindTarget(cardId, chosen.quote, chosen.ago)
+  const message = Object.values(RELAY_ACTIONS).find((entry) => entry.action === chosen.action)!.message
+  clearTimer(cardId)
+  finish(
+    cardId,
+    { ok: true, message, restored_text: target?.text ?? (chosen.quote.endsWith('…') ? null : chosen.quote), stopped_screen: null },
+    undefined,
+    target === undefined ? undefined : { action: chosen.action, nodeId: target.nodeId },
+  )
+}
+
+function finish(cardId: CardId, outcome: RewindOutcome, exact: string | undefined, scope: RewindScope | undefined) {
   let rewoundText: RewoundTextState = 'none'
   let shown = outcome
   if (outcome.ok && outcome.restored_text !== null && outcome.restored_text !== '') {
@@ -177,5 +230,6 @@ export function resetRewindViews() {
   exactTexts.clear()
   ops.clear()
   scopes.clear()
+  relayed.clear()
   views.clear()
 }

@@ -1251,6 +1251,7 @@ button.decision-path:hover {
 
   .decision-pair {
     column-gap: 0.5rem;
+    --subs-below: 1;
   }
 
   .decision-sub {

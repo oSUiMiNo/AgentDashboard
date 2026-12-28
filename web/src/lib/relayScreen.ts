@@ -277,7 +277,10 @@ function plainOptions(range: Range, anchor: number): RelayOption[] {
   const table = chosen.flat().some((at) => /\S\s{2,}\S/u.test(range.lines[at].slice(textColumn(range.lines[at]))))
   if (table) return []
 
-  const grouped = chosen.length > 1 && chosen.every((lines) => lines.length > 1)
+  const grouped =
+    chosen.length > 1 &&
+    chosen.some((lines) => lines.length > 1) &&
+    chosen.every((lines) => lines.length > 1 || pickOf(range.lines[lines[0]]) === '(current)')
   const options: RelayOption[] = []
   const start = (at: number) => {
     const line = range.lines[at]

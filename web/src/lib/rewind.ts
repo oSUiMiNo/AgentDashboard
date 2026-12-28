@@ -96,6 +96,13 @@ export function headsMatch(menuText: string, second: string): boolean {
   return true
 }
 
+export function quotes(quote: string, text: string): boolean {
+  const cut = /…\s*$/u.test(quote)
+  const shown = quote.replace(/…\s*$/u, '').replace(/\s+/gu, '')
+  const whole = text.replace(/\s+/gu, '')
+  return shown !== '' && (cut ? whole.startsWith(shown) : whole === shown)
+}
+
 function headBucket(head: string): string {
   return Array.from(collapseSpaces(head)).slice(0, HEADS_BUCKET_CHARS).join('')
 }

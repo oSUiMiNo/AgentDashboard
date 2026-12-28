@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DecisionCard } from '@/components/DecisionCard/DecisionCard'
 import { DecisionPair, type DecisionCursor, type SubAction } from '@/components/DecisionCard/DecisionPair'
-import { walkPair, type PairChoice } from '@/components/DecisionCard/pairWalk'
+import { subsBelow, walkPair, type PairChoice } from '@/components/DecisionCard/pairWalk'
 import { Glyph, Spinner } from '@/components/DecisionCard/icons'
 import { CloseGlyph } from '@/components/ui/glyphs'
 import {
@@ -26,6 +26,7 @@ import { ASK_BY_KEY_MS, askedHere, noteAsk } from '@/lib/relayAsk'
 import { arrowsBetween, supportedByOldHost } from '@/lib/relayKeys'
 import { readPermissionDialog, subChoiceOf } from '@/lib/relayPermission'
 import { closesWindow, parseRelayScreen, pickOf, spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
+import { noteRelayRewind, relayRewindAction } from '@/stores/rewind'
 import { getCardNotices, useCardNotices } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { RelayAmend } from './RelayAmend'
@@ -508,7 +509,10 @@ export function LivePanel({
   useLayoutEffect(() => {
     if (decided === null || collapsed) return
     setDecided(null)
-    if (decidedRefusal !== undefined) setRefused(decidedRefusal)
+    if (decidedRefusal !== undefined) {
+      setRefused(decidedRefusal)
+      noteRelayRewind(cardId, null)
+    }
   }, [decided, collapsed, decidedRefusal])
 
   const transmit = (key: RelayKeyName) => {
@@ -594,6 +598,7 @@ export function LivePanel({
     })
     const seq = latestSeq()
     if (!transmit(key)) return
+    noteRelayRewind(cardId, null)
     if (JUMPS.has(key)) {
       setMark(null)
       sent.current = null
@@ -602,6 +607,10 @@ export function LivePanel({
       if (committing) setSending({ stamp, index: at, seq })
       return
     }
+    const option = key === 'enter' || key.startsWith('decide@') ? screen.options[key === 'enter' ? cursorAt : at] : undefined
+    const action = option && relayRewindAction(option.name)
+    const confirm = action ? readRewindConfirm(screen, relay.text) : null
+    if (action && confirm) noteRelayRewind(cardId, { action, quote: confirm.quote, ago: confirm.ago })
     if (extended) hold.start()
     const focused = document.activeElement
     if (focused !== input.current && panel.current?.contains(focused)) panel.current.focus({ preventScroll: true })
@@ -854,7 +863,7 @@ export function LivePanel({
     const vertical = key === 'up' || key === 'down'
     const paged = cursorAt < 0 || screen.moreAbove || screen.moreBelow
     if (yesNo !== null && (key === 'left' || key === 'right' || (vertical && !paged))) {
-      const next = walkPair(choiceOf(shown), key, { yes: under.yes.length, no: under.no.length })
+      const next = walkPair(choiceOf(shown), key, { yes: under.yes.length, no: under.no.length }, () => subsBelow(panel.current))
       const index = next === null ? shown : optionAt(next)
       if (index !== shown) markAt(index)
       return

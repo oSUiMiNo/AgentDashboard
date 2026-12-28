@@ -16,7 +16,7 @@ import { clearAppNotices, getAppNotices, unreadCount } from './appNotices'
 import { clearMemos, memosFor } from './memos'
 import { terminalSize, useWsStore } from './ws'
 import { resetPromptOutbox, submitAnswer, usePromptOutbox } from './promptOutbox'
-import { getRewindView, markRewindRunning, resetRewindViews } from './rewind'
+import { getRewindView, markRewindRunning, noteRelayRewind, resetRewindViews } from './rewind'
 import { commitFoldBatch, foldEpoch, getNode, getRows, toggleFold, withdrawSent } from './transcript'
 import type { TreeNode } from '@/lib/protocol'
 import { agentOf, useSettingsStore, type Settings } from './settings'
@@ -1596,6 +1596,16 @@ describe('画面の中継・巻き戻しの便', () => {
 
     latest().deliver({ t: 'screen_relay', card_id: CARD, relay: null })
     expect(getSession(CARD)?.screen_relay).toBeNull()
+  })
+
+  it('巻き戻しを選んだ後に中継が消えたら、巻き戻しの結果を出す', async () => {
+    await カードを1枚立てる()
+    noteRelayRewind(CARD, { action: 'restore_conversation', quote: 'もとの文', ago: null })
+    latest().deliver({ t: 'screen_relay', card_id: CARD, relay: 中継 })
+    expect(getRewindView(CARD).outcome).toBeNull()
+    latest().deliver({ t: 'screen_relay', card_id: CARD, relay: null })
+    expect(getRewindView(CARD).outcome).toMatchObject({ ok: true, restored_text: 'もとの文' })
+    resetRewindViews()
   })
 
   it('screen_relay の便は他の欄を動かさず、知らないカードの便は捨てる', async () => {
