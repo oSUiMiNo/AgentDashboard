@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import type { CardId } from '@/lib/protocol'
 import { requestQueueFill, type QueuedImages } from '@/lib/composerBridge'
+import { appendQueuedToDraft } from '@/lib/escRestore'
+import { dropUnreadSend, findUnreadSends } from '@/lib/unreadSends'
+import { giveBack } from '@/stores/outbox'
 import { sendTerminalKey } from '@/lib/terminalBridge'
 import { onQueuedChange, queuedItems, takenQueuedIds } from '@/stores/transcript'
 
@@ -98,8 +101,17 @@ export function cancelQueuedToComposer(cardId: CardId): void {
     () => sendTerminalKey(cardId, 'up') !== false,
     CANCEL_TIMEOUT_MESSAGE,
     (texts, images) => {
-      if (images.some((one) => one && one.length > 0)) requestQueueFill(cardId, texts, images)
-      else requestQueueFill(cardId, texts)
+      const filled = images.some((one) => one && one.length > 0)
+        ? requestQueueFill(cardId, texts, images)
+        : requestQueueFill(cardId, texts)
+      if (filled) return
+      const found = findUnreadSends(cardId, texts)
+      giveBack(
+        cardId,
+        appendQueuedToDraft('', texts.map((one, at) => found[at]?.text ?? one).filter(Boolean)),
+        found.flatMap((one) => one?.attachments ?? []),
+      )
+      for (const one of found) if (one) dropUnreadSend(one)
     },
   )
 }
