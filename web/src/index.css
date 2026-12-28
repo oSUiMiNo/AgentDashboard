@@ -2166,7 +2166,8 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   --plane-inset: calc(var(--plane-level, 0) * 0.25rem);
   position: absolute;
   left: var(--plane-inset);
-  width: calc(100% - var(--plane-inset) * 2);
+  /* 開いた範囲は、左端をそろえたまま幅を9割にする（2026-12-28、利用者の指定）。中の行も下で同じ幅にする */
+  width: calc(90% - var(--plane-inset) * 2);
   border-radius: 0.625rem;
   background: var(--fold-plane);
   pointer-events: none;
@@ -2178,12 +2179,24 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   --muted: oklch(0.37 0.012 286);
   --code-ground: oklch(0.325 0.011 286);
 }
+[data-inside-fold] > [data-fold-motion] {
+  width: 90%;
+}
 [data-inside-fold='start'] {
   padding-top: 0.125rem;
 }
 [data-inside-fold='middle'],
 [data-inside-fold='last'] {
   padding-left: 0.625rem;
+}
+[data-inside-fold='middle'] > [data-fold-motion],
+[data-inside-fold='last'] > [data-fold-motion] {
+  /* 右も、内側の面（1段ごとに 4px ずつ狭い）からはみ出さない分だけ空ける */
+  width: calc((100% + 0.625rem) * 0.9 - 0.625rem - 0.5rem);
+}
+/* 横に時刻とコピーが並ぶので、その分は必ず残す（スマホの幅で、時刻がカードの外へ出る） */
+[data-inside-fold] .speech-bubble {
+  min-width: min(280px, 70%, 100% - 8.75rem);
 }
 .fold-summary-compact {
   display: none;

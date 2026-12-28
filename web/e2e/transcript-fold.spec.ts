@@ -73,6 +73,7 @@ test('未完了を残し、新着の思考も編集差分も、同じ4秒だけ�
   await expect(page.locator(thinking)).toBeVisible()
   await expect(page.locator(thinking)).toHaveCount(0, { timeout: 3000 })
   await expect(page.locator(activity)).toContainText('実行中')
+  await page.waitForTimeout(550)
   input.push([result('edit')], edit(changes))
   input.push([answer('合計を **単価 × 数量** の合算に直しました。')])
   await input.send()
@@ -751,6 +752,12 @@ async function 開いた範囲が面で包まれる(page: Page, info: TestInfo, 
   const [外だけ, ...ほか] = await 面の並び(page)
   expect(ほか).toEqual([])
   expect(外だけ!.地との比, '地と見分けられる濃さ').toBeGreaterThan(1.15)
+  const 読む面 = (await page.getByTestId('transcript-tree').boundingBox())!
+  expect(外だけ!.left).toBeCloseTo(読む面.x, 0)
+  expect((外だけ!.right - 外だけ!.left) / 読む面.width, '幅は読む面の9割').toBeCloseTo(0.9, 2)
+  const 中の行 = page.locator('[data-inside-fold] .transcript-scaled > *')
+  for (const 右 of await 中の行.evaluateAll(all => all.map(el => el.getBoundingClientRect().right)))
+    expect(右, '中の行も面からはみ出さない').toBeLessThanOrEqual(外だけ!.right + 0.5)
   const 見出し = (await page.locator(fold).first().boundingBox())!
   const 終わり = (await page.locator('[data-kind="fold-end"]').boundingBox())!
   const 最終回答 = (await page.locator(spoken).last().boundingBox())!
