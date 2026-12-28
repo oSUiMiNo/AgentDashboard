@@ -4111,6 +4111,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話に長い名前が付いて、端末の入力欄の上の線がほとんど名前で埋まっているときも、入力欄と読んで指示を送る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/rewind.rs", name = "会話に長い名前が付いて上の線が隠れても_入力欄と読む" },
+]
+breaks_when = "session/rewind.rs の input_box_bounds で、名前の載った線（is_named_rule）を上の線と読まない形にすると、名指しの試験が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "会話の末尾または途中を読んでいるときにターミナルへ切り替えて戻っても、読んでいた位置のまま動かない"
 gate        = "e2e"
 tests       = [

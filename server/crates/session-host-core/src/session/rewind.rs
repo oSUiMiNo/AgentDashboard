@@ -316,12 +316,14 @@ fn is_separator(line: &str) -> bool {
         && trimmed.ends_with('─')
 }
 
+/// 会話の名前が載った、入力欄の上の線。名前が長いか端末が狭いと、線は右の端の1字しか残らない
+fn is_named_rule(line: &str, below: &str) -> bool {
+    line.trim_end().ends_with(" ─") && below.starts_with(['❯', '!'])
+}
+
 pub fn parse_input_box(screen: &str, columns: u16) -> Option<String> {
     let lines = clean_lines(screen);
-    let bottom = lines.iter().rposition(|line| is_separator(line))?;
-    let top = lines[..bottom]
-        .iter()
-        .rposition(|line| is_separator(line))?;
+    let (top, bottom) = input_box_bounds(&lines)?;
     let body = &lines[top + 1..bottom];
     let first = body.first()?;
     let (_, first_text) = split_cursor(first);
@@ -359,9 +361,9 @@ pub fn parse_input_box(screen: &str, columns: u16) -> Option<String> {
 
 fn input_box_bounds(lines: &[&str]) -> Option<(usize, usize)> {
     let bottom = lines.iter().rposition(|line| is_separator(line))?;
-    let top = lines[..bottom]
-        .iter()
-        .rposition(|line| is_separator(line))?;
+    let top = (0..bottom)
+        .rev()
+        .find(|&at| is_separator(lines[at]) || is_named_rule(lines[at], lines[at + 1]))?;
     Some((top, bottom))
 }
 
@@ -1344,6 +1346,25 @@ mod tests {
             clear_input_rows(&Stuck, &Timing::default()).await.is_err(),
             "消し残したまま /rewind を打たない"
         );
+    }
+
+    #[test]
+    fn 会話に長い名前が付いて上の線が隠れても_入力欄と読む() {
+        for name in ["input-named-100", "input-named-60", "input-named-30"] {
+            let screen = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../../fixtures/v2.1.358/screens/{name}.txt")),
+            )
+            .expect("画面の見本を読めること");
+            assert!(input_box_is_live(&screen), "{name}");
+            assert_eq!(parse_input_box(&screen, 100), None, "{name}");
+            let typed = screen.replace("\n❯\u{a0}\n", "\n❯\u{a0}下書きの文\n");
+            assert_eq!(
+                parse_input_box(&typed, 100).as_deref(),
+                Some("下書きの文"),
+                "{name}"
+            );
+        }
     }
 
     #[test]
