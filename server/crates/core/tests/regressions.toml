@@ -1973,6 +1973,47 @@ breaks_when = "ws.ts の noteRefusal から 断られた への登録を外す�
 verified    = true
 
 [[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "同じ名前の PJT に番号が付いたときも、状態の印が右端の1列にそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/pjt-tabs.spec.ts", name = "同じ名前の PJT に番号が付いても、状態の印は右端の1列にそろう" },
+]
+breaks_when = "pjtTabs.css の .pjt-tab .state-mark の margin-inline-start を外すと、右端が 89・92・168 とばらけて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "履歴の配信を取りこぼした中に作り直しがあったときも、巻き戻しで消えた行が画面に残らない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/ws.rs", name = "取りこぼした中に作り直しがあれば作り直しから送り直す" },
+]
+breaks_when = "ws.rs の pump_transcript で resets を見ずに写しだけを送り直すと「消えた行が画面に残る」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "繋ぎ直した直後に一覧の便が溜まっているときも、履歴の作り直しがそれを追い越さない（追い越すと、その会話は二度と更新されない）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/src/ws.rs", name = "履歴は先に積まれた一覧の便が捌けるまで始まらない" },
+]
+breaks_when = "ws.rs の feed_transcript から until_queued_is_written を外すと「一覧が残っているのに履歴が始まった」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "長い会話を開いた直後、行の高さの実測で位置が詰められたのと同じコマで続きの履歴が届いたときも、末尾まで送る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/keepAtEnd.test.ts", name = "行の高さの実測で位置が詰められ、同じコマで続きの履歴が届いても、末尾まで送る" },
+  { file = "web/src/lib/keepAtEnd.test.ts", name = "伸びている間は見届けを延ばすが、上限で必ず手を引く" },
+]
+breaks_when = "keepAtEnd.ts の判定から「同じコマで背も変わっていたら」を外すと、位置が 54111 のまま落ちる。実ブラウザでは e2e/subagent-state.spec.ts が時々落ちる（2026-12-28 に 38回中9回）"
+verified    = true
+
+[[entry]]
 issue       = "寝ているカードばかりなのに、メモリ不足でセッションを起こせない"
 behavior    = "CLI で寝ている元から枝分かれするとき、元の席宛ての起こし直しの知らせでは落ちずに段取りの結論で終わり、待ちの枠は元の起こし直しを含めて組み、時間切れには裏でまだ続いている可能性を添える"
 gate        = "unit"
