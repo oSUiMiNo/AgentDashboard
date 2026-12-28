@@ -36,6 +36,8 @@ export interface SectionDrop {
   track: (from: string, bound: Bound, onDrop: (to: string) => void) => Bound
   /** いま指が、掴んだ物の区切りではない落とし先の上に居るか */
   away: (point: Point) => boolean
+  /** 掴んでいる物が消えた。落とさずに、落とし先の印を消す */
+  cancel: () => void
 }
 
 interface Options {
@@ -132,5 +134,13 @@ export function useSectionDrop({ accepts, scroller }: Options): SectionDrop {
     [away, mark, scrollNow],
   )
 
-  return useMemo(() => ({ sectionRef, track, away }), [sectionRef, track, away])
+  const cancel = useCallback(() => {
+    mark(null)
+    held.current = null
+  }, [mark])
+
+  return useMemo(
+    () => ({ sectionRef, track, away, cancel }),
+    [sectionRef, track, away, cancel],
+  )
 }

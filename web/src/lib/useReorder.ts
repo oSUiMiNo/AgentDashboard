@@ -133,6 +133,8 @@ interface Options<T extends string> {
    * せず `onCommit` も呼ばない（行き先は呼び元が扱う）。
    */
   away?: (point: Point) => boolean
+  /** 掴んでいる物が `ids` から消えた、または並びごと画面から外れた。`onCommit` は呼ばない */
+  onLost?: () => void
 }
 
 /** 端で送る箱。**呼び元が渡す**——3箇所で箱が違うので、フックは探さない */
@@ -323,9 +325,12 @@ export function useReorder<T extends string>({
   onCommit,
   scroller,
   away,
+  onLost,
 }: Options<T>): Reorder<T> {
   const awayRef = useRef(away)
   awayRef.current = away
+  const onLostRef = useRef(onLost)
+  onLostRef.current = onLost
   const [dragging, setDragging] = useState<T | null>(null)
   /**
    * 見せる並び。掴んだ瞬間＝`base`（DOM と同じ）、離した後＝仮想の並び、
@@ -678,6 +683,10 @@ export function useReorder<T extends string>({
         clearTimeout(諦める予定.current)
       }
       lowerReordering(札)
+      if (held.current !== null) {
+        held.current = null
+        onLostRef.current?.()
+      }
     }
   }, [])
 
@@ -696,6 +705,34 @@ export function useReorder<T extends string>({
       降ろせるなら降ろす()
     }, REORDER_SETTLE_MS)
   }, [降ろせるなら降ろす])
+
+  /** 並びを確定せずに運びを終える */
+  const 運びを捨てる = useCallback(() => {
+    // 滑りを切ってから外し、本人が元の場所へ滑り戻って見えないようにする
+    for (const element of elements.current.values()) {
+      element.dataset.reorderSnap = 'true'
+      element.style.translate = ''
+      element.style.removeProperty('--reorder-swing')
+      void element.offsetWidth
+    }
+    setDragging(null)
+    返事待ち.current = null
+    setShown(null)
+    滑り終わったら降ろす()
+  }, [滑り終わったら降ろす])
+
+  /*
+    **掴んでいる物が `ids` から消えたら、運びをやめる**（別の端末が消した・移した）。
+    その要素ごと外れるので、離した合図は届かない
+  */
+  useEffect(() => {
+    if (dragging === null || ids.includes(dragging)) {
+      return
+    }
+    held.current = null
+    運びを捨てる()
+    onLostRef.current?.()
+  }, [ids, dragging, 運びを捨てる])
 
   /**
    * 手元の並びを捨てて `ids` へ戻す（断られた・諦めた。設計§15-4）。
@@ -865,17 +902,8 @@ export function useReorder<T extends string>({
           return
         }
         if (h.away) {
-          // 行き先は別の並び。滑りを切ってから外し、本人が元の場所へ滑り戻って見えないようにする
-          for (const element of elements.current.values()) {
-            element.dataset.reorderSnap = 'true'
-            element.style.translate = ''
-            element.style.removeProperty('--reorder-swing')
-            void element.offsetWidth
-          }
-          setDragging(null)
-          返事待ち.current = null
-          setShown(null)
-          滑り終わったら降ろす()
+          // 行き先は別の並び
+          運びを捨てる()
           return
         }
         const next = h.placement.map((at) => h.base[at])
@@ -929,6 +957,7 @@ export function useReorder<T extends string>({
       位置を控える,
       書いたものを外す,
       滑り終わったら降ろす,
+      運びを捨てる,
       元へ戻す,
       追従する,
       判定する,

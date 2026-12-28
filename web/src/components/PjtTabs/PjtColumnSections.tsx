@@ -66,7 +66,7 @@ export function PjtColumnSections({
   const userKey = sections.flatMap((one) => (one.kind === 'user' ? [one.group.id] : [])).join('\0')
   const userIds = useMemo(() => (userKey === '' ? [] : userKey.split('\0')), [userKey])
   const headings = useReorder({ ids: userIds, scroller, onCommit: onGroupOrder })
-  const { folded, track, grab } = useHeadingFold(headings.bind, scroller)
+  const { folded, track, grab } = useHeadingFold(headings.bind, scroller, userIds)
 
   const byId = new Map(
     sections.flatMap((one) => (one.kind === 'user' ? [[one.group.id, one] as const] : [])),
@@ -170,6 +170,7 @@ function ColumnSection({
     scroller,
     onCommit: useStableCallback((next: readonly string[]) => onOrder(key, next)),
     away: cross ? drop.away : undefined,
+    onLost: drop.cancel,
   })
   const { bind } = reorder
   const { track } = drop

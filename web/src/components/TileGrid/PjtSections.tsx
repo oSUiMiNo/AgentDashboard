@@ -6,7 +6,7 @@
  */
 
 import { GroupHeading } from '@/components/PjtGroups/GroupHeading'
-import { useSectionState } from '@/components/PjtGroups/usePjtStates'
+import { useCardsState } from '@/components/PjtGroups/usePjtStates'
 import { ProjectGroup } from '@/components/ProjectGroup/ProjectGroup'
 import {
   boxKey as 鍵,
@@ -20,7 +20,6 @@ import type { ProjectKind } from '@/lib/protocol'
 import { useHeadingFold } from '@/lib/useHeadingFold'
 import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useSectionDrop, type SectionDrop } from '@/lib/useSectionDrop'
-import { tabKey } from '@/stores/pjtTabs'
 import { removePjtGroup, renamePjtGroup } from '@/stores/projectGroups'
 import { setSectionCollapsed, useSectionCollapse } from '@/stores/sectionCollapse'
 import type { ProjectGrouping } from '@/stores/sessions'
@@ -47,6 +46,7 @@ export function BoxGrid({ items, kind, scroller, onOrder, drop }: BoxGridProps) 
     scroller,
     onCommit: onOrder,
     away: drop?.track.away,
+    onLost: drop?.track.cancel,
   })
   const byKey = new Map(frames.map((group) => [鍵(group), group]))
   const 並び = [
@@ -115,7 +115,11 @@ export function PjtSections({
   const userIds = sections.flatMap((section) => (section.kind === 'user' ? [section.group.id] : []))
   const headings = useReorder({ ids: userIds, scroller, onCommit: onGroupOrder })
   // **グループを運ぶ間は、全部の区切りを見出しだけにする**
-  const { folded, track: trackHeading, grab: grabHeading } = useHeadingFold(headings.bind, scroller)
+  const {
+    folded,
+    track: trackHeading,
+    grab: grabHeading,
+  } = useHeadingFold(headings.bind, scroller, userIds)
 
   const byId = new Map(
     sections.flatMap((section) => (section.kind === 'user' ? [[section.group.id, section] as const] : [])),
@@ -130,7 +134,8 @@ export function PjtSections({
       {folded !== null && folded > 0 && <div aria-hidden style={{ height: folded }} />}
       {ordered.map((section) => {
         const key = sectionKey(section)
-        if (filtered && section.items.length === 0) return null
+        // 掴んでいる見出しは外さない（外れると離した合図が届かない）
+        if (filtered && section.items.length === 0 && headings.dragging !== key) return null
         const titled = isTitled(section, grouped)
         const closed = isClosed(section, grouped, collapse)
         const body = !closed && folded === null
@@ -200,9 +205,8 @@ function SectionHeading({
   onToggle: () => void
   grab?: Bound
 }) {
-  const state = useSectionState(
-    collapsed ? section.items.map((item) => tabKey(item.host, item.project)) : null,
-  )
+  // 絞り込みで箱に出ていないカードは数えない
+  const state = useCardsState(collapsed ? section.items.flatMap((item) => item.cards) : null)
   const user = section.kind === 'user' ? section.group : null
   return (
     <GroupHeading

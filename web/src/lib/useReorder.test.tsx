@@ -454,3 +454,86 @@ describe('端での自動送りと、スクロールの補正', () => {
     act(() => 口().bind('a').onDrop())
   })
 })
+
+describe('掴んでいる物が ids から消えたら、掴みをやめる', () => {
+  function 消せる器(rects: Rect[]) {
+    const lost = vi.fn()
+    const 送った: (readonly string[])[] = []
+    let 口: 器の口 = { current: null }
+    function Lost({ ids }: { ids: readonly string[] }) {
+      const out = useRef<Reorder<string> | null>(null)
+      口 = out
+      out.current = useReorder<string>({
+        ids,
+        onCommit: (next) => void 送った.push(next),
+        onLost: lost,
+      })
+      return (
+        <div>
+          {out.current.order
+            .filter((id) => ids.includes(id))
+            .map((id) => (
+              <div key={id} data-testid={id} data-quiet="still" ref={out.current!.itemRef(id)} />
+            ))}
+        </div>
+      )
+    }
+    const view = render(<Lost ids={['a', 'b', 'c']} />)
+    rects.forEach((rect, at) => {
+      const id = ['a', 'b', 'c'][at]
+      Object.defineProperty(screen.getByTestId(id), 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }),
+      })
+    })
+    return {
+      lost,
+      送った,
+      view,
+      口: () => 口.current as Reorder<string>,
+      並べる: (ids: string[]) => view.rerender(<Lost ids={ids} />),
+    }
+  }
+
+  it('掴みを解き、送らず、印を降ろして知らせる', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { 口, 並べる, 送った, lost } = 消せる器(格子(3))
+    act(() => 口().bind('a').onGrab({ x: 100, y: 100 }))
+    act(() => 口().bind('a').onMove({ x: 420, y: 100 }))
+    expect(screen.getByTestId('b').style.translate).not.toBe('')
+
+    act(() => 並べる(['b', 'c']))
+
+    expect(口().dragging).toBeNull()
+    expect(screen.getByTestId('b').style.translate).toBe('')
+    expect(lost).toHaveBeenCalledTimes(1)
+    act(() => {
+      vi.advanceTimersByTime(REORDER_SETTLE_MS)
+    })
+    expect(口().reordering).toBe(false)
+    expect(isReordering()).toBe(false)
+    act(() => 口().bind('a').onDrop())
+    expect(送った).toEqual([])
+  })
+
+  it('ほかの物が消えただけなら、運び続ける', () => {
+    const { 口, 並べる, lost } = 消せる器(格子(3))
+    act(() => 口().bind('a').onGrab({ x: 100, y: 100 }))
+
+    act(() => 並べる(['a', 'b']))
+    act(() => 口().bind('a').onMove({ x: 137, y: 105 }))
+
+    expect(口().dragging).toBe('a')
+    expect(screen.getByTestId('a').style.translate).toBe('37px 5px')
+    expect(lost).not.toHaveBeenCalled()
+  })
+
+  it('並びごと外れても知らせる', () => {
+    const { 口, view, lost } = 消せる器(格子(3))
+    act(() => 口().bind('a').onGrab({ x: 100, y: 100 }))
+
+    view.unmount()
+
+    expect(lost).toHaveBeenCalledTimes(1)
+  })
+})
