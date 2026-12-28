@@ -57,6 +57,8 @@ import { useKeptEffect } from '@/lib/pjtTabScope'
 
 interface Props {
   cardId: CardId
+  /** 端末が画面に出ているか。**出ていない間は WebGL を持たない** */
+  shown?: boolean
 }
 
 /** E2E が端末の内容を読むための取り出し口を持った要素。 */
@@ -131,7 +133,7 @@ export const TERMINAL_GRID: ITerminalInitOnlyOptions = { cols: 120, rows: 40 }
  */
 let activePane: object | null = null
 
-export function TerminalPane({ cardId }: Props) {
+export function TerminalPane({ cardId, shown = true }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   // E2E から観測するための値。React の再レンダリングとは無関係に更新する
   const statusRef = useRef<HTMLDivElement>(null)
@@ -139,7 +141,13 @@ export function TerminalPane({ cardId }: Props) {
   const debugRef = useRef<HTMLDivElement>(null)
   const [写せなかった字, set写せなかった字] = useState<string | null>(null)
   // 裏の PJT タブで手放すもの（[`PjtTabScope`]）。端末の中身と購読は残す
-  const 表裏 = useRef<{ 裏へ: () => void; 表へ: () => void } | null>(null)
+  const 表裏 = useRef<{ 裏へ: () => void; 表へ: () => void; 見える: () => void } | null>(null)
+  // 端末が画面に出ているか。mount の effect と表裏の手が、呼ばれた時点の値を読む
+  const shownRef = useRef(shown)
+  useLayoutEffect(() => {
+    shownRef.current = shown
+    表裏.current?.見える()
+  }, [shown])
 
   useKeptEffect(() => {
     const container = containerRef.current
@@ -481,8 +489,16 @@ export function TerminalPane({ cardId }: Props) {
       // 2箇所に分けて書くと、片方だけ直したときに**塞がったまま DOM で描く**という、
       // 遅いだけで選べない組み合わせが生まれる
       container.classList.add('terminal-selectable')
-    } else {
+    } else if (shownRef.current) {
       載せる()
+    } else {
+      setRendererLabel('dom')
+    }
+    const 降ろす = () => {
+      if (webgl === null) return
+      webgl.dispose()
+      webgl = null
+      setRendererLabel('dom')
     }
 
     // 裏の端末は行数を名乗らず、WebGL の枠も持たない（ブラウザは16個ほどで古い物から捨てる）
@@ -496,11 +512,7 @@ export function TerminalPane({ cardId }: Props) {
         隠れた時の大きさ = terminalSize(cardId)
         if (持っていた) activePane = null
         isActive = false
-        if (webgl !== null) {
-          webgl.dispose()
-          webgl = null
-          setRendererLabel('dom')
-        }
+        降ろす()
       },
       表へ: () => {
         if (disposed) return
@@ -513,7 +525,12 @@ export function TerminalPane({ cardId }: Props) {
         }
         if (持っていた) switchTo()
         持っていた = false
-        if (!coarse && webgl === null) 載せる()
+        if (!coarse && webgl === null && shownRef.current) 載せる()
+      },
+      見える: () => {
+        if (disposed || coarse) return
+        if (!shownRef.current) 降ろす()
+        else if (webgl === null) 載せる()
       },
     }
 
@@ -1160,8 +1177,13 @@ export function TerminalPane({ cardId }: Props) {
     // グローバルを汚さないよう、この要素にだけ生やしている（読み取り専用の用途）。
     ;(container as TerminalContainer).__terminal = term
 
-    // マウント時の初期フォーカス。**塞いであるので、起こした直後にキーボードは出ない**
-    term.focus()
+    // マウント時の初期フォーカス。**塞いであるので、起こした直後にキーボードは出ない**。
+    // 後から作られる区画もあるので、ほかの所で打っている利用者の焦点は奪わない
+    const いまの焦点 = document.activeElement
+    const 区画 = container.closest('[data-testid="session-view"]')
+    if (shownRef.current && (いまの焦点 === null || いまの焦点 === document.body || 区画?.contains(いまの焦点))) {
+      term.focus()
+    }
 
     // 初期の行数も入れ物の高さから決める（既定40のままにしない）
     applyRows()

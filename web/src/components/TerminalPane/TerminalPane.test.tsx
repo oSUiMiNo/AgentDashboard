@@ -78,6 +78,31 @@ describe('TerminalPane', () => {
     expect(disposed).toBe(true)
   })
 
+  it('WebGL は、端末が出ている間だけ持つ', async () => {
+    const { rerender } = render(<TerminalPane cardId={CARD} shown={false} />)
+    const status = screen.getByTestId('terminal-status')
+    await 描かれた端末(screen.getByTestId('terminal'))
+    expect(status).toHaveAttribute('data-renderer', 'dom')
+    expect(loseContext).toBeUndefined()
+
+    rerender(<TerminalPane cardId={CARD} shown />)
+    await waitFor(() => expect(status).toHaveAttribute('data-renderer', 'webgl'))
+
+    rerender(<TerminalPane cardId={CARD} shown={false} />)
+    await waitFor(() => expect(status).toHaveAttribute('data-renderer', 'dom'))
+    expect(disposed).toBe(true)
+  })
+
+  it('ほかの所に焦点がある間に作られても、焦点を奪わない', async () => {
+    const 欄 = document.createElement('input')
+    document.body.append(欄)
+    欄.focus()
+    render(<TerminalPane cardId={CARD} />)
+    await 描かれた端末(screen.getByTestId('terminal'))
+    expect(document.activeElement).toBe(欄)
+    欄.remove()
+  })
+
   // xterm の既定はブロックで、カーソル位置の文字を塗り潰すため上書きモードに見える。
   // WebGL レンダラのカーソルは canvas 描画なので CSS では戻せない。ここが唯一の指定箇所
   it('カーソルは挿入モードに見えるバーにする', () => {

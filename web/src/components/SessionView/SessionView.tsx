@@ -1067,7 +1067,7 @@ export function SessionView({
           inert={幕}
           className={`flex min-h-0 min-w-0 flex-1 flex-col ${view === 'terminal' ? '' : 'hidden'}`}
         >
-          <TerminalPane key={session.card_id} cardId={session.card_id} />
+          <TerminalPane key={session.card_id} cardId={session.card_id} shown={view === 'terminal'} />
         </div>
 
         {/*
