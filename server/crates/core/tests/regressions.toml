@@ -5756,6 +5756,16 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "長い畳みを開いたとき、カード全体が見えている構造化ビューの高さの2/3以下になり、超えた分はカードの中で送る。見出しは動かない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "長い畳みを開くと、カード全体が見えている高さの2/3までになり、超えた分はカードの中で送る。見出しは動かない" },
+]
+breaks_when = "index.css の [data-fold-body] の max-height を外すと、カードが中身の高さまで伸びて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "閉じ方の案内が上にある窓（/mobile）を開いたとき、カードが出て、QR コードと閉じるボタンが見える"
 gate        = "unit"
 tests       = [
@@ -5778,6 +5788,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "開いた畳みの中の末尾を見ている間に行が増えると中だけ末尾を追い、上を読んでいる間は読んでいる行を動かさない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "中の末尾を見ている間に行が増えたら中だけ末尾を追い、上を読んでいる間は読んでいる行を動かさない" },
+]
+breaks_when = "FoldBody.tsx で、行が増えた時に中の末尾へ送る処理を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "開いた畳みの中の行は、まとめ行を挟むときも親の発言と同じ深さに置き、下げるのはその場で開いたサブエージェントの中身だけ"
 gate        = "unit"
 tests       = [
@@ -5788,6 +5808,27 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "入れ子の深さが行に出る" },
 ]
 breaks_when = "transcript.ts の walkSiblings で、サブエージェント以外の子も depth + 1 に置くと、サブエージェントの畳みの1件を除く4件が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "開いた範囲の中身を外の仮想化の1項目にまとめても、行の番号と外の項目の番号の対応がずれない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/foldBody.test.ts", name = "いちばん外の範囲だけを1項目にし、行の番号と外の項目の番号を対応づける" },
+  { file = "web/src/lib/foldBody.test.ts", name = "開いた範囲が無ければ、行と外の項目は1対1" },
+]
+breaks_when = "foldBody.ts の outerIndexOf が、中身の項目に入る行の番号に -1 を返すようにすると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "開いた見出しの明るい帯と焦点の枠は、外の畳みでも中の小さい畳みでもまとめ行でも、面の左右と上の端に1px以内でそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/fold-scroll.spec.ts", name = "開いた見出しの明るい帯と焦点の枠は、外の畳みも中の小さい畳みもまとめ行も、面の左右と上の端にそろう" },
+]
+breaks_when = "index.css の [data-fold-face] の button::after を外すと、帯がボタンの箱のままになって面とずれ、落ちる"
 verified    = true
 
 [[entry]]
