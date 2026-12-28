@@ -485,7 +485,10 @@ export async function spawnSession(
   // **数える前に、描き終わるのを待つ**のは変わらない。真実は常にサーバ側にあるので、
   // そちらの枚数に追いつくまで待つ（`archiveAll` と同じ理由）
   const beforeIds = await serverCardIds(page)
-  await expect(page.getByTestId('session-tile')).toHaveCount(beforeIds.length)
+  await expect(async () => {
+    await 箱を開く(page)
+    await expect(page.getByTestId('session-tile')).toHaveCount(beforeIds.length, { timeout: 1_000 })
+  }).toPass()
 
   const group = await addProject(page, cwd, agentName)
 
@@ -509,7 +512,28 @@ export async function spawnSession(
       `起こしたカードを見分けられません（前: ${beforeIds.length}枚 / 後: ${afterIds.length}枚）`,
     )
   }
-  return page.locator(`[data-testid="session-tile"][data-card-id="${spawned}"]`)
+  const tile = page.locator(`[data-testid="session-tile"][data-card-id="${spawned}"]`)
+  await expect(async () => {
+    await 箱を開く(page)
+    await expect(tile).toBeAttached({ timeout: 1_000 })
+  }).toPass()
+  return tile
+}
+
+/**
+ * 一覧の畳んである所を開く。箱は2枚までしか出さず、登録していないフォルダは初め畳んである
+ * ので、全部のカードを数える手順はここを通る。
+ */
+export async function 箱を開く(page: Page) {
+  const closed = page
+    .locator(
+      '[data-testid="pjt-box-more"][aria-expanded="false"], ' +
+        '[data-section="unregistered"] [data-testid="pjt-group-toggle"][aria-expanded="false"]',
+    )
+    .filter({ visible: true })
+  for (let left = await closed.count(); left > 0; left -= 1) {
+    await closed.first().click()
+  }
 }
 
 /**

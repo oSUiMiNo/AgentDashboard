@@ -1,0 +1,178 @@
+import path from 'node:path'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { addProject, openDashboard, 一時の置き場 } from './helpers'
+
+/**
+ * 一覧の PJT のグループと、箱の形。位置から落とし先が決まることと、箱の幅は
+ * jsdom では測れないので、ここで見る。
+ */
+
+async function 後片付け(page: Page) {
+  await page.evaluate(async () => {
+    const groups = (await (await fetch('/api/project-groups')).json()) as { id: string }[]
+    for (const group of groups) await fetch(`/api/project-groups/${group.id}`, { method: 'DELETE' })
+  })
+}
+
+async function グループを作る(page: Page, name: string, projectIds: string[] = []) {
+  await page.evaluate(
+    async (body) => {
+      await fetch('/api/project-groups', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    },
+    { name, project_ids: projectIds },
+  )
+  await expect(区切り(page, name)).toBeVisible()
+}
+
+/** 枠を足して、その ID を返す。 */
+async function 枠(page: Page, 印: string): Promise<{ id: string; box: Locator }> {
+  const dir = path.join(一時の置き場(`pjt-groups-${印}-`), 印)
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(dir)
+  const box = await addProject(page, dir)
+  const id = await box.getAttribute('data-project-id')
+  return { id: id!, box: page.locator(`[data-testid="project-group"][data-project-id="${id}"]`) }
+}
+
+const 区切り = (page: Page, name: string) =>
+  page.getByTestId('pjt-section').filter({
+    has: page.getByTestId('pjt-group-name').getByText(name, { exact: true }),
+  })
+
+const 見出しの順 = (page: Page) => page.getByTestId('pjt-group-name').allTextContents()
+
+async function 掴んで運ぶ(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  for (let step = 1; step <= 12; step += 1) {
+    await page.mouse.move(
+      from.x + ((to.x - from.x) * step) / 12,
+      from.y + ((to.y - from.y) * step) / 12,
+    )
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+  }
+  await page.mouse.up()
+}
+
+async function 中心(target: Locator) {
+  const box = (await target.boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+/** 枠の余白（左上）。中心はカードなので */
+async function 角(target: Locator) {
+  const box = (await target.boundingBox())!
+  return { x: box.x + 6, y: box.y + 6 }
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1700, height: 1000 })
+  await openDashboard(page)
+  await 後片付け(page)
+})
+
+test.afterEach(async ({ page }) => {
+  await 後片付け(page)
+})
+
+test('カードが1枚だけの枠は、窓の幅いっぱいに伸びない', async ({ page }) => {
+  const dir = 一時の置き場('pjt-groups-width-')
+  const box = await addProject(page, dir)
+  await box.getByTestId('spawn-open').click()
+  await box.getByTestId('spawn-button').click()
+  await expect(box.getByTestId('session-tile')).toHaveCount(1)
+  const width = (await box.boundingBox())!.width
+  expect(width).toBeLessThan(500)
+  expect(width).toBeGreaterThanOrEqual(318)
+})
+
+test('枠を掴んで別のグループへ運ぶと入り、読み込み直しても残る', async ({ page }) => {
+  const a = await 枠(page, 'move-a')
+  const b = await 枠(page, 'move-b')
+  await グループを作る(page, '移し元', [a.id])
+  await グループを作る(page, '移し先', [b.id])
+
+  const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
+  await 掴んで運ぶ(page, await 角(a.box), await 中心(b.box))
+  await expect(区切り(page, '移し先').getByTestId('project-group')).toHaveCount(2)
+  expect((await 保存).ok()).toBe(true)
+
+  await page.reload()
+  await openDashboard(page)
+  await expect(区切り(page, '移し先').getByTestId('project-group')).toHaveCount(2)
+  await expect(区切り(page, '移し元').getByTestId('project-group')).toHaveCount(0)
+})
+
+test('畳んだ見出しの上へ運んでも入る', async ({ page }) => {
+  const a = await 枠(page, 'closed-a')
+  await グループを作る(page, '畳み先')
+  const toggle = 区切り(page, '畳み先').getByTestId('pjt-group-toggle')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+  const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
+  await 掴んで運ぶ(page, await 角(a.box), await 中心(toggle))
+  expect((await 保存).ok()).toBe(true)
+  await expect(区切り(page, '畳み先').getByTestId('pjt-group-count')).toHaveText('1')
+  await expect(a.box).toHaveCount(0)
+})
+
+test('見出しを掴んでグループの順を変えると、読み込み直しても残る', async ({ page }) => {
+  const a = await 枠(page, 'order-a')
+  await グループを作る(page, '一番目', [a.id])
+  await グループを作る(page, '二番目')
+  expect((await 見出しの順(page)).slice(0, 2)).toEqual(['一番目', '二番目'])
+
+  const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
+  const first = 区切り(page, '一番目').getByTestId('pjt-group-toggle')
+  const second = 区切り(page, '二番目').getByTestId('pjt-group-toggle')
+  const from = await 中心(second)
+  const to = await 中心(first)
+  await 掴んで運ぶ(page, from, { x: from.x, y: to.y - 20 })
+  expect((await 保存).ok()).toBe(true)
+  // 運び終えたら、中身は戻る
+  await expect(区切り(page, '一番目').getByTestId('project-group')).toHaveCount(1)
+
+  await page.reload()
+  await openDashboard(page)
+  expect((await 見出しの順(page)).slice(0, 2)).toEqual(['二番目', '一番目'])
+})
+
+test.describe('指で触る画面', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('長押しで掴んで、別のグループへ運べる', async ({ page }) => {
+    const a = await 枠(page, 'touch-a')
+    const b = await 枠(page, 'touch-b')
+    await グループを作る(page, '指の元', [a.id])
+    await グループを作る(page, '指の先', [b.id])
+
+    const from = await 角(a.box)
+    const to = await 中心(b.box)
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type: string, x?: number, y?: number) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type: type as 'touchStart',
+        touchPoints: x === undefined ? [] : [{ x, y: y! }],
+      })
+    await touch('touchStart', from.x, from.y)
+    // 長押しが成立するまで動かさない（動かすと縦に流れる）
+    await page.waitForTimeout(700)
+    for (let step = 1; step <= 12; step += 1) {
+      await touch(
+        'touchMove',
+        from.x + ((to.x - from.x) * step) / 12,
+        from.y + ((to.y - from.y) * step) / 12,
+      )
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+    }
+    await touch('touchEnd')
+    await cdp.detach()
+
+    await expect(区切り(page, '指の先').getByTestId('project-group')).toHaveCount(2)
+  })
+})
