@@ -3239,6 +3239,28 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "`text-spacing-trim` が効かない画面でも、括弧で始まる行の線の左端が、普通の字で始まる行とそろう（返事・見出し・箇条書き・表・引用・吹き出しの改行の後・ファイルの Markdown）"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/lead-bracket.spec.ts", name = "詰める指定が効かないブラウザでも、返事と吹き出しの行の頭がそろう" },
+  { file = "web/e2e/lead-bracket.spec.ts", name = "詰める指定が効かないブラウザでも、ファイルの Markdown の行の頭がそろう" },
+]
+breaks_when = "main.tsx の installLeadBrackets の呼び出しを外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "`text-spacing-trim` を知らないブラウザ（iPhone の Safari）や、詰める機能の無い日本語のフォントで開いたとき、括弧で始まる箱と改行の後の括弧にだけ印を付けて半字寄せ、行の途中の括弧とコードには付けない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/leadBracket.test.ts", name = "括弧の幅が詰まらない時だけ、改行の後の括弧を包む" },
+  { file = "web/src/lib/leadBracket.test.ts", name = "括弧で始まる箱にだけ印を付け、字が変わったら外し、桁をそろえる所と行の途中には付けない" },
+]
+breaks_when = "leadBracket.ts の bracketStaysWide がいつも false を返すようにする／lineOwner の前の兄弟を見る繰り返しを外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "「i」の窓を開いたとき、変更したファイルの入口がその中に居て、押すと窓が閉じて一覧が開き、一覧を閉じると「i」へ焦点が返る"
 gate        = "unit"
 tests       = [
@@ -4065,6 +4087,17 @@ tests       = [
 ]
 breaks_when = "dockKeys.ts の placeOf で入力欄の中身を見ない形にすると、名指しの1本目が落ちる見込み"
 verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "全角の開き括弧で始まる行が在るとき、括弧の線の左端が、普通の字で始まる行の左端と 2px 以内でそろい、その行だけ字下げに見えない（返事・見出し・箇条書き・表・引用・吹き出し・ファイルの Markdown）"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/lead-bracket.spec.ts", name = "括弧で始まる行の頭が、返事と吹き出しの中で、普通の字の行とそろう" },
+  { file = "web/e2e/lead-bracket.spec.ts", name = "括弧で始まる行の頭が、ファイルの Markdown の中で、普通の字の行とそろう" },
+]
+breaks_when = "index.css から `@import './leadBracket.css'` を外す"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5022,6 +5055,16 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_heading.rs", name = "一覧へ入れない窓では2回で諦めて何も確定しない" },
 ]
 breaks_when = "relay.rs の is_heading_focused を常に false にすると、確定のキーが捨てられて dropped-enter で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "等幅の字で桁をそろえて読む所（端末・コード・差分・記録）では、行の頭の括弧を詰めず、等幅の部品を足したときに一覧への足し忘れを落とす"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/leadBracket.test.ts", name = "等幅の字を使う部品は、どれも詰めない一覧に入っている" },
+]
+breaks_when = "leadBracket.css の詰めない一覧から `.relay-mono` を外す"
 verified    = true
 
 [[entry]]
