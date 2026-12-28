@@ -89,13 +89,13 @@ export function useSectionDrop({ accepts, scroller }: Options): SectionDrop {
       const scroll = scrollNow()
       const x = point.x + scroll.x - now.scroll0.x
       const y = point.y + scroll.y - now.scroll0.y
-      const found = now.bands.find(
-        (band) =>
-          x >= band.left - SLACK_PX &&
-          x <= band.right + SLACK_PX &&
-          y >= band.top - SLACK_PX &&
-          y <= band.bottom + SLACK_PX,
-      )
+      const within = (slack: number) => (band: Band) =>
+        x >= band.left - slack &&
+        x <= band.right + slack &&
+        y >= band.top - slack &&
+        y <= band.bottom + slack
+      // 区切りが詰まっている所では、指が実際に乗っている区切りを先にする
+      const found = now.bands.find(within(0)) ?? now.bands.find(within(SLACK_PX))
       const key =
         found !== undefined && found.key !== now.from && acceptsRef.current(found.key)
           ? found.key

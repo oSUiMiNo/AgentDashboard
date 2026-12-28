@@ -154,7 +154,7 @@ export function PjtSections({
                   'data-dragging': headings.dragging === key ? 'true' : undefined,
                 }
               : {})}
-            className="data-[drop=true]:bg-foreground/[0.07] -mx-2 flex flex-col gap-2 rounded-xl px-2 transition-[background-color]"
+            className="data-[drop=true]:bg-foreground/[0.07] flex flex-col gap-2 rounded-xl transition-[background-color,box-shadow] data-[drop=true]:shadow-[0_0_0_6px_color-mix(in_oklab,var(--foreground)_7%,transparent)]"
           >
             {titled && (
               <SectionHeading
