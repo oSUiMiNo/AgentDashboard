@@ -58,6 +58,7 @@ import type { Element, Root, RootContent } from 'hast'
 import type { Root as MdastRoot, RootContent as MdastContent } from 'mdast'
 import remarkGfm from 'remark-gfm'
 
+import { rehypeLeadBrackets } from '@/lib/leadBracket'
 import { CONTEXT_USAGE_FOLD_LINES, HISTORY_FOLD_LINES, machineShapeOf } from '@/lib/machineMessage'
 import { assertNever } from '@/lib/never'
 import { MACHINE_FOLD_LINES, bodyTextOf, isMachine } from '@/lib/messageOrigin'
@@ -959,7 +960,7 @@ function dropTrailingBreakMark(node: MdastRoot | MdastContent): void {
 export const MEMO_REMARK_PLUGINS = [remarkGfm, remarkDropTrailingBreakMark, remarkSoftBreaks]
 
 /** 上と対。生の HTML の `<br/>` を `br` 要素へ変える段。 */
-export const REHYPE_PLUGINS = [rehypeLineBreaks]
+export const REHYPE_PLUGINS = [rehypeLineBreaks, rehypeLeadBrackets]
 
 const IMAGE_MARK = /(\[Image #\d+\] ?)/u
 
@@ -995,7 +996,7 @@ function markImages(node: Root | Element): void {
   ;(node as { children: RootContent[] }).children = next
 }
 
-export const IMAGE_REHYPE_PLUGINS = [rehypeLineBreaks, rehypeImageMarks]
+export const IMAGE_REHYPE_PLUGINS = [rehypeLineBreaks, rehypeImageMarks, rehypeLeadBrackets]
 
 /**
  * 行そのものから畳み方を決める、**製品コードの入口**

@@ -17,6 +17,7 @@
 /* PJT タブの列（`DESIGN.md` §63） */
 @import './pjtTabs.css';
 @import './stateMark.css';
+@import './leadBracket.css';
 /* 最前面のトースト。位置の理由は上と同じ（トーストとベル設計§8） */
 @import './toast.css';
 /* メモの吹き出しの操作。位置の理由は上と同じ（メモ設計§6-1） */

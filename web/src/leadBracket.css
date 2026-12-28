@@ -1,0 +1,57 @@
+/*
+  行の頭の全角の開き括弧（「（『【 など）を、普通の字の左端へそろえる（`DESIGN.md` §13.5）。
+
+  全角の開き括弧は字の左半分が空いているので、そのままだとその行だけ字下げに見える。
+  継承する指定なので、根に1回置けばボタン・入力欄・ポータルの面まで届く。
+*/
+html {
+  text-spacing-trim: trim-start;
+}
+
+/* 桁をそろえて読む所（端末・コード・差分・記録・等幅の札）は詰めない。等幅を足したらここへも足す */
+:is(
+    pre,
+    code,
+    kbd,
+    samp,
+    .font-mono,
+    .xterm,
+    .cm-editor,
+    .md-source-text,
+    .decision-path,
+    .decision-code,
+    .decision-kbd,
+    .decision-kv dt,
+    .decision-url,
+    .record-fields,
+    .diff,
+    .diff-preview-lines,
+    .prompt-shortcut,
+    .relay-mono,
+    .relay-files
+  ) {
+  text-spacing-trim: normal;
+}
+
+/* 上の中に置く、等幅でない部品 */
+:is(.decision-queue, .decision-chip, .decision-btn, .decision-sub, .decision-send, .decision-more, .relay-confirm) {
+  text-spacing-trim: trim-start;
+}
+
+/*
+  効かないブラウザ（iPhone の Safari）と、詰める機能（`halt`）を持たない日本語の字のための道。
+  `lib/leadBracket.ts` が起動の時に括弧の幅を測り、詰まっていなければ根に印を付け、
+  括弧で始まる箱を半字と少し寄せる（字の中の余りの分）。`hanging-punctuation: first` は1字分外へ出て寄せすぎになる
+*/
+html[data-lead-marks] {
+  text-spacing-trim: normal;
+}
+[data-lead-marks] [data-lead-bracket] > * {
+  text-indent: 0;
+}
+[data-lead-marks] [data-lead-bracket] {
+  text-indent: -0.53em;
+}
+[data-lead-marks] .lead-bracket {
+  margin-inline-start: -0.53em;
+}

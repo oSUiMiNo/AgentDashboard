@@ -5,6 +5,7 @@ import './inlineImages.css'
 import App from './App.tsx'
 import { installArrowFocus } from '@/lib/arrowFocus'
 import { installImeGuard } from '@/lib/imeGuard'
+import { installLeadBrackets } from '@/lib/leadBracket'
 import { installClientLogs, reactErrorHandlers } from '@/lib/clientLogs'
 import { installEdgeFades } from '@/lib/edgeFade'
 import { installOverlayScroll } from '@/lib/overlayScroll'
@@ -23,6 +24,7 @@ installEdgeFades(document.body)
 installOverlayScroll()
 installArrowFocus()
 installImeGuard()
+installLeadBrackets(document.body)
 
 createRoot(root, reactErrorHandlers()).render(
   <StrictMode>
