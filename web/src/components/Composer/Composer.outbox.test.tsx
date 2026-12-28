@@ -6,12 +6,12 @@ import { SentEchoActions } from '@/components/TranscriptTree/QueuedActions'
 import { dropDraft } from '@/lib/drafts'
 import { requestQueueFill, resetComposerRestoredMarks } from '@/lib/composerBridge'
 import * as hostfs from '@/lib/hostfs'
-import type { CardId, NodeId } from '@/lib/protocol'
+import type { CardId, NodeId, ScreenRelay, SessionMeta } from '@/lib/protocol'
 import * as terminalBridge from '@/lib/terminalBridge'
 import { resetUnreadSends } from '@/lib/unreadSends'
-import { resetOutbox } from '@/stores/outbox'
+import { isSendFull, resetOutbox, SENT_LIMIT } from '@/stores/outbox'
 import { SENT_ECHO_STALE_MS, sentEchoesOf } from '@/stores/sentEcho'
-import { clearSessions } from '@/stores/sessions'
+import { clearSessions, patchSessionRelay, upsertSession } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -299,6 +299,73 @@ describe('送った1件は、番号で戻す・取り消す', () => {
     置く()
     await waitFor(() => expect(添付の数()).toBe(1))
     expect(欄().value).toBe('待ちの文')
+  })
+
+  it('窓が開いても、返事を待っている指示は断られたら戻り、返事が来たら片付く', () => {
+    act(() => upsertSession({ card_id: CARD, status: { kind: 'waiting_input' }, position: 0, created_at: 0 } as unknown as SessionMeta))
+    置く()
+    送る('/model')
+    送る('/my-skill 一つ目')
+    act(() => patchSessionRelay(CARD, { requested_at: 100, lines: ['Select model'] } as unknown as ScreenRelay))
+    expect(sentEchoesOf(CARD)).toHaveLength(1)
+    断る(1)
+    expect(欄().value).toBe('/my-skill 一つ目')
+
+    送る('/my-skill 二つ目')
+    act(() => patchSessionRelay(CARD, { requested_at: 200, lines: ['Select model'] } as unknown as ScreenRelay))
+    届く({ t: 'input_sent', card_id: CARD, op: 便('send_input')[2]!.op })
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+    fireEvent.keyDown(欄(), { key: 'Escape' })
+    expect(欄().value).toBe('')
+  })
+
+  it('↑ で戻した文を送り直した後の取消は、その文を入力欄へ戻す', () => {
+    vi.spyOn(terminalBridge, 'sendTerminalKey').mockReturnValue(true)
+    置く()
+    送る('送り直す文')
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
+    expect(欄().value).toBe('送り直す文')
+    fireEvent.submit(screen.getByTestId('composer'))
+    expect(欄().value).toBe('')
+    act(() => void requestQueueFill(CARD, ['送り直す文']))
+    expect(欄().value).toBe('送り直す文')
+  })
+
+  it('返事待ちが上限まであるときは送らずに断り、古い指示も断られたら戻る', () => {
+    置く()
+    for (let at = 0; at < SENT_LIMIT; at += 1) 送る(`指示${at}`)
+    送る('入り切らない指示')
+    expect(便('send_input')).toHaveLength(SENT_LIMIT)
+    expect(欄().value).toBe('入り切らない指示')
+    expect(screen.getByTestId('composer-trouble').textContent).toContain('まだ端末に届いていない指示が20件あります')
+
+    fireEvent.change(欄(), { target: { value: '' } })
+    断る(0)
+    expect(欄().value).toBe('指示0')
+
+    fireEvent.submit(screen.getByTestId('composer'))
+    expect(isSendFull(CARD)).toBe(true)
+    act(() => socket.close())
+    expect(isSendFull(CARD)).toBe(false)
+  })
+
+  it('長すぎて待ちの行で切られた指示は、吹き出しが1つになり、取消で全文が戻る', () => {
+    置く()
+    const 全文 = `長い指示${'a'.repeat(70_000)}`
+    const 切れた = `${全文.slice(0, 60_000)}…（10004バイトを省略）`
+    送る(全文)
+    act(() => appendNodes(CARD, [{ id: 'q1' as NodeId, parent: null, node: { kind: 'queued_message', text: 切れた, taken: false }, ts: 1, branch: 0 }]))
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+    act(() => void requestQueueFill(CARD, [切れた]))
+    expect(欄().value).toBe(全文)
+  })
+
+  it('吹き出しの無い命令は、同じ文の発言が届いても、後の断りで戻せる', () => {
+    置く()
+    送る('/compact')
+    act(() => appendNodes(CARD, [{ id: 'u1' as NodeId, parent: null, node: { kind: 'user_message', text: '/compact' }, ts: 1, branch: 0 }]))
+    断る(0)
+    expect(欄().value).toBe('/compact')
   })
 
   it('本物の発言が届いた1件は、返事をしないサーバーの断りでは戻さない', () => {

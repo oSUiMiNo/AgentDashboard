@@ -3452,6 +3452,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "↑ で戻した文を送り直した後に取り消すときは、その文が入力欄へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "↑ で戻した文を送り直した後の取消は、その文を入力欄へ戻す" },
+]
+breaks_when = "Composer.tsx の forgetComposerRestored の呼び出しを外すと落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "「!」でコマンドを流したとき、記録のタグを見せず、打った形の吹き出しと「コマンドの結果」に分けて出す。人が同じ字を貼って送った文はそのまま残す"
 gate        = "unit"
 tests       = [
@@ -4364,6 +4374,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "先に待っていた同じ文が取り消されたときは、送り直した文の発言で控えが消える"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "先に待っていた同じ文が取り消されたときは、送り直した文の発言で控えが消える" },
+]
+breaks_when = "stores/sentEcho.ts の claimSentEcho で ended が withdrawn でも skip を増やすと落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "先に送った答えが通った後に違う答えを送ったとき、通っていない答えを「通った」と言わず、理由の文を出す"
 gate        = "unit"
 tests       = [
@@ -4543,6 +4563,16 @@ tests       = [
   { file = "web/e2e/transcript-layout.spec.ts", name = "吹き出しと上下の行の間は、相手が何の行でも同じだけ空く" },
 ]
 breaks_when = "直す前の版（29ea7185）で流すと、間が 7.2〜22.9px にばらけて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "吹き出しの出ない命令を送った後に同じ文の発言が届いたときも、後の断りで入力欄へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "吹き出しの無い命令は、同じ文の発言が届いても、後の断りで戻せる" },
+]
+breaks_when = "Composer.tsx の読まれたことにする処理で、吹き出しの無い1件を outbox から外すと落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -4760,6 +4790,16 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "差分から実際のファイルを開き、表示の途中で動きの設定を変えても収納できる" },
 ]
 breaks_when = "DiffPreview.tsx の previewLines の上限を 16 から 20 にすると、名指しの「幅で切れた1行も全文を開ける。新規書き込みの16行は…」が「expect(second.locator('[data-line-kind=\"insert\"]')).toHaveCount(16)」で落ちる（Expected: 16・Received: 20）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "待ちの取消を押したが指示がもう読まれていたときは、入力欄へ戻さず、1つも取り消せなければそう出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/queueActions.test.ts", name = "取り消し：読まれた文は入力欄へ戻さず、1つも取り消せなければそう出す" },
+]
+breaks_when = "lib/queueActions.ts で ended が read の文を除かない形にすると落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -5101,6 +5141,17 @@ tests       = [
   { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "理由が空白だけなら、Ctrl+Enter でも拒否は送られない" },
 ]
 breaks_when = "PermissionCard.tsx でキーの送信をボタンと別の関数（空の確かめが無い）へ戻すと、名指しの試験が落ちる（直す係が直す前の版で見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像つきで送った指示の控えは、画像の無い同じ文の発言が届いたときは引き取られず、画像も手放さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "画像つきの控えは、画像の無い同じ文の発言には引き取られず、画像も手放さない" },
+  { file = "web/src/lib/sentText.test.ts", name = "送った画像の枚数を渡すと、画像の有無が食い違う記録は別の文と見なす" },
+]
+breaks_when = "lib/sentText.ts の sameSentText で画像の有無を比べない形にすると、1本目が落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -5452,6 +5503,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "窓を開く命令を送って選択画面や確認のカードが出て、送信の返事も届いたときは、Esc でも打った命令を入力欄へ戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "送った後に選択画面の中継が出て返事も来たら、Esc でも入力欄へ戻らない" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "返事の後に確認のカードが出たら、Esc でも入力欄へ戻らない" },
+]
+breaks_when = "Composer.tsx の窓の見張りで片付けを呼ばない形にすると落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "窓を開く命令（/model など）を送って選択画面が出た後に断りが届いたとき、打った命令を入力欄へ戻さない"
 gate        = "unit"
 tests       = [
@@ -5460,6 +5522,7 @@ tests       = [
 ]
 breaks_when = "Composer.tsx の窓の見張りを外すと、入力欄に命令が戻って落ちる"
 verified    = true
+retired     = { by = "構造化ビュー強化", on = "2026-12-29" }
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5472,6 +5535,16 @@ tests       = [
   { file = "web/src/components/TileGrid/TileGrid.test.tsx", name = "1枚だけ選んでいる時に矢印で隣へ移ると、選ぶ相手もいっしょに移る。2枚以上なら、焦点だけが動く" },
 ]
 breaks_when = "arrowFocus.ts で、いまの位置の代わりに画面の左上を起点にする・探す欄を抜ける条件を外す・木の一覧の ↓ を効かなくする、TileGrid.tsx の選ぶ相手を移す行を消す、のどれでも、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "窓（選択画面・確認のカード）が開いたときに返事を待っている指示があるときは、控えを捨てず、後の断りで入力欄へ戻し、返事が来たら片付ける"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "窓が開いても、返事を待っている指示は断られたら戻り、返事が来たら片付く" },
+]
+breaks_when = "Composer.tsx の窓の見張りで whenSent を待たずに捨てる形・stores/outbox.ts の sentOutgoing が片付けを呼ばない形のどちらでも落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -6020,6 +6093,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "返事待ちの指示が上限まであるときは、送らずに断って入力欄に残し、古い指示も断られたら戻す。接続が切れた後は上限に数えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "返事待ちが上限まであるときは送らずに断り、古い指示も断られたら戻る" },
+]
+breaks_when = "stores/outbox.ts の isSendFull が上限を見ない形・loseReplies が印を付けない形のどちらでも落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送ったばかりの吹き出しやまだ読まれていない待ちが末尾にある間に、その上へ続きが入ったとき、末尾を見ていたなら末尾のまま追い、上を読んでいるなら位置を動かさない"
 gate        = "e2e"
 tests       = [
@@ -6035,6 +6118,17 @@ behavior    = "送った指示がまだ読まれていないとき、吹き出�
 gate        = "unit"
 tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.queued.test.tsx", name = "待機中の地は、読まれた後の青より暗い青で、灰色には寄せない" }]
 breaks_when = "index.css の待機中の吹き出しの --bubble-ground の倍率を、前の灰色（l * 1.02・c * 0.24）へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送った指示が長くて待ちの行の文が途中で切られたときも、吹き出しは1つで、取り消すと全文が入力欄へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "長すぎて待ちの行で切られた指示は、吹き出しが1つになり、取消で全文が戻る" },
+  { file = "web/src/lib/sentText.test.ts", name = "途中で切られた記録の文は、手前までが送った文の頭と一致すれば同じと見なす" },
+]
+breaks_when = "Composer.tsx で長い文の控えを持たない形・lib/sentText.ts で省略の印を見ない形のどちらでも、1本目が落ちる（写しで見た）"
 verified    = true
 
 [[entry]]

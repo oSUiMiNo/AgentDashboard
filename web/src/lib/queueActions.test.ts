@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CardId, TreeNode } from '@/lib/protocol'
 import * as bridge from '@/lib/composerBridge'
 import { dropDraft, readDraft } from '@/lib/drafts'
+import { clearSessions, getCardNotices } from '@/stores/sessions'
 import * as terminal from '@/lib/terminalBridge'
 import { appendNodes, clearAllTranscripts, queuedItems, resetTranscript } from '@/stores/transcript'
 import {
+  ALREADY_READ_MESSAGE,
   CANCEL_TIMEOUT_MESSAGE,
   cancelQueuedToComposer,
   NO_TERMINAL_MESSAGE,
@@ -18,11 +20,11 @@ import { act, renderHook } from '@testing-library/react'
 
 const CARD = 'card-q' as CardId
 
-function 待ち(text: string, index: number, taken = false): TreeNode {
+function 待ち(text: string, index: number, taken = false, ended?: 'read' | 'withdrawn'): TreeNode {
   return {
     id: `queue:s1:${index}`,
     parent: null,
-    node: { kind: 'queued_message', text, taken },
+    node: { kind: 'queued_message', text, taken, ended },
     ts: 0,
     branch: 0,
   }
@@ -51,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   resetQueueOps()
   clearAllTranscripts()
+  clearSessions()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -75,6 +78,22 @@ describe('待ちの行の操作', () => {
     await 読まれたことにする('一つ目', '二つ目')
     expect(readDraft(CARD, null)).toBe('一つ目\n二つ目')
     dropDraft(CARD, null)
+  })
+
+  it('取り消し：読まれた文は入力欄へ戻さず、1つも取り消せなければそう出す', async () => {
+    await 待ちを入れる('一つ目', '二つ目')
+    cancelQueuedToComposer(CARD)
+    appendNodes(CARD, [待ち('一つ目', 0, true, 'read'), 待ち('二つ目', 1, true, 'withdrawn')])
+    await vi.waitFor(() => expect(fill).toHaveBeenCalledWith(CARD, ['二つ目']))
+    expect(getCardNotices(CARD)).toEqual([])
+
+    fill.mockClear()
+    appendNodes(CARD, [待ち('三つ目', 2)])
+    await vi.waitFor(() => expect(queuedItems(CARD)).toHaveLength(1))
+    cancelQueuedToComposer(CARD)
+    appendNodes(CARD, [待ち('三つ目', 2, true, 'read')])
+    await vi.waitFor(() => expect(getCardNotices(CARD).map((notice) => notice.message)).toEqual([ALREADY_READ_MESSAGE]))
+    expect(fill).not.toHaveBeenCalled()
   })
 
   it('取り消し：サブエージェントの完了の知らせも待っているときは、人の指示だけを入力欄へ渡し、知らせが読まれるのを待たない', async () => {

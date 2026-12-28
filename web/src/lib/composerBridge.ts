@@ -22,7 +22,7 @@ const handles = new Map<CardId, Set<ComposerHandle>>()
 
 const RESTORED_MARK_MS = 30_000
 
-const restoredMarks = new Map<CardId, { text: string; at: number }[]>()
+const restoredMarks = new Map<CardId, { text: string; images: number; at: number }[]>()
 
 function normalized(text: string): string {
   return text.trim()
@@ -35,7 +35,7 @@ export function markComposerRestored(cardId: CardId, text: string, images = 0): 
   }
   const now = Date.now()
   const fresh = (restoredMarks.get(cardId) ?? []).filter((mark) => now - mark.at < RESTORED_MARK_MS)
-  fresh.push({ text: key, at: now })
+  fresh.push({ text: key, images, at: now })
   restoredMarks.set(cardId, fresh)
 }
 
@@ -44,7 +44,7 @@ function takeUnrestored(cardId: CardId, texts: readonly string[]): number[] {
   const marks = (restoredMarks.get(cardId) ?? []).filter((mark) => now - mark.at < RESTORED_MARK_MS)
   const rest: number[] = []
   for (const [index, text] of texts.entries()) {
-    const at = marks.findIndex((mark) => sameSentText(normalized(text), mark.text))
+    const at = marks.findIndex((mark) => sameSentText(normalized(text), mark.text, mark.images))
     if (at >= 0) {
       marks.splice(at, 1)
     } else {
@@ -57,6 +57,13 @@ function takeUnrestored(cardId: CardId, texts: readonly string[]): number[] {
     restoredMarks.set(cardId, marks)
   }
   return rest
+}
+
+export function forgetComposerRestored(cardId: CardId, text: string): void {
+  const key = normalized(text)
+  const rest = (restoredMarks.get(cardId) ?? []).filter((mark) => mark.text !== key)
+  if (rest.length === 0) restoredMarks.delete(cardId)
+  else restoredMarks.set(cardId, rest)
 }
 
 export function resetComposerRestoredMarks(): void {

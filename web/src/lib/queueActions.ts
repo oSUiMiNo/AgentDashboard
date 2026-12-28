@@ -5,7 +5,8 @@ import { appendQueuedToDraft } from '@/lib/escRestore'
 import { dropUnreadSend, findUnreadSends } from '@/lib/unreadSends'
 import { giveBack } from '@/stores/outbox'
 import { sendTerminalKey } from '@/lib/terminalBridge'
-import { onQueuedChange, queuedItems, takenQueuedIds } from '@/stores/transcript'
+import { pushCardNotice } from '@/stores/sessions'
+import { onQueuedChange, queuedItems, takenQueuedIds, type QueuedEnd } from '@/stores/transcript'
 
 export const QUEUE_CONFIRM_MS = 8000
 
@@ -15,6 +16,7 @@ export const CANCEL_TIMEOUT_MESSAGE =
   '待ちがまだ残っています。端末が ↑ を受け取れていないかもしれません。もう一度押してください'
 export const SEND_NOW_TIMEOUT_MESSAGE =
   'まだ送られていません。もう一度押してください'
+export const ALREADY_READ_MESSAGE = 'もう読まれていたので、取り消せませんでした'
 
 export type QueueOpKind = 'cancel' | 'send-now'
 
@@ -60,7 +62,7 @@ function begin(
   kind: QueueOpKind,
   press: () => boolean,
   timeoutMessage: string,
-  onGone: (texts: readonly string[], images: QueuedImages) => void,
+  onGone: (texts: readonly string[], images: QueuedImages, ends: readonly QueuedEnd[]) => void,
 ): void {
   if (running.has(cardId)) {
     return
@@ -76,16 +78,16 @@ function begin(
     publish(cardId, { busy: null, error: NO_TERMINAL_MESSAGE })
     return
   }
-  const gone = () => {
-    const taken = takenQueuedIds(cardId)
-    return ids.every((id) => taken.has(id))
-  }
   const stop = onQueuedChange(cardId, () => {
-    if (!running.has(cardId) || !gone()) {
+    if (!running.has(cardId)) {
+      return
+    }
+    const taken = takenQueuedIds(cardId)
+    if (!ids.every((id) => taken.has(id))) {
       return
     }
     settle(cardId, IDLE)
-    onGone(texts, images)
+    onGone(texts, images, ids.map((id) => taken.get(id)))
   })
   const timer = setTimeout(() => {
     settle(cardId, { busy: null, error: timeoutMessage })
@@ -100,7 +102,13 @@ export function cancelQueuedToComposer(cardId: CardId): void {
     'cancel',
     () => sendTerminalKey(cardId, 'up') !== false,
     CANCEL_TIMEOUT_MESSAGE,
-    (texts, images) => {
+    (allTexts, allImages, ends) => {
+      const texts = allTexts.filter((_, at) => ends[at] !== 'read')
+      const images = allImages.filter((_, at) => ends[at] !== 'read')
+      if (texts.length === 0) {
+        pushCardNotice(cardId, ALREADY_READ_MESSAGE, 'send_input')
+        return
+      }
       const filled = images.some((one) => one && one.length > 0)
         ? requestQueueFill(cardId, texts, images)
         : requestQueueFill(cardId, texts)

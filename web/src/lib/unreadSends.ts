@@ -35,7 +35,7 @@ export function holdPreviews(owner: object, attachments: readonly Attachment[]):
 function watchFirst(cardId: CardId, plain: string): void {
   const first = sends.find((one) => one.cardId === cardId && one.plain.trim() === plain.trim())
   if (first === undefined || first.stop !== null) return
-  first.stop = watchUserMessage(cardId, first.plain, () => dropUnreadSend(first))
+  first.stop = watchUserMessage(cardId, first.plain, () => dropUnreadSend(first), first.attachments.length)
 }
 
 export function addUnreadSend(send: UnreadSend): UnreadSend {
@@ -66,7 +66,7 @@ export function findUnreadSends(cardId: CardId, texts: readonly string[]): (Unre
   for (const marked of [true, false]) {
     for (let at = texts.length - 1; at >= 0; at -= 1) {
       if (found[at] !== undefined || hasSentMarks(texts[at]!) !== marked) continue
-      const index = left.findLastIndex((one) => sameSentText(texts[at]!, one.plain))
+      const index = left.findLastIndex((one) => sameSentText(texts[at]!, one.plain, one.attachments.length))
       if (index >= 0) [found[at]] = left.splice(index, 1)
     }
   }

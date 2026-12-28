@@ -127,6 +127,28 @@ describe('押した瞬間の吹き出し', () => {
     expect(sentEchoesOf(CARD)).toHaveLength(1)
   })
 
+  it('画像つきの控えは、画像の無い同じ文の発言には引き取られず、画像も手放さない', async () => {
+    vi.spyOn(hostfs, 'uploadAttachment').mockResolvedValue({ path: '/state/x.png', media_type: 'image/png', bytes: 8 })
+    置く()
+    await 選ぶ()
+    await act(async () => 送る('見て'))
+    発言('u1', 200, '見て')
+    expect(sentEchoesOf(CARD)).toHaveLength(1)
+    act(() => void requestQueueFill(CARD, ['[Image #1] 見て']))
+    expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
+    発言('u2', 300, '[Image #1] 見て')
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+  })
+
+  it('先に待っていた同じ文が取り消されたときは、送り直した文の発言で控えが消える', () => {
+    待ち('q1', 100, '同じ')
+    置く()
+    送る('同じ')
+    記録('q1', 100, { kind: 'queued_message', text: '同じ', taken: true, ended: 'withdrawn' })
+    発言('u1', 300, '同じ')
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+  })
+
   it('つなぎ直して前の同じ文を読み直しても消えない', () => {
     発言('u0', 100, 'もう一度')
     発言('u9', 500, '別の文')

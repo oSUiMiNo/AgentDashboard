@@ -23,7 +23,7 @@ import {
   resetComposerRestoredMarks,
 } from '@/lib/composerBridge'
 import { resetUnreadSends } from '@/lib/unreadSends'
-import { refuseOutgoing, resetOutbox } from '@/stores/outbox'
+import { refuseOutgoing, resetOutbox, sentOutgoing } from '@/stores/outbox'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -1712,24 +1712,30 @@ describe('窓を開いた命令は、後の断りで入力欄へ戻さない', (
     dropDraft(CARD, null)
   })
 
-  it('送った後に選択画面の中継が出たら、断りが来ても入力欄は空のまま', () => {
+  const 返事 = () => act(() => sentOutgoing(sendInput.mock.calls.at(-1)![4] as string))
+  const Escを押す = () => fireEvent.keyDown(欄(), { key: 'Escape' })
+
+  it('送った後に選択画面の中継が出て返事も来たら、Esc でも入力欄へ戻らない', () => {
     送る('/model')
     act(() => sessions.patchSessionRelay(CARD, 中継(100)))
-    断る()
+    返事()
+    Escを押す()
     expect(欄()).toHaveValue('')
   })
 
-  it('送った後に確認のカードが出たら、断りが来ても入力欄は空のまま', () => {
+  it('返事の後に確認のカードが出たら、Esc でも入力欄へ戻らない', () => {
     送る('/permissions')
+    返事()
     act(() => sessions.patchSessionPrompt(CARD, 確認(100)))
-    断る()
+    Escを押す()
     expect(欄()).toHaveValue('')
   })
 
   it('送った時と別の中継に替わったら、読まれたとみなす', () => {
     送る('/model', { screen_relay: 中継(50) })
     act(() => sessions.patchSessionRelay(CARD, 中継(100)))
-    断る()
+    返事()
+    Escを押す()
     expect(欄()).toHaveValue('')
   })
 
