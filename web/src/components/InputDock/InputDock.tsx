@@ -229,8 +229,9 @@ export function InputDock({
           disabled={ended}
           touch={coarse}
           onFire={() => {
-            sendTerminalKey(cardId, 'esc')
+            // 先に戻す。送信の取り消し（`cancel_input`）は、端末の Esc より先に出す
             requestEscRestore(cardId)
+            sendTerminalKey(cardId, 'esc')
           }}
           onDoubleTap={openRewindList}
         />

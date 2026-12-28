@@ -1,3 +1,4 @@
+import type { Attachment } from '@/lib/attachments'
 import type { CardId, QueuedImage } from '@/lib/protocol'
 import { sameSentText } from '@/lib/sentText'
 import type { SentEcho } from '@/stores/sentEcho'
@@ -8,7 +9,9 @@ export interface ComposerHandle {
   restoreOnEsc: () => boolean
   appendQueued: (texts: readonly string[], images?: QueuedImages) => void
   /** 届いていない控えを入力欄へ戻す */
-  restoreSent?: (echo: SentEcho, focus: boolean) => void
+  restoreSent?: (echo: SentEcho) => void
+  /** 送れなかった文と画像を入力欄へ戻す */
+  takeReturned?: (draft: string, attachments: readonly Attachment[]) => void
   restoreRewound: (text: string) => boolean
 }
 
@@ -118,9 +121,16 @@ export function requestQueueFill(
   return true
 }
 
-export function requestSentRestore(cardId: CardId, echo: SentEcho, focus = true): void {
+export function requestSentRestore(cardId: CardId, echo: SentEcho): void {
   const set = handles.get(cardId)
-  if (set) shownFirst(set)[0]?.restoreSent?.(echo, focus)
+  if (set) shownFirst(set)[0]?.restoreSent?.(echo)
+}
+
+export function requestReturn(cardId: CardId, draft: string, attachments: readonly Attachment[]): boolean {
+  const set = handles.get(cardId)
+  const handle = set ? shownFirst(set).find((one) => one.takeReturned) : undefined
+  handle?.takeReturned!(draft, attachments)
+  return handle !== undefined
 }
 
 export type RewoundTextResult = 'restored' | 'in_use' | 'no_composer'

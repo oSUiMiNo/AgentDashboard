@@ -57,6 +57,13 @@ export function sentEchoesOf(cardId: CardId): readonly SentEcho[] {
   return echoes.get(cardId) ?? NONE
 }
 
+function staleAfter(held: () => Held) {
+  return setTimeout(() => {
+    held().stale = true
+    emit(held().cardId)
+  }, SENT_ECHO_STALE_MS)
+}
+
 export function putSentEcho(init: SentEchoInit): SentEcho {
   count += 1
   const held: Held = {
@@ -65,14 +72,26 @@ export function putSentEcho(init: SentEchoInit): SentEcho {
     at: Date.now(),
     skip: 0,
     stale: false,
-    timer: setTimeout(() => {
-      held.stale = true
-      emit(held.cardId)
-    }, SENT_ECHO_STALE_MS),
+    timer: staleAfter(() => held),
   }
   echoes.set(init.cardId, [...(echoes.get(init.cardId) ?? []), held])
   emit(init.cardId)
   return held
+}
+
+/** 100秒の時計を、サーバーへ渡した今から数え直す */
+export function restartSentEchoClock(id: NodeId): void {
+  for (const list of echoes.values()) {
+    const held = list.find((one) => one.id === id)
+    if (held === undefined) continue
+    clearTimeout(held.timer)
+    held.timer = staleAfter(() => held)
+    if (held.stale) {
+      held.stale = false
+      emit(held.cardId)
+    }
+    return
+  }
 }
 
 function remove(held: Held) {

@@ -829,7 +829,14 @@ export type ClientMessage =
       text: string
       attachments?: string[]
       attachments_at?: (number | null)[]
+      /** 送信の番号。付けると、断り（`error.ops`）と成功（`input_sent`）がこの番号を運んで返る */
+      op?: string
     }
+  /**
+   * その番号の送信をやめてほしい。返事は無い。端末へ書く前なら書かず、書いた後なら確定の
+   * 押し直しをしない
+   */
+  | { t: 'cancel_input'; card_id: CardId; op: string }
   /**
    * メモ（メモ設計§12-1）。**宛先は引数であって、別の口ではない。**
    *
@@ -901,7 +908,7 @@ export type ServerMessage =
       /**
        * この断りが答えている頼みの番号（実装レビュー第6回 Astra 1・3）。複数ありうる（起こし直しは
        * 競合で断った頼みを先の起こし直しへ束ねる）。欠け＝どの頼みへの答えとも言えない。画面は
-       * いまこの欄を使わない（読むのは CLI の終了の待ちと、サーバの枝分かれ）
+       * 送信の番号（`send_input.op`）が載っていたら、その送信の文と画像を入力欄へ戻す
        */
       ops?: string[]
     }
@@ -1008,6 +1015,8 @@ export type ServerMessage =
    * 正本は `SessionMeta.screen_relay`。
    */
   | { t: 'screen_relay'; card_id: CardId; relay: ScreenRelay | null }
+  /** 番号つきの送信を端末へ書き終え、確定の見届けも済んだ。頼んだ接続にだけ届く */
+  | { t: 'input_sent'; card_id: CardId; op: string }
   /** 巻き戻しの結果（設計§4-4）。成功も失敗も、実行を頼んだ画面のカードへ届く */
   | { t: 'rewind_outcome'; card_id: CardId; outcome: RewindOutcome; op?: string }
   /**
