@@ -86,9 +86,17 @@ resolve_real_bin_path() {
   return 0
 }
 
+is_cli_call() {
+  local args="${PID_ARGS_OF[$1]:-}" rest
+  rest="${args#"$(first_token_of "$args")"}"
+  rest="$(first_token_of "$rest")"
+  [[ -n "$rest" && "$rest" != -* ]]
+}
+
 pid_by_bin_path() {
   local bin_path="$1" pid
   for pid in "${!PID_ARGS_OF[@]}"; do
+    is_cli_call "$pid" && continue
     if pid_matches_bin "$pid" "$bin_path"; then
       printf '%s\n' "$pid"
       return 0
@@ -125,23 +133,17 @@ compute_real_pids() {
   REAL_PIDS_KNOWN=0
   RESOLVE_CHECKABLE=0
   PORT_CHECKABLE=0
-  local path_pid already rp port_rc
-  if resolve_real_bin_path; then
-    RESOLVE_CHECKABLE=1
-    if path_pid=$(pid_by_bin_path "$RESOLVED_BIN_PATH"); then
-      REAL_PIDS+=("$path_pid")
-    fi
-  fi
+  local path_pid port_rc
   pid_by_port "${1:-8787}"
   port_rc=$?
   if [[ $port_rc -ne 2 ]]; then
     PORT_CHECKABLE=1
-    if [[ $port_rc -eq 0 ]]; then
-      already=0
-      for rp in "${REAL_PIDS[@]}"; do
-        [[ "$rp" == "$PORT_PID_RESULT" ]] && already=1
-      done
-      [[ $already -eq 0 ]] && REAL_PIDS+=("$PORT_PID_RESULT")
+    [[ $port_rc -eq 0 ]] && REAL_PIDS+=("$PORT_PID_RESULT")
+  fi
+  if resolve_real_bin_path; then
+    RESOLVE_CHECKABLE=1
+    if path_pid=$(pid_by_bin_path "$RESOLVED_BIN_PATH"); then
+      [[ "$path_pid" != "$PORT_PID_RESULT" ]] && REAL_PIDS+=("$path_pid")
     fi
   fi
   if [[ $RESOLVE_CHECKABLE -eq 1 || $PORT_CHECKABLE -eq 1 ]]; then
