@@ -6,6 +6,7 @@ import {
   modelLabel,
   modelOptionLabel,
   pickerDisplayName,
+  runningModelName,
   withoutFamilyVersion,
   type ModelAliasSeen,
   type ModelCatalogEntry,
@@ -353,5 +354,42 @@ describe('いま動いているモデルに対応する別名', () => {
       { alias: 'sol', id: 'gpt-6.2-sol', display_name: 'Sol' },
     ]
     expect(aliasForCurrent('gpt-6.2-sol', measured, choices)).toBe('sol')
+  })
+})
+
+describe('いま動いているモデルの名前（版つき）', () => {
+  const 表 = {
+    catalog: [{ id: 'claude-opus-5-6', family: 'opus', display_name: 'Opus 5.6' }],
+    picker: {
+      options: [
+        { model: 'astra', label: 'Astra', description: 'GPT-6.3-Astra · 説明 · auto-sync' },
+        { model: 'deepseek', label: 'DeepSeek', description: 'DeepSeek V4.1 Flash 1214 · auto-sync' },
+        { model: 'plain', label: 'Plain', description: '版の書いていない説明' },
+      ],
+    },
+  }
+
+  it('CLI が版つきで名乗ったら、括弧の補足だけ落としてそのまま出す', () => {
+    expect(runningModelName('claude-opus-5-6', 'Opus 5.6', 表)).toBe('Opus 5.6')
+    expect(runningModelName('claude-opus-5-6[1m]', 'Opus 5.6 (1M context)', 表)).toBe('Opus 5.6')
+  })
+
+  it('名乗りが無ければ、対応表と id の形から版まで読む', () => {
+    expect(runningModelName('claude-opus-5-6', null, 表)).toBe('Opus 5.6')
+    expect(runningModelName('claude-haiku-4-5-20251001', null, 表)).toBe('Haiku 4.5')
+    expect(runningModelName('claude-sonnet-5', null, 表)).toBe('Sonnet 5')
+    expect(runningModelName('gpt-6.3-astra', null, 表)).toBe('GPT-6.3 Astra')
+  })
+
+  it('別名だけの名乗りは、設定の説明の先頭に在る版を使う', () => {
+    expect(runningModelName('astra', 'astra', 表)).toBe('GPT-6.3 Astra')
+    expect(runningModelName('astra', 'Astra', 表)).toBe('GPT-6.3 Astra')
+    expect(runningModelName('deepseek', null, 表)).toBe('DeepSeek V4.1 Flash 1214')
+  })
+
+  it('版がどこにも無ければ名前だけ、手がかりが無ければ id をそのまま出す', () => {
+    expect(runningModelName('plain', null, 表)).toBe('Plain')
+    expect(runningModelName('some-new-model', null, 表)).toBe('some-new-model')
+    expect(runningModelName(null, null, 表)).toBe('不明')
   })
 })

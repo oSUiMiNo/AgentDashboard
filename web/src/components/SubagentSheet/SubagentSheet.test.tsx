@@ -214,6 +214,38 @@ describe('サブエージェントの一覧（閲覧の作り直し §4.1）', (
     expect(await screen.findByTestId('subagent-viewer')).toHaveTextContent('調べ物7')
   })
 
+  it('動いているモデルとエフォートを、一覧の行と中身の見出しの両方に出す', async () => {
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, [
+      node('t1', null, tool('Agent', { description: '調べ物' }), 100),
+      node(
+        'agent:m1',
+        't1',
+        {
+          kind: 'subagent',
+          agent_type: 'Explore',
+          spawn_depth: 1,
+          progress: {
+            outcome: 'running',
+            started_at: 100,
+            last_at: 200,
+            tool_count: 0,
+            model: 'claude-haiku-5-5',
+            effort: 'xhigh',
+          },
+        },
+        110,
+      ),
+      node('m1-a1', 'agent:m1', { kind: 'assistant_text', text: '子の返答' }, 200),
+    ])
+    await 一覧を開く(u)
+    expect(within(行()[0]!).getByTestId('subagent-model')).toHaveTextContent('Haiku 5.5 xhigh')
+    await u.click(行()[0]!)
+    await screen.findByTestId('subagent-viewer')
+    expect(within(screen.getByTestId('viewer-head')).getByTestId('subagent-model')).toHaveTextContent('Haiku 5.5 xhigh')
+  })
+
   it('行に焦点がある時に字を打つと、絞り込み欄へ移ってその字から入る', async () => {
     const u = user()
     render(<Harness />)

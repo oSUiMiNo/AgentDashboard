@@ -76,13 +76,12 @@ async function 開く() {
 }
 
 describe('ModelPicker', () => {
-  it('閉じているときは、いま動いているモデルを版番号なしで出す', () => {
+  it('閉じているときは、いま動いているモデルを版まで出す', () => {
     applySessionSnapshot([meta(CARD)])
     render(<ModelPicker cardId={CARD} />)
 
     const picker = screen.getByTestId('model-picker')
-    expect(picker).toHaveTextContent('Opus')
-    expect(picker).not.toHaveTextContent('5')
+    expect(picker).toHaveTextContent('Opus 5')
     expect(picker.dataset.model).toBe('claude-opus-5')
   })
 

@@ -3953,6 +3953,37 @@ mod サブエージェントの状態 {
         assert_eq!(台.状態("b1").tool_count, 3);
     }
 
+    fn 名乗る(uuid: &str, 秒: u32, model: &str, effort: Option<&str>) -> String {
+        let mut 行: Value = serde_json::from_str(&本文(uuid, 秒)).expect("JSON");
+        行["message"]["model"] = json!(model);
+        if let Some(effort) = effort {
+            行["effort"] = json!(effort);
+        }
+        行.to_string()
+    }
+
+    #[test]
+    fn 動いているモデルは相手の最後の返答から取り_本体のモデルや内部の印は混ぜない() {
+        let mut 台 = 台::new();
+        台.背景で起こす("a1", 1);
+        台.本体(&名乗る("m1", 2, "claude-opus-5-6", Some("high")));
+        台.相手("a1", &本文("t0", 3));
+        assert_eq!((台.状態("a1").model, 台.状態("a1").effort), (None, None));
+
+        台.相手("a1", &名乗る("t1", 4, "claude-haiku-5-5", Some("xhigh")));
+        let 状態 = 台.状態("a1");
+        assert_eq!(状態.model, Some(ModelId::new("claude-haiku-5-5")));
+        assert_eq!(状態.effort.as_deref(), Some("xhigh"));
+
+        台.相手("a1", &名乗る("t2", 5, "<synthetic>", None));
+        assert_eq!(台.状態("a1").model, Some(ModelId::new("claude-haiku-5-5")));
+
+        台.相手("a1", &名乗る("t3", 6, "claude-sonnet-5-6", None));
+        let 状態 = 台.状態("a1");
+        assert_eq!(状態.model, Some(ModelId::new("claude-sonnet-5-6")));
+        assert_eq!(状態.effort, None);
+    }
+
     #[test]
     fn finishedが付けば終わる() {
         let mut 台 = 台::new();
