@@ -20,9 +20,10 @@
  *
  * 版番号は表からではなく CLI から来る。
  *
- * モデル欄では利用者の依頼（2026-12-18）により、項目名と閉じた表示に版番号を出さない。版は
+ * モデル欄では利用者の依頼（2026-12-18）により、選ぶ一覧の項目名に版番号を出さない。版は
  * 組み込みの行の説明の先頭に出す（`Opus 5.6 · …`）。選択時は別名を CLI へ送るため、最新版への
- * 追随は変わらない。
+ * 追随は変わらない。**閉じた表示は、いま動いているモデルを版まで出す**（2026-12-28。
+ * [`runningModelName`]）。
  *
  * | 何 | どこから |
  * |---|---|
@@ -414,25 +415,79 @@ export function pickerDisplayName(
     }
   }
 
-  if (model !== null) {
-    const modelParts = model.toLowerCase().split(/[-._]/)
-    const matchingChoice = choices
-      .filter((choice) => {
-        if (choice.value === 'default') {
-          return false
-        }
-        const aliasParts = choice.value.toLowerCase().split(/[-._]/)
-        return modelParts.some((_, start) =>
-          aliasParts.every(
-            (part, offset) => modelParts[start + offset] === part,
-          ),
-        )
-      })
-      .sort((a, b) => b.value.length - a.value.length)[0]
-    if (matchingChoice) {
-      return withoutFamilyVersion(matchingChoice.label)
-    }
+  const matching = model === null ? undefined : choiceNamedIn(model, choices)
+  if (matching) {
+    return withoutFamilyVersion(matching.label)
   }
 
   return withoutFamilyVersion(modelLabel(model, label))
+}
+
+function choiceNamedIn(model: ModelId, choices: ModelChoice[]): ModelChoice | undefined {
+  const modelParts = model.toLowerCase().split(/[-._/]/)
+  return choices
+    .filter((choice) => {
+      if (choice.value === 'default') {
+        return false
+      }
+      const aliasParts = choice.value.toLowerCase().split(/[-._/]/)
+      return modelParts.some((_, start) => aliasParts.every((part, offset) => modelParts[start + offset] === part))
+    })
+    .sort((a, b) => b.value.length - a.value.length)[0]
+}
+
+const capitalized = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
+
+/** 版が読み取れる id だけを名前にする。末尾の日付（8桁）は版ではないので落とす */
+function nameFromId(model: ModelId): string | null {
+  const claude = /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(model)
+  if (claude) {
+    return `${capitalized(claude[1]!)} ${claude[3] ? `${claude[2]}.${claude[3]}` : claude[2]}`
+  }
+  const gpt = /^gpt-(\d+(?:\.\d+)?)[- ]([a-z]+)$/i.exec(model)
+  return gpt ? `GPT-${gpt[1]} ${capitalized(gpt[2]!)}` : null
+}
+
+const NAME_MAX = 32
+
+/** 設定の行は、名前に版が無く（`Luna`）、説明の先頭に在る（`GPT-6-Luna · …`） */
+function versionInDescription(choice: ModelChoice): string | null {
+  const head = choice.description.split(' · ')[0]!.trim()
+  if (head.length > NAME_MAX || !/\d/.test(head)) {
+    return null
+  }
+  return nameFromId(head) ?? head
+}
+
+/**
+ * いま動いているモデルの名前。**版まで出す**（`Opus 5.6`・`GPT-6.3 Astra`）。
+ *
+ * 選ぶ一覧の項目名は版を出さない（利用者の依頼 2026-12-18）が、動いている物の表示は
+ * 「どのモデルが動いているか」を答える所なので、端末の表示と同じく版まで言う（2026-12-28）。
+ */
+export function runningModelName(
+  model: ModelId | null,
+  label: string | null | undefined,
+  table: { aliases?: ModelAliasSeen[]; catalog?: ModelCatalogEntry[]; picker?: ModelPickerSettings | null },
+): string {
+  const spoken = label && label !== model && !/^[a-z0-9]+(?:[-.][a-z0-9]+)+$/.test(label) ? label : null
+  const given = spoken?.replace(/\s*\([^)]*\)$/, '') ?? null
+  if (given !== null && /\d/.test(given)) {
+    return given
+  }
+  if (model === null) {
+    return given ?? '不明'
+  }
+  const bare = model.replace(/\[[^\]]*\]$/, '')
+  const catalog = table.catalog ?? []
+  const listed = catalog.find((entry) => entry.id === bare)
+  if (listed && listed.display_name !== listed.id) {
+    return listed.display_name
+  }
+  const read = nameFromId(bare)
+  if (read !== null) {
+    return read
+  }
+  const choice = choiceNamedIn(bare, modelChoices([], catalog, table.picker))
+  return (choice && versionInDescription(choice)) ?? given ?? choice?.label ?? model
 }

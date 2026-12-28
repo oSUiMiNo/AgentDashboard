@@ -39,7 +39,7 @@ use crate::normalize::{self, Block};
 use crate::parse::{Kind, Record, truncate_text};
 use crate::stats::Stats;
 use protocol::{
-    Node, NodeId, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus, TreeNode,
+    ModelId, Node, NodeId, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus, TreeNode,
 };
 use serde_json::Value;
 use std::collections::hash_map::DefaultHasher;
@@ -86,10 +86,19 @@ struct AgentRun {
     finished: bool,
     node: Option<TreeNode>,
     launched: bool,
+    model: Option<ModelId>,
+    effort: Option<String>,
     reported: Option<Reported>,
 }
 
-type Reported = (SubagentOutcome, u32, Option<i64>, Option<i64>);
+type Reported = (
+    SubagentOutcome,
+    u32,
+    Option<i64>,
+    Option<i64>,
+    Option<ModelId>,
+    Option<String>,
+);
 
 impl AgentRun {
     fn outcome(&self) -> SubagentOutcome {
@@ -105,8 +114,15 @@ impl AgentRun {
         let outcome = self.outcome();
         let tool_count = u32::try_from(self.tools.len()).unwrap_or(u32::MAX);
         let ended_at = self.last_at.filter(|_| outcome != SubagentOutcome::Running);
-        let key = (outcome, tool_count, self.started_at, ended_at);
-        if self.reported == Some(key) {
+        let key = (
+            outcome,
+            tool_count,
+            self.started_at,
+            ended_at,
+            self.model.clone(),
+            self.effort.clone(),
+        );
+        if self.reported.as_ref() == Some(&key) {
             return None;
         }
         let mut node = held.clone();
@@ -120,6 +136,8 @@ impl AgentRun {
                 started_at: self.started_at.unwrap_or(node.ts),
                 last_at: self.last_at.unwrap_or(node.ts),
                 tool_count,
+                model: self.model.clone(),
+                effort: self.effort.clone(),
             });
         }
         Some(node)
@@ -659,6 +677,7 @@ impl SessionThreader {
         match record.kind() {
             Kind::Message => {
                 self.touch_agent(own_file, record.ts);
+                self.note_model(own_file, record);
                 if own_file.is_none() && !record.is_sidechain && record.record_type == "assistant" {
                     self.file(source).unread = None;
                 }
@@ -754,6 +773,24 @@ impl SessionThreader {
         };
         run.started_at = Some(run.started_at.map_or(ts, |held| held.min(ts)));
         run.last_at = Some(run.last_at.map_or(ts, |held| held.max(ts)));
+    }
+
+    fn note_model(&mut self, agent_id: Option<&str>, record: &Record) {
+        let Some(agent_id) = agent_id.filter(|_| record.record_type == "assistant") else {
+            return;
+        };
+        let Some(model) = record
+            .message()
+            .and_then(|message| message.get("model"))
+            .and_then(Value::as_str)
+            .filter(|model| !model.is_empty() && !model.starts_with('<'))
+        else {
+            return;
+        };
+        let effort = record.raw.get("effort").and_then(Value::as_str);
+        let run = self.run(agent_id);
+        run.model = Some(ModelId::new(model));
+        run.effort = effort.map(ToString::to_string);
     }
 
     fn stop_agent(&mut self, agent_id: &str, at: i64, outcome: SubagentOutcome) {
@@ -1395,7 +1432,11 @@ impl SessionThreader {
                 emitted.push(TreeNode {
                     id: node_id,
                     parent: root,
-                    node: Node::QueuedMessage { text, taken: false },
+                    node: Node::QueuedMessage {
+                        text,
+                        taken: false,
+                        images: Vec::new(),
+                    },
                     ts,
                     branch,
                 });
@@ -1627,7 +1668,11 @@ fn taken_node(id: NodeId, text: String, parent: Option<NodeId>, ts: i64, branch:
     TreeNode {
         id,
         parent,
-        node: Node::QueuedMessage { text, taken: true },
+        node: Node::QueuedMessage {
+            text,
+            taken: true,
+            images: Vec::new(),
+        },
         ts,
         branch,
     }
@@ -3886,6 +3931,8 @@ mod サブエージェントの状態 {
             started_at: ミリ秒(3),
             last_at: ミリ秒(25),
             tool_count: 1,
+            model: None,
+            effort: None,
         };
         assert_eq!(本体が先.状態("a1"), expected);
         assert_eq!(相手が先.状態("a1"), expected);

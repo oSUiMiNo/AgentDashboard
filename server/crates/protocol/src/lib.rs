@@ -1409,11 +1409,22 @@ pub struct SlashCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedImage {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentProgress {
     pub outcome: SubagentOutcome,
     pub started_at: Timestamp,
     pub last_at: Timestamp,
     pub tool_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1550,6 +1561,9 @@ pub enum Node {
         /// 解けなくなる。
         #[serde(default)]
         taken: bool,
+        /// この PC から送った画像の置き場所。記録には番号しか載らないので、送った側が付ける。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<QueuedImage>,
     },
     /// 寛容パースの受け皿。未知の type / 構造はすべてここへ写像する。
     ///
@@ -2523,15 +2537,22 @@ mod tests {
                     started_at: 1,
                     last_at: 2,
                     tool_count: 3,
+                    model: None,
+                    effort: None,
                 }),
             },
             Node::QueuedMessage {
                 text: "あとで直して".to_string(),
                 taken: false,
+                images: vec![QueuedImage {
+                    path: "/a.png".to_string(),
+                    number: Some(3),
+                }],
             },
             Node::QueuedMessage {
                 text: "あとで直して".to_string(),
                 taken: true,
+                images: Vec::new(),
             },
             // **`queue-operation` はもう未知ではない**（設計§2-1 で行を作る側へ移した）。
             // 例に使い続けると、次に読む人が分類を取り違える
@@ -2556,6 +2577,7 @@ mod tests {
             Node::QueuedMessage {
                 text: "あとで".to_string(),
                 taken: false,
+                images: Vec::new(),
             }
         );
     }

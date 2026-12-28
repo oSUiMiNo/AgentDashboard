@@ -117,6 +117,15 @@ pub enum Piece {
     Images { body: Vec<u8>, paths: Vec<String> },
 }
 
+impl Piece {
+    pub fn into_paths(self) -> Vec<String> {
+        match self {
+            Piece::Text(_) => Vec::new(),
+            Piece::Images { paths, .. } => paths,
+        }
+    }
+}
+
 pub fn has_positions(attachments: &[String], at: &[Option<u32>]) -> bool {
     at.iter().take(attachments.len()).any(Option::is_some)
 }

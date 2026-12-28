@@ -522,6 +522,8 @@ mod tests {
                     started_at: 1,
                     last_at,
                     tool_count,
+                    model: None,
+                    effort: None,
                 }),
             },
         )

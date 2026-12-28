@@ -1,6 +1,6 @@
 import { taskNotices, type TaskOutcome } from '@/lib/machineMessage'
 import { withoutPasteMarks } from '@/lib/pasteMarks'
-import type { NodeId, SubagentProgress, TreeNode } from '@/lib/protocol'
+import type { ModelId, NodeId, SubagentProgress, TreeNode } from '@/lib/protocol'
 
 export type SubagentOutcome = 'running' | TaskOutcome
 
@@ -12,6 +12,8 @@ export interface SubagentEntry {
   startedAt: number
   lastAt: number
   toolCount: number
+  model: ModelId | null
+  effort: string | null
   running: boolean
   outcome: SubagentOutcome
   prompt: string | null
@@ -279,6 +281,8 @@ export function deriveSubagents(
       startedAt: progress ? progress.started_at : item.ts,
       lastAt,
       toolCount,
+      model: progress?.model ?? null,
+      effort: progress?.effort ?? null,
       running: outcome === 'running',
       outcome,
       prompt: promptOfLauncher(parent),

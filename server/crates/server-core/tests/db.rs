@@ -344,6 +344,8 @@ fn progressed(id: &str, parent: &str, tool_count: u32) -> TreeNode {
                 started_at: 0,
                 last_at: 100,
                 tool_count,
+                model: None,
+                effort: None,
             }),
         },
     )

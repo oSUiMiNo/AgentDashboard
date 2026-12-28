@@ -11,13 +11,14 @@
  *
  * | 何 | 出どころ | 例 |
  * |---|---|---|
- * | いま動いているモデル | CLI が `statusLine` で名乗った表示名 | `Opus` |
+ * | いま動いているモデル | CLI が `statusLine` で名乗った表示名 | `Opus 5.6` |
  * | 切り替え先 | こちらが持つ別名の表と、その PC の設定 `modelPicker` | `Opus` / `Sol` |
  * | 選択肢の名前 | その別名で切り替えたときの実測、または CLI へ聞いた答え | `Opus` |
  * | 組み込みの行の説明の版 | CLI へ聞いた答え（実測は使わない） | `Opus 5.6 · …` |
  *
- * 項目名と閉じた表示は利用者の依頼（2026-12-18）で版番号を出さない。版は開いた一覧の説明で
- * 読む。別名を CLI へ送るため、最新版への追随は変わらない。
+ * 選ぶ一覧の項目名は利用者の依頼（2026-12-18）で版番号を出さない。版は開いた一覧の説明で
+ * 読む。別名を CLI へ送るため、最新版への追随は変わらない。**閉じた表示は、いま動いている
+ * モデルを版まで出す**（2026-12-28 の指摘「どのモデルが動いているか…構造化ビューだと見れない」）。
  *
  * # 表は PC ごと
  *
@@ -46,6 +47,7 @@ import {
   aliasForCurrent,
   modelChoices,
   pickerDisplayName,
+  runningModelName,
   withoutFamilyVersion,
 } from '@/lib/models'
 import { NEUTRAL_FACE, type CardId } from '@/lib/protocol'
@@ -110,9 +112,10 @@ export function ModelPicker({ cardId }: Props) {
         data-model={model ?? ''}
         data-requested={requested ?? ''}
         aria-label="モデル"
-        // **モデル名は短いので幅を縮めた（利用者の依頼 2026-12-18）**。長い表示は省略し、矢印は残す。
+        title={label ?? model ?? undefined}
+        // **幅は名前に合わせる**（狭くする依頼は 2026-12-18）。長い表示は省略し、矢印は残す。
         // **「モデル」の文字は出さない**——値そのものが名前として読めるので判別はでき、読み上げには `aria-label` が効く
-        className={`w-24 ${
+        className={`w-fit max-w-36 min-w-24 ${
           switching
             ? 'border-amber-500/15 bg-amber-500/20 text-amber-300'
             : NEUTRAL_FACE
@@ -120,7 +123,7 @@ export function ModelPicker({ cardId }: Props) {
       >
         {switching
           ? `${pickerDisplayName(requested, null, seen, choices)} へ切替中…`
-          : pickerDisplayName(model, label, seen, choices)}
+          : runningModelName(model, label, table)}
       </SelectTrigger>
       <SelectContent>
         {choices.map((entry) => (

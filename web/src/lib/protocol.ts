@@ -574,6 +574,14 @@ export interface SubagentProgress {
   started_at: number
   last_at: number
   tool_count: number
+  model?: ModelId
+  effort?: string
+}
+
+/** この PC から送った画像。記録には番号しか載らないので、置き場所は送った側が付ける */
+export interface QueuedImage {
+  path: string
+  number?: number
 }
 
 /** 親のツールコールにぶら下がるサブエージェントの参照情報。 */
@@ -704,7 +712,7 @@ export type Node =
    * 無いので、消す代わりに畳む。**そのとき最下部固定からも同時に外れる**ので、
    * 「読まれたら自然な位置へ戻る」は書かなくても成り立つ。
    */
-  | { kind: 'queued_message'; text: string; taken: boolean }
+  | { kind: 'queued_message'; text: string; taken: boolean; images?: QueuedImage[] }
   /** 寛容パースの受け皿。知らない構造でも情報を落とさずに運ばれてくる */
   | { kind: 'unknown'; record_type: string; raw: unknown }
 

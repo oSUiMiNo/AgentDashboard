@@ -236,6 +236,8 @@ mod tests {
                     started_at: 1,
                     last_at: 2,
                     tool_count: 0,
+                    model: None,
+                    effort: None,
                 }),
             },
             ts: 0,

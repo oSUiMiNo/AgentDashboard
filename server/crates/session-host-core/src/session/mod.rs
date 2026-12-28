@@ -33,6 +33,7 @@ pub mod pty;
 pub mod relay;
 pub mod rewind;
 pub mod screen;
+pub mod sent_images;
 
 use crate::{
     config::SessionHostConfig,
@@ -44,6 +45,7 @@ use hooks_settings::HookSettings;
 use protocol::{
     CardId, ClaudeSessionId, ContextUsage, ModelId, Node, PendingPrompt, PermissionMode, ProjectId,
     PromptAnswer, RateLimits, SessionCost, SessionMeta, SessionStatus, SubagentOutcome, Timestamp,
+    TreeNode,
     a2s::KillOutcome,
     frame::{self, FrameKind},
     ipc::ParsedNode,
@@ -106,11 +108,8 @@ pub const REWIND_TERMINAL_INPUT_REFUSED: &str =
 const REWIND_WAIT_FOR_SENDS: Duration = Duration::from_secs(15);
 const REWIND_WAIT_FOR_SENDS_POLL: Duration = Duration::from_millis(20);
 
-/// 折り返した入力欄の行を1行ずつ消すときの、キーとキーの間の待ち。
+/// 入力欄に残った文を1行ずつ消すときの、キーとキーの間の待ち。
 const INPUT_ROW_CLEAR_GAP: Duration = Duration::from_millis(30);
-
-/// 折り返した入力欄の行を消す回数の上限。端末の高さを超える行は画面に出ないので、数えられない。
-const INPUT_ROWS_CLEAR_LIMIT: usize = 40;
 
 /// 端末が「静かになった」と見なすまでの無出力の長さ（ブランチ設計§3-7）。
 ///
@@ -1362,6 +1361,7 @@ pub struct Session {
     ///
     /// 実際に待つのは、これに画像の大きさのぶんを足した長さ（[`印を待つ上限`]）。
     attachment_mark_wait: Duration,
+    sent_images: Mutex<sent_images::SentImages>,
     /// いま効いていると分かっている**別名**。分からなければ `None`（設計§5）。
     ///
     /// [`SessionMeta::model`] が持つのは CLI が名乗った**フルID**で、別名とは別物である。
@@ -2502,6 +2502,8 @@ impl Session {
             self.clear_wrapped_input_rows().await;
             self.write_pieces(text, &pieces).await?;
             self.refuse_while_rewinding()?;
+            let paths = pieces.into_iter().flat_map(input::Piece::into_paths);
+            self.note_sent_images(text, paths.collect());
             return self.write_input(input::SUBMIT.as_bytes());
         }
         let (body, submit) = input::encode_parts_with(text, attachments);
@@ -2529,7 +2531,27 @@ impl Session {
             }
         }
         self.refuse_while_rewinding()?;
+        self.note_sent_images(text, attachments.to_vec());
         self.write_input(&submit)
+    }
+
+    fn note_sent_images(&self, text: &str, paths: Vec<String>) {
+        self.sent_images
+            .lock()
+            .expect("ロックが壊れていない")
+            .note(now_ms(), text, paths);
+    }
+
+    fn with_sent_images(&self, nodes: &[ParsedNode]) -> Vec<TreeNode> {
+        let sent = self.sent_images.lock().expect("ロックが壊れていない");
+        nodes
+            .iter()
+            .map(|parsed| {
+                let mut node = parsed.node.clone();
+                sent.attach(&mut node);
+                node
+            })
+            .collect()
     }
 
     async fn write_pieces(&self, text: &str, pieces: &[input::Piece]) -> anyhow::Result<()> {
@@ -2592,19 +2614,17 @@ impl Session {
         Ok(())
     }
 
-    /// 入力欄に残っている文が端末の幅で何行にも折り返されているとき、**最後の行以外**を消す。
-    ///
-    /// claude の入力欄は `Ctrl+U` を1回押すごとに、カーソルのある1行（画面上の折り返しの
-    /// 1行）だけを消す。送る本文の先頭にある `Ctrl+U`（[`input`]）は1回なので、巻き戻しや
-    /// 取り消しで戻した長い発言が入力欄に残っていると、先頭の行が残って「残りの行＋新しい
-    /// 指示」が1つの発言になって届く（実 claude で実測）。`Ctrl+U` を1回の書き込みへ何個
-    /// 並べても1個としてしか効かないので、1個ずつ別の書き込みにして間を空ける。
     async fn clear_wrapped_input_rows(&self) {
-        let rows = rewind::input_box_rows(&self.rendered_screen());
-        for _ in 1..rows.min(INPUT_ROWS_CLEAR_LIMIT) {
-            self.send_key(b"\x15", "入力欄の折り返した行を消す");
-            tokio::time::sleep(INPUT_ROW_CLEAR_GAP).await;
-        }
+        let left = match rewind::leave_one_input_row(self, INPUT_ROW_CLEAR_GAP).await {
+            Ok(true) => return,
+            Ok(false) => "消しきれませんでした".to_string(),
+            Err(err) => format!("{err:#}"),
+        };
+        tracing::warn!(
+            card_id = %self.card_id,
+            left,
+            "端末の入力欄に残っていた文を消せないまま、次の指示を書きます"
+        );
     }
 
     /// 本文が**入力欄へ届いたことを確かめてから**確定する（ブランチ設計§3-7）。
@@ -4719,6 +4739,7 @@ impl SessionManager {
         let session = Arc::new_cyclic(|me| Session {
             card_id,
             attachment_mark_wait: Duration::from_millis(self.config.attachment_mark_wait_ms),
+            sent_images: Mutex::new(sent_images::SentImages::default()),
             meta: Mutex::new(SessionMeta {
                 card_id,
                 project: ProjectId(project_path.to_string_lossy().into_owned()),
@@ -6264,7 +6285,7 @@ impl SessionManager {
             transcript_path: transcript_path.to_string(),
             source: source.to_string(),
             next_offset,
-            nodes: nodes.iter().map(|parsed| parsed.node.clone()).collect(),
+            nodes: session.with_sent_images(nodes),
         });
     }
 
