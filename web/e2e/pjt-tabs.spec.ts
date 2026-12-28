@@ -49,13 +49,16 @@ const 名前 = (dir: string) => path.basename(dir)
 const タブ = (page: Page, dir: string) =>
   page.getByTestId('pjt-tab').filter({ hasText: 名前(dir) })
 const タブを閉じる = (page: Page, dir: string) => タブ(page, dir).getByTestId('pjt-tab-close')
+/** 画面を開いている行。開いていない PJT の行（薄い字）は入らない */
+const 開いた行 = (page: Page) => page.locator('[data-testid="pjt-tab"]:not([data-closed])')
 
 /** 枠だけの PJT を順に開く。一覧へは列の「一覧」で戻る。 */
 async function 枠を開く(page: Page, dirs: string[]) {
   await openDashboard(page)
-  const groups = []
-  for (const dir of dirs) {
-    groups.push(await addProject(page, dir))
+  // 後から足した枠ほど上に並ぶので、逆順に足すと列が `dirs` の順になる
+  const groups: Locator[] = []
+  for (const dir of [...dirs].reverse()) {
+    groups.unshift(await addProject(page, dir))
   }
   for (const [at, group] of groups.entries()) {
     if (at > 0) await page.getByTestId('pjt-tabs-home').click()
@@ -89,8 +92,9 @@ test('一覧から開いた PJT はアプリの中のタブに並び、ブラウ
   await b.dblclick()
   await expect(見えている(page, 'session-view')).toBeVisible()
 
-  await expect(page.getByTestId('pjt-tab')).toContainText([名前(一つ目), 名前(二つ目)])
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(2)
+  // 並びは枠の順（後から足した枠が上）
+  await expect(開いた行(page)).toContainText([名前(二つ目), 名前(一つ目)])
+  await expect(開いた行(page)).toHaveCount(2)
   await expect(タブ(page, 二つ目)).toHaveAttribute('data-selected', 'true')
   expect(page.context().pages().length).toBe(前の枚数)
 })
@@ -143,14 +147,14 @@ test('初めて開いた時は、生きたセッションがある PJT が並ん
   try {
     const 初めて = await context.newPage()
     await openDashboard(初めて)
-    await expect(タブ(初めて, 動く)).toHaveCount(1)
-    await expect(タブ(初めて, 枠だけ)).toHaveCount(0)
+    await expect(開いた行(初めて)).toContainText([名前(動く)])
+    await expect(タブ(初めて, 枠だけ)).toHaveAttribute('data-closed', 'true')
     await expect(初めて).toHaveURL(/\/$/)
     // 閉じた物は、読み込み直しても勝手に戻らない
     await タブを閉じる(初めて, 動く).click()
     await 初めて.reload()
     await expect(初めて.getByTestId('pjt-tabs')).toBeVisible()
-    await expect(タブ(初めて, 動く)).toHaveCount(0)
+    await expect(タブ(初めて, 動く)).toHaveAttribute('data-closed', 'true')
   } finally {
     await context.close()
   }
@@ -161,35 +165,38 @@ test('✕ と中クリックで閉じると隣へ移り、添付のあるタブ�
   const 一つ目 = 一時の置き場('pjt-tab-a-')
   const 二つ目 = 一時の置き場('pjt-tab-b-')
   const 三つ目 = 一時の置き場('pjt-tab-c-')
-  const a = await spawnSession(page, 一つ目)
-  const 二の枠 = await addProject(page, 二つ目)
+  // 後から足した枠ほど上に並ぶので、逆順に足して列を一・二・三にする
   const 三の枠 = await addProject(page, 三つ目)
+  const 二の枠 = await addProject(page, 二つ目)
+  const a = await spawnSession(page, 一つ目)
   await openSession(page, a)
   for (const 枠 of [二の枠, 三の枠]) {
     await page.getByTestId('pjt-tabs-home').click()
     await 枠.dblclick({ position: { x: 5, y: 5 } })
   }
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(3)
+  await expect(開いた行(page)).toHaveCount(3)
 
   await タブ(page, 二つ目).click()
   await expect(タブ(page, 二つ目)).toHaveAttribute('data-selected', 'true')
   await タブを閉じる(page, 二つ目).click()
   await expect(タブ(page, 三つ目)).toHaveAttribute('data-selected', 'true')
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(2)
+  await expect(開いた行(page)).toHaveCount(2)
+  // 閉じても、登録した PJT の行は残る
+  await expect(タブ(page, 二つ目)).toHaveAttribute('data-closed', 'true')
 
   await タブ(page, 三つ目).click({ button: 'middle' })
   await expect(タブ(page, 一つ目)).toHaveAttribute('data-selected', 'true')
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(1)
+  await expect(開いた行(page)).toHaveCount(1)
 
   await 見えている(page, 'composer-file').setInputFiles(画像)
   await タブを閉じる(page, 一つ目).click()
   await expect(page.getByTestId('pjt-tab-close-ask')).toBeVisible()
   await page.getByTestId('pjt-tab-close-cancel').click()
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(1)
+  await expect(開いた行(page)).toHaveCount(1)
 
   await タブを閉じる(page, 一つ目).click()
   await page.getByTestId('pjt-tab-close-confirm').click()
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(0)
+  await expect(開いた行(page)).toHaveCount(0)
   await expect(page).toHaveURL(/\/$/)
 })
 
@@ -200,7 +207,7 @@ test('「＋」の窓で探して足し、開いているものを選ぶとそ�
   const 一の枠 = await addProject(page, 一つ目)
   await addProject(page, 二つ目)
   await 一の枠.dblclick({ position: { x: 5, y: 5 } })
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(1)
+  await expect(開いた行(page)).toHaveCount(1)
 
   await page.getByTestId('pjt-tabs-add').click()
   const 候補 = page.getByTestId('pjt-tabs-finder-item')
@@ -210,13 +217,13 @@ test('「＋」の窓で探して足し、開いているものを選ぶとそ�
   await page.getByTestId('pjt-tabs-finder-input').press('Enter')
   await expect(page.getByTestId('pjt-tabs-finder')).toHaveCount(0)
   await expect(タブ(page, 二つ目)).toHaveAttribute('data-selected', 'true')
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(2)
+  await expect(開いた行(page)).toHaveCount(2)
 
   await page.getByTestId('pjt-tabs-add').click()
   await page.getByTestId('pjt-tabs-finder-input').fill(名前(一つ目))
   await 候補.filter({ hasText: 名前(一つ目) }).click()
   await expect(タブ(page, 一つ目)).toHaveAttribute('data-selected', 'true')
-  await expect(page.getByTestId('pjt-tab')).toHaveCount(2)
+  await expect(開いた行(page)).toHaveCount(2)
 })
 
 test('掴んで並べ替えた順は、読み込み直しても残る', async ({ page }) => {
@@ -241,6 +248,45 @@ test('掴んで並べ替えた順は、読み込み直しても残る', async ({
   await expect(page.getByTestId('pjt-tab')).toContainText(並び)
   await page.reload()
   await expect(page.getByTestId('pjt-tab')).toContainText(並び)
+  // 覚え先は記録なので、一覧も同じ順
+  await page.getByTestId('pjt-tabs-home').click()
+  await expect(page.getByTestId('project-group')).toContainText(並び)
+})
+
+test('開いていない PJT の行は薄い字で ✕ が無く、中ボタンは何もせず、押すと開く', async ({
+  page,
+}) => {
+  await openDashboard(page)
+  const 一つ目 = 一時の置き場('pjt-tab-a-')
+  const 二つ目 = 一時の置き場('pjt-tab-b-')
+  const 一の枠 = await addProject(page, 一つ目)
+  await addProject(page, 二つ目)
+  await 一の枠.dblclick({ position: { x: 5, y: 5 } })
+
+  const 開 = タブ(page, 一つ目)
+  const 閉 = タブ(page, 二つ目)
+  await expect(閉).toHaveAttribute('data-closed', 'true')
+  await expect(閉.getByTestId('pjt-tab-close')).toHaveCount(0)
+  const 色 = (row: Locator) => row.evaluate((el) => getComputedStyle(el).color)
+  const 名前の幅 = (row: Locator) =>
+    row.locator('.pjt-tab-main').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return el.getBoundingClientRect().width - parseFloat(style.paddingRight)
+    })
+  // 開いている方は選んでいる行なので、ほかの行どうしで比べる
+  await page.getByTestId('pjt-tabs-home').click()
+  expect(await 色(閉)).not.toBe(await 色(開))
+  expect((await 閉.boundingBox())!.height).toBe((await 開.boundingBox())!.height)
+  // ✕ の場所は空けたまま（名前の置ける幅は同じ）
+  expect(await 名前の幅(閉)).toBeCloseTo(await 名前の幅(開), 0)
+
+  const 前 = page.url()
+  await 閉.click({ button: 'middle' })
+  await expect(閉).toHaveAttribute('data-closed', 'true')
+  expect(page.url()).toBe(前)
+  await 閉.click()
+  await expect(閉).toHaveAttribute('data-selected', 'true')
+  await expect(閉.getByTestId('pjt-tab-close')).toHaveCount(1)
 })
 
 test.describe('指で触る画面', () => {

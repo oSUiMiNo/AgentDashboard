@@ -1,6 +1,14 @@
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { addProject, archiveAll, openDashboard, 一時の置き場 } from './helpers'
+import {
+  addProject,
+  archiveAll,
+  fireHook,
+  openDashboard,
+  openSession,
+  spawnSession,
+  一時の置き場,
+} from './helpers'
 
 /**
  * 一覧の PJT のグループと、箱の形。位置から落とし先が決まることと、箱の幅は
@@ -44,6 +52,14 @@ const 区切り = (page: Page, name: string) =>
   })
 
 const 見出しの順 = (page: Page) => page.getByTestId('pjt-group-name').allTextContents()
+
+const 列の区切り = (page: Page, name: string) =>
+  page.getByTestId('pjt-col-section').filter({
+    has: page.getByTestId('pjt-col-group-name').getByText(name, { exact: true }),
+  })
+const 列の見出し = (page: Page, name: string) =>
+  列の区切り(page, name).getByTestId('pjt-col-toggle')
+const 列の見出しの順 = (page: Page) => page.getByTestId('pjt-col-group-name').allTextContents()
 
 async function 掴んで運ぶ(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y)
@@ -238,5 +254,139 @@ test.describe('指で触る画面', () => {
     await cdp.detach()
 
     await expect(区切り(page, '指の先').getByTestId('project-group')).toHaveCount(2)
+  })
+})
+
+test.describe('左の列', () => {
+  const 行 = (scope: Locator, dir: string) =>
+    scope.getByTestId('pjt-tab').filter({ hasText: path.basename(dir) })
+
+  test('一覧と同じグループと順で全部の PJT が出て、畳みは列で別に覚える', async ({ page }) => {
+    const a = await 枠(page, 'col-a')
+    const b = await 枠(page, 'col-b')
+    await グループを作る(page, '列の一', [a.id])
+    await グループを作る(page, '列の二', [b.id])
+
+    expect((await 列の見出しの順(page)).slice(0, 2)).toEqual(['列の一', '列の二'])
+    await expect(行(列の区切り(page, '列の一'), 'col-a')).toHaveAttribute('data-closed', 'true')
+
+    await 列の見出し(page, '列の一').click()
+    await expect(列の区切り(page, '列の一').getByTestId('pjt-tab')).toHaveCount(0)
+    await expect(区切り(page, '列の一').getByTestId('project-group')).toHaveCount(1)
+    await page.reload()
+    await openDashboard(page)
+    await expect(列の見出し(page, '列の一')).toHaveAttribute('aria-expanded', 'false')
+    await 列の見出し(page, '列の一').click()
+  })
+
+  test('行を別のグループの見出しへ運ぶと入り、一覧にも出て、読み込み直しても残る', async ({
+    page,
+  }) => {
+    const a = await 枠(page, 'col-move-a')
+    const b = await 枠(page, 'col-move-b')
+    await グループを作る(page, '列の元', [a.id])
+    await グループを作る(page, '列の先', [b.id])
+
+    const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
+    const 相手 = 行(列の区切り(page, '列の元'), 'col-move-a')
+    await 掴んで運ぶ(page, await 中心(相手), await 中心(列の見出し(page, '列の先')))
+    expect((await 保存).ok()).toBe(true)
+    await expect(列の区切り(page, '列の先').getByTestId('pjt-tab')).toHaveCount(2)
+    await expect(区切り(page, '列の先').getByTestId('project-group')).toHaveCount(2)
+    // 運んだだけでは開かない
+    await expect(page).toHaveURL(/\/$/)
+
+    await page.reload()
+    await openDashboard(page)
+    await expect(列の区切り(page, '列の先').getByTestId('pjt-tab')).toHaveCount(2)
+  })
+
+  test('見出しを掴んで順を変えると、一覧も同じ順になる', async ({ page }) => {
+    const a = await 枠(page, 'col-order-a')
+    await グループを作る(page, '上の組', [a.id])
+    await グループを作る(page, '下の組')
+
+    const 保存 = page.waitForResponse((response) => response.url().includes('/api/projects/layout'))
+    const from = await 中心(列の見出し(page, '下の組'))
+    const to = await 中心(列の見出し(page, '上の組'))
+    await 掴んで運ぶ(page, from, { x: from.x, y: to.y - 10 })
+    expect((await 保存).ok()).toBe(true)
+    await expect.poll(() => 見出しの順(page)).toEqual(expect.arrayContaining(['下の組']))
+    expect((await 列の見出しの順(page)).slice(0, 2)).toEqual(['下の組', '上の組'])
+    expect((await 見出しの順(page)).slice(0, 2)).toEqual(['下の組', '上の組'])
+    await expect(列の区切り(page, '上の組').getByTestId('pjt-tab')).toHaveCount(1)
+  })
+
+  test('見出しは矢印で止まり、左右で畳んで開く', async ({ page }) => {
+    const a = await 枠(page, 'col-key-a')
+    await グループを作る(page, '鍵の組', [a.id])
+
+    await page.getByTestId('pjt-tabs-home').focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(列の見出し(page, '鍵の組')).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(列の見出し(page, '鍵の組')).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('ArrowRight')
+    await expect(列の見出し(page, '鍵の組')).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('ArrowDown')
+    await expect(行(列の区切り(page, '鍵の組'), 'col-key-a').locator('.pjt-tab-main')).toBeFocused()
+  })
+
+  test('畳んだ中の状態は、見出しの印が行の印と同じ右端の列に出る。選んでいる行は残る', async ({
+    page,
+  }) => {
+    test.slow()
+    const 中 = path.join(一時の置き場('pjt-groups-mark-'), 'naka')
+    const 外 = path.join(一時の置き場('pjt-groups-mark-'), 'soto')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(中)
+    mkdirSync(外)
+    const ids: string[] = []
+    for (const dir of [中, 外]) {
+      await openSession(page, await spawnSession(page, dir))
+      await fireHook(page, 'UserPromptSubmit')
+      await page.getByTestId('pjt-tabs-home').click()
+      ids.push((await (await addProject(page, dir)).getAttribute('data-project-id'))!)
+    }
+    await グループを作る(page, '印の組', [ids[0]])
+    const 区 = 列の区切り(page, '印の組')
+    await 列の見出し(page, '印の組').click()
+    await expect(区.getByTestId('pjt-tab')).toHaveCount(0)
+    const 見出しの印 = 区.locator('.pjt-head .state-mark')
+    const 行の印 = 行(page.getByTestId('pjt-tabs'), 外).locator('.state-mark')
+    const 右端 = async (mark: Locator) => Math.round((await mark.boundingBox())!.x + (await mark.boundingBox())!.width)
+    expect(await 右端(見出しの印)).toBe(await 右端(行の印))
+
+    // 中の PJT を開いて畳むと、その1行だけが残る
+    await 列の見出し(page, '印の組').click()
+    await 行(区, 中).click()
+    await 列の見出し(page, '印の組').click()
+    await expect(区.getByTestId('pjt-tab')).toHaveCount(1)
+    await expect(区.getByTestId('pjt-tab')).toHaveAttribute('data-selected', 'true')
+    await 列の見出し(page, '印の組').click()
+  })
+
+  test('登録していないフォルダは下の畳んだ見出しに入り、掴めない。閉じると消える', async ({
+    page,
+  }) => {
+    const dir = 一時の置き場('pjt-groups-loose-')
+    await page.goto(`/p/local/${encodeURIComponent(dir)}`)
+    const 区 = 列の区切り(page, '登録していないフォルダ')
+    // 畳んであっても、居る所の1行は出る
+    await expect(区.getByTestId('pjt-tab')).toHaveCount(1)
+    await expect(列の見出し(page, '登録していないフォルダ')).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('pjt-tabs-home').click()
+    await expect(区.getByTestId('pjt-tab')).toHaveCount(0)
+    await 列の見出し(page, '登録していないフォルダ').click()
+    const 相手 = 行(区, dir)
+    const from = await 中心(相手)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x, from.y - 40, { steps: 6 })
+    expect(await 相手.getAttribute('data-dragging')).toBeNull()
+    await page.mouse.up()
+    await 相手.getByTestId('pjt-tab-close').click()
+    await expect(区).toHaveCount(0)
+    await page.evaluate(() => localStorage.removeItem('agentdashboard.pjt-sections'))
   })
 })
