@@ -633,7 +633,7 @@ describe('活動をまとめた行', () => {
         node('a2', 't3', { kind: 'assistant_text', text: '次の発言' }),
         node('t4', 'a2', tool('ok')),
       ])
-      expect(rowsOf(CARD).filter((row) => row.depth !== 0).map((row) => [row.id, row.depth])).toEqual([])
+      expect(rowsOf(CARD).flatMap((row) => ('depth' in row && row.depth !== 0 ? [[row.id, row.depth]] : []))).toEqual([])
       expect(rowsOf(CARD).filter((row) => row.kind === 'activity').length).toBeGreaterThanOrEqual(2)
     })
 
