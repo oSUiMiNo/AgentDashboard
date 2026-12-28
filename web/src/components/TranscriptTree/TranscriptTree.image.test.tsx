@@ -440,6 +440,29 @@ describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
     expect(本文()).not.toHaveTextContent('[Image #')
   })
 
+  it('待ちの行に画像の番号が届いているときは、番号の合わない [Image #N] は打った字のまま残す', async () => {
+    絵がある()
+    appendNodes(CARD, [
+      {
+        id: 'queue:s1:0',
+        parent: null,
+        node: {
+          kind: 'queued_message',
+          text: '[Image #4] と書き方「[Image #1]」を比べて',
+          taken: false,
+          images: [{ path: '/tmp/four.png', number: 4 }],
+        },
+        ts: 0,
+        branch: 0,
+      },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    await screen.findByTestId('row-body')
+    expect(本文()).toHaveTextContent('「[Image #1]」を比べて')
+    expect(本文()).not.toHaveTextContent('[Image #4]')
+    expect(screen.queryByTestId('inline-image-pending')).toBeNull()
+  })
+
   it('まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す', async () => {
     const readBlob = 絵がある()
     appendNodes(CARD, [
