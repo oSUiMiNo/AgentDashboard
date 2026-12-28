@@ -4158,6 +4158,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "作業中に送って待っている指示は、Esc で作業を止めたときも入力欄へ戻さず、次の送信に同じ文を混ぜない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "作業中に送って待っている指示は、Esc で止めても入力欄へ戻さない（止めると Claude がその場で読む）" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "送った時は静かでも、待ちの行に入った指示は Esc で戻さない" },
+]
+breaks_when = "lib/escRestore.ts の shouldRestoreOnEsc で、読まれていない指示を queued に関係なく戻す形にすると、名指しの2本が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "作業中のセッションの構造化ビューには、履歴のいちばん下に走る人だけを出して言葉は読み上げにだけ渡し、作業が終わったときと履歴が1件も無いときは出さない"
 gate        = "unit"
 tests       = [
