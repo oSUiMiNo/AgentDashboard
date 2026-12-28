@@ -5551,7 +5551,7 @@ tests       = [
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送信の断りで消える" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送った直後の ↑ と、セッションの終了で消える" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "60秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る" },
-  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "組み込みの `/…` には出さず、スキルの `/…` には出す" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "組み込みの `/…` と `!` の行には出さず、スキルの `/…` には出す" },
 ]
 breaks_when = "stores/transcript.ts の flatten の末尾で控えの行を足す行（sentEchoesOf の for）を外すと、行の並びを見る試験が落ちる"
 verified    = true
