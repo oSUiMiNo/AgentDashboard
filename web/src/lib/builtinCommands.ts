@@ -40,8 +40,11 @@ export interface BuiltinCommand {
 }
 
 /**
- * 手で書いた表（2026-09-08 時点。Claude Code v2.1.263 の実物と公式の
+ * 手で書いた表（2026-12-29 時点。Claude Code v2.1.358 の実物の候補一覧と、公式の
  * コマンド一覧の両方で、名前の実在を1つずつ確かめてある）。
+ *
+ * 端末の見た目だけを変えるもの（`/theme`・`/focus`・`/tui`）と、この画面からセッションが
+ * 離れるもの（`/background`・`/teleport`・`/desktop`）は載せていない。打てば動く。
  *
  * **`claude --help` から引いていない。** 引くと「いま繋がっている CLI が答えた
  * もの」になり、ブラウザから見ているセッションの CLI とは限らない——それに、
@@ -52,7 +55,13 @@ export interface BuiltinCommand {
  * 足すときは必ず実物と公式の両方で裏を取る。
  */
 export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
+  { name: 'add-dir', description: '作業フォルダの外のフォルダも、読み書きできるようにする' },
+  { name: 'autocompact', description: 'どこまで埋まったら自動で要約するかを決める' },
+  { name: 'branch', description: '会話をここで枝分かれさせる' },
+  { name: 'btw', description: '作業を止めずに、横道の質問をする（会話には残らない）' },
+  { name: 'changelog', description: '版ごとに変わったことを見る' },
   { name: 'clear', description: '会話の履歴を消して、最初からやり直す' },
+  { name: 'code-review', description: 'いまの変更をレビューする' },
   { name: 'compact', description: '会話を要約して、コンテキストの空きを作る' },
   { name: 'config', description: '設定の画面を開く' },
   { name: 'context', description: 'いまコンテキストを何が占めているかを出す' },
@@ -61,19 +70,36 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: 'doctor', description: '入れ方や設定の不調を調べて、直す' },
   { name: 'effort', description: 'モデルがどれだけ考えるか（努力レベル）を切り替える' },
   { name: 'exit', description: 'セッションを終える' },
+  { name: 'export', description: '会話をファイルへ書き出す' },
+  { name: 'fast', description: '速く答えるモードに切り替える' },
+  { name: 'goal', description: '決めた条件を満たすまで、作業を続けさせる' },
   { name: 'help', description: '使い方と、打てるコマンドの一覧を出す' },
   { name: 'hooks', description: 'フックの設定を見る' },
   { name: 'init', description: 'このリポジトリの CLAUDE.md を作る' },
+  { name: 'insights', description: 'これまでの使い方をまとめた報告を作る' },
   { name: 'login', description: 'Anthropic のアカウントに入る・切り替える' },
   { name: 'logout', description: 'Anthropic のアカウントから出る' },
+  { name: 'loop', description: '同じ指示を、間を置いて繰り返す' },
   { name: 'mcp', description: 'MCP サーバの繋がりを見る・繋ぎ直す' },
   { name: 'memory', description: '覚えていることを見る・直す' },
   { name: 'model', description: 'このセッションのモデルを切り替える' },
+  { name: 'output-style', description: '答え方の型を選ぶ' },
   { name: 'permissions', description: '許可と拒否の規則を見る・直す' },
   { name: 'plan', description: 'プランモードに入る' },
+  { name: 'plugin', description: 'プラグインを入れる・外す' },
+  { name: 'recap', description: 'ここまでの要点を1行で出す' },
+  { name: 'reload-plugins', description: 'プラグインの変更を、この会話へ読み込む' },
+  { name: 'reload-skills', description: '足した・直したスキルを、この会話へ読み込む' },
+  { name: 'rename', description: 'この会話に名前を付ける' },
   { name: 'resume', description: '前の会話を選んで続きから始める' },
   { name: 'rewind', description: '会話を巻き戻す（ファイルの変更も戻せる）' },
+  { name: 'security-review', description: 'いまの枝の変更を、安全の面から見直す' },
+  { name: 'simplify', description: '変更したコードを、動きを変えずに整える' },
   { name: 'skills', description: '使えるスキルの一覧を出す' },
   { name: 'status', description: 'いまの版・モデル・繋がっている先を出す' },
+  { name: 'subtask', description: 'この会話を引き継いだサブエージェントに、1つ任せる' },
+  { name: 'tasks', description: '裏で動いている作業を見る・止める' },
   { name: 'usage', description: '利用量と上限までの残りを出す' },
+  { name: 'verify', description: '直した所を、動かして確かめる' },
+  { name: 'workflows', description: '動いている・終わったワークフローを見る' },
 ]

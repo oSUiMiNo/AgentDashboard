@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Node, TreeNode } from '@/lib/protocol'
+import { bodyTextOf } from './messageOrigin'
 import { readableNodes } from './readableNodes'
 
 const at = (node: Node): TreeNode => ({ id: 'n1', parent: null, node, ts: 1, branch: 0 })
@@ -53,7 +54,6 @@ describe('readableNodes', () => {
     const 機械 = (text: string) => at({ kind: 'user_message', text, origin: { kind: 'injected' } })
     const 残る = [
       機械('<local-command-stdout>(no content) と出た</local-command-stdout>'),
-      機械('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>'),
     ]
     expect(
       readableNodes([
@@ -62,6 +62,52 @@ describe('readableNodes', () => {
         ...残る,
       ]),
     ).toEqual(残る)
+  })
+
+  it('「!」で流したコマンドは打った形に、その出力は包みを外してコマンドの結果にする', () => {
+    const 出力 = (text: string) => (readableNodes([at({ kind: 'user_message', text })])[0].node as { text: string }).text
+    expect(readableNodes([at({ kind: 'user_message', text: '<bash-input>ls *.ts</bash-input>' })])[0].node).toEqual({
+      kind: 'user_message',
+      text: '!ls *.ts',
+      command: { typed: '!ls *.ts', expansion: null },
+    })
+    const 結果 = readableNodes([
+      at({ kind: 'user_message', text: '<bash-stdout>  a.ts\nb.ts\n</bash-stdout><bash-stderr>警告</bash-stderr>' }),
+    ])[0].node
+    expect(結果).toMatchObject({ origin: { kind: 'injected' } })
+    expect(bodyTextOf(結果)).toBe('```\n  a.ts\nb.ts\n警告\n```')
+    expect(出力('<bash-stdout>```\nx\n```</bash-stdout><bash-stderr></bash-stderr>')).toContain('````\n```\nx\n```\n````')
+    expect(出力('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>')).toContain('出力なし')
+  })
+
+  it('人が「!」の記録の字を貼って送った文は、そのまま残す', () => {
+    const 貼った = [
+      at({ kind: 'user_message', text: '<bash-input>ls</bash-input>', origin: { kind: 'human' } }),
+      at({ kind: 'user_message', text: 'これ何？ <bash-stdout>x</bash-stdout>' }),
+    ]
+    expect(readableNodes(貼った)).toEqual(貼った)
+  })
+
+  it('止めた印は、端末の英語の定型文でなく、自分が何を止めたかの文にする。同じ字を人が打った文はそのまま', () => {
+    const 止めた = (text: string) =>
+      readableNodes([at({ kind: 'user_message', text, origin: { kind: 'interrupted' } })])[0].node
+    expect(止めた('[Request interrupted by user]')).toMatchObject({ text: 'あなたが返事を止めました' })
+    expect(止めた('[Request interrupted by user for tool use]')).toMatchObject({ text: 'あなたがツールの実行を止めました' })
+    const 打った = [at({ kind: 'user_message', text: '[Request interrupted by user]', origin: { kind: 'human' } })]
+    expect(readableNodes(打った)).toEqual(打った)
+  })
+
+  it('サブエージェントの中の止めた印は、指示ではなく中断として出す。本物の指示はそのまま', () => {
+    const 中の = (text: string) => at({ kind: 'user_message', text, origin: { kind: 'subagent_prompt' } })
+    expect(readableNodes([中の('[Request interrupted by user]')])[0].node).toEqual({
+      kind: 'user_message',
+      text: '作業が途中で止められました',
+      origin: { kind: 'interrupted' },
+    })
+    expect(readableNodes([中の('[Request interrupted by user for tool use]')])[0].node).toMatchObject({
+      text: 'ツールの実行が途中で止められました',
+    })
+    expect(readableNodes([中の('調べて')])).toEqual([中の('調べて')])
   })
 
   it('サブエージェントの報告は、ふつうの返答として読ませる', () => {

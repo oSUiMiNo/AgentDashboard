@@ -14,7 +14,8 @@ const fixtures = ['v2.1.358/screens', 'v2.1.354/screens', 'v2.1.353/screens', 'v
     .filter((file) => file.endsWith('.txt'))
     .map((file) => ({ folder, name: file.slice(0, -'.txt'.length) })),
 )
-const windows = fixtures.filter(({ name }) => !COMPOSER_SCREENS.test(name))
+const CROPPED_BY_HOST = 'btw-while-working'
+const windows = fixtures.filter(({ name }) => !COMPOSER_SCREENS.test(name) && name !== CROPPED_BY_HOST)
 const NEW = ['permission-rule-add', 'permissions-heading', 'permissions-list', 'sandbox-list', 'settings-auto-compact-window', 'settings-config-open', 'settings-config-toggle']
 const composers = fixtures.filter(({ name }) => COMPOSER_SCREENS.test(name))
 

@@ -26,7 +26,14 @@ export interface RelaySlider {
   ends: [string, string] | null
 }
 
+export interface RelayAside {
+  earlier: string[]
+  question: string
+  answer: string[]
+}
+
 export interface ParsedRelay {
+  aside: RelayAside | null
   lines: string[]
   offset: number
   history: { start: number; end: number } | null
@@ -123,6 +130,11 @@ const ACTION_LABELS: Record<string, string> = {
   scroll: 'スクロール',
   sort: '並べ替える',
   add: '足す',
+  copy: 'コピー',
+  stop: '止める',
+  fork: '会話を分ける',
+  browse: '前の質問を見る',
+  'clear history': '質問の履歴を消す',
 }
 
 const STAYING = new Set(['clear', 'go back', 'back'])
@@ -400,6 +412,22 @@ function pressableLines(range: Range, cursorLine: number): number[] {
   return [...rows].sort((a, b) => a - b)
 }
 
+const ASIDE = /^ {2}\/btw (.+)$/u
+
+function readAside(lines: string[], end: number): RelayAside | null {
+  const asked: string[] = []
+  while (asked.length < end) {
+    const question = ASIDE.exec(lines[asked.length])
+    if (!question) break
+    asked.push(question[1].trim())
+  }
+  const body = lines.slice(asked.length, end)
+  if (asked.length === 0 || !body.every((line) => line.trim() === '' || line.startsWith('    '))) return null
+  while (body.length > 0 && body[0].trim() === '') body.shift()
+  while (body.length > 0 && body[body.length - 1].trim() === '') body.pop()
+  return { earlier: asked.slice(0, -1), question: asked[asked.length - 1], answer: body.map((line) => line.slice(4).trimEnd()) }
+}
+
 const LONE_FOOTER = /^\s*esc\s+to\s+(?:close|cancel|exit)\s*$/iu
 
 function footerStart(lines: string[]): number {
@@ -427,6 +455,11 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
       continue
     }
     const label = ACTION_LABELS[does.toLowerCase()] ?? does
+    if (lower === 'enter/space' && does === 'close') continue
+    if (keys === '←' && does === 'go back') {
+      actions.push({ key: 'left', keyLabel: '←', label, stays: true })
+      continue
+    }
     if (/^[↑↓←→/]+$/u.test(keys) || lower === 'tab/arrow keys') {
       if (keys === '←/→' && (does === 'adjust' || does.startsWith('switch')) && !adjustRow) {
         adjust = { label: does === 'adjust' ? '左右で調整' : 'タブを切り替え' }
@@ -573,8 +606,9 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   }
 
   const range: Range = { lines, end, skip }
-  const found = readSlider(lines, end)
-  const { options, cursorLine } = found ? { options: [], cursorLine: -1 } : findOptions(range)
+  const aside = readAside(lines, lone >= 0 ? lone : end)
+  const found = aside ? null : readSlider(lines, end)
+  const { options, cursorLine } = found || aside ? { options: [], cursorLine: -1 } : findOptions(range)
   const listStart = found ? found.from : options.length > 0 ? options[0].line : end
   let listEnd = found ? found.to : listStart
   if (options.length > 0) {
@@ -647,6 +681,7 @@ export function parseRelayScreen(text: string, styled?: RelaySpan[][] | null): P
   markStaying(footer.actions, valued || tabs !== null)
 
   return {
+    aside,
     lines: shown,
     offset,
     history,

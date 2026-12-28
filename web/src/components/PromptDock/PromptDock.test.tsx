@@ -1070,6 +1070,37 @@ describe('キー', () => {
     expect(answerPrompt).toHaveBeenCalledWith(second, 'request-2', { kind: 'allow', suggestion: null })
   })
 
+  it('焦点がカードの外のボタンに残っていても、矢印はカードに届く。Enter・Space・Esc は取らない', async () => {
+    act(() => applySessionSnapshot([baseMeta(bashPermission)]))
+    render(
+      <section data-testid="session-view">
+        <button type="button">切り替え</button>
+        <button type="button" aria-haspopup="menu" aria-expanded="true">開いた選択</button>
+        <div data-arrows=""><button type="button">一覧の行</button></div>
+        <div className="viewer"><button type="button">変更したファイルの行</button></div>
+        <PromptDock cardId={CARD} />
+      </section>,
+    )
+    const card = await screen.findByTestId('prompt-dock')
+    later(1_000)
+    for (const own of ['開いた選択', '一覧の行', '変更したファイルの行']) {
+      screen.getByText(own).focus()
+      fireEvent.keyDown(screen.getByText(own), { key: 'ArrowRight' })
+      expect(screen.getByTestId('prompt-allow')).toHaveAttribute('data-on', 'true')
+    }
+    const outside = screen.getByText('切り替え')
+    outside.focus()
+    for (const key of ['Enter', ' ', 'Escape']) {
+      expect(fireEvent.keyDown(outside, { key })).toBe(true)
+    }
+    expect(answerPrompt).not.toHaveBeenCalled()
+    fireEvent.keyDown(outside, { key: 'ArrowRight' })
+    expect(screen.getByTestId('prompt-deny')).toHaveAttribute('data-on', 'true')
+    expect(card).toHaveFocus()
+    fireEvent.keyDown(card, { key: 'Escape' })
+    expect(answerPrompt).toHaveBeenCalledWith(CARD, REQUEST, { kind: 'deny', message: null, interrupt: false })
+  })
+
   const following: PendingPrompt = { ...bashPermission, request_id: 'request-2' }
 
   it.each([100, 300, 450])(

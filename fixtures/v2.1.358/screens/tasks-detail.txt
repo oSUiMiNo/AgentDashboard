@@ -1,0 +1,14 @@
+❯ /tasks
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  60秒待つバックグラウンド処理を起こす
+  shell
+
+  Status:   running
+  Runtime:  21s
+  Command:  sleep 60
+
+  Output
+  No output yet
+
+  ← to go back · x to stop · enter/space to close · esc to close

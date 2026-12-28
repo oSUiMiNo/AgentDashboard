@@ -57,7 +57,7 @@ describe('名乗り', () => {
     expect(originLabel({ kind: 'compact_summary' })).toBe('圧縮された要約')
     expect(originLabel({ kind: 'sdk' })).toBe('起動時に渡された指示')
     expect(originLabel({ kind: 'subagent_prompt' })).toBe('サブエージェントへの指示')
-    expect(originLabel({ kind: 'interrupted' })).toBe('中断（人が止めた印）')
+    expect(originLabel({ kind: 'interrupted' })).toBe('中断')
   })
 
   it('知らない名乗りは、名前をそのまま出す', () => {

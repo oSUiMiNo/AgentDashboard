@@ -391,7 +391,42 @@ fn below_dialog_rule(screen: &str) -> Option<String> {
 }
 
 fn is_dialog(screen: &str) -> bool {
-    below_dialog_rule(screen).is_some_and(|body| is_open_dialog(&body)) || is_open_dialog(screen)
+    below_dialog_rule(screen).is_some_and(|body| is_open_dialog(&body))
+        || is_open_dialog(screen)
+        || aside_range(&screen.lines().collect::<Vec<_>>()).is_some()
+}
+
+/// `/btw`（作業を止めずにする横道の質問）の枠。質問の行（字下げ2つの `/btw …`。前の質問が
+/// 上に並ぶことがある）から、閉じ方の案内の行まで。Claude が作業中なら、枠の下に入力欄が
+/// 残り、上に作業中の印が回っているので、ほかの窓の見分け方では拾えない。
+fn aside_range<L: AsRef<str>>(lines: &[L]) -> Option<std::ops::Range<usize>> {
+    let asks = |line: &str| line.starts_with("  /btw ");
+    let blank = |line: &str| line.trim().is_empty();
+    let foot = lines.iter().rposition(|line| {
+        let line = line.as_ref();
+        line.starts_with("  ") && line.trim_end().ends_with("esc to close")
+    })?;
+    let below = lines[foot + 1..]
+        .iter()
+        .map(AsRef::as_ref)
+        .find(|line| !blank(line));
+    if below.is_some_and(|line| !is_full_rule(line, 0) || line.trim().chars().count() < 10) {
+        return None;
+    }
+    let last = lines[..foot].iter().rposition(|line| asks(line.as_ref()))?;
+    let inside = |line: &str| blank(line) || line.starts_with("    ");
+    if !lines[last + 1..foot]
+        .iter()
+        .all(|line| inside(line.as_ref()))
+    {
+        return None;
+    }
+    let above = lines[..last]
+        .iter()
+        .rposition(|line| !asks(line.as_ref()))
+        .map_or(0, |row| row + 1);
+    let opens = above == 0 || blank(lines[above - 1].as_ref());
+    opens.then_some(above..foot + 1)
 }
 
 pub fn frame_of(screen: &vt100::Screen) -> ScreenFrame {
@@ -502,6 +537,9 @@ pub(super) fn window_head(lines: &[String], width: usize) -> Option<usize> {
 }
 
 fn dialog_range(lines: &[String], width: usize) -> std::ops::Range<usize> {
+    if let Some(aside) = aside_range(lines) {
+        return aside;
+    }
     let end = lines
         .iter()
         .rposition(|line| !line.is_empty())
@@ -1337,6 +1375,37 @@ mod tests {
             "v2.1.358/screens/settings-config-open.txt",
         ] {
             assert!(!is_heading_focused(&dialog_of(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn 横道の質問の枠は_作業中でも答えの途中でも_質問から案内の行までを中継する() {
+        for (name, head, answer) in [
+            ("btw-answering", "  /btw 富士山", "    · Answering…"),
+            ("btw-answer", "  /btw 富士山", "    富士山の高さは"),
+            ("btw-while-working", "  /btw 富士山", "    富士山の高さは"),
+            ("btw-answers", "  /btw 富士山", "    日本の県を10個"),
+            ("btw-scroll", "  /btw この質問", "    19"),
+        ] {
+            let lines = dialog_of(&format!("v2.1.358/screens/{name}.txt"));
+            assert!(lines[0].starts_with(head), "{name}: {lines:?}");
+            assert!(lines.iter().any(|line| line.starts_with(answer)), "{name}");
+            let last = lines.last().expect("行がある");
+            assert!(last.ends_with("esc to close"), "{name}: {last}");
+        }
+    }
+
+    #[test]
+    fn 会話の文に在る横道の質問の字は_枠と取り違えない() {
+        let working = fixture("v2.1.358/screens/btw-while-working.txt");
+        for screen in [
+            working.replace("  c to copy · f to fork · esc to close\n", ""),
+            working.replace("\n\n  /btw", "\n● 使い方\n  /btw"),
+            working.replace("esc to close\n", "esc to close\n  続きの文です\n"),
+            working.replace("    富士山", "  富士山"),
+        ] {
+            assert_ne!(screen, working);
+            assert_eq!(relay_text(&screen), None, "{screen}");
         }
     }
 

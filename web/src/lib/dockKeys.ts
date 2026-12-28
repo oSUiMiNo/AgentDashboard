@@ -204,7 +204,10 @@ export interface DockKeyOptions {
   leaveComposerEsc?: boolean
 }
 
-type Place = 'panel' | 'composer' | 'body'
+type Place = 'panel' | 'composer' | 'body' | 'button'
+
+const OWN_KEYS =
+  '[data-arrows], [aria-expanded="true"][aria-haspopup], [role="menu"], [role="listbox"], [role="radiogroup"], [role="tablist"], .viewer, .viewer-picker'
 
 function keyOf(event: KeyboardEvent): DockKey | null {
   switch (event.key) {
@@ -242,9 +245,9 @@ function placeOf(panel: HTMLElement, target: HTMLElement): Place | null {
     return scope.querySelector('[data-testid="composer-attachment"]') ? null : 'composer'
   }
   if (!section) return null
-  return target.closest('input, textarea, select, button, a, summary, [contenteditable="true"], [role="button"], [role="menu"], [role="listbox"]')
-    ? null
-    : 'body'
+  if (target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]')) return null
+  if (!target.closest('button, a, summary, [role="button"]')) return 'body'
+  return target.closest(OWN_KEYS) ? null : 'button'
 }
 
 export function useDockKeys(
@@ -269,8 +272,8 @@ export function useDockKeys(
       if (key === null) return
       if (!(event.target instanceof HTMLElement) || visibleElements('[role="dialog"]').length > 0) return
       const place = placeOf(element, event.target)
-      if (place === null) return
-      const control = place === 'panel' ? event.target.closest('button, a, summary') : null
+      if (place === null || (place === 'button' && (key === 'enter' || key === 'space' || key === 'esc'))) return
+      const control = place === 'panel' || place === 'button' ? event.target.closest('button, a, summary, [role="button"]') : null
       const arrow = key === 'up' || key === 'down' || key === 'left' || key === 'right'
       const stop = () => {
         event.preventDefault()

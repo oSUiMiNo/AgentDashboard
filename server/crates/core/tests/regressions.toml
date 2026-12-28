@@ -3076,6 +3076,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "/btw（横道の質問）を打ったとき、Claude が作業中でも、質問と答えに分かれたカードが出て、答えの中の番号や会話の文を選択肢にしない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/relay.rs", name = "横道の質問の枠は_作業中でも答えの途中でも_質問から案内の行までを中継する" },
+  { file = "server/crates/session-host-core/src/session/relay.rs", name = "会話の文に在る横道の質問の字は_枠と取り違えない" },
+  { file = "web/src/components/ScreenRelay/relayAside.test.tsx", name = "横道の質問は、質問と答えに分けて出し、答えの中の番号を選択肢にしない" },
+]
+breaks_when = "1つずつ当てた：relay.rs の is_dialog から aside_range を外す（枠の試験が落ちる）／aside_range の前後の空行の確かめを外す（取り違えの試験が落ちる）／relayScreen.ts で横道の時も選択肢を探す（カードの試験が落ちる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "/effort などのコマンドを取り消したとき、履歴に中身の無い吹き出しを出さず、結果の行は「コマンドの結果」と名乗る"
 gate        = "unit"
 tests       = [
@@ -3084,6 +3096,17 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.contextUsage.test.tsx", name = "対象は `## Context Usage` の1種だけ——他の機械メッセージには出ない" },
 ]
 breaks_when = "readableNodes.ts の SAYS_NOTHING から決まり文句の形を外すと「expected [ …(4) ] to deeply equal [ …(3) ]」、TranscriptRow.tsx の answered を見ない形にすると toHaveTextContent で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "/tasks で裏の作業の窓を開いたとき、端末の英語が残らず、1件の中身は項目と値に分かれ、止める・戻るを押せる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "裏で動いている作業の一覧は、端末の英語を残さず、止めるボタンを出す" },
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "作業を1つ開いた窓は、項目と値に分け、一覧へ戻るボタンを出す" },
+]
+breaks_when = "1つずつ当てた：relayWords.ts の「background tasks」の置き換えを消す（一覧の試験が落ちる）／RelayRows.tsx の leadOf を 0 にする・relayScreen.ts の「←」のボタンを外す（どちらも1件の中身の試験が落ちる）"
 verified    = true
 
 [[entry]]
@@ -3257,6 +3280,17 @@ tests       = [
   { file = "web/src/lib/leadBracket.test.ts", name = "括弧で始まる箱にだけ印を付け、字が変わったら外し、桁をそろえる所と行の途中には付けない" },
 ]
 breaks_when = "leadBracket.ts の bracketStaysWide がいつも false を返すようにする／lineOwner の前の兄弟を見る繰り返しを外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "「!」でコマンドを流したとき、記録のタグを見せず、打った形の吹き出しと「コマンドの結果」に分けて出す。人が同じ字を貼って送った文はそのまま残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "「!」で流したコマンドは打った形に、その出力は包みを外してコマンドの結果にする" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.copy.test.tsx", name = "打った形で右の吹き出しに出し、出力は「コマンドの結果」と名乗って左に出す" },
+]
+breaks_when = "readableNodes.ts の withoutMarks で shellOf を呼ばない（2件とも落ちる）"
 verified    = true
 
 [[entry]]
@@ -3708,6 +3742,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ツールの行を開いたとき、結果は記録の生の形でなく改行どおりの読む字で出て、入力と結果をそれぞれ写せる。出力が空なら「出力なし」と書く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.copy.test.tsx", name = "コマンドは出力だけを読む字で出し、コマンドと出力をそれぞれ写せる" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.copy.test.tsx", name = "出力が無ければ「出力なし」と書き、写すボタンは出さない。読む字にできない結果は項目のまま出す" },
+]
+breaks_when = "TranscriptRow.tsx で toolOutputOf の代わりに null を使う（2件とも落ちる）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "ツールやサブエージェントが動いているとき、「実行中」の行と開いた中の行に回る輪が付き、許可を待っているときと終わった後は出ない"
 gate        = "unit"
 tests       = [
@@ -3814,6 +3859,17 @@ tests       = [
   { file = "server/crates/core/tests/hooks_state.rs", name = "サブのフックは状態も数も動かさない" },
 ]
 breaks_when = "session/mod.rs の report_transcript で store_subagents に行を渡さない形にすると「サブの数はパーサの報告が決め…」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "一覧の小窓にサブエージェントの数が出ているときと、/tasks のカードで作業が動いているとき、その札と行に回る輪が付く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "サブエージェントが動いている間だけバッジが出る" },
+  { file = "web/src/components/ScreenRelay/relayTasks.test.tsx", name = "裏で動いている作業の行だけに、回る輪を付ける" },
+]
+breaks_when = "SessionTile.tsx の subagent-badge か、RelayRows.tsx の Cells から `<RunningRing>` を外す"
 verified    = true
 
 [[entry]]
@@ -4695,6 +4751,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "焦点が同じ区画のほかのボタンに残っているとき、矢印は許可や質問のカードに届き、Enter・Space・Esc は届かない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PromptDock/PromptDock.test.tsx", name = "焦点がカードの外のボタンに残っていても、矢印はカードに届く。Enter・Space・Esc は取らない" },
+]
+breaks_when = "dockKeys.ts の placeOf が、カードの外のボタンで null を返す形へ戻る。または useDockKeys の `key === 'esc'` の除外を外す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "状態の言葉と経過が長いときでも、狭い画面と横並びで、操作列の1行目が終了のボタンまで画面の中に収まる"
 gate        = "e2e"
 tests       = [
@@ -5486,6 +5552,17 @@ tests       = [
   { file = "server/crates/session-host-core/tests/session_submit.rs", name = "上限まで入力欄が出なければ書かずに断る" },
 ]
 breaks_when = "session/mod.rs を入力欄を待たない元の書き方へ戻すと、出る前に送るテストが落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "返事やツールの実行を止めたとき、止めた印の吹き出しは端末の英語の定型文でなく、自分が何を止めたかの日本語の文になる（サブエージェントの会話の中でも、指示の吹き出しにしない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "止めた印は、端末の英語の定型文でなく、自分が何を止めたかの文にする。同じ字を人が打った文はそのまま" },
+  { file = "web/src/lib/readableNodes.test.ts", name = "サブエージェントの中の止めた印は、指示ではなく中断として出す。本物の指示はそのまま" },
+]
+breaks_when = "readableNodes.ts で STOPPED の置き換えを外して node.text のまま出す。stoppedOf が subagent_prompt を見ない"
 verified    = true
 
 [[entry]]

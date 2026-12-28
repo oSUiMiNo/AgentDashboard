@@ -484,14 +484,14 @@ describe('組み込みの表', () => {
 
   it('よく打つものが抜けていない', async () => {
     // **少なすぎることは、出ないことと同じ**。ここに挙げた名前は Claude Code
-    // v2.1.263 の実物と公式のコマンド一覧の両方で実在を確かめてある。
+    // v2.1.358 の実物と公式のコマンド一覧の両方で実在を確かめてある。
     //
     // **この検査は「減らすな」ではなく「確かめてから減らせ」である。** CLI から
     // 消えたなら表からも落とすのが正しい（`/vim` や `/agents` はそうやって
     // 落とした）。落とすときは、ここも一緒に直すこと。
     const fs = fakeFs({ '/home/tester': [] })
     const { candidates } = await harvestCandidates(fs)
-    for (const name of ['login', 'logout', 'config', 'mcp', 'doctor', 'hooks', 'plan', 'skills']) {
+    for (const name of ['login', 'logout', 'config', 'mcp', 'doctor', 'hooks', 'plan', 'skills', 'tasks', 'btw', 'export', 'rename']) {
       expect(names(candidates)).toContain(name)
     }
   })

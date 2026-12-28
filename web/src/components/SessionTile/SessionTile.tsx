@@ -58,6 +58,7 @@ import { dropDraft } from '@/lib/drafts'
 import { useAuthStore } from '@/stores/auth'
 import { NoticeBell } from '@/components/NoticeBell/NoticeBell'
 import { PowerButton } from '@/components/ui/power-button'
+import { RunningRing } from '@/components/ui/RunningRing'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { formatElapsed } from '@/lib/time'
 import {
@@ -654,6 +655,7 @@ export function SessionTile({
                 variant="secondary"
                 className="ml-auto shrink-0 text-violet-300"
               >
+                <RunningRing className="ring-inherit size-2 border-[1.5px]" />
                 サブエージェント {session.subagent_active}
               </Badge>
             )}

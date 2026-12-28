@@ -75,6 +75,7 @@ import {
 } from '@/lib/messageOrigin'
 import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
 import { getNode, ownerCardOf, toggleCommand, toggleRaw, useSubagents } from '@/stores/transcript'
+import { toolInputCopyOf, toolOutputOf, toolResultCopyOf, type ToolOutput } from '@/lib/toolText'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { handbackAgentOf, machineShapeOf } from '@/lib/machineMessage'
 import { readContextReport } from '@/lib/contextReport'
@@ -622,6 +623,18 @@ function SlashCommandHead({
   typed: string
 }) {
   const session = useSessionCard(ownerCardOf(cardId))
+  if (typed.startsWith('!')) {
+    return (
+      <div className="slash-line mt-1">
+        <code
+          data-testid="shell-command"
+          className="slash-command block px-1 font-mono text-[0.95em] font-medium [overflow-wrap:anywhere] whitespace-pre-wrap"
+        >
+          {typed}
+        </code>
+      </div>
+    )
+  }
   return (
     <SlashCommandLine
       typed={typed}
@@ -1472,6 +1485,44 @@ function PlainValue({ value }: { value: unknown }) {
   )
 }
 
+function ToolPartHeading({
+  name,
+  text,
+  copyLabel,
+  testId,
+}: {
+  name: string
+  text: string
+  copyLabel: string
+  testId: string
+}) {
+  return (
+    <div className="text-muted-foreground mb-0.5 flex items-center gap-1.5 text-xs">
+      {name}
+      {text.trim() !== '' && <CopyMessageButton text={text} label={copyLabel} testId={testId} />}
+    </div>
+  )
+}
+
+function ToolOutputText({ output }: { output: ToolOutput }) {
+  const note = [output.stopped && '途中で止まりました', output.truncated && '多いので途中までです'].filter(Boolean).join('　')
+  return (
+    <>
+      {output.text.trim() === '' ? (
+        <p className="text-muted-foreground text-xs">出力なし</p>
+      ) : (
+        <pre
+          data-testid="tool-output"
+          className="text-muted-foreground max-h-64 overflow-auto text-xs [overflow-wrap:anywhere] whitespace-pre-wrap"
+        >
+          {output.text}
+        </pre>
+      )}
+      {note !== '' && <p className="mt-1 text-xs text-amber-300">{note}</p>}
+    </>
+  )
+}
+
 /**
  * ツールコールの中身（設計§7-1）。
  *
@@ -1505,13 +1556,14 @@ function ToolCallBody({
   const diff = diffForTool(node)
 
   const ask = node.name === 'AskUserQuestion'
+  const output = result == null ? null : toolOutputOf(result)
 
   return (
     <div className="row-shell mt-1 ml-2 space-y-2">
       {ask && <AskAnswerBody node={node} />}
       {!ask && (
       <div className="record-scope">
-        <div className="text-muted-foreground text-xs">入力</div>
+        <ToolPartHeading name="入力" copyLabel="入力をコピー" testId="copy-tool-input" text={toolInputCopyOf(input)} />
         {showsAsFields(input) ? (
           <div className="max-h-64 overflow-auto">
             <RecordFields value={input} />
@@ -1537,8 +1589,10 @@ function ToolCallBody({
       ) : (
         result != null && (
           <div className="record-scope">
-            <div className="text-muted-foreground text-xs">結果</div>
-            {showsAsFields(result) ? (
+            <ToolPartHeading name="結果" copyLabel="結果をコピー" testId="copy-tool-result" text={toolResultCopyOf(result)} />
+            {output !== null ? (
+              <ToolOutputText output={output} />
+            ) : showsAsFields(result) ? (
               <div className="max-h-64 overflow-auto">
                 <RecordFields value={result} />
               </div>

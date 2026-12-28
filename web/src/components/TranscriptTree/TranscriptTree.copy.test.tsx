@@ -272,3 +272,59 @@ describe('コードブロックのコピー', () => {
     expect(コード()).toHaveLength(1)
   })
 })
+
+describe('ツールの中身', () => {
+  const 開いた = (testId: string) => document.querySelector<HTMLElement>(`[data-kind="tool_call"] [data-testid="${testId}"]`)
+
+  async function 道具を開く(node: Partial<Extract<TreeNode['node'], { kind: 'tool_call' }>>) {
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    appendNodes(CARD, [
+      行({ kind: 'user_message', text: '頼み' }, 'u1', 1),
+      行({ kind: 'tool_call', name: 'Bash', input: {}, result: null, status: 'ok', subagent: null, ...node }, 't1', 2),
+      行({ kind: 'assistant_text', text: '返事' }, 'a1', 3),
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="transcript-row"]').length).toBeGreaterThan(1))
+    await 開く()
+    for (const kind of ['activity', 'tool_call']) {
+      await waitFor(() => expect(document.querySelector(`[data-kind="${kind}"] button`)).not.toBeNull())
+      fireEvent.click(document.querySelector(`[data-kind="${kind}"] button`)!)
+    }
+    await waitFor(() => expect(開いた('copy-tool-input')).not.toBeNull())
+  }
+
+  it('コマンドは出力だけを読む字で出し、コマンドと出力をそれぞれ写せる', async () => {
+    await 道具を開く({
+      input: { command: 'npm test', description: '試験' },
+      result: { stdout: '一行目\n二行目', stderr: '', interrupted: false, isImage: false },
+    })
+    expect(開いた('tool-output')!.textContent).toBe('一行目\n二行目')
+    fireEvent.click(開いた('copy-tool-input')!)
+    expect(copyToClipboard).toHaveBeenLastCalledWith('npm test')
+    fireEvent.click(開いた('copy-tool-result')!)
+    expect(copyToClipboard).toHaveBeenLastCalledWith('一行目\n二行目')
+  })
+
+  it('出力が無ければ「出力なし」と書き、写すボタンは出さない。読む字にできない結果は項目のまま出す', async () => {
+    await 道具を開く({ input: { command: 'true' }, result: { stdout: '', stderr: '', interrupted: true } })
+    expect(document.body).toHaveTextContent('出力なし')
+    expect(document.body).toHaveTextContent('途中で止まりました')
+    expect(開いた('copy-tool-result')).toBeNull()
+  })
+})
+
+describe('「!」で流したコマンド', () => {
+  it('打った形で右の吹き出しに出し、出力は「コマンドの結果」と名乗って左に出す', async () => {
+    await 置く(
+      行({ kind: 'user_message', text: '<bash-input>ls *.ts</bash-input>' }, 'u1', 1),
+      行({ kind: 'user_message', text: '<bash-stdout>a.ts\nb.ts</bash-stdout><bash-stderr></bash-stderr>' }, 'u2', 2),
+    )
+    expect(document.querySelector('[data-testid="shell-command"]')!.textContent).toBe('!ls *.ts')
+    expect(document.querySelector('[data-testid="origin-label"]')!.textContent).toBe('コマンドの結果')
+    expect(document.querySelector('pre code')!.textContent).toBe('a.ts\nb.ts\n')
+    expect(document.body.textContent).not.toContain('bash-')
+    vi.mocked(copyToClipboard).mockResolvedValue(true)
+    fireEvent.click(ボタン('user_message')!)
+    expect(copyToClipboard).toHaveBeenCalledWith('!ls *.ts')
+  })
+})

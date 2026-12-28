@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
+import { RunningRing } from '@/components/ui/RunningRing'
 import type { RelaySpan } from '@/lib/protocol'
 import { CHECKED, spansOfLine, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
 import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
@@ -74,6 +75,7 @@ function cellsOf(line: string): [Label, Label] {
   return [labelOf(wordsOf(name)), labelOf(rest.map(valueWordsOf).join(' '))]
 }
 
+const RUNNING = /\S\s{2,}running(?= · |$)/u
 const SERVER = /^([\u2718\u2714\u25EF\u26A0])\s+(.*)$/u
 
 function serverOf(glyph: string, value: string): { state: 'up' | 'down' | 'signin' | 'own'; words: string } {
@@ -97,6 +99,7 @@ function originalOf(line: string): string | undefined {
 
 function Cells({ line, marked, detail }: { line: string; marked: Marked; detail: string }) {
   const [name, value] = marked === 'settings' ? settingCells(line) : cellsOf(line)
+  const running = RUNNING.test(line.trimEnd())
   const server = marked ? SERVER.exec(name.name) : null
   const status = server && marked === 'servers' ? serverOf(server[1], value.name) : null
   const off = server !== null && marked === 'skills' && server[1] !== '\u2714'
@@ -104,13 +107,18 @@ function Cells({ line, marked, detail }: { line: string; marked: Marked; detail:
   const note = [name.note, value.note, detail].filter(Boolean).join('・')
   return (
     <>
-      <span className="relay-cell">{server ? server[2] : name.name}</span>
+      <span className="relay-cell">{server ? server[2] : running ? name.name.replace(/^●\s+/u, '') : name.name}</span>
       {status ? (
         <span className="relay-value" data-state={status.state}>
           {status.words}
         </span>
       ) : (
-        value.name !== '' && <span className="relay-value">{value.name}</span>
+        value.name !== '' && (
+          <span className="relay-value">
+            {running && <RunningRing className="mr-1.5 align-[-0.1em]" />}
+            {value.name}
+          </span>
+        )
       )}
       {badge && <span className="relay-badge">{badge}</span>}
       {note !== '' && <span className="relay-note">{note}</span>}
@@ -319,6 +327,12 @@ function EntryBlock({
   )
 }
 
+function leadOf(lines: readonly string[]): number {
+  const blank = lines.findIndex((line, at) => at > 0 && line.trim() === '')
+  if (blank < 0 || !isPlainText(lines.slice(0, blank)) || pairsOf(lines) !== null) return 0
+  return pairsOf(lines.slice(blank + 1)) === null ? 0 : blank + 1
+}
+
 export function RelayBlocks({
   blocks,
   screen,
@@ -351,12 +365,15 @@ export function RelayBlocks({
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
     const qr = qrOf(lines)
     if (qr) return <RelayQr key={index} rows={qr} />
-    const table = pairsOf(lines)
+    const lead = leadOf(lines)
+    const table = pairsOf(lines.slice(lead))
     if (table) {
+      const from = block.start + lead
       return (
         <Fragment key={index}>
-          <RelayPairs pairs={table.pairs} screen={screen} styled={styled} start={block.start} />
-          <RelayNotes screen={screen} styled={styled} start={block.start + table.rest} end={block.end} />
+          {lead > 0 && <RelayNotes screen={screen} styled={styled} start={block.start} end={from} />}
+          <RelayPairs pairs={table.pairs} screen={screen} styled={styled} start={from} />
+          <RelayNotes screen={screen} styled={styled} start={from + table.rest} end={block.end} />
         </Fragment>
       )
     }
