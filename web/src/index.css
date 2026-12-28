@@ -2311,8 +2311,18 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 [data-fold-face] [data-testid='transcript-row'] > button:hover {
   background: transparent;
 }
+/*
+  **押している間も、ここのボタンは縮めない。** `transform` が付くと `::after` の基準がボタンに
+  変わり、押せる範囲が字の行まで縮んで、面の端で押した指が離す時には外に出る（`click` が起きない）
+*/
+[data-fold-face] [data-testid='transcript-row'] > button:active:not(:disabled) {
+  transform: none;
+}
 [data-fold-face] > [data-fold-motion]:has(button:hover)::before {
   background: color-mix(in oklab, var(--fold-plane-inner), white 4%);
+}
+[data-fold-face] > [data-fold-motion]:has(button:active)::before {
+  background: color-mix(in oklab, var(--fold-plane-inner), white 8%);
 }
 [data-fold-face] [data-testid='transcript-row'] > button:focus-visible {
   outline: none;

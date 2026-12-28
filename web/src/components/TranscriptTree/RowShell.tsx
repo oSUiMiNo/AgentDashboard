@@ -13,7 +13,6 @@ import {
 } from './rowModel'
 import { TranscriptRow } from './TranscriptRow'
 
-/** 行の器。外の仮想化と、開いた畳みの中の仮想化の両方がこれで描く。 */
 export function RowShell({
   cardId,
   rows,
@@ -35,7 +34,6 @@ export function RowShell({
 }) {
   const row = rows[index]!
   const ending = planesEndingAt(spans, index)
-  // いちばん外の範囲のぶんの下の空きは、中身の箱の側が持つ
   const own = inBody ? ending.filter(({ level }) => level > 0).length : virtual ? ending.length : 0
   const bubble = bubbleRowOf(row)
   const face = faceOf(spans, index, row)

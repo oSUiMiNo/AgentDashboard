@@ -7,9 +7,6 @@ import type { FlatRow, NodeRow } from '@/stores/transcript'
 import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound } from '@/stores/transcript'
 
 /**
- * 行の開け閉めと、その前後の位置の決まり。外の箱と、開いた畳みの中の箱が、
- * それぞれ自分の箱と仮想化を渡して使う。
- *
  * **開け閉めの間だけ、末尾の錨を黙らせる**（細かい修正 項目10）。
  *
  * 末尾に貼り付いたまま「続きを読む」を押すと、仮想化が**伸びたぶんだけ位置を下へ動かす**。

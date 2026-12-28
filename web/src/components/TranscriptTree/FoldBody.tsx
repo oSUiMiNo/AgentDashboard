@@ -9,7 +9,6 @@ import { RowShell } from './RowShell'
 import { ESTIMATED_ROW, PLANE_STEP_REM, measureShownRow } from './rowModel'
 import { useToggleAnchor } from './useToggleAnchor'
 
-/** 中を送った位置。カードが画面の外へ出て作り直されても、畳むまで覚えておく。 */
 export interface BodyMemory {
   top: number
   atEnd: boolean
@@ -21,10 +20,6 @@ export interface BodyHandle {
   reset: () => void
 }
 
-/**
- * 開いた畳み・まとめ行・巻き戻し前のやりとりの中身。高さに上限があり、超えた分は
- * この箱の中で送る。行は見えている分だけを描く。
- */
 export function FoldBody({
   cardId,
   rows,
@@ -134,7 +129,6 @@ export function FoldBody({
     const tail = rows[last]?.id
     before.current = { rows, count, tail }
     if (!box || box.clientHeight === 0 || was.rows === rows) return
-    // 開け閉めの間は、押した行を動かさない
     if (toggle.suppressed) return note()
     if (atEnd.current) {
       if (count > was.count || tail !== was.tail) {

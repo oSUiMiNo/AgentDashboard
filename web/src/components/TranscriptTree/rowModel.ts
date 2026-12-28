@@ -80,10 +80,6 @@ export function closedCardOf(spans: readonly FoldSpan[], index: number, row: Fla
   return 'expanded' in row && row.expanded ? undefined : foldHeadOf(spans, index, row)
 }
 
-/**
- * 見出しの行が載る面。閉じた畳みは自分がカード、開いた見出しはその範囲の面の上の帯になる。
- * 段は面と同じく2で頭打ちにする。
- */
 export function faceOf(
   spans: readonly FoldSpan[],
   index: number,
@@ -111,10 +107,6 @@ export function bubbleRowOf(row: FlatRow | undefined): 'bubble' | 'error' | unde
   return isApiError(row.node) ? 'error' : undefined
 }
 
-/**
- * 隣の行が面（閉じた畳みのカード・開いた範囲）なら、吹き出しを向く側の面の端がどこに在るか。
- * `face` は行の器の端と同じ、`face-inset` は器の端から 0.25rem 内側。
- */
 function faceEdgeOf(
   rows: readonly FlatRow[],
   spans: readonly FoldSpan[],

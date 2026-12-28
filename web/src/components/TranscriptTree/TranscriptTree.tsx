@@ -102,7 +102,6 @@ export function TranscriptTree({
   const items = useMemo(() => outerItemsOf(rows, spans), [rows, spans])
   const 最新の項目 = useRef(items)
   最新の項目.current = items
-  /** 開いた畳みの中を送った位置。畳むまで覚える */
   const 中の位置 = useRef(new Map<string, BodyMemory>())
   const 中の箱 = useRef(new Map<string, BodyHandle>())
   const 末尾を見届ける = useRef<(() => void) | null>(null)
@@ -216,7 +215,6 @@ export function TranscriptTree({
   useLayoutEffect(() => {
     const box = scrollRef.current
     if (!box) return
-    // 開いた畳みの高さの上限は CSS が計算する。見えている高さだけを渡す
     const write = () => {
       if (box.clientHeight > 0) box.style.setProperty('--view-h', `${box.clientHeight}px`)
     }
@@ -258,7 +256,6 @@ export function TranscriptTree({
           settled = tall ? shown.top < bottom && shown.bottom > area.top : Math.abs(gap) < 40
           const inner = element.closest('[data-fold-scroll]')?.getBoundingClientRect()
           if (inner) {
-            // 中の行は、端の近くでは中央へ寄せきれないので、中と外の両方の見える範囲に在れば着いたとする
             const top = Math.max(area.top, inner.top)
             const low = Math.min(bottom, inner.bottom)
             const middle = shown.top + shown.height / 2
@@ -486,7 +483,6 @@ export function TranscriptTree({
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
             {spans.map(({ from, to, level }) => {
-              // 中の面は、開いた畳みの箱の中で描く
               if (level !== 0 || from >= to) return null
               const first = virtualizer.measurementsCache[outerIndexOf(items, from)]
               const last = virtualizer.measurementsCache[outerIndexOf(items, to)]
