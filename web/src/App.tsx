@@ -38,6 +38,7 @@ import { SessionView } from '@/components/SessionView/SessionView'
 import { SettingsPage } from '@/components/Settings/SettingsPage'
 import { TileGrid } from '@/components/TileGrid/TileGrid'
 import { ProjectAdd } from '@/components/ProjectAdd/ProjectAdd'
+import { GroupCreateButton } from '@/components/PjtGroups/GroupMenus'
 import { SectionSwitch } from '@/components/SectionSwitch/SectionSwitch'
 import { RoamLayer } from '@/components/RoamLayer/RoamLayer'
 import { report } from '@/lib/clientLogs'
@@ -646,7 +647,8 @@ function HomePage({ section }: { section: ProjectKind }) {
       <div data-roam-field className="relative flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <SectionSwitch />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            {section === 'project' && <GroupCreateButton />}
             <ProjectAdd key={section} kind={section} disabled={status !== 'open'} />
           </div>
         </div>

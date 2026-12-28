@@ -34,7 +34,8 @@ function Link({
 }
 
 export function SectionSwitch() {
-  const projectCount = useProjectGroups().length
+  // 登録していないフォルダは PJT に数えない
+  const projectCount = useProjectGroups().filter((group) => group.projectId !== undefined).length
   const harnessCount = useHarnessGroups().length
   return (
     <nav

@@ -11,12 +11,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { useReorder, type Scroller } from '@/lib/useReorder'
+import { ECHO_TIMEOUT_MS, type Scroller } from '@/lib/useReorder'
 
-import { ProjectGroup } from '@/components/ProjectGroup/ProjectGroup'
+import { GroupPicker } from '@/components/PjtGroups/GroupMenus'
+import { BoxGrid, PjtSections } from '@/components/TileGrid/PjtSections'
 import { ReviveBudgetDialog } from '@/components/TileGrid/ReviveBudgetDialog'
 import { Button } from '@/components/ui/button'
-import { ChevronGlyph, PowerGlyph, TrashGlyph } from '@/components/ui/glyphs'
+import { ChevronGlyph, GroupGlyph, PowerGlyph, TrashGlyph } from '@/components/ui/glyphs'
+import {
+  arrange,
+  boxKey as 鍵,
+  layoutOf,
+  moveToGroup,
+  reorderGroups,
+  reorderWithin,
+  sectionKey,
+} from '@/lib/projectGroups'
 import { moveItem } from '@/lib/reorder'
 import { nicknameOf } from '@/lib/protocol'
 import type { ProjectKind } from '@/lib/protocol'
@@ -49,7 +59,8 @@ import {
   useTomlAccounts,
 } from '@/stores/sessions'
 import { moveFocusByArrow } from '@/lib/arrowFocus'
-import { saveProjectOrder } from '@/stores/projects'
+import { saveProjectOrder, useProjects } from '@/stores/projects'
+import { getPjtGroups, savePjtLayout, usePjtGroups } from '@/stores/projectGroups'
 import { clearSelection, getSelection, isSelected, restoreSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -150,31 +161,19 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   }, [])
 
   /*
-    枠の並べ替え（並べ替え設計§3）。
-
-    **並べ替えられるのは記録を持つ枠だけ。** カードから逆算した箱は DB に行が無いので、
-    書き戻す先が無い。あちらは必ず記録のある枠の**後ろ**に並ぶ（`rebuildGroups` が
-    `getProjects()` を先に置く）ので、前半だけを並べ替えれば足りる。
+    箱の並べ替え（並べ替え設計§3）とグループ。**並べ替えられるのは記録を持つ枠だけ**
+    ——カードから逆算した箱は DB に行が無いので、書き戻す先が無い。
   */
-  const 鍵 = (group: { host: string; project: string }) =>
-    `${group.host}\u0000${group.project}`
   const frames = groups.filter((group) => group.projectId !== undefined)
-  const others = groups.filter((group) => group.projectId === undefined)
   // 送るのは枠の ID。**鍵から引くための対応表を、最新の描画のぶんで持ち回る**
   const idByKey = useRef(new Map<string, string>())
   idByKey.current = new Map(
     frames.map((group) => [鍵(group), group.projectId as string]),
   )
-
-  const 並びを送る = useCallback(async (next: readonly string[]) => {
-    const ids = next
+  const idsOf = (keys: readonly string[]) =>
+    keys
       .map((key) => idByKey.current.get(key))
       .filter((id): id is string => id !== undefined)
-    const reason = await saveProjectOrder(ids)
-    setOrderError(reason)
-    // **理由を返すと、掴んだ側が手元の並びを元へ滑らせて戻す**（並べ替え設計§15-4）
-    return reason
-  }, [])
 
   // **端で送るのは本体の縦の箱**（`App.tsx`）。並べ替え設計§15-12。`RoamLayer` が場を
   // `querySelector` で引くのと同じ形で、目印で引く
@@ -185,19 +184,67 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
     }),
     [],
   )
-  const { order, dragging, bind, itemRef, reordering } = useReorder({
-    ids: frames.map(鍵),
-    scroller: 縦の箱,
-    onCommit: (next) => 並びを送る(next),
-  })
 
-  const byKey = new Map(frames.map((group) => [鍵(group), group]))
-  const 並び = [
-    ...order
-      .map((key) => byKey.get(key))
-      .filter((group): group is (typeof frames)[number] => group !== undefined),
-    ...others,
-  ]
+  // ハーネスの並びは、枠の順だけを送る（グループの外）
+  const 並びを送る = useCallback(async (next: readonly string[]) => {
+    const reason = await saveProjectOrder(idsOf(next))
+    setOrderError(reason)
+    // **理由を返すと、掴んだ側が手元の並びを元へ滑らせて戻す**（並べ替え設計§15-4）
+    return reason
+  }, [])
+
+  const pjtGroups = usePjtGroups()
+  const projects = useProjects()
+  const いまの配置 = () => layoutOf(getProjects(), getPjtGroups())
+  const 区切りの順 = async (key: string, next: readonly string[]) => {
+    const groupId = key === 'ungrouped' ? null : key
+    const reason = await savePjtLayout(reorderWithin(いまの配置(), groupId, idsOf(next)))
+    setOrderError(reason)
+    return reason
+  }
+  const グループの順 = async (next: readonly string[]) => {
+    const reason = await savePjtLayout(reorderGroups(いまの配置(), next))
+    setOrderError(reason)
+    return reason
+  }
+
+  /*
+    **ほかのグループへ移した直後は、返事を待たずに移した先へ出す。** 待つと、離した箱が
+    元の場所へ一瞬戻って見える。返事（`projects`）が同じになるか、断られたら手放す
+  */
+  const [moving, setMoving] = useState<{ ids: readonly string[]; to: string | null } | null>(null)
+  const 移す = (ids: readonly string[], to: string | null) => {
+    setMoving({ ids, to })
+    void savePjtLayout(moveToGroup(いまの配置(), ids, to)).then((reason) => {
+      setOrderError(reason)
+      if (reason !== null) setMoving(null)
+    })
+  }
+  useEffect(() => {
+    if (moving === null) return
+    const 届いた = moving.ids.every((id) => {
+      const project = projects.find((each) => each.id === id)
+      return project === undefined || (project.group_id ?? null) === moving.to
+    })
+    if (届いた) {
+      setMoving(null)
+      return
+    }
+    const timer = setTimeout(() => setMoving(null), ECHO_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [moving, projects])
+  const 移している = new Set(moving?.ids)
+  const 移した後 =
+    moving === null
+      ? groups
+      : [
+          ...groups.filter((group) => !移している.has(group.projectId ?? '')),
+          ...groups
+            .filter((group) => 移している.has(group.projectId ?? ''))
+            .map((group) => ({ ...group, groupId: moving.to ?? undefined })),
+        ]
+  const sections = section === 'harness' ? [] : arrange(移した後, pjtGroups)
+  const grouped = pjtGroups.length > 0
 
   /*
     起こし直せるカードを数える（復旧設計§9-3）。**ストアが持っているのは候補まで**
@@ -352,13 +399,23 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
       return null
     }
     if (選択.kind === 'project') {
-      const keys = frames.map(鍵)
+      // 「上へ／下へ」は、その枠が居る区切りの中で動く
+      const 区切り = sections.find((each) => each.items.some((item) => item.projectId === 一つだけ))
+      const 仲間 =
+        section === 'harness'
+          ? frames
+          : (区切り?.items.filter((item) => item.projectId !== undefined) ?? [])
+      const keys = 仲間.map(鍵)
       const at = keys.findIndex((key) => idByKey.current.get(key) === 一つだけ)
       if (at < 0) {
         return null
       }
       const 名前 = (key: string) => key.slice(key.indexOf('\u0000') + 1)
-      return { at, 並び: keys, 名前, 送る: 並びを送る }
+      const 送る =
+        区切り === undefined
+          ? 並びを送る
+          : (next: readonly string[]) => 区切りの順(sectionKey(区切り), next)
+      return { at, 並び: keys, 名前, 送る }
     }
     const group = groups.find((each) => each.cards.includes(一つだけ))
     if (group === undefined) {
@@ -840,6 +897,25 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
             </Button>
           )}
           <div className="ml-auto flex items-center gap-1">
+            {選択.kind === 'project' && section === 'project' && 消せる.length > 0 && (
+              <GroupPicker
+                projectIds={消せる}
+                onPick={(groupId) => 移す(消せる, groupId)}
+                onDone={clearSelection}
+                trigger={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    data-testid="bulk-group"
+                    aria-label={`選んだ ${消せる.length}枠をグループに入れる`}
+                    title="グループに入れる"
+                  >
+                    <GroupGlyph className="size-3.5" />
+                  </Button>
+                }
+              />
+            )}
             {一つの居場所 !== null && (
               <>
                 <Button
@@ -943,38 +1019,33 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
         </p>
       )}
 
-      {groups.length === 0 ? (
+      {groups.length === 0 && (section === 'harness' || !grouped || filter !== null) ? (
         <p className="text-muted-foreground text-sm">
           {filter === null ? text.emptyList : text.emptyFiltered(filter)}
         </p>
       ) : (
-        <div
-          data-testid="tile-grid"
-          data-arrows={TILE}
-          onKeyDown={moveBetweenTiles}
-          className="flex flex-col gap-4"
-        >
-          {並び.map((group) => (
-            <ProjectGroup
-              // 鍵は（PC, パス）の組（設計§13）。パスだけだと別の PC の同名 PJT と衝突する
-              key={鍵(group)}
-              host={group.host}
-              project={group.project}
-              projectId={group.projectId}
-              kind={section}
-              cards={group.cards}
-              /*
-                **掴めるのは、記録を持つ枠だけ。** カードから逆算した箱は DB に
-                行が無いので、並べ替えた結果を書き戻す先が無い——動かせても何も
-                残らないものは、壊れているのと見分けが付かない
-              */
-              grab={group.projectId === undefined ? undefined : bind(鍵(group))}
+        <div data-arrows={TILE} onKeyDown={moveBetweenTiles}>
+          {section === 'harness' ? (
+            // ハーネスは全体が1つのグループなので、見出しは出さない
+            <div data-testid="tile-grid">
+              <BoxGrid
+                items={groups}
+                kind="harness"
+                scroller={縦の箱}
+                onOrder={並びを送る}
+              />
+            </div>
+          ) : (
+            <PjtSections
+              sections={sections}
+              grouped={grouped}
+              filtered={filter !== null}
               scroller={縦の箱}
-              rootRef={itemRef(鍵(group))}
-              dragging={dragging === 鍵(group)}
-              reordering={reordering}
+              onOrder={区切りの順}
+              onMove={(projectId, to) => 移す([projectId], to === 'ungrouped' ? null : to)}
+              onGroupOrder={グループの順}
             />
-          ))}
+          )}
         </div>
       )}
     </div>

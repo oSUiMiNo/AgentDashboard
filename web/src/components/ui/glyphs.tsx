@@ -830,3 +830,23 @@ export function GridGlyph({ className }: { className?: string }) {
     </svg>
   )
 }
+
+/** PJT のグループの印。重ねた2枚の板の上に、見出しの帯。 */
+export function GroupGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 5h6" />
+      <rect x="3.5" y="9" width="7" height="10.5" rx="1.4" />
+      <rect x="13.5" y="9" width="7" height="10.5" rx="1.4" />
+    </svg>
+  )
+}
