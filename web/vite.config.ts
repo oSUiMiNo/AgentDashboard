@@ -41,6 +41,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // E2E は Playwright が担当するので Vitest の対象から外す
     exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },

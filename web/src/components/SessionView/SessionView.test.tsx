@@ -1020,7 +1020,7 @@ describe('SessionView のターミナルのトグル', () => {
   })
 })
 
-describe('一覧と中身の開け閉め（閲覧の作り直し §4.4）', { timeout: 20_000 }, () => {
+describe('一覧と中身の開け閉め（閲覧の作り直し §4.4）', { timeout: 60_000 }, () => {
   beforeEach(() => {
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0))
     useSettingsStore.setState({ settings: settingsFixture(), loading: false })

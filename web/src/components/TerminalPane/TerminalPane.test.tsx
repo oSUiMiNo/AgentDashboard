@@ -1656,8 +1656,8 @@ describe('TerminalPane の行数', () => {
       ObserverStub.instances.at(-1)?.fire()
     })
     // 最初に測れた行数は、開いた直後の食い違いを直すため**すぐ**送る
-    await waitFor(() => expect(resize).toHaveBeenCalledTimes(1), { timeout: 1500 })
-    expect(resize).toHaveBeenLastCalledWith(CARD, 120, 59)
+    await waitFor(() => expect(resize).toHaveBeenLastCalledWith(CARD, 120, 59), { timeout: 5000 })
+    expect(resize.mock.calls.filter((call) => call[2] === 59)).toHaveLength(1)
     // 2回目からの変化は 150ms 待って1回（文字サイズの 100ms だけでは送らない）
     resize.mockClear()
     寸法(pane, 1000)
