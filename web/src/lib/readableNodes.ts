@@ -89,15 +89,30 @@ const STOPPED: Record<string, string> = {
   '[Request interrupted by user for tool use]': 'あなたがツールの実行を止めました',
 }
 
+const STOPPED_SUBAGENT: Record<string, string> = {
+  '[Request interrupted by user]': '作業が途中で止められました',
+  '[Request interrupted by user for tool use]': 'ツールの実行が途中で止められました',
+}
+
+function stoppedOf(item: TreeNode): TreeNode | null {
+  const node = item.node
+  if (node.kind !== 'user_message') {
+    return null
+  }
+  const inside = node.origin?.kind === 'subagent_prompt'
+  if (!inside && node.origin?.kind !== 'interrupted') {
+    return null
+  }
+  const text = (inside ? STOPPED_SUBAGENT : STOPPED)[node.text.trim()]
+  return text === undefined ? null : { ...item, node: { ...node, origin: { kind: 'interrupted' }, text } }
+}
+
 function withoutMarks(item: TreeNode): TreeNode {
-  const shell = shellOf(item)
-  if (shell) {
-    return shell
+  const worded = shellOf(item) ?? stoppedOf(item)
+  if (worded) {
+    return worded
   }
   const node = item.node
-  if (node.kind === 'user_message' && node.origin?.kind === 'interrupted') {
-    return { ...item, node: { ...node, text: STOPPED[node.text.trim()] ?? node.text } }
-  }
   if (node.kind !== 'user_message' && node.kind !== 'queued_message') {
     return item
   }

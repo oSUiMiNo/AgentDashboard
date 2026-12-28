@@ -97,6 +97,19 @@ describe('readableNodes', () => {
     expect(readableNodes(打った)).toEqual(打った)
   })
 
+  it('サブエージェントの中の止めた印は、指示ではなく中断として出す。本物の指示はそのまま', () => {
+    const 中の = (text: string) => at({ kind: 'user_message', text, origin: { kind: 'subagent_prompt' } })
+    expect(readableNodes([中の('[Request interrupted by user]')])[0].node).toEqual({
+      kind: 'user_message',
+      text: '作業が途中で止められました',
+      origin: { kind: 'interrupted' },
+    })
+    expect(readableNodes([中の('[Request interrupted by user for tool use]')])[0].node).toMatchObject({
+      text: 'ツールの実行が途中で止められました',
+    })
+    expect(readableNodes([中の('調べて')])).toEqual([中の('調べて')])
+  })
+
   it('サブエージェントの報告は、ふつうの返答として読ませる', () => {
     expect(readableNodes([at(報告({ message: '終わりました' }))])).toEqual([
       at({ kind: 'assistant_text', text: '終わりました' }),
