@@ -2786,7 +2786,7 @@ impl Session {
             }
             self.write_pieces(text, &pieces).await?;
             self.refuse_while_rewinding()?;
-            if !self.await_writable_screen(op).await? {
+            if !self.await_writable_screen(op).await? || self.took_back_written(op).await {
                 return Ok(Delivery::Cancelled);
             }
             let paths = pieces.into_iter().flat_map(input::Piece::into_paths);
@@ -2831,13 +2831,24 @@ impl Session {
             self.write_input(&submit)?;
             return Ok(Delivery::Written);
         }
-        if !self.await_writable_screen(op).await? {
+        if !self.await_writable_screen(op).await? || self.took_back_written(op).await {
             return Ok(Delivery::Cancelled);
         }
         self.note_sent_images(text, attachments.to_vec());
         self.submit_and_watch(text, attachments, after_submit, op)
             .await?;
         Ok(Delivery::Written)
+    }
+
+    /// 本文を書いてから確定するまでに取り消されていたら、書いた文を消す（確定は書かない）
+    async fn took_back_written(&self, op: Option<OpId>) -> bool {
+        if !self.is_cancelled(op) {
+            return false;
+        }
+        if self.clear_wrapped_input_rows().await.is_err() {
+            tracing::debug!(card_id = %self.card_id, "取り消された文は、次の送信の前に消します");
+        }
+        true
     }
 
     fn note_sent_images(&self, text: &str, paths: Vec<String>) {

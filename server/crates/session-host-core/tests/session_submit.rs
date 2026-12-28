@@ -191,6 +191,33 @@ async fn 起動を待つ間に取り消した指示は書かず_先に届いた�
 }
 
 #[tokio::test]
+async fn 画像の印を待つ間に取り消した指示は_確定せずに書いた文を消す() {
+    let fake = FakeBox::start("cancel-marks", "marks=800").await;
+    let op = OpId::new();
+    let session = Arc::clone(&fake.session);
+    let image = fake.dir.join("a.png").to_string_lossy().into_owned();
+    let sending = tokio::spawn(async move {
+        session
+            .send_instruction_for("印を待つ間に取り消す指示", &[image], &[], Some(op))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    fake.session.cancel_input(op);
+
+    assert_eq!(
+        sending.await.expect("終わること").expect("断りではない"),
+        Delivery::Cancelled
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.count("enter-"), 0, "取り消した後に確定を書いた");
+    let screen = fake.session.rendered_screen();
+    assert!(
+        !screen.contains("取り消す指示") && !screen.contains("[Image"),
+        "書いた文が残っている：{screen}"
+    );
+}
+
+#[tokio::test]
 async fn 書いた後に取り消した指示は_確定を押し直さない() {
     let fake = FakeBox::start("cancel-written", "swallow=100").await;
     let op = OpId::new();

@@ -168,7 +168,7 @@ import {
   waitingImagesOf,
   type Outgoing,
 } from '@/stores/outbox'
-import { dropSentEcho, dropSentEchoesOf, type SentEcho } from '@/stores/sentEcho'
+import { dropSentEcho, dropSentEchoesOf, sentEchoesOf, type SentEcho } from '@/stores/sentEcho'
 import { addSentEcho, humanPromptTexts, queuedItems, watchUserMessage, withdrawSent } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
@@ -495,6 +495,24 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   const statusRef = useRef(status)
   statusRef.current = status
 
+  const 作業の後ろに居る = (held: 控え): boolean =>
+    held.作業の後ろへ送った || queuedItems(cardId).some((one) => sameSentText(one.text.trim(), held.item.plain.trim()))
+
+  /**
+   * `↑` で引っ込められるか。端末が受け取った後（`input_sent`）で、作業の後ろで待っても
+   * いない指示は、もう Claude が読み始めている。戻すと、取り消せたように見えて実行される
+   */
+  const 上で戻せるか = (): boolean => {
+    const held = 控え中.current
+    return held !== null && !held.読まれた && (outgoingOf(held.item.op) !== undefined || 作業の後ろに居る(held))
+  }
+
+  /** 端末が受け取ったが、まだ記録に無い文。`↑` の履歴の、いちばん新しい所へ足す */
+  const 受け取り済みの文 = (): string[] =>
+    sentEchoesOf(cardId)
+      .filter((echo) => outgoingByEcho(echo.id) === undefined)
+      .map((echo) => echo.plain)
+
   const Escで戻せるか = (): boolean => {
     const held = 控え中.current
     return (
@@ -503,9 +521,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       shouldRestoreOnEsc({
         held: held !== null,
         read: held?.読まれた ?? false,
-        queued:
-          held !== null &&
-          (held.作業の後ろへ送った || queuedItems(cardId).some((one) => sameSentText(one.text.trim(), held.item.plain.trim()))),
+        queued: held !== null && 作業の後ろに居る(held),
         composerEmpty: text === '' && attachments.length === 0,
         statusKind: status.kind,
         sinceSentMs: held === null ? Number.POSITIVE_INFINITY : Date.now() - held.送った時刻,
@@ -1444,8 +1460,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               !event.metaKey &&
               !event.shiftKey &&
               !event.nativeEvent.isComposing &&
-              控え中.current !== null &&
-              !控え中.current.読まれた &&
+              上で戻せるか() &&
               !isUploading(cardId) &&
               text === '' &&
               attachments.length === 0
@@ -1470,7 +1485,8 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                   attachments: attachments.length,
                   selectionStart: field.selectionStart,
                   selectionEnd: field.selectionEnd,
-                  loadEntries: () => historyEntriesOf(humanPromptTexts(cardId)),
+                  loadEntries: () =>
+                    historyEntriesOf([...humanPromptTexts(cardId), ...受け取り済みの文()]),
                 },
               )
               if (一歩 !== null) {

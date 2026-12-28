@@ -1049,7 +1049,13 @@ fn run_input_box(out: &mut impl Write, spec: &str) {
             Input::PasteEnd { tail, .. } if choosing => {
                 events.push(format!("{BOX_EVENT_PREFIX}paste-in-dialog {tail}"));
             }
-            Input::PasteEnd { tail, .. } => {
+            Input::PasteEnd { images, tail } => {
+                if !images.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(number("marks")));
+                }
+                for number in 1..=images.len() {
+                    composed.push_str(&format!("[Image #{number}] "));
+                }
                 composed.push_str(&tail);
                 dialog_after_submit |= on_paste.take().as_deref() == Some("dialog");
             }

@@ -197,6 +197,29 @@ describe('送った1件は、番号で戻す・取り消す', () => {
     expect(欄().value).toBe('取り消す')
   })
 
+  it('端末が受け取った後の ↑ は、取り消したように見せない（文は履歴として出る）', () => {
+    const 端末へ = vi.spyOn(terminalBridge, 'sendTerminalKey').mockReturnValue(true)
+    置く()
+    送る('もう受け取られた')
+    届く({ t: 'input_sent', card_id: CARD, op: 便('send_input')[0]!.op })
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
+    expect(欄().value).toBe('もう受け取られた')
+    expect(sentEchoesOf(CARD)).toHaveLength(1)
+    expect(便('cancel_input')).toHaveLength(0)
+    expect(端末へ).not.toHaveBeenCalled()
+  })
+
+  it('作業の後ろで待っている指示は、端末が受け取った後も ↑ で引っ込められる', () => {
+    const 端末へ = vi.spyOn(terminalBridge, 'sendTerminalKey').mockReturnValue(true)
+    render(<Composer cardId={CARD} status={{ kind: 'working' }} host="local" />)
+    送る('後ろで待つ')
+    届く({ t: 'input_sent', card_id: CARD, op: 便('send_input')[0]!.op })
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
+    expect(欄().value).toBe('後ろで待つ')
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+    expect(端末へ).toHaveBeenCalledWith(CARD, 'up')
+  })
+
   it('画像を運んでいる間に「入力欄へ戻す」を押したら、運び終えても送らない', async () => {
     const 運び = 運びを止める()
     置く()

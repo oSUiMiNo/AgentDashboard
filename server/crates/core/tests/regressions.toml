@@ -4816,6 +4816,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "文を端末に書いてから確定するまでの間（画像の印を待つ間など）に指示を取り消したとき、確定せずに、書いた文を端末の入力欄から消す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "画像の印を待つ間に取り消した指示は_確定せずに書いた文を消す" },
+]
+breaks_when = "session/mod.rs の write_instruction_now から、確定の前の took_back_written を外すと、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "文を貼り付けて送ったときも、Claude Code が前後に付ける目印の行（pasted_content）はどの吹き出しにも出ず、その発言へ巻き戻せる"
 gate        = "unit"
 tests       = [
@@ -5362,6 +5372,17 @@ tests       = [
   { file = "web/src/components/TileGrid/TileGrid.test.tsx", name = "1枚だけ選んでいる時に矢印で隣へ移ると、選ぶ相手もいっしょに移る。2枚以上なら、焦点だけが動く" },
 ]
 breaks_when = "arrowFocus.ts で、いまの位置の代わりに画面の左上を起点にする・探す欄を抜ける条件を外す・木の一覧の ↓ を効かなくする、TileGrid.tsx の選ぶ相手を移す行を消す、のどれでも、名指しの試験がそれぞれ落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "端末が受け取り、作業の後ろで待ってもいない指示のとき、↑ を押しても取り消したように見せず、履歴の1つとして文を出す。作業の後ろで待っている指示は、受け取られた後も ↑ で引っ込められる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "端末が受け取った後の ↑ は、取り消したように見せない（文は履歴として出る）" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "作業の後ろで待っている指示は、端末が受け取った後も ↑ で引っ込められる" },
+]
+breaks_when = "Composer.tsx の 上で戻せるか で、outgoingOf の確かめを外すと1つ目が、作業の後ろに居るかの確かめを外すと2つ目が落ちる（壊して確かめた）"
 verified    = true
 
 [[entry]]
