@@ -4587,6 +4587,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "画像を付けた指示がまだ読まれていないとき、待ちの行へ、送った画像の置き場所を番号の順に付ける（改行のある文が貼り付けの印で挟まれて記録されても付ける）"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/src/session/sent_images.rs", name = "待ちの行へ_送った画像の置き場所が番号の順に付く" },
+  { file = "server/crates/session-host-core/src/session/sent_images.rs", name = "貼り付けの印で挟まれて記録された文にも付く" },
+]
+breaks_when = "sent_images.rs の words_of で without_paste_marks を通さず、text をそのまま読む"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "画像を付けて送ったとき、パソコンの幅でもスマホの幅でも、画像の札が全部吹き出しの内側に収まり、長い文を畳んでも押せる"
 gate        = "e2e"
 tests       = [

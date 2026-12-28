@@ -79,7 +79,8 @@ impl SentImages {
 }
 
 fn words_of(text: &str) -> String {
-    let mut rest = text;
+    let bare = without_paste_marks(text);
+    let mut rest = bare.as_str();
     let mut words = String::with_capacity(text.len());
     while let Some(at) = rest.find("[Image #") {
         let (before, mark) = rest.split_at(at);
@@ -95,6 +96,28 @@ fn words_of(text: &str) -> String {
     }
     words.extend(rest.chars().filter(|ch| !ch.is_whitespace() && *ch != '\u{1b}'));
     words
+}
+
+/// claude は、分けて貼った改行のある文を `<pasted_content id="…">` の行で挟んで記録する。
+fn without_paste_marks(text: &str) -> String {
+    text.lines()
+        .filter(|line| !is_paste_mark(line.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_paste_mark(line: &str) -> bool {
+    let Some(tag) = line.strip_prefix('<').and_then(|rest| rest.strip_suffix('>')) else {
+        return false;
+    };
+    let Some(rest) = tag.strip_prefix('/').unwrap_or(tag).strip_prefix("pasted_content") else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .strip_prefix(" id=\"")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .is_some_and(|id| !id.contains('"'))
 }
 
 #[cfg(test)]
@@ -154,6 +177,20 @@ mod tests {
         assert_eq!(
             絵(&sent, 1_500, "[Image #3] の右を[Image #9]直して"),
             vec![("/a.png".to_string(), Some(9))]
+        );
+    }
+
+    #[test]
+    fn 貼り付けの印で挟まれて記録された文にも付く() {
+        let mut sent = SentImages::default();
+        sent.note(1_000, "1行目\n\n    3行目", 道(&["/a.png"]));
+        assert_eq!(
+            絵(
+                &sent,
+                1_500,
+                "[Image #1] \n\n<pasted_content id=\"c7b8\">\n1行目\n\n    3行目\n</pasted_content id=\"c7b8\">"
+            ),
+            vec![("/a.png".to_string(), Some(1))]
         );
     }
 
