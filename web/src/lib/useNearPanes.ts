@@ -199,7 +199,10 @@ export function useNearPanes(
     rail.addEventListener('scroll', onScroll, { passive: true })
     for (const type of TOUCHES) rail.addEventListener(type, onTouch, { capture: true, passive: true })
     const resize =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure(false))
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : // 窓が広がって見えた区画は、その絵が出る前に作る
+          new ResizeObserver(() => queueMicrotask(() => measure(true)))
     resize?.observe(rail)
     return () => {
       rail.removeEventListener('scroll', onScroll)
