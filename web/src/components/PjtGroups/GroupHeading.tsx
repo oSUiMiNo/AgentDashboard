@@ -12,10 +12,11 @@ import { StateMark } from '@/components/PjtTabs/StateMark'
 import type { PjtTabState } from '@/components/PjtTabs/tabState'
 import { Button } from '@/components/ui/button'
 import { ChevronGlyph, PencilGlyph, TrashGlyph } from '@/components/ui/glyphs'
-import { NO_GRAB_ATTR, useGrip } from '@/lib/useGrip'
-import { useLongPress } from '@/lib/useLongPress'
+import { NO_GRAB_ATTR } from '@/lib/useGrip'
 import type { Bound } from '@/lib/useReorder'
 import { useSettingsStore } from '@/stores/settings'
+
+import { useHeadingGrip } from './useHeadingGrip'
 
 interface Props {
   name: string
@@ -48,14 +49,7 @@ export function GroupHeading({
   const quiet = useSettingsStore((store) => store.settings.motion_quiet)
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const grip = useGrip({
-    enabled: grab !== undefined && draft === null,
-    when: (event) => (event.pointerType === 'mouse' ? 'move' : 'hold'),
-    onGrab: (origin) => grab?.onGrab(origin),
-    onMove: (point) => grab?.onMove(point),
-    onDrop: () => grab?.onDrop(),
-  })
-  const press = useLongPress(grip.arm)
+  const grip = useHeadingGrip(grab, draft === null)
 
   const commit = () => {
     const next = draft?.trim() ?? ''
@@ -79,26 +73,7 @@ export function GroupHeading({
       <div
         className="group/heading flex h-9 items-center gap-1 select-none"
         data-quiet={quiet === 'lively' ? undefined : quiet}
-        style={{ WebkitTouchCallout: 'none' }}
-        onPointerDown={(event) => {
-          grip.handlers.onPointerDown(event)
-          press.start(event)
-        }}
-        onPointerMove={press.move}
-        onPointerUp={press.cancel}
-        onPointerCancel={press.cancel}
-        onLostPointerCapture={grip.handlers.onLostPointerCapture}
-        onClickCapture={(event) => {
-          if (press.swallow()) {
-            event.preventDefault()
-            event.stopPropagation()
-            return
-          }
-          grip.handlers.onClickCapture(event)
-        }}
-        onContextMenu={(event) => {
-          if (press.touching()) event.preventDefault()
-        }}
+        {...grip}
         onClick={(event) => event.stopPropagation()}
       >
         {draft !== null ? (

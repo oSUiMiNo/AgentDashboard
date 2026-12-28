@@ -11,7 +11,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { ECHO_TIMEOUT_MS, type Scroller } from '@/lib/useReorder'
+import { usePjtMove } from '@/lib/usePjtMove'
+import type { Scroller } from '@/lib/useReorder'
 
 import { GroupPicker } from '@/components/PjtGroups/GroupMenus'
 import { BoxGrid, PjtSections } from '@/components/TileGrid/PjtSections'
@@ -22,7 +23,6 @@ import {
   arrange,
   boxKey as 鍵,
   layoutOf,
-  moveToGroup,
   reorderGroups,
   reorderWithin,
   sectionKey,
@@ -59,7 +59,7 @@ import {
   useTomlAccounts,
 } from '@/stores/sessions'
 import { moveFocusByArrow } from '@/lib/arrowFocus'
-import { saveProjectOrder, useProjects, useProjectsSettled } from '@/stores/projects'
+import { saveProjectOrder, useProjectsSettled } from '@/stores/projects'
 import { getPjtGroups, savePjtLayout, usePjtGroups } from '@/stores/projectGroups'
 import { clearSelection, getSelection, isSelected, restoreSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
@@ -194,7 +194,6 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   }, [])
 
   const pjtGroups = usePjtGroups()
-  const projects = useProjects()
   const いまの配置 = () => layoutOf(getProjects(), getPjtGroups())
   const 区切りの順 = async (key: string, next: readonly string[]) => {
     const groupId = key === 'ungrouped' ? null : key
@@ -208,41 +207,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
     return reason
   }
 
-  /*
-    **ほかのグループへ移した直後は、返事を待たずに移した先へ出す。** 待つと、離した箱が
-    元の場所へ一瞬戻って見える。返事（`projects`）が同じになるか、断られたら手放す
-  */
-  const [moving, setMoving] = useState<{ ids: readonly string[]; to: string | null } | null>(null)
-  const 移す = (ids: readonly string[], to: string | null) => {
-    setMoving({ ids, to })
-    void savePjtLayout(moveToGroup(いまの配置(), ids, to)).then((reason) => {
-      setOrderError(reason)
-      if (reason !== null) setMoving(null)
-    })
-  }
-  useEffect(() => {
-    if (moving === null) return
-    const 届いた = moving.ids.every((id) => {
-      const project = projects.find((each) => each.id === id)
-      return project === undefined || (project.group_id ?? null) === moving.to
-    })
-    if (届いた) {
-      setMoving(null)
-      return
-    }
-    const timer = setTimeout(() => setMoving(null), ECHO_TIMEOUT_MS)
-    return () => clearTimeout(timer)
-  }, [moving, projects])
-  const 移している = new Set(moving?.ids)
-  const 移した後 =
-    moving === null
-      ? groups
-      : [
-          ...groups.filter((group) => !移している.has(group.projectId ?? '')),
-          ...groups
-            .filter((group) => 移している.has(group.projectId ?? ''))
-            .map((group) => ({ ...group, groupId: moving.to ?? undefined })),
-        ]
+  const { shown: 移した後, move: 移す } = usePjtMove(groups, setOrderError)
   // 枠の記録が届くまでは、どの箱が登録していないフォルダかを言えない。畳んで隠さずに並べる
   const settled = useProjectsSettled()
   const sections =

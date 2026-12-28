@@ -5,20 +5,20 @@
  * グループの順は見出しだけの `useReorder` が持つ。
  */
 
-import { useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-
 import { GroupHeading } from '@/components/PjtGroups/GroupHeading'
 import { useSectionState } from '@/components/PjtGroups/usePjtStates'
 import { ProjectGroup } from '@/components/ProjectGroup/ProjectGroup'
-import { boxKey as 鍵, sectionKey, type Section } from '@/lib/projectGroups'
-import type { ProjectKind } from '@/lib/protocol'
 import {
-  REORDER_SETTLE_MS,
-  useReorder,
-  type Bound,
-  type Scroller,
-} from '@/lib/useReorder'
+  boxKey as 鍵,
+  isClosed,
+  isTitled,
+  sectionKey,
+  sectionName,
+  type Section,
+} from '@/lib/projectGroups'
+import type { ProjectKind } from '@/lib/protocol'
+import { useHeadingFold } from '@/lib/useHeadingFold'
+import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useSectionDrop, type SectionDrop } from '@/lib/useSectionDrop'
 import { tabKey } from '@/stores/pjtTabs'
 import { removePjtGroup, renamePjtGroup } from '@/stores/projectGroups'
@@ -114,43 +114,8 @@ export function PjtSections({
 
   const userIds = sections.flatMap((section) => (section.kind === 'user' ? [section.group.id] : []))
   const headings = useReorder({ ids: userIds, scroller, onCommit: onGroupOrder })
-  /*
-    **グループを運ぶ間は、全部の区切りを見出しだけにする。** 値は、掴んだ見出しが指の下から
-    動かないように上へ足す余白
-  */
-  const [folded, setFolded] = useState<number | null>(null)
-  const elements = useRef(new Map<string, HTMLElement>())
-  const scroll = useRef(0)
-  const unfold = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const grabHeading = (id: string): Bound => {
-    const bound = headings.bind(id)
-    return {
-      onGrab: (origin) => {
-        if (unfold.current !== null) clearTimeout(unfold.current)
-        const element = elements.current.get(id)
-        const box = scroller.get()
-        const before = element?.getBoundingClientRect().top ?? 0
-        scroll.current = box?.scrollTop ?? 0
-        flushSync(() => setFolded(0))
-        const moved = before - (element?.getBoundingClientRect().top ?? 0)
-        if (moved > 0) flushSync(() => setFolded(moved))
-        else if (box !== null) box.scrollTop -= moved
-        bound.onGrab(origin)
-      },
-      onMove: bound.onMove,
-      onDrop: () => {
-        bound.onDrop()
-        // 見出しが収まってから開き直す
-        unfold.current = setTimeout(() => {
-          unfold.current = null
-          flushSync(() => setFolded(null))
-          const box = scroller.get()
-          if (box !== null) box.scrollTop = scroll.current
-        }, REORDER_SETTLE_MS)
-      },
-    }
-  }
+  // **グループを運ぶ間は、全部の区切りを見出しだけにする**
+  const { folded, track: trackHeading, grab: grabHeading } = useHeadingFold(headings.bind, scroller)
 
   const byId = new Map(
     sections.flatMap((section) => (section.kind === 'user' ? [[section.group.id, section] as const] : [])),
@@ -166,8 +131,8 @@ export function PjtSections({
       {ordered.map((section) => {
         const key = sectionKey(section)
         if (filtered && section.items.length === 0) return null
-        const titled = section.kind !== 'ungrouped' || grouped
-        const closed = titled && (collapse[key] ?? section.kind === 'unregistered')
+        const titled = isTitled(section, grouped)
+        const closed = isClosed(section, grouped, collapse)
         const body = !closed && folded === null
         const user = section.kind === 'user'
         return (
@@ -176,8 +141,7 @@ export function PjtSections({
             ref={(element) => {
               drop.sectionRef(key)(element)
               if (user) headings.itemRef(key)(element)
-              if (element === null) elements.current.delete(key)
-              else elements.current.set(key, element)
+              trackHeading(key, element)
             }}
             data-testid="pjt-section"
             data-section={key}
@@ -225,12 +189,6 @@ export function PjtSections({
   )
 }
 
-const HEADING_NAME = {
-  ungrouped: 'グループなし',
-  unregistered: '登録していないフォルダ',
-  harness: 'ハーネス',
-} as const
-
 function SectionHeading({
   section,
   collapsed,
@@ -248,7 +206,7 @@ function SectionHeading({
   const user = section.kind === 'user' ? section.group : null
   return (
     <GroupHeading
-      name={user !== null ? user.name : HEADING_NAME[section.kind as keyof typeof HEADING_NAME]}
+      name={sectionName(section)}
       count={section.items.length}
       collapsed={collapsed}
       onToggle={onToggle}

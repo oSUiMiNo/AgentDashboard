@@ -69,9 +69,31 @@ export function arrange<T extends Placeable>(
   return sections
 }
 
+const SECTION_NAME = {
+  ungrouped: 'グループなし',
+  harness: HARNESS_GROUP_NAME,
+  unregistered: '登録していないフォルダ',
+} as const
+
+/** 見出しに出す名前。 */
+export const sectionName = <T>(section: Section<T>): string =>
+  section.kind === 'user' ? section.group.name : SECTION_NAME[section.kind]
+
 /** 区切りの鍵（畳みの覚え・落とし先の見分け）。 */
 export const sectionKey = <T>(section: Section<T>): string =>
   section.kind === 'user' ? section.group.id : section.kind
+
+/** 見出しを出すか。グループが1つも無い間は「グループなし」の見出しを出さない。 */
+export const isTitled = <T>(section: Section<T>, grouped: boolean): boolean =>
+  section.kind !== 'ungrouped' || grouped
+
+/** 畳んでいるか。押していなければ、登録していないフォルダだけが畳まれている。 */
+export const isClosed = <T>(
+  section: Section<T>,
+  grouped: boolean,
+  collapse: Record<string, boolean>,
+): boolean =>
+  isTitled(section, grouped) && (collapse[sectionKey(section)] ?? section.kind === 'unregistered')
 
 /** 箱の鍵は（PC, パス）の組（設計§13）。パスだけだと別の PC の同名 PJT と衝突する */
 export const boxKey = (box: { host: string; project: string }) =>
