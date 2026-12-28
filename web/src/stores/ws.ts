@@ -100,7 +100,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
-import { dropOutgoing, forgetOutgoingOf, refuseOutgoing } from '@/stores/outbox'
+import { forgetOutgoingOf, loseReplies, refuseOutgoing, sentOutgoing } from '@/stores/outbox'
 import { dropSentEchoesOf } from '@/stores/sentEcho'
 import { appendNodes, beginTranscriptEpoch, foldEpoch, loadSubagentRoster, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
@@ -743,6 +743,7 @@ async function openSocket(set: SetState) {
   next.onclose = (event) => {
     if (socket !== next) return
     for (const card of transcripts) awaitTranscript(card)
+    loseReplies()
     // 台帳は消さない。消すと繋ぎ直せても画面が二度と更新されない
     set({ status: 'closed' })
     // **切れたことをログへ残す**（設計§12-1）。画面には出さない——切断は繋ぎ直しで
@@ -1069,7 +1070,7 @@ function handleJson(raw: string, set: SetState) {
       applyOutboxResult(message.op, message.ok, message.message)
       break
     case 'input_sent':
-      dropOutgoing(message.op)
+      sentOutgoing(message.op)
       break
     case 'rewind_outcome':
       // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ

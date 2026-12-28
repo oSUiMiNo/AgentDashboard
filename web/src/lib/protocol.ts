@@ -716,7 +716,7 @@ export type Node =
    * 無いので、消す代わりに畳む。**そのとき最下部固定からも同時に外れる**ので、
    * 「読まれたら自然な位置へ戻る」は書かなくても成り立つ。
    */
-  | { kind: 'queued_message'; text: string; taken: boolean; images?: QueuedImage[] }
+  | { kind: 'queued_message'; text: string; taken: boolean; ended?: 'read' | 'withdrawn'; images?: QueuedImage[] }
   /** 寛容パースの受け皿。知らない構造でも情報を落とさずに運ばれてくる */
   | { kind: 'unknown'; record_type: string; raw: unknown }
 

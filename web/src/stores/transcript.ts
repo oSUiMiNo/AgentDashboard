@@ -2236,15 +2236,17 @@ export function queuedItems(cardId: CardId): { id: string; text: string; images?
   return items
 }
 
-export function takenQueuedIds(cardId: CardId): Set<string> {
+export type QueuedEnd = 'read' | 'withdrawn' | undefined
+
+export function takenQueuedIds(cardId: CardId): Map<string, QueuedEnd> {
   const state = cards.get(cardId)
-  const taken = new Set<string>()
+  const taken = new Map<string, QueuedEnd>()
   if (!state) {
     return taken
   }
   for (const [id, item] of state.byId) {
     if (item.node.kind === 'queued_message' && item.node.taken) {
-      taken.add(id)
+      taken.set(id, item.node.ended)
     }
   }
   return taken
@@ -2369,12 +2371,13 @@ export function watchUserMessage(
   cardId: CardId,
   text: string,
   onSeen: () => void,
+  images?: number,
 ): () => void {
   const 見張る前から在る = new Set<NodeId>()
   const state = cards.get(cardId)
   if (state) {
     for (const one of state.byId.values()) {
-      if (one.node.kind === 'user_message' && sameSentText(one.node.text, text)) {
+      if (one.node.kind === 'user_message' && sameSentText(one.node.text, text, images)) {
         見張る前から在る.add(one.id)
       }
     }
@@ -2396,7 +2399,7 @@ export function watchUserMessage(
     for (const one of now.byId.values()) {
       if (
         one.node.kind === 'user_message' &&
-        sameSentText(one.node.text, text) &&
+        sameSentText(one.node.text, text, images) &&
         !見張る前から在る.has(one.id)
       ) {
         外す()

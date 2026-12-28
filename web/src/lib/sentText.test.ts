@@ -34,6 +34,20 @@ describe('送った文と、記録に残った文の突き合わせ', () => {
     expect(sameSentText('ここの[Image #4]  を直して', 'ここの を直して')).toBe(true)
   })
 
+  it('送った画像の枚数を渡すと、画像の有無が食い違う記録は別の文と見なす', () => {
+    expect(sameSentText('見て', '見て', 1)).toBe(false)
+    expect(sameSentText('[Image #3] 見て', '見て', 1)).toBe(true)
+    expect(sameSentText('[Image #3] 見て', '見て', 0)).toBe(false)
+    expect(sameSentText('[Image #1] の意味', '[Image #1] の意味', 0)).toBe(true)
+  })
+
+  it('途中で切られた記録の文は、手前までが送った文の頭と一致すれば同じと見なす', () => {
+    expect(sameSentText('あいう…（6バイトを省略）', 'あいうえお')).toBe(true)
+    expect(sameSentText('[Image #3] あい[Image #4] う…（6バイトを省略）', 'あいうえお', 2)).toBe(true)
+    expect(sameSentText('あい[Ima…（9バイトを省略）', 'あいうえお')).toBe(true)
+    expect(sameSentText('かきく…（6バイトを省略）', 'あいうえお')).toBe(false)
+  })
+
   it('人が字として書いた番号は、送った文にも同じ字が在れば一致する', () => {
     expect(sameSentText('[Image #5] [Image #1] の意味', '[Image #1] の意味')).toBe(true)
     expect(sameSentText('[Image #5] これは[Image #1]', 'これは[Image #1]')).toBe(true)

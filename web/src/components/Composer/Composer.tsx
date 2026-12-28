@@ -88,7 +88,7 @@ import {
 import { report } from '@/lib/clientLogs'
 import { applyAtPick } from '@/lib/atMention'
 import type { AtCandidate } from '@/lib/atCandidates'
-import { markComposerRestored, registerComposer } from '@/lib/composerBridge'
+import { forgetComposerRestored, markComposerRestored, registerComposer } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { useDraft } from '@/lib/drafts'
 import {
@@ -142,7 +142,7 @@ import { BUILTIN_COMMANDS } from '@/lib/builtinCommands'
 import { restoreQueuedImages } from '@/lib/queuedImages'
 import { preplaceBlob } from '@/lib/sharedBlob'
 import type { QueuedImages } from '@/lib/composerBridge'
-import { sameSentText } from '@/lib/sentText'
+import { mayBeCut, sameSentText } from '@/lib/sentText'
 import { useAuthStore } from '@/stores/auth'
 import {
   clearCardNotices,
@@ -158,14 +158,17 @@ import {
   endOutgoingOf,
   giveBack,
   handedOver,
+  isSendFull,
   isUploading,
   onOutgoingReturned,
   outgoingByEcho,
   outgoingOf,
+  SENT_LIMIT,
   settleWaitingImages,
   startOutgoing,
   useUploading,
   waitingImagesOf,
+  whenSent,
   type Outgoing,
 } from '@/stores/outbox'
 import { dropSentEcho, dropSentEchoesOf, sentEchoesOf, type SentEcho } from '@/stores/sentEcho'
@@ -496,7 +499,10 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   statusRef.current = status
 
   const 作業の後ろに居る = (held: 控え): boolean =>
-    held.作業の後ろへ送った || queuedItems(cardId).some((one) => sameSentText(one.text.trim(), held.item.plain.trim()))
+    held.作業の後ろへ送った ||
+    queuedItems(cardId).some((one) =>
+      sameSentText(one.text.trim(), held.item.plain.trim(), held.item.attachments.length),
+    )
 
   /**
    * `↑` で引っ込められるか。端末が受け取った後（`input_sent`）で、作業の後ろで待っても
@@ -537,8 +543,6 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return
     }
     held.読まれた = true
-    // 吹き出しの出ない送信は、記録に現れたことで届いたとみなす
-    if (held.item.echo === null) dropOutgoing(held.item.op)
     held.見張りを外す()
     held.見張りを外す = () => {}
     clearTimeout(held.timer)
@@ -592,7 +596,11 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     取れた絵: readonly Attachment[],
   ) => {
     const held = 控え中.current
-    if (held !== null && held.item.unread === null && texts.some((one) => one.trim() === held.item.plain.trim())) {
+    if (
+      held !== null &&
+      held.item.unread === null &&
+      texts.some((one) => sameSentText(one.trim(), held.item.plain.trim(), held.item.attachments.length))
+    ) {
       控えを捨てる()
     }
     const 本文 = texts.map((one, at) => 見つけた[at]?.text ?? one).filter((one) => one !== '')
@@ -633,7 +641,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     下書きへつなぐ(echo.draft)
     絵を戻す(echo.attachments)
     if (item !== undefined) 取り消す(item)
-    else for (const sent of findUnreadSends(cardId, [echo.plain])) if (sent) dropUnreadSend(sent)
+    else for (const sent of findUnreadSends(cardId, [echo.text])) if (sent) dropUnreadSend(sent)
     dropSentEcho(echo.id)
     inputRef.current?.focus()
   }
@@ -937,6 +945,12 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     if (ended || isUploading(cardId)) {
       return
     }
+    if (isSendFull(cardId)) {
+      setTrouble([
+        { id: 鍵を採る(), text: `まだ端末に届いていない指示が${SENT_LIMIT}件あります。届いてから送ってください` },
+      ])
+      return
+    }
 
     const 並び = orderForSending(text, attachments)
     const { text: 平文, at: 位置 } = splitInlineMarks(
@@ -1009,11 +1023,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       item = startOutgoing({ op, cardId, draft: text, plain: 平文, attachments, echo: 吹き出し?.echo.id ?? null })
     }
     handedOver(item.op)
+    forgetComposerRestored(cardId, 平文)
 
     // **控えを取る。絵はまだ捨てない**（`↑`・Esc でそのまま戻せること）。
     // 前の控えが残っていれば、そちらはもう戻す相手が居ないので畳む
     控えを捨てる()
-    item.unread = attachments.length > 0 ? addUnreadSend({ cardId, plain: 平文, text, attachments }) : null
+    item.unread =
+      attachments.length > 0 || mayBeCut(平文) ? addUnreadSend({ cardId, plain: 平文, text, attachments }) : null
     const 貼る回数 =
       置く位置 !== undefined
         ? 位置.filter((one) => one !== null).length + (位置.includes(null) ? 1 : 0)
@@ -1039,14 +1055,16 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     控え中.current = held
     // 読まれたら畳む（取り消し 設計§4）。**時間の窓は保険として残す**——
     // 記録が届かない経路（線が切れた等）で永久に開いたままにしないため
-    const 発言の見張りを外す = watchUserMessage(cardId, 平文, 読まれたことにする)
+    const 発言の見張りを外す = watchUserMessage(cardId, 平文, 読まれたことにする, attachments.length)
     const 窓の見張りを外す = COMMAND_LINE.test(平文)
       ? watchCardWindow(cardId, () => {
-          // 窓を開いた命令は届いている。この後の断りで戻さない
-          dropOutgoing(item.op)
-          if (item.unread !== null) dropUnreadSend(item.unread)
-          if (item.echo !== null) dropSentEcho(item.echo)
-          if (控え中.current === held) 控えを捨てる()
+          const 片付ける = () => {
+            if (item.unread !== null) dropUnreadSend(item.unread)
+            if (item.echo !== null) dropSentEcho(item.echo)
+            if (控え中.current === held) 控えを捨てる()
+          }
+          // 窓は前に送った命令が開けたのかもしれない。返事を待っている間は控えを残す
+          if (!whenSent(item.op, 片付ける)) 片付ける()
         })
       : () => {}
     held.見張りを外す = () => {

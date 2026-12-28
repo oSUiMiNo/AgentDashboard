@@ -23,6 +23,8 @@ export interface Outgoing {
   readonly echo: NodeId | null
   stage: 'uploading' | 'sent'
   unread: UnreadSend | null
+  afterSent: (() => void) | null
+  replyLost: boolean
 }
 
 export const SENT_LIMIT = 20
@@ -54,7 +56,14 @@ export function startOutgoing(init: {
   attachments: readonly Attachment[]
   echo: NodeId | null
 }): Outgoing {
-  const item: Outgoing = { ...init, op: init.op ?? newOpId(), stage: 'uploading', unread: null }
+  const item: Outgoing = {
+    ...init,
+    op: init.op ?? newOpId(),
+    stage: 'uploading',
+    unread: null,
+    afterSent: null,
+    replyLost: false,
+  }
   items.set(item.op, item)
   holdPreviews(item, item.attachments)
   emit()
@@ -75,9 +84,26 @@ export function handedOver(op: string): void {
   if (item === undefined) return
   item.stage = 'sent'
   if (item.echo !== null) restartSentEchoClock(item.echo)
-  const sent = [...items.values()].filter((one) => one.cardId === item.cardId && one.stage === 'sent')
-  for (const old of sent.slice(0, -SENT_LIMIT)) dropOutgoing(old.op)
   emit()
+}
+
+export function isSendFull(cardId: CardId): boolean {
+  return [...items.values()].filter((one) => one.cardId === cardId && !one.replyLost).length >= SENT_LIMIT
+}
+
+export function loseReplies(): void {
+  for (const item of items.values()) if (item.stage === 'sent') item.replyLost = true
+}
+
+export function whenSent(op: string, then: () => void): boolean {
+  const item = items.get(op)
+  if (item === undefined) return false
+  item.afterSent = then
+  return true
+}
+
+export function sentOutgoing(op: string): void {
+  dropOutgoing(op)?.afterSent?.()
 }
 
 export function dropOutgoing(op: string): Outgoing | undefined {

@@ -130,14 +130,14 @@ export function claimSentEcho(cardId: CardId, item: TreeNode, old: TreeNode | un
   const list = echoes.get(cardId)
   if (list === undefined) return undefined
   const node = item.node
-  const same = (text: string) => (one: Held) => sameSentText(text.trim(), one.plain.trim())
+  const same = (text: string) => (one: Held) => sameSentText(text.trim(), one.plain.trim(), one.images.length)
   const fresh = (text: string) => (one: Held) =>
     item.ts >= one.after && !one.known.has(item.id) && same(text)(one)
   let held: Held | undefined
   if (node.kind === 'queued_message') {
     if (old === undefined) {
       if (!node.taken) held = list.find(fresh(node.text))
-    } else if (old.node.kind === 'queued_message' && !old.node.taken && node.taken) {
+    } else if (old.node.kind === 'queued_message' && !old.node.taken && node.taken && node.ended !== 'withdrawn') {
       const waiting = list.find(same(node.text))
       if (waiting !== undefined) waiting.skip += 1
     }
