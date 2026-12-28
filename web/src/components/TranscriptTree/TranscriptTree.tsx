@@ -21,7 +21,8 @@ import { bodyIdOf, outerIndexOf, outerItemsOf, outerKeyOf } from '@/lib/foldBody
 import { resolveEndThreshold } from '@/lib/tailAnchor'
 import { keepAtEnd } from '@/lib/keepAtEnd'
 import type { CardId, SessionStatus } from '@/lib/protocol'
-import { foldSpansOf, isSubagentView, ownerCardOf, useTranscript } from '@/stores/transcript'
+import { SENT_ECHO_PREFIX } from '@/stores/sentEcho'
+import { foldSpansOf, getNode, isSubagentView, ownerCardOf, useTranscript, type FlatRow } from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
@@ -68,6 +69,12 @@ function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   return null
 }
 
+function isWaitingRow(cardId: CardId, row: FlatRow | undefined): boolean {
+  if (row?.kind === 'queued-more') return true
+  return row?.kind === 'node' &&
+    (row.id.startsWith(SENT_ECHO_PREFIX) || getNode(cardId, row.id)?.node.kind === 'queued_message')
+}
+
 export function TranscriptTree({
   cardId,
   jump = null,
@@ -107,6 +114,10 @@ export function TranscriptTree({
   const 末尾を見届ける = useRef<(() => void) | null>(null)
   useKeptEffect(() => () => 末尾を見届ける.current?.(), [])
   const 末尾を手放す = useCallback(() => 末尾を見届ける.current?.(), [])
+  const 末尾に留める = useCallback((box: HTMLElement) => {
+    末尾を見届ける.current?.()
+    末尾を見届ける.current = keepAtEnd(box, () => 仮想化.current?.scrollToEnd({ behavior: 'auto' }))
+  }, [])
   const 見出しの位置 = useCallback(
     (index: number) => 仮想化.current?.getOffsetForIndex(outerIndexOf(最新の項目.current, index), 'center')?.[0],
     [],
@@ -201,10 +212,24 @@ export function TranscriptTree({
       return
     }
     virtualizer.scrollToEnd({ behavior: 'auto' })
-    末尾を見届ける.current?.()
-    末尾を見届ける.current = keepAtEnd(box, () => virtualizer.scrollToEnd({ behavior: 'auto' }))
+    末尾に留める(box)
     // 並びが替わった描画でだけ動かす
   }, [items])
+  /*
+    **待っている指示の下に、後から操作（取消・今送る）が出た時も末尾を追う。** 行の数は変わらないので
+    上の見届けは動かず、操作が入力欄の後ろへ半分隠れる。追うのは待っている行だけ——
+    ほかの行の背は、利用者が開け閉めして変える。
+  */
+  const 総高 = virtualizer.getTotalSize()
+  const 待ちの背 = isWaitingRow(cardId, rows.at(-1)) ? virtualizer.measurementsCache.at(-1)?.size : undefined
+  useLayoutEffect(() => {
+    const box = scrollRef.current
+    if (待ちの背 === undefined || !末尾に居る.current || anchorSuppressed || !box || box.clientHeight === 0) {
+      return
+    }
+    末尾に留める(box)
+    // 待っている行の背が変わった描画でだけ動かす
+  }, [待ちの背])
   // 裏の PJT タブでは仮想化が送る箱を手放し、その間に増えた行を追わない。
   // 末尾に居たまま移ったなら、戻った時に新しい末尾へ寄せる
   const 一度隠れた = useRef(false)
@@ -226,8 +251,7 @@ export function TranscriptTree({
       const back = hidden && box.clientHeight > 0
       hidden = box.clientHeight === 0
       if (back && 末尾に居る.current) {
-        末尾を見届ける.current?.()
-        末尾を見届ける.current = keepAtEnd(box, () => 仮想化.current?.scrollToEnd({ behavior: 'auto' }))
+        末尾に留める(box)
       }
     })
     shown.observe(box)
@@ -400,8 +424,7 @@ export function TranscriptTree({
     const atEnd = container.scrollTop + container.clientHeight >= height - END_THRESHOLD
     if (height === lastHeight.current && atEnd) {
       alignedToEnd.current = true
-      末尾を見届ける.current?.()
-      末尾を見届ける.current = keepAtEnd(container, () => virtualizer.scrollToEnd({ behavior: 'auto' }))
+      末尾に留める(container)
       return
     }
     lastHeight.current = height
@@ -510,7 +533,7 @@ export function TranscriptTree({
             </p>
           </div>
         ) : (
-          <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+          <div style={{ height: 総高, position: 'relative' }}>
             {spans.map(({ from, to, level }) => {
               if (level !== 0 || from >= to) return null
               const first = virtualizer.measurementsCache[outerIndexOf(items, from)]
@@ -581,7 +604,7 @@ export function TranscriptTree({
                   position: 'absolute',
                   left: 0,
                   width: '100%',
-                  top: virtualizer.getTotalSize() - footer,
+                  top: 総高 - footer,
                 }}
               >
                 <div data-fold-footer="">

@@ -190,3 +190,20 @@ for (const 往復 of [3, 4, 5]) {
     await expect(page.getByTestId('transcript-to-latest')).toHaveCount(0)
   })
 }
+
+test('待っている指示の下に後から出る「取消」「今送る」が、入力欄の後ろに隠れない', async ({ page }, info) => {
+  const 文 = '作業中に送る指示'
+  const card = await 開く(page, 記録を作る(info, 文))
+  await page.getByTestId('composer-input').fill(文)
+  await page.getByRole('button', { name: '送信' }).click()
+  await expect(page.getByTestId('user-bubble').filter({ hasText: 文 })).toBeInViewport()
+  await page.waitForTimeout(1200)
+
+  await 命令を送る(page, card, `queue ${文}`)
+
+  await expect(page.getByTestId('queued-cancel')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => 残り(page)).toBeLessThanOrEqual(1)
+  const 取消 = (await page.getByTestId('queued-cancel').boundingBox())!
+  const 入力欄 = (await page.getByTestId('composer').boundingBox())!
+  expect(取消.y + 取消.height).toBeLessThanOrEqual(入力欄.y)
+})

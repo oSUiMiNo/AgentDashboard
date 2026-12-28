@@ -4222,6 +4222,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話の末尾を見ている時に、待っている指示の下へ「取消」「今送る」が後から出たら、入力欄の後ろに隠さず末尾まで送る（利用者が開け閉めする行が伸びた時は送らない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "待っている指示の下に操作が出て背が伸びたら、末尾へ寄せる" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "ほかの行が伸びた時は、寄せない（利用者が開け閉めした物かもしれない）" },
+]
+breaks_when = "TranscriptTree.tsx の、待ちの背が変わった時の見届けを外すと、1つ目の試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "会話の末尾を見ている時に、画像や数行の文を送っても、入力欄が縮んだ分だけ末尾から離れて残らない（上を読んでいる時は動かさない）"
 gate        = "unit"
 tests       = [

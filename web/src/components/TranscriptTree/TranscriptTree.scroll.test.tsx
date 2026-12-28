@@ -46,6 +46,7 @@ import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 
 const 記録 = vi.hoisted(() => ({
   寄せた: [] as unknown[],
+  仮想化: null as { resizeItem: (index: number, size: number) => void } | null,
   // `useVirtualizer` は同じインスタンスを返し続けるので、包みが二重に積まれないよう見張る
   包んだ: new WeakSet<object>(),
 }))
@@ -58,7 +59,9 @@ vi.mock('@tanstack/react-virtual', async () => {
     useVirtualizer: ((options: never) => {
       const instance = actual.useVirtualizer(options) as unknown as {
         scrollToEnd: (...args: unknown[]) => void
+        resizeItem: (index: number, size: number) => void
       }
+      記録.仮想化 = instance
       if (!記録.包んだ.has(instance)) {
         記録.包んだ.add(instance)
         instance.scrollToEnd = (...args: unknown[]) => {
@@ -268,6 +271,27 @@ describe('「最新へ」のボタン', () => {
     await コマ()
     await コマ()
     expect(記録.寄せた).toHaveLength(0)
+  })
+
+  it.each([
+    ['待っている指示の下に操作が出て背が伸びたら、末尾へ寄せる', node('q1', { kind: 'queued_message', text: 'あとで', taken: false }), true],
+    ['ほかの行が伸びた時は、寄せない（利用者が開け閉めした物かもしれない）', 会話('a4')[0]!, false],
+  ])('%s', async (_名, 最後の行, 寄せる) => {
+    await 行を出す()
+    act(() => appendNodes(CARD, [最後の行]))
+    await 行が出るまで(4)
+    const 値: 寸法 = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }
+    寸法を偽る(screen.getByTestId('transcript-tree'), 値)
+    fireEvent.scroll(screen.getByTestId('transcript-tree'))
+    const コマ = () => act(async () => { await new Promise((解決) => requestAnimationFrame(解決)) })
+    for (let i = 0; i < 40; i += 1) await コマ()
+
+    記録.寄せた.length = 0
+    値.scrollHeight = 1060
+    act(() => 記録.仮想化!.resizeItem(3, 260))
+    await コマ()
+    await コマ()
+    expect(記録.寄せた.length > 0).toBe(寄せる)
   })
 
   it('履歴が0件なら出さない', () => {
