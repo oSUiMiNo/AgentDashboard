@@ -125,14 +125,14 @@ let layoutQueue: Promise<unknown> = Promise.resolve()
 
 /**
  * 並びへの操作は、前の返事が来てから次を送る。別々の接続で追い越されると、
- * 最後の操作が負けるため。
+ * 最後の操作が負けるため。枠の順（`saveProjectOrder`）とカードの順（`saveCardOrder`）の保存も同じ列に並ぶ。
  */
-function sendLayout(op: Record<string, unknown>): Promise<string | null> {
+export function queueLayout(url: string, body: unknown): Promise<string | null> {
   const result = layoutQueue.then(() =>
     send(
       'PUT',
-      '/api/projects/layout',
-      op,
+      url,
+      body,
       '並べ替えを保存できませんでした',
       AbortSignal.timeout(LAYOUT_TIMEOUT_MS),
     ),
@@ -140,6 +140,8 @@ function sendLayout(op: Record<string, unknown>): Promise<string | null> {
   layoutQueue = result
   return result
 }
+
+const sendLayout = (op: Record<string, unknown>) => queueLayout('/api/projects/layout', op)
 
 /** `ids` をこの順で `groupId`（`null` はグループなし）の末尾へ移す。 */
 export function movePjts(ids: readonly string[], groupId: string | null): Promise<string | null> {

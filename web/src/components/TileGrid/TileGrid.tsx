@@ -9,7 +9,7 @@
  * まとまりの組み立てと並びの安定は [`@/stores/sessions`] が持つ。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { usePjtMove } from '@/lib/usePjtMove'
 import type { Scroller } from '@/lib/useReorder'
@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { ChevronGlyph, GroupGlyph, PowerGlyph, TrashGlyph } from '@/components/ui/glyphs'
 import { arrange, boxKey as 鍵, sectionKey } from '@/lib/projectGroups'
 import { moveItem } from '@/lib/reorder'
+import { SentOrders } from '@/lib/sentOrders'
 import { nicknameOf } from '@/lib/protocol'
 import type { ProjectKind } from '@/lib/protocol'
 import { reviveState } from '@/lib/protocol'
@@ -346,6 +347,29 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
     出さない——十字ボタンを横並びで出さないのと同じ理由。送り先は**ドラッグと同じ口**。
   */
   const 一つだけ = 選択.ids.length === 1 ? 選択.ids[0] : null
+  // 「前へ／後ろへ」で送ったがまだ届いていない並び。並びの種類と居場所ごと
+  const 覚え = useRef(new Map<string, SentOrders>())
+  const 区切りの場 = (key: string) => `枠:${key}`
+  const 箱の場 = (key: string) => `カード:${key}`
+  const 届いている並び = new Map<string, readonly string[]>([
+    ...(section === 'harness' ? [[区切りの場('harness'), frames.map(鍵)] as const] : []),
+    ...sections.map(
+      (each) =>
+        [
+          区切りの場(sectionKey(each)),
+          each.items.filter((item) => item.projectId !== undefined).map(鍵),
+        ] as const,
+    ),
+    ...groups.map((group) => [箱の場(鍵(group)), group.cards] as const),
+  ])
+  const 並びの印 = JSON.stringify([...届いている並び])
+  // 届いたその時に覚えから外す。次に押すまで待つと、ほかの道で元へ戻された並びを見落とす
+  useLayoutEffect(() => {
+    const 今 = new Map(JSON.parse(並びの印) as [string, string[]][])
+    for (const [場, 送った] of 覚え.current) {
+      送った.from(今.get(場) ?? [])
+    }
+  }, [並びの印])
   const カードの名前 = (id: string): string => {
     const session = getSession(id)
     const 名 = session === undefined ? null : nicknameOf(session).text
@@ -353,6 +377,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   }
   /** 選んでいる1つの、いまの位置と並び（名前）。無ければ null */
   const 一つの居場所 = ((): {
+    場: string
     at: number
     並び: readonly string[]
     名前: (id: string) => string
@@ -378,13 +403,14 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
         区切り === undefined
           ? 並びを送る
           : (next: readonly string[]) => 区切りの順(sectionKey(区切り), next)
-      return { at, 並び: keys, 名前, 送る }
+      return { 場: 区切りの場(区切り === undefined ? 'harness' : sectionKey(区切り)), at, 並び: keys, 名前, 送る }
     }
     const group = groups.find((each) => each.cards.includes(一つだけ))
     if (group === undefined) {
       return null
     }
     return {
+      場: 箱の場(鍵(group)),
       at: group.cards.indexOf(一つだけ),
       並び: group.cards,
       名前: カードの名前,
@@ -416,13 +442,19 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
     if (一つだけ === null || 一つの居場所 === null) {
       return
     }
-    const { at, 並び, 名前, 送る } = 一つの居場所
+    const { 場, 名前, 送る } = 一つの居場所
+    const 送った = 覚え.current.get(場) ?? new SentOrders()
+    覚え.current.set(場, 送った)
+    const 並び = 送った.from(一つの居場所.並び)
+    const at = 並び.indexOf(一つの居場所.並び[一つの居場所.at])
     const next = moveItem(並び, at, at + 向き)
     if (next === 並び) {
       return
     }
+    送った.push(next)
     const 断られた = await 送る(next)
     if (断られた !== null) {
+      送った.forget()
       告げる(断られた)
       return
     }
@@ -775,9 +807,11 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
             className="border-border rounded border px-1.5 py-0.5 text-xs"
             value={filter ?? ''}
             aria-label="名乗りで絞り込む"
-            onChange={(event) =>
+            onChange={(event) => {
+              // 画面から消えるカードが選びに残ると、まとめて外す操作の対象になる
+              clearSelection()
               setAccountFilter(event.target.value === '' ? null : event.target.value)
-            }
+            }}
           >
             <option value="">すべて</option>
             {accounts.map((account) => (

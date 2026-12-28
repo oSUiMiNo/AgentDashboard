@@ -3,7 +3,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { PlusGlyph, SearchGlyph } from '@/components/ui/glyphs'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { kindOf, projectDisplayName } from '@/lib/path'
+import { arrange } from '@/lib/projectGroups'
 import type { ProjectView } from '@/lib/protocol'
+import { usePjtGroups } from '@/stores/projectGroups'
 import { useProjects } from '@/stores/projects'
 import { keyOf, tabKey, usePjtTabs } from '@/stores/pjtTabs'
 import { useSettingsStore } from '@/stores/settings'
@@ -46,6 +48,7 @@ export function PjtTabFinder({ onPick }: { onPick: (host: string, project: strin
 /** 開くたびに作り直されるので、打った字と選んでいる行は持ち越さない。 */
 function FinderBody({ onPick }: { onPick: (project: ProjectView) => void }) {
   const projects = useProjects()
+  const groups = usePjtGroups()
   const tabs = usePjtTabs((state) => state.tabs)
   const agents = useSettingsStore((state) => state.settings.agents)
   const [query, setQuery] = useState('')
@@ -55,12 +58,18 @@ function FinderBody({ onPick }: { onPick: (project: ProjectView) => void }) {
 
   const opened = new Set(tabs.map(keyOf))
   const word = query.trim().toLowerCase()
-  // 一覧と同じ並び（PJT、次にハーネス）
-  const hits = [
-    ...projects.filter((one) => kindOf(one) === 'project'),
-    ...projects.filter((one) => kindOf(one) === 'harness'),
-  ]
-    .map((project) => ({
+  // 一覧と同じ並び（グループ、グループなし、ハーネス）
+  const listed = arrange(
+    projects.map((project) => ({
+      project,
+      projectId: project.id,
+      groupId: project.group_id,
+      kind: kindOf(project),
+    })),
+    groups,
+  ).flatMap((section) => section.items)
+  const hits = listed
+    .map(({ project }) => ({
       project,
       name: projectDisplayName(project.path, projects),
       pc: pcLabel(project.host, project.path, projects, agents),
