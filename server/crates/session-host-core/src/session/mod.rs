@@ -1371,7 +1371,6 @@ pub struct Session {
     /// 実際に待つのは、これに画像の大きさのぶんを足した長さ（[`印を待つ上限`]）。
     attachment_mark_wait: Duration,
     input_box_wait: Duration,
-    /// 起こしてから一度でも Claude Code の入力欄が画面に出たか。出る前に書くと確定が捨てられる。
     input_box_seen: AtomicBool,
     sent_images: Mutex<sent_images::SentImages>,
     /// いま効いていると分かっている**別名**。分からなければ `None`（設計§5）。
@@ -2463,10 +2462,6 @@ impl Session {
         }
     }
 
-    /// 確定を書き、送った文が入力欄に残っていれば押し直す。
-    ///
-    /// 許可の窓や選ぶ画面が出ている間と、入力欄に別の文だけがある間は押さない
-    /// （余分な確定が窓の答えになる）。
     async fn submit_and_watch(
         &self,
         text: &str,
@@ -2496,7 +2491,6 @@ impl Session {
                     left_since = None;
                     away += 1;
                     let since = *away_since.get_or_insert_with(tokio::time::Instant::now);
-                    // 文が欄にあるのを一度も見ていなければ、まだ描かれていないだけかもしれない
                     if (seen_left && away >= SUBMIT_AWAY_POLLS)
                         || since.elapsed() >= SUBMIT_AWAY_SETTLE
                     {
@@ -2635,8 +2629,6 @@ impl Session {
         at: &[Option<u32>],
         after_submit: &(dyn Fn() + Sync),
     ) -> anyhow::Result<()> {
-        // 入力欄を待つのは画面の順番を取る前。取ってから待つと、順番を待つモデル切替が
-        // 全体のロックを持ったまま止まり、他のカードの切替まで止まる
         if !input::encode_parts_with(text, attachments).0.is_empty() {
             self.await_input_box().await?;
         }

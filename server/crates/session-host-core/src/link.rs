@@ -1311,7 +1311,6 @@ async fn connected(
     }
 }
 
-/// カードごとの、最後に頼まれた指示の送信。同じカードの指示は届いた順に送る。
 type SendOrder = std::collections::HashMap<CardId, tokio::task::JoinHandle<()>>;
 
 /// サーバからの1通を処理する。`false` を返したら繋ぎ直す。

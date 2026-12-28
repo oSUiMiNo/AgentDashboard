@@ -614,7 +614,6 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
     // 購読中の履歴。ターミナルと対称に、クライアントごとに持つ。
     // 一覧の配信（events）に混ぜると、履歴を見ていないクライアントにまで流れてしまう
     let mut transcripts: HashMap<CardId, JoinHandle<()>> = HashMap::new();
-    // カードごとの、最後に頼んだ指示の送信。切断しても畳まない（頼まれた文は送り切る）
     let mut sends: HashMap<CardId, JoinHandle<()>> = HashMap::new();
 
     while let Some(Ok(message)) = stream.next().await {
@@ -1410,8 +1409,6 @@ async fn handle_request(
                 .await;
                 return;
             }
-            // 送信は起動や確定を待つことがあるので、ここでは待たない（待つと、この画面の
-            // ほかの操作が全部止まる）。同じカードの指示は、前の送信が終わってから順に送る
             let agent = Arc::clone(&state.agent);
             let outbound = outbound.downgrade();
             sends.retain(|_, send| !send.is_finished());

@@ -86,7 +86,6 @@ pub struct Config {
     pub attachment_sweep_bytes: u64,
     /// 添付の印が出るのを待つ上限（ミリ秒。画像添付 設計§21 読み替え2）
     pub attachment_mark_wait_ms: u64,
-    /// 起こした直後の Claude Code に入力欄が出るのを待つ上限（ミリ秒）
     pub input_box_wait_ms: u64,
     pub log_file_level: String,
     /// 起こし直し1枚あたりで減る空きメモリの見積もり（MB。起こし直し設計§18）

@@ -342,7 +342,6 @@ fn main() {
     // ここを先に出してしまうと、受諾より先に指示が届いて黙って捨てられる
     // （テストからは「フックが飛ばない」という分かりにくい形でしか見えない）
     let mut awaiting_accept = launched_bypass;
-    // 起動時の入力欄を出しているか。最初の行を受けたら消し、以後の画面は欄の無い形になる
     let mut box_shown = false;
     // フォルダ信頼の確認は、全承認スキップの確認より前に出る（本物と同じ順）。
     // 作業ディレクトリに目印のファイルがあるときだけ出す
@@ -916,7 +915,6 @@ fn erase_startup_box() -> &'static str {
     "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8\n"
 }
 
-/// 本物と同じように振る舞う入力欄だけの画面（[`INPUT_BOX_MARKER_FILE`]）。
 fn run_input_box(out: &mut impl Write, spec: &str) {
     let value = |key: &str| {
         spec.split_whitespace()

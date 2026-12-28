@@ -252,11 +252,6 @@ fn mark_at(text: &str) -> Option<(usize, usize, bool)> {
     None
 }
 
-/// 端末の入力欄の中身に、送った文がまだ残っているか。
-///
-/// 折り返しと字下げで変わるので、空白と改行を除いて比べる。長い文は
-/// `[Pasted text #N +M lines]`、画像は `[Image #N]` に畳まれて出る。
-/// 別の文（人が打ち始めた文・案内の薄い字）だけのときは、残っていないと数える。
 pub fn left_in_box(boxed: &str, text: &str, attachments: &[String]) -> bool {
     let squeezed = squeeze(boxed);
     let typed = squeeze(&sanitize(text));
