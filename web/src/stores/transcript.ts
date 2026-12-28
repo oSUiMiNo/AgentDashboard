@@ -391,10 +391,8 @@ function opensByDefault(node: Node): boolean {
 /**
  * 会話の本文を持つ種別か（＝活動の子を「開けば出るもの」として数えない種別か）。
  *
- * **思考はここに入れない。** 思考も本文を常に出し長さで畳むようになったが（[`foldsByLength`]）、
- * 既定で開いていない（[`opensByDefault`]）。ここへ入れると、活動の子しか持たない思考が
- * 「開けない」になり、しかも開いていないので子が並ばず、**まとめ行へ辿り着く道が無くなる**。
- *
+ * **思考はここに入れない。** 思考は見出しを持たず開け閉めもしないので、子は
+ * [`flatten`] が開くのを待たずに同じ段へ並べる（辿り着けない子を作らない）。 *
  * **待ちは入る**（作業中に送った追加メッセージ 設計§7-1）。読まれる前と後で同じ器
  * （吹き出し）に入るので、**畳み方も同じでなければならない**——独自の規則を作ると、
  * 読まれた瞬間に同じ文の見え方が変わる。
@@ -487,8 +485,7 @@ function isExpandable(node: Node, hasChildren: boolean): boolean {
   // ——押せる顔をしていて何も起きないものは、壊れているのと見分けが付かない。
   // 長い本文は「続きを読む」で開く（利用者の発言とまったく同じ道）
   //
-  // **思考も入らなくなった**（2026-12-03）。本文を常に出し、長ければ「続きを読む」で開くので、
-  // 記号が出すものは子だけになった——子の無い思考は上の `hasChildren` で決まる
+  // **思考も入らない。** 見出しが無く（2026-12-28）、本文は常に出し、子は同じ段に並ぶ
   return node.kind === 'tool_call' || node.kind === 'unknown'
 }
 
@@ -853,14 +850,14 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     close()
   }
 
-  function pushUnit(unit: FoldUnit, scope: FoldScope, anchor: number): void {
+  function pushUnit(unit: FoldUnit, scope: FoldScope): void {
     if (runUnits.length > 0 && (runScope !== scope || runBranch !== unit.branch)) {
       flushRun()
     }
     if (runUnits.length === 0) {
       runScope = scope
       runBranch = unit.branch
-      runDepth = anchor
+      runDepth = unit.depth
       runLeft = leftBoundary
     }
     runUnits.push(unit)
@@ -957,11 +954,12 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     }
     const only = unit.members[0]
     if (only !== undefined) {
-      emitNode(only, unit.depth, scope, { foldId, ownerIds: [only] }, unit.kind === 'remark' || unit.kind === 'bubble')
+      const lone = unit.kind === 'remark' || unit.kind === 'bubble' || unit.kind === 'thinking'
+      emitNode(only, unit.depth, scope, { foldId, ownerIds: [only] }, lone)
     }
   }
 
-  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding, remark = false): void {
+  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding, lone = false): void {
     const node = state.byId.get(id)
     if (!node) {
       return
@@ -995,7 +993,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           return child === undefined || !isActivity(child.node)
         })
       : hasChildren
-    const expanded = !remark && state.expanded.has(id)
+    const expanded = !lone && state.expanded.has(id)
     const foldable = foldsByLength(node.node) && shouldFoldBodyOf(node.node)
     const row: NodeRow = {
       kind: 'node',
@@ -1004,7 +1002,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       ts: node.ts,
       branch: branchOf(state, id),
       depth,
-      expandable: !remark && isExpandable(node.node, ownChildren),
+      expandable: !lone && isExpandable(node.node, ownChildren),
       expanded,
       hasChildren,
       foldable,
@@ -1018,7 +1016,8 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     remember(row)
     if (cacheable) state.immutableRows.set(node, row)
     if (expanded && hasChildren) {
-      walkSiblings(childIds, depth + 1, () => scope, hasFoldableBody(node.node) ? depth : depth + 1)
+      // 段を下げるのは、その場で開いたサブエージェントの中身だけ（誰の作業かが消えないように）
+      walkSiblings(childIds, node.node.kind === 'subagent' ? depth + 1 : depth, () => scope)
     }
   }
 
@@ -1034,7 +1033,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     all: readonly string[],
     depth: number,
     scopeFor: (id: string) => FoldScope,
-    anchor: number,
   ): void {
     const alive = all.filter((id) => !droppable(state, id))
     // **待ちは、届いた順の位置から抜いて末尾へ回す**（設計§7-5）。抜くのは並べる前
@@ -1100,47 +1098,39 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         index += 1
         continue
       }
-      // **思考・独立したサブエージェントは、それぞれ1単位**（設計§2-1）
-      if (node.node.kind === 'thinking' || node.node.kind === 'subagent') {
-        pushUnit(
-          {
-            kind: node.node.kind,
-            id: unitIdOf(node.node.kind, id),
-            branch: branchOf(state, id),
-            depth,
-            members: [id],
-          },
-          scopeFor(id),
-          anchor,
-        )
-        index += 1
-        continue
-      }
-      const folded =
-        node.node.kind === 'assistant_text' && talk.mid.has(id)
-          ? 'remark'
-          : isFoldedBubble(node.node)
-            ? 'bubble'
-            : null
-      if (folded) {
+      // **思考・独立したサブエージェントは、それぞれ1単位**（設計§2-1）。
+      // 本文の無い思考は見出しも無く出るものが無いので、単位にせず子だけを並べる
+      const kind =
+        node.node.kind === 'thinking' || node.node.kind === 'subagent'
+          ? node.node.kind
+          : node.node.kind === 'assistant_text' && talk.mid.has(id)
+            ? 'remark'
+            : isFoldedBubble(node.node)
+              ? 'bubble'
+              : null
+      if (kind) {
         const scope = scopeFor(id)
-        pushUnit(
-          {
-            kind: folded,
-            id: unitIdOf(folded, id),
-            branch: branchOf(state, id),
-            depth,
-            members: [id],
-            ...(talk.reports.has(id) ? { report: true } : {}),
-          },
-          scope,
-          anchor,
-        )
-        const childIds = [id, ...(imagesOf.get(id) ?? [])]
-          .flatMap((parentId) => state.children.get(parentId) ?? [])
-          .filter((childId) => !droppable(state, childId))
-        if (childIds.length > 0) {
-          walkSiblings(childIds, depth + 1, () => scope, depth)
+        if (node.node.kind !== 'thinking' || node.node.text.trim() !== '') {
+          pushUnit(
+            {
+              kind,
+              id: unitIdOf(kind, id),
+              branch: branchOf(state, id),
+              depth,
+              members: [id],
+              ...((kind === 'remark' || kind === 'bubble') && talk.reports.has(id) ? { report: true } : {}),
+            },
+            scope,
+          )
+        }
+        // サブエージェントの子は、開いた時にだけ出す
+        if (kind !== 'subagent') {
+          const childIds = [id, ...(imagesOf.get(id) ?? [])]
+            .flatMap((parentId) => state.children.get(parentId) ?? [])
+            .filter((childId) => !droppable(state, childId))
+          if (childIds.length > 0) {
+            walkSiblings(childIds, depth, () => scope)
+          }
         }
         index += 1
         continue
@@ -1166,7 +1156,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           members,
         },
         scopeFor(first),
-        anchor,
       )
     }
     // **積み終えたあとに、待ちを足す。** ここが「常にいちばん下」の実体である
@@ -1210,7 +1199,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     remember(header)
     if (state.showRewound) {
       withPlane(rows.length - 1, () => {
-        walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope, 0)
+        walkSiblings(rewound, 0, (id) => `rewound:${branchOf(state, id)}` as FoldScope)
         flushRun()
       })
     }
@@ -1219,7 +1208,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     roots.filter((id) => branchOf(state, id) >= latest),
     0,
     () => 'main',
-    0,
   )
   flushRun()
   return rows
@@ -1369,7 +1357,7 @@ function flush() {
       while (parent && !seen.has(parent)) {
         seen.add(parent)
         const ancestor = state.byId.get(parent)
-        if (!ancestor || ancestor.node.kind === 'tool_call' || ancestor.node.kind === 'subagent' || ancestor.node.kind === 'thinking') {
+        if (!ancestor || ancestor.node.kind === 'tool_call' || ancestor.node.kind === 'subagent') {
           if (entry.phase !== 'held') state.reveal.entries.delete(id)
           else entry.eligible = false
           break

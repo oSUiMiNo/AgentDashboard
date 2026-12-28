@@ -53,7 +53,7 @@ export function SlashCommandLine({
   onToggle: () => void
 }) {
   return (
-    <div className="mt-1">
+    <div className="slash-line mt-1">
       <button
         type="button"
         data-testid="slash-command"

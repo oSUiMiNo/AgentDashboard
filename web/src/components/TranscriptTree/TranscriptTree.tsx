@@ -22,6 +22,7 @@ import {
   type Virtualizer,
 } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { isApiError } from '@/lib/messageOrigin'
 import { report } from '@/lib/clientLogs'
 import {
   SETTLE_FRAME_LIMIT,
@@ -69,12 +70,14 @@ import { useKeptEffect } from '@/lib/pjtTabScope'
  * （長ければ10行で畳む）。平均は上へ動くので、**この見込みは前より低い側へ外れうる**——
  * 遡るときに画面が跳ねたら、思考を含む実物で測り直して上げること。
  *
+ * 2026-12-28 に吹き出しの内側と上下の空きを広げたので、48 から 52 へ上げた。
+ *
  * 42 ではなく少し上を採るのは、**実物の本文はフィクスチャより長い**ため
  * （実測：フィクスチャは最長175文字、実物は中央値107文字・p99 1,461文字）。
  * そして**低いほうへ外すと「遡っている最中に画面が跳ねる」**——まだ測っていない行が
  * 多いほど総高が伸び続けるので、外すなら高い側へ外す。
  */
-const ESTIMATED_ROW = 48
+const ESTIMATED_ROW = 52
 
 /** 「末尾を見ている」とみなす余白（px）。 */
 const END_THRESHOLD = 80
@@ -142,6 +145,58 @@ function foldHeadOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'o
 
 function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
   return 'expanded' in row && row.expanded ? undefined : foldHeadOf(spans, index, row)
+}
+
+/**
+ * 吹き出しの行か。`error`（APIのエラーの面）は、下に時刻の行を持つ分だけ下の扱いが違う。
+ */
+function bubbleRowOf(row: FlatRow | undefined): 'bubble' | 'error' | undefined {
+  if (row?.kind !== 'node') {
+    return undefined
+  }
+  if (row.node.kind === 'user_message' || row.node.kind === 'queued_message') {
+    return 'bubble'
+  }
+  return isApiError(row.node) ? 'error' : undefined
+}
+
+/**
+ * 吹き出しの隣の行が、どんな形でこちらを向いているか。
+ *
+ * 行の端から字の外枠までの空きは行の形ごとに違うので、吹き出しの側がその分を引いて、
+ * 見た目の空きをそろえる（`index.css` の `[data-bubble-row]`）。
+ */
+function neighborOf(
+  rows: readonly FlatRow[],
+  spans: readonly FoldSpan[],
+  index: number,
+  side: 'above' | 'below',
+): 'bubble' | 'meta' | 'answer' | 'thought' | 'card' | 'head' | 'activity' | 'tool' | 'line' | undefined {
+  const row = rows[index]
+  if (!row) {
+    return undefined
+  }
+  const bubble = bubbleRowOf(row)
+  if (bubble) {
+    return bubble === 'error' && side === 'above' ? 'meta' : 'bubble'
+  }
+  if (row.kind === 'node' && row.node.kind === 'assistant_text') {
+    return side === 'above' ? 'meta' : 'answer'
+  }
+  if (row.kind === 'node' && row.node.kind === 'thinking') {
+    return 'thought'
+  }
+  if (row.kind === 'activity') {
+    return 'activity'
+  }
+  if (row.kind === 'node' && row.node.kind === 'tool_call' && side === 'above') {
+    return 'tool'
+  }
+  const inside = insideFoldOf(spans, index, row)
+  if (inside === 'start' && side === 'below') {
+    return 'head'
+  }
+  return closedCardOf(spans, index, row) && !inside ? 'card' : 'line'
 }
 
 /**
@@ -701,6 +756,7 @@ export function TranscriptTree({
                 return null
               }
               const ends = planesEndingAt(spans, item.index).length
+              const bubble = bubbleRowOf(row)
               return (
                 <div
                   key={item.key}
@@ -711,8 +767,16 @@ export function TranscriptTree({
                   data-inside-fold={insideFoldOf(spans, item.index, row)}
                   data-fold-head={foldHeadOf(spans, item.index, row)}
                   data-fold-card={closedCardOf(spans, item.index, row)}
+                  data-bubble-row={bubble}
+                  data-above={bubble && neighborOf(rows, spans, item.index - 1, 'above')}
+                  data-below={bubble && neighborOf(rows, spans, item.index + 1, 'below')}
                   ref={virtualizer.measureElement}
                   style={{
+                    ...(bubble &&
+                      ({
+                        '--plane-ends': ends,
+                        '--above-ends': planesEndingAt(spans, item.index - 1).length,
+                      } as CSSProperties)),
                     position: 'absolute',
                     top: 0,
                     left: 0,

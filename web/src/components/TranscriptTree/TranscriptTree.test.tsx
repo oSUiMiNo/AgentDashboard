@@ -234,12 +234,12 @@ describe('構造化ビュー', () => {
     // 畳みは挟む回答の行と同じ深さ、まとめ行は束ねた子と同じ深さに置く（設計§2-4）
     expect(rowByKind('fold').dataset.depth).toBe('0')
     await openFolds()
-    expect(rowsOf('activity')[0].dataset.depth).toBe('1')
+    expect(rowsOf('activity')[0].dataset.depth).toBe('0')
 
     // 開いても深さは増えない
     await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
-    expect(rowsOf('activity')[0].dataset.depth).toBe('1')
-    expect(rowsOf('tool_call')[0].dataset.depth).toBe('1')
+    expect(rowsOf('activity')[0].dataset.depth).toBe('0')
+    expect(rowsOf('tool_call')[0].dataset.depth).toBe('0')
   })
 
   it('行数を E2E から読めるように出しておく', async () => {
@@ -369,7 +369,7 @@ describe('本文を整形して出す', () => {
     expect(within(row).getByRole('table').querySelectorAll('br')).toHaveLength(0)
   })
 
-  it('思考は押さなくても全文が整形されて出て、見出しは押せない「思考」の札だけになる', async () => {
+  it('思考は押さなくても全文が整形されて出て、見出しも札も持たない', async () => {
     // 2026-12-03 の利用者の指定「『思考 >』っていうの要らない。思考の本文はちゃんと表示しといて
     // ほしい」。**かつては先頭1行だけを覗かせ、見出しの記号で全文を開いていた**
     appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: MARKDOWN })])
@@ -382,10 +382,9 @@ describe('本文を整形して出す', () => {
     expect(within(row).getAllByRole('listitem')).toHaveLength(2)
     expect(within(row).getByRole('table')).toBeInTheDocument()
 
-    // 見出しは「思考」の札だけ。記号（›）を持たず、押せない
-    const [label] = 見出しのボタン(row)
-    expect(label.textContent).toBe('思考')
-    expect(label).toBeDisabled()
+    // 2026-12-28 の利用者の指定「この「思考」って表示はもう不要」
+    expect(見出しのボタン(row)).toHaveLength(0)
+    expect(row.textContent).not.toContain('思考')
     expect(row.querySelector('.chevron-mark')).toBeNull()
     expect(row.dataset.expandable).toBe('false')
     // 短い思考は畳まない（「続きを読む」も出ない）
@@ -483,32 +482,6 @@ describe('二重が消えて、全文が読める', () => {
     expect(row.textContent).toContain('一度きりの文')
     // 本文は `row-body` の器に1つだけ
     expect(within(row).getAllByTestId('row-body')).toHaveLength(1)
-  })
-
-  it('思考の本文は、見出しのボタンの中に入らない', async () => {
-    appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
-    renderTree()
-    await waitForRows(1)
-    await openFolds()
-
-    // 見出しの `<button>` の中に本文が入っていないこと（本文は button の外の兄弟にある）
-    const headingButton = within(rowByKind('thinking')).getAllByRole('button')[0]
-    expect(headingButton.textContent).not.toContain('一度きりの文')
-    expect(rowByKind('thinking').textContent).toContain('一度きりの文')
-  })
-
-  it('「思考」の札は本文の左に並び、1行を取らない（修正ラッシュ_2026-1206-0342 要望33）', async () => {
-    appendNodes(CARD, [node('k1', null, { kind: 'thinking', text: '一度きりの文' })])
-    renderTree()
-    await waitForRows(1)
-    await openFolds()
-
-    const 札 = within(rowByKind('thinking')).getAllByRole('button')[0]!
-    const 本文 = within(rowByKind('thinking')).getByTestId('row-body')
-    const 並び = 札.parentElement!
-    expect(並び.className).toContain('flex')
-    expect(並び.contains(本文)).toBe(true)
-    expect(札.className).not.toContain('w-full')
   })
 
   it('利用者の発言は右寄せの吹き出しになる', async () => {

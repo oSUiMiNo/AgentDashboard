@@ -4158,6 +4158,26 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "吹き出しと上下の行の間は、相手が畳みの行でも最終回答でも別の吹き出しでも、字の外枠から器の縁まで20px前後の同じ広さになる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-layout.spec.ts", name = "吹き出しと上下の行の間は、相手が何の行でも同じだけ空く" },
+]
+breaks_when = "直す前の版（29ea7185）で流すと、間が 7.2〜22.9px にばらけて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "吹き出しは、青・灰・機械・画像つき・エラーのどれでも、器の端から字の箱の端までの空きが左右と上下のそれぞれで1px以内でそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-layout.spec.ts", name = "吹き出しは種類が違っても、器の端から字の箱までの空きが同じになる" },
+]
+breaks_when = "直す前の版（29ea7185）で流すと、左右の差が 3.6px・下の差が 8.7px になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "命令の候補を集めている途中で Enter・Tab を押したとき、打った語と違う命令を入力欄へ入れない"
 gate        = "unit"
 tests       = [
@@ -4360,6 +4380,17 @@ tests       = [
   { file = "web/src/components/InputDock/InputDock.test.tsx", name = "画面の中継の台が出ているあいだも、十字を出さない" },
 ]
 breaks_when = "InputDock.tsx で十字を出す条件から、応答の台・中継の台の有無を外すと、名指しの2本が落ちる（直す係が直す前の版で2本落ちるのを見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "思考の行は、本文だけを出すときも子を持つときも札や見出しを持たず、子は思考を開かなくても同じ段に並ぶ"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "思考の子は、思考を開かなくても同じ段に並ぶ" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "思考は押さなくても全文が整形されて出て、見出しも札も持たない" },
+]
+breaks_when = "TranscriptRow.tsx の showsHeading で思考を除く条件を消すと TranscriptTree.test.tsx の方が落ち、transcript.ts の walkSiblings で子を depth + 1 に置くと transcript.test.ts の方が落ちる"
 verified    = true
 
 [[entry]]
@@ -4700,6 +4731,7 @@ tests       = [
 ]
 breaks_when = "transcript.ts の flatten の pushUnit で `runDepth = anchor` を `runDepth = unit.depth` に戻すと、transcript.test.ts の「回答の子のツールをまとめた畳みは…」（Expected: 0, Received: 1）・「開いたサブエージェントの中の畳みは…」（Expected: 1, Received: 2）と、TranscriptTree.test.tsx の「入れ子の深さが行に出る」（Expected: \"0\", Received: \"1\"）が落ちる"
 verified    = true
+retired     = { by = "構造化ビュー強化", on = "2026-12-28" }
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5564,6 +5596,30 @@ tests       = [
   { file = "web/src/components/ScreenRelay/ScreenRelayDock.test.tsx", name = "閉じ方が上、QR コードが下にある窓（/mobile）は、読み取れる QR コードと「閉じる」にする" },
 ]
 breaks_when = "asking.rs の is_asking から closes_below_rule を外すと、上の2本が落ちる（2026-12-25 に実測）。窓が見えないまま残り、次に送った命令がその窓に吸い込まれる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "開いた畳みの中で、発言・思考・まとめ行・ツールの中身・差分の見出しの字の左端と吹き出しの器の左端は、幅が1280でも390でも1px以内でそろう"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-layout.spec.ts", name = "開いた畳みの中の発言・思考・まとめ行・ツールの中身・差分の見出しは、字の左端がそろう" },
+]
+breaks_when = "直す前の版（29ea7185）で流すと、左端の差が 43.97px になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "開いた畳みの中の行は、まとめ行を挟むときも親の発言と同じ深さに置き、下げるのはその場で開いたサブエージェントの中身だけ"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "まとめ行は、親の発言と同じ深さに置く" },
+  { file = "web/src/stores/transcript.test.ts", name = "開いても、子の深さは親の発言のまま" },
+  { file = "web/src/stores/transcript.test.ts", name = "回答の子のツールをまとめた畳みは、回答と同じ深さ0になる" },
+  { file = "web/src/stores/transcript.test.ts", name = "開いたサブエージェントの中の畳みは、挟む回答の行と同じ深さになる" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "入れ子の深さが行に出る" },
+]
+breaks_when = "transcript.ts の walkSiblings で、サブエージェント以外の子も depth + 1 に置くと、サブエージェントの畳みの1件を除く4件が落ちる"
 verified    = true
 
 [[entry]]

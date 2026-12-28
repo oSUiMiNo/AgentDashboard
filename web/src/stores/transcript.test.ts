@@ -370,15 +370,14 @@ describe('開閉の判定は動かしていない', () => {
    * 開けなくなり、その下のまとめ行へ辿り着けなくなる。残り2種別（`tool_call` ／ `unknown`）は
    * **種別そのものが判定式のフォールバックに入っている**ので動かない。
    *
-   * **`thinking` だけは判定式から外した（2026-12-03）。** 本文を常に出し、長ければ「続きを読む」
-   * で開くようになったので、記号が出すものは子だけになった——`subagent` と同じ並びになる。
-   * 活動の子しか持たない思考でも「子あり」は真のまま（本文を持つ2種別の側には入れていない）。
+   * **`thinking` は開け閉めしない（2026-12-28）。** 本文を常に出し、見出しを持たず、子は
+   * 思考を開かなくても同じ段に並ぶ——本文を持つ2種別と同じ並びになる。
    */
   const EXPECTED: Record<string, { expandable: [boolean, boolean]; expanded: [boolean, boolean] }> = {
     // [子なし, 子あり]。assistant_text の子ありは途中の発言になり、畳みの中で開閉の無い行になる
     user_message: { expandable: [false, false], expanded: [true, true] },
     assistant_text: { expandable: [false, false], expanded: [true, false] },
-    thinking: { expandable: [false, true], expanded: [false, false] },
+    thinking: { expandable: [false, false], expanded: [false, false] },
     tool_call: { expandable: [true, true], expanded: [false, false] },
     subagent: { expandable: [false, true], expanded: [false, false] },
     unknown: { expandable: [true, true], expanded: [false, false] },
@@ -599,17 +598,28 @@ describe('活動をまとめた行', () => {
   })
 
   describe('深さと開閉', () => {
-    it('まとめ行の深さは、束ねた子と同じ（親の深さ＋1）である', () => {
+    it('まとめ行は、親の発言と同じ深さに置く', () => {
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
       expect(nodeRowOf('a1').depth).toBe(0)
-      expect(activityOf().depth).toBe(1)
+      expect(activityOf().depth).toBe(0)
     })
 
-    it('開いても、子の深さが増えない', () => {
+    it('開いても、子の深さは親の発言のまま', () => {
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('ok'))])
       toggleActivity(CARD, activityOf().id)
-      expect(activityOf().depth).toBe(1)
-      expect(nodeRowOf('t1').depth).toBe(1)
+      expect(activityOf().depth).toBe(0)
+      expect(nodeRowOf('t1').depth).toBe(0)
+    })
+
+    it('思考の子は、思考を開かなくても同じ段に並ぶ', () => {
+      appendNodes(CARD, [
+        node('k1', null, { kind: 'thinking', text: '考え中' }),
+        node('t1', 'k1', tool('ok')),
+      ])
+      const thought = nodeRowOf('k1')
+      expect(thought.expandable).toBe(false)
+      expect(activityOf().members).toEqual(['t1'])
+      expect(activityOf().depth).toBe(thought.depth)
     })
 
     it('まとめ行の開閉が、ノードの開閉と混ざらない', () => {
@@ -807,22 +817,17 @@ describe('中身の無い思考', () => {
   })
 
   /**
-   * **子を持つ思考は落とさない。**
+   * **子を持つ空の思考は、行にせず子だけを並べる。** 見出しが無い（2026-12-28）ので、
+   * 行にすると何も出ない1行になる。子は置き場所を失わせない。
    *
    * 実データでは1件も無いが、パーサは直前に出したノードを次のレコードの親にするので
-   * （`transcript-parser` の `last_emitted`）、思考が親になりうる。落とすと子が
-   * 置き場所を失う。
+   * （`transcript-parser` の `last_emitted`）、思考が親になりうる。
    */
-  it('子を持つ思考は、本文が空でも落とさない', () => {
+  it('本文の無い思考は行にならず、子だけが並ぶ', () => {
     appendNodes(CARD, [空の思考('k1'), node('t1', 'k1', tool('ok'))])
-    toggleNode(CARD, 'k1')
 
-    // 思考は畳みの中に入る（設計§2）。開くと空の思考の行が残っている
     openFolds()
-    expect(rowsOf(CARD).filter(row => row.kind !== 'fold').map(row => row.id)).toEqual(['k1', `${ACTIVITY_ROW_PREFIX}t1`])
-    // 子は落ちた思考の下に残り、まとめ行として出る
-    openFolds()
-    expect(rowsOf(CARD).filter(row => row.kind !== 'fold').map(row => row.kind)).toEqual(['node', 'activity'])
+    expect(rowsOf(CARD).filter(row => row.kind !== 'fold').map(row => row.id)).toEqual([`${ACTIVITY_ROW_PREFIX}t1`])
   })
 
   /**
@@ -1807,7 +1812,7 @@ describe('作業の記録の畳み', () => {
       expect(foldOf().depth).toBe(0)
       toggleFold(CARD, foldOf().id)
       const activity = rowsOf(CARD).find((row): row is ActivityRow => row.kind === 'activity')
-      expect(activity?.depth).toBe(1)
+      expect(activity?.depth).toBe(0)
     })
 
     it('根の思考から始まる畳みは、深さ0のまま', () => {

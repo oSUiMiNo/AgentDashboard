@@ -584,7 +584,8 @@ describe("要望73：構造化ビューとファイルビュアの既定の大�
   it("構造化ビューの中身は zoom 0.9、ファイルビュアの既定は 0.9 倍", () => {
     const 縮める = /(^|\n)\.transcript-scaled\s*\{([^}]*)\}/.exec(素);
     expect(縮める, "縮める器の規則が見つからない").not.toBeNull();
-    expect(縮める![2]).toContain("zoom: 0.9");
+    expect(縮める![2]).toContain("--transcript-zoom: 0.9");
+    expect(縮める![2]).toContain("zoom: var(--transcript-zoom)");
 
     const 器 = /(^|\n)\.file-zoom\s*\{([^}]*)\}/.exec(素);
     expect(器, "ファイルビュアの器の規則が見つからない").not.toBeNull();

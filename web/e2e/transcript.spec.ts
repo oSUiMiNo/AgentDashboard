@@ -1024,7 +1024,7 @@ test('画面の主題を示す見出しがある', async ({ page }) => {
 
 test('帯は器の端まで届く', async ({ page }) => {
   // **要望①の本体**（設計§6-7-2）。帯を本文の箱に敷いていた頃は、吹き出しの内側余白
-  // （`px-3 py-2`）のぶんだけ左右と下が届かず、**器の中に貼った紙**に見えていた。
+  // のぶんだけ左右と下が届かず、**器の中に貼った紙**に見えていた。
   //
   // **クラスが付いているかでは見ない。** この群は2度それで素通しした——実際に塗られた
   // 矩形の幅と、器の幅を突き合わせる。
@@ -2293,17 +2293,15 @@ async function loadThinkingAndCode(page: Parameters<typeof openDashboard>[0]) {
   await expect(page.locator('[data-testid="transcript-row"][data-kind="thinking"]')).toHaveCount(2, 届くまで)
 }
 
-test('思考は札と本文で出て、長い思考は思考の箱の中で畳まれ、押すと開いて「畳む」になる', async ({ page }) => {
+test('思考は札の無い本文で出て、長い思考は思考の箱の中で畳まれ、押すと開いて「畳む」になる', async ({ page }) => {
   await loadThinkingAndCode(page)
   const 長い = page.locator('[data-testid="transcript-row"][data-kind="thinking"][data-foldable="true"]')
   const 短い = page.locator('[data-testid="transcript-row"][data-kind="thinking"][data-foldable="false"]')
   await expect(長い).toHaveCount(1)
   await expect(短い).toHaveCount(1)
 
-  // 見出しは「思考」の札だけ。記号が無く、押せない
-  const 札 = 長い.locator('button').first()
-  await expect(札).toHaveText('思考')
-  await expect(札).toBeDisabled()
+  // 札も見出しも持たない（2026-12-28 の利用者の指定）
+  await expect(長い.getByText('思考', { exact: true })).toHaveCount(0)
   await expect(長い.locator('.chevron-mark')).toHaveCount(0)
 
   // 短い思考は全文が出て、「続きを読む」は無い

@@ -19,7 +19,7 @@
  * | 種別 | 本文 | 記号が出すもの |
  * |---|---|---|
  * | 利用者・アシスタント | **常に出す**（整形）。長ければ畳んで「続きを読む」 | **無い**（子はまとめ行へ移った） |
- * | 思考 | **常に出す**（整形）。長ければ畳んで「続きを読む」。見出しは「思考」の札だけ | 子（ふつうは持たないので記号も出ない） |
+ * | 思考 | **常に出す**（整形）。長ければ畳んで「続きを読む」。見出しは無い | **無い**（子は同じ段に並ぶ） |
  * | まとめ行 | — | 束ねた活動 |
  * | ツールコール・不明 | — | 中身と子 |
  * | サブエージェント | — | 子 |
@@ -27,7 +27,8 @@
  * # 見出しと吹き出し（イシューグループ_2026-0820-2129 設計§5）
  *
  * **絵文字は使わない。** 種別の読み分けは、利用者＝**右寄せの吹き出し**、アシスタント＝
- * **見出しごと無しの太く明るい本文**、それ以外＝**見出しのラベルと色**の3通りで作る。
+ * **見出しごと無しの太く明るい本文**、思考＝**見出しごと無しのくすんだ本文**、
+ * それ以外＝**見出しのラベルと色**で作る。
  * **主従はウェイトと明度で付ける**ので、箱にも罫線にも頼らない。
  *
  * **大きさは主従を担っていない**（細かい修正 項目11）。器ごとに 11px / 14.4px へ
@@ -155,12 +156,15 @@ function heading(node: Node): { label: string; tone: string } {
  * **待ちにも出さない**（作業中に送った追加メッセージ 設計§7-1・2026-09-05 に作り直し）。
  * 「待機中」というラベルも `…` の記号も出さず、**状態は吹き出しの地の色だけで言う**
  * （要件1-4）。位置（常にいちばん下）と色の2つで読めるので、語は要らない。
+ *
+ * **思考にも出さない**（2026-12-28の利用者の指定）。くすんだ字の色で本文と読み分ける。
  */
 function showsHeading(node: Node): boolean {
   return (
     node.kind !== 'user_message' &&
     node.kind !== 'assistant_text' &&
-    node.kind !== 'queued_message'
+    node.kind !== 'queued_message' &&
+    node.kind !== 'thinking'
   )
 }
 
@@ -283,7 +287,7 @@ function showsBodyAlways(node: Node): boolean {
     // **思考も常に出す**（2026-12-03・利用者の指定「『思考 >』っていうの要らない。思考の本文は
     // ちゃんと表示しといてほしい」）。かつては先頭1行だけを覗かせ、見出しの記号で全文を開いて
     // いた。長い思考は発言と同じ「続きを読む」で畳む（しきい値は `foldLinesFor`）。
-    // 会話の本文と見分けが付くのは、「思考」の札と、くすんだ字の色が残るためである
+    // 会話の本文と見分けが付くのは、くすんだ字の色が残るためである
     node.kind === 'thinking'
   )
 }
@@ -491,15 +495,14 @@ function NodeRowView({
   const mark = toolMark(row.node)
   const alwaysBody = showsBodyAlways(row.node)
   const withHeading = showsHeading(row.node)
-  const beside = row.node.kind === 'thinking'
   const head = withHeading && (
     <button
       type="button"
       disabled={!row.expandable}
       onClick={onToggle}
-      // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（子の無い思考・
-      // 画像など）の見出しは札にすぎず、明るくすると押せるものに見える
-      className={`enabled:hover:bg-muted/40 flex items-start gap-2 rounded px-2 text-left disabled:cursor-default ${beside ? 'shrink-0' : 'w-full'}`}
+      // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（画像など）の
+      // 見出しは札にすぎず、明るくすると押せるものに見える
+      className="enabled:hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left disabled:cursor-default"
     >
       <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
       {/* **種別名は等幅の札で分ける**（未知のレコード）。
@@ -564,27 +567,16 @@ function NodeRowView({
       style={{ paddingLeft: `${row.depth * 1.25}rem` }}
       className="py-1 text-sm"
     >
-      {beside ? (
-        <div className="flex items-baseline gap-1">
-          {head}
-          <div className="min-w-0 flex-1">{body}</div>
+      {openButton ? (
+        <div className="flex min-w-0 items-center">
+          <div className="min-w-0 flex-1">{head}</div>
+          {openButton}
         </div>
       ) : (
-        <>
-          {openButton ? (
-            <div className="flex min-w-0 items-center">
-              <div className="min-w-0 flex-1">{head}</div>
-              {openButton}
-            </div>
-          ) : (
-            head
-          )}
-          {body}
-          {row.node.kind === 'queued_message' && (
-            <QueuedActions cardId={cardId} rowId={row.id} />
-          )}
-        </>
+        head
       )}
+      {body}
+      {row.node.kind === 'queued_message' && <QueuedActions cardId={cardId} rowId={row.id} />}
     </div>
   )
 }
@@ -731,14 +723,14 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
 function ImageBody({
   items,
   cardId,
-  className = 'mt-1 ml-6',
+  className = 'mt-1 ml-2',
 }: {
   items: { id: string; node: ImageNode }[]
   cardId: CardId
   className?: string
 }) {
   return (
-    <div className={`flex flex-wrap gap-2 ${className}`}>
+    <div className={`bubble-images flex flex-wrap gap-2 ${className}`}>
       {items.map((item) => (
         <ImageTile key={item.id} id={item.id} node={item.node} cardId={cardId} />
       ))}
@@ -937,7 +929,11 @@ function RowBody({
           error={isApiError(node)}
           images={
             items.length > 0 ? (
-              <ImageBody items={items} cardId={cardId} className="mt-1 mb-2" />
+              <ImageBody
+                items={items}
+                cardId={cardId}
+                className={text.trim() === '' ? 'mt-1 bubble-images-alone' : 'mt-1 mb-2'}
+              />
             ) : undefined
           }
           // **スラッシュコマンドのときだけ部品を作る。** 作らない行でも `useSessionCard`
@@ -1048,7 +1044,7 @@ function UnknownRecordBody({
   return (
     <div
       data-testid="unknown-record-body"
-      className="record-scope row-shell mt-1 ml-6 text-xs"
+      className="record-scope row-shell mt-1 ml-2 text-xs"
     >
       {/* **縦の上限は前と同じ**（16rem）。1件の記録が画面を丸ごと占有しない */}
       <div className="max-h-64 overflow-auto">
@@ -1311,7 +1307,7 @@ function MarkdownBody({
           // **行の設計§5-3 の「幅いっぱいにしない」と矛盾しない。** あちらが 70% にした
           // 理由は「**右寄せであることが読み取れなくなる**」ことで、**左寄せの機械には
           // 当たらない**——それでも 77% なら 23% の余白が残るので、左に寄っていることは読める
-          className={`speech-bubble row-shell mt-1 px-3 py-2 ${
+          className={`speech-bubble row-shell mt-1 ${
             machine ? 'max-w-[77%]' : 'max-w-[70%]'
           }${machine ? ' speech-bubble-machine' : ''}${queuedClass}${cancelledClass}${fadeClass}`}
         >
@@ -1360,7 +1356,7 @@ function MarkdownBody({
         {(copyText !== undefined || formatSentAt(row.ts) !== null) && (
           <div
             data-testid="reply-meta"
-            className={`mt-1 mb-2 flex h-5 items-center gap-1.5 ${error ? 'pl-4' : 'pl-2'}`}
+            className={`mt-1 mb-2 flex h-5 items-center gap-1.5 ${error ? 'reply-meta-error' : 'pl-2'}`}
           >
             {copyText !== undefined && <CopyMessageButton text={copyText} className="-ml-[3px]" />}
             <SentAt ts={row.ts} />
@@ -1373,9 +1369,7 @@ function MarkdownBody({
   // **器を持たない本文（思考）にも帯を敷く**（2026-12-03）。`.body-fade` は押す面と
   // 「続きを読む」を包む `position: relative` と帯の高さ（`--fade-band`）を持つので、
   // 付け忘れるとどちらも思考の外へ飛ぶ
-  return (
-    <div className={`row-shell mt-1${fadeClass}`}>{inner}</div>
-  )
+  return <div className={`row-shell mt-1 px-2${fadeClass}`}>{inner}</div>
 }
 
 /**
@@ -1506,7 +1500,7 @@ function ToolCallBody({
   const ask = node.name === 'AskUserQuestion'
 
   return (
-    <div className="row-shell mt-1 ml-6 space-y-2">
+    <div className="row-shell mt-1 ml-2 space-y-2">
       {ask && <AskAnswerBody node={node} />}
       {!ask && (
       <div className="record-scope">
