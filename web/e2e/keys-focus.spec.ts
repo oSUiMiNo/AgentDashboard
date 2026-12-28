@@ -34,9 +34,9 @@ test('一覧のカードは矢印で隣へ移り、Enter で開く。PJT を足�
     .locator(`[data-testid="project-group"][data-project="${ROOT}"] [data-testid="session-tile"]`)
     .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('data-card-id')))
   await page.locator(`[data-testid="session-tile"][data-card-id="${ids[0]}"]`).focus()
-  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowDown')
   expect(await focused(page, 'data-card-id')).toBe(ids[1])
-  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowUp')
   expect(await focused(page, 'data-card-id')).toBe(ids[0])
 
   await page.getByTestId('project-add-open').focus()
