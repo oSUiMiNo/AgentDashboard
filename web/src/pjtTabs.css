@@ -68,6 +68,15 @@
   background-color: var(--band);
   color: var(--foreground);
 }
+/* 押した瞬間に反応を返す。乗せた時の面より1段濃く。**選んでいる1枚は変えない** */
+.pjt-tab:active:not([data-selected], [data-state]),
+.pjt-home:active:not([aria-current]) {
+  background-color: var(--raised);
+}
+/* 状態の色が付いた行は、色を残して重ねる */
+.pjt-tab[data-state]:active:not([data-selected]) {
+  background-image: linear-gradient(oklch(1 0 0 / 0.06), oklch(1 0 0 / 0.06));
+}
 
 .pjt-tab-main {
   display: flex;

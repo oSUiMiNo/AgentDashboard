@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, type PointerEvent } from 'react'
 
 import { RemoveConfirm } from '@/components/ProjectGroup/RemoveConfirm'
 import { CloseGlyph } from '@/components/ui/glyphs'
@@ -24,16 +24,17 @@ interface Props {
   tabStop: boolean
   reordering: boolean
   dragging: boolean
-  itemRef: (element: HTMLElement | null) => void
-  grip: Bound
+  itemRef: (key: string) => (element: HTMLElement | null) => void
+  bind: (key: string) => Bound
   /** このタブを開き直す先（ブラウザの新しいタブで開くときに使う） */
-  path: () => string
-  onSelect: () => void
-  onClose: () => void
-  onFocus: () => void
+  path: (key: string) => string
+  onSelect: (key: string) => void
+  onClose: (key: string) => void
+  onFocus: (key: string) => void
 }
 
-export function PjtTabRow({
+/** **`memo` で包む**——移るたび・並びが変わるたびに、列の全部の行を描き直さない */
+export const PjtTabRow = memo(function PjtTabRow({
   tabKey,
   host,
   project,
@@ -44,12 +45,14 @@ export function PjtTabRow({
   reordering,
   dragging,
   itemRef,
-  grip,
+  bind,
   path,
   onSelect,
   onClose,
   onFocus,
 }: Props) {
+  const ref = useMemo(() => itemRef(tabKey), [itemRef, tabKey])
+  const grip = useMemo(() => bind(tabKey), [bind, tabKey])
   const state = usePjtTabState(host, project, selected)
   const quiet = useSettingsStore((store) => store.settings.motion_quiet)
   const close = useRef<HTMLButtonElement>(null)
@@ -67,7 +70,7 @@ export function PjtTabRow({
 
   return (
     <li
-      ref={itemRef}
+      ref={ref}
       {...held.handlers}
       onPointerDown={(event) => {
         held.handlers.onPointerDown(event)
@@ -105,10 +108,10 @@ export function PjtTabRow({
         tabIndex={tabIndex}
         title={[name, project, pc, state && STATE_WORD[state]].filter(Boolean).join('\n')}
         aria-current={selected ? 'page' : undefined}
-        onFocus={onFocus}
+        onFocus={() => onFocus(tabKey)}
         onClick={(event) => {
-          if (wantsNewTab(event)) openNewTab(path())
-          else onSelect()
+          if (wantsNewTab(event)) openNewTab(path(tabKey))
+          else onSelect(tabKey)
         }}
         onMouseDown={(event) => {
           // 中ボタンは「閉じる」に使う。自動スクロールを始めさせない
@@ -131,7 +134,7 @@ export function PjtTabRow({
         添え書き="送っていない添付は消えます。"
         押す字="閉じる"
         testId="pjt-tab-close"
-        onConfirm={onClose}
+        onConfirm={() => onClose(tabKey)}
       >
         <button
           ref={close}
@@ -146,7 +149,7 @@ export function PjtTabRow({
             if (composerBusyIn(tabKey) === 0) {
               // 失う物が無ければ、確かめを開かせない
               event.preventDefault()
-              onClose()
+              onClose(tabKey)
             }
           }}
         >
@@ -155,7 +158,7 @@ export function PjtTabRow({
       </RemoveConfirm>
     </li>
   )
-}
+})
 
 /** 指の長押しで掴む。動いたら縦送りとみなしてやめる。 */
 function useLongPress(arm: () => void) {

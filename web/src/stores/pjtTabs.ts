@@ -165,10 +165,23 @@ function latest(mine: Saved): Saved {
   return { ...saved, tabs: kept }
 }
 
+/** 覚えにも手元にも、もう同じ中身がある */
+function sameAsKept(next: Saved, { tabs, width, hidden, seeded }: Saved): boolean {
+  const text = JSON.stringify(next)
+  if (text !== JSON.stringify({ tabs, width, hidden, seeded })) return false
+  try {
+    return localStorage.getItem(accountKey(PJT_TABS_KEY)) === text
+  } catch {
+    return false
+  }
+}
+
 export const usePjtTabs = create<PjtTabsState>()((set, get) => {
   const update = (change: (saved: Saved) => Partial<Saved>) => {
     const saved = latest(get())
     const next = { ...saved, ...change(saved) }
+    // 中身が同じなら、書かないし描き直させない（タブを行き来するたびに通る）
+    if (!unsaved && sameAsKept(next, get())) return
     try {
       localStorage.setItem(accountKey(PJT_TABS_KEY), JSON.stringify(next))
       unsaved = false

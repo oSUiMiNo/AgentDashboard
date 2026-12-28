@@ -4,12 +4,13 @@
  * 広い窓では本文の左に並べ、狭い窓では帯のボタンで本文の上に被せる。
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 
 import { GridGlyph } from '@/components/ui/glyphs'
 import { projectDisplayName } from '@/lib/path'
 import { cardIdFromPath, HARNESS, HOME, projectPath } from '@/lib/routes'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { useReorder } from '@/lib/useReorder'
 import {
   keyOf,
@@ -96,10 +97,14 @@ function Column({ overlay }: { overlay: boolean }) {
   const [focused, setFocused] = useState<string | null>(null)
   const atHome = pathname === HOME || pathname === HARNESS
 
+  // **並びが同じ間は、同じ配列と同じ道具を渡す**（行の `memo` が効くように）
+  const idsKey = tabs.map(keyOf).join('\0')
+  const ids = useMemo(() => (idsKey === '' ? [] : idsKey.split('\0')), [idsKey])
+  const scroller = useMemo(() => ({ axis: 'y' as const, get: () => list.current }), [])
   const reorder = useReorder<string>({
-    ids: tabs.map(keyOf),
-    onCommit: (keys) => usePjtTabs.getState().reorder(keys),
-    scroller: { axis: 'y', get: () => list.current },
+    ids,
+    onCommit: useStableCallback((keys: readonly string[]) => usePjtTabs.getState().reorder(keys)),
+    scroller,
   })
   const byKey = new Map(tabs.map((tab) => [keyOf(tab), tab]))
 
@@ -118,12 +123,18 @@ function Column({ overlay }: { overlay: boolean }) {
     row.scrollIntoView?.({ block: 'nearest' })
   }, [activeKey, tabs.length])
 
-  const select = (tab: PjtTab) => {
+  const select = useStableCallback((key: string) => {
+    const tab = byKey.get(key)
     usePjtTabs.getState().setDrawer(false)
-    if (keyOf(tab) !== activeKey) openPjtPage(pathOf(tab))
-  }
+    if (tab !== undefined && key !== activeKey) openPjtPage(pathOf(tab))
+  })
 
-  const close = (key: string) => {
+  const pathFor = useStableCallback((key: string) => {
+    const tab = byKey.get(key)
+    return tab === undefined ? HOME : pathOf(tab)
+  })
+
+  const close = useStableCallback((key: string) => {
     if (key === activeKey) {
       const at = tabs.findIndex((tab) => keyOf(tab) === key)
       const neighbor = tabs[at + 1] ?? tabs[at - 1]
@@ -131,7 +142,7 @@ function Column({ overlay }: { overlay: boolean }) {
       else openPjtPage(pathOf(neighbor))
     }
     usePjtTabs.getState().close(key)
-  }
+  })
 
   const pick = (host: string, project: string) => {
     usePjtTabs.getState().setDrawer(false)
@@ -192,12 +203,12 @@ function Column({ overlay }: { overlay: boolean }) {
               tabStop={key === stop}
               reordering={reorder.reordering}
               dragging={reorder.dragging === key}
-              itemRef={reorder.itemRef(key)}
-              grip={reorder.bind(key)}
-              path={() => pathOf(tab)}
-              onSelect={() => select(tab)}
-              onClose={() => close(key)}
-              onFocus={() => setFocused(key)}
+              itemRef={reorder.itemRef}
+              bind={reorder.bind}
+              path={pathFor}
+              onSelect={select}
+              onClose={close}
+              onFocus={setFocused}
             />
           )
         })}

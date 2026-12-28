@@ -47,6 +47,7 @@ import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
 import { useRailPanes } from '@/lib/useRailPanes'
 import { useNearPanes } from '@/lib/useNearPanes'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { RAIL_LABEL } from '@/lib/railPanes'
 import { useScreenRoot } from '@/lib/screenRoot'
 import { toggleSelect } from '@/stores/selection'
@@ -126,12 +127,13 @@ export function GroupView({ host, project }: Props) {
   const { order, dragging, bind, itemRef, reordering } = useReorder<string>({
     ids: cards,
     scroller,
-    onCommit: async (next) => {
+    // 毎回別の関数にすると `bind` も替わり、区画の `memo` が効かない
+    onCommit: useStableCallback(async (next: readonly string[]) => {
       const reason = await saveCardOrder(host, project, next)
       setOrderError(reason)
       // **理由を返すと、掴んだ側が手元の並びを元へ滑らせて戻す**（並べ替え設計§15-4）
       return reason
-    },
+    }),
   })
   /*
     **端末の上のホイールも、このレールへ渡す**（`lib/useRailPan.ts`）。端末を包む箱は
