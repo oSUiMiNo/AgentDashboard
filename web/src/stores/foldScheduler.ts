@@ -5,7 +5,7 @@ export interface FoldChange {
   epoch: number
   revision: number
   ownerIds: readonly NodeId[]
-  reason: 'timeout' | 'overflow' | 'manual' | 'reset' | 'append'
+  reason: 'timeout' | 'expired' | 'overflow' | 'manual' | 'reset' | 'append'
 }
 
 export interface FoldViewport {

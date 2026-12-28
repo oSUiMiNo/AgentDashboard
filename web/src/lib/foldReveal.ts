@@ -5,7 +5,7 @@ import { isFoldHeld, isFoldedBubble, toolKindOf } from './transcriptFold'
 
 export const REVEAL_DEFAULTS = { showMs: 4000, maxReady: 4 }
 export type Source = 'stream' | 'snapshot' | 'legacy-first'
-export type Blocker = 'outside' | 'hidden' | 'pointer' | 'focus' | 'selection' | 'detail'
+export type Blocker = 'pointer' | 'focus' | 'selection' | 'detail'
 export interface RevealEntry {
   phase: 'held' | 'showing' | 'filing'
   remainingMs: number
@@ -124,7 +124,7 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
     if (fresh && !r.uncertain) {
       r.entries.set(id, {
         phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0, entered: false,
-        blockers: new Set(['outside']), epoch: r.epoch, eligible: true, diff: false, remark: true,
+        blockers: new Set(), epoch: r.epoch, eligible: true, diff: false, remark: true,
       })
     }
     return
@@ -140,7 +140,7 @@ export function reconcileReveal(tree: FoldTree, item: TreeNode, old: TreeNode | 
   r.entries.set(id, {
     phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0,
     entered: !!entry?.entered && node.kind === 'tool_call' && !diffForTool(node),
-    blockers: new Set(['outside']), epoch: r.epoch, eligible: !!eligible || (pending && source !== 'stream'), diff: false,
+    blockers: new Set(), epoch: r.epoch, eligible: !!eligible || (pending && source !== 'stream'), diff: false,
   })
 }
 
@@ -158,7 +158,7 @@ export function held(tree: FoldTree, item: TreeNode): boolean {
     finished: r.finished, active: r.active, candidate })
 }
 
-export function resolveHeld(tree: FoldTree) {
+export function resolveHeld(tree: FoldTree, now = performance.now()) {
   const r = tree.reveal
   let changed = false
   for (const [id, entry] of r.entries) {
@@ -169,7 +169,6 @@ export function resolveHeld(tree: FoldTree) {
         changed = true
         entry.phase = 'held'
         entry.runningSince = null
-        entry.blockers.add('outside')
       }
       continue
     }
@@ -185,6 +184,7 @@ export function resolveHeld(tree: FoldTree) {
     entry.diff = node.kind === 'tool_call' && diffForTool(node)?.kind === 'changes'
     entry.phase = 'showing'
     entry.remainingMs = REVEAL_DEFAULTS.showMs
+    entry.runningSince = entry.blockers.size ? null : now
     entry.readyOrder = ++r.order
   }
   return changed

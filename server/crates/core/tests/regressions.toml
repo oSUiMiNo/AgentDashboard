@@ -3498,18 +3498,6 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "スクロールの外・裏のタブ・横並びの外・入力欄の下にいた間は見せる時間を消費せず、見える位置に戻ったあとで進む"
-gate        = "e2e"
-tests       = [
-  { file = "web/e2e/transcript-fold.spec.ts", name = "スクロール外と裏にいた時間は消費せず、回収中に触れば読み直せる" },
-  { file = "web/e2e/transcript-fold.spec.ts", name = "横並びの外の時計は止まり、見える位置に戻った後だけ進む" },
-  { file = "web/e2e/transcript-fold.spec.ts", name = "浮いた入力欄の下の新着は出るまで待ち、見える位置に戻すとしまう" },
-]
-breaks_when = "useFoldReveal.ts の check で `const hidden = outside || disabled()` を `const hidden = outside` にし、裏のタブにいる間も動いているものとして扱うと、名指しの「スクロール外と裏にいた時間は消費せず…」が「expect(page.locator(thinking)).toBeInViewport()」で落ちる（Expected: in viewport・Error: element(s) not found。裏にいた間に思考の行が畳まれて消える）"
-verified    = true
-
-[[entry]]
-issue       = "構造化ビュー強化"
 behavior    = "ストリームで届いた途中の発言は、後からツールが付いたときは入場済みの控えに、同じ届きで付いたときは入場前の控えになり、ツールが結果待ちの間は外に残って、終わると思考やコマンドと同じ4秒だけ見せてから畳みへしまう。履歴として読んだ発言・吹き出しは控えを作らず最初から畳む"
 gate        = "unit"
 tests       = [
@@ -4292,10 +4280,10 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "文字を選んでいる最中・焦点がある間・触れている間・ターミナルへ切り替えている間は、読んでいた行をしまわない"
+behavior    = "文字を選んでいる最中・焦点がある間・触れている間は、読んでいた行をしまわない"
 gate        = "e2e"
 tests       = [
-  { file = "web/e2e/transcript-fold.spec.ts", name = "選択範囲の途中、焦点、接触、ターミナル切替中は読んでいた行を取り上げない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "選択範囲の途中、焦点、接触の間は読んでいた行を取り上げず、ターミナルへ切り替えている間に期限を過ぎた行は戻ると畳まれている" },
   { file = "web/e2e/transcript-fold.spec.ts", name = "ポインタが行内の別の要素へ移っても、離すまで回収せず、離したら残りだけ進む" },
 ]
 breaks_when = "foldReveal.ts の setBlocker で、塞ぐ物が外れたときに時計を再開する行（`if (!entry.blockers.size && entry.phase === 'showing') entry.runningSince = now`）を `&& false` で効かなくすると、名指しの「ポインタが行内の別の要素へ移っても…」が「expect(page.locator(fold)).toHaveAttribute('data-filed-count', '1')」で落ちる（Expected: \"1\"・Received: \"0\"・Timeout: 2300ms。離しても残りの時間が進まない）"
@@ -4391,7 +4379,7 @@ issue       = "構造化ビュー強化"
 behavior    = "横に隠れた区画で新着が溜まったときは、戻ると最新4件だけを見せる"
 gate        = "e2e"
 tests       = [
-  { file = "web/e2e/transcript-fold.spec.ts", name = "横に隠れた区画では新着を受け取り続け、戻ると最新4件だけを見せる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "横に隠れた区画では新着を受け取り続け、戻ると期限内の最新4件だけを見せ、期限を過ぎた物は畳んで出す" },
 ]
 breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.maxReady を 4 から 6 へ変えると、名指しの「横に隠れた区画では…」が「expect(target.locator(thinking)).toHaveCount(4)」で落ちる（Expected: 4・Received: 6）"
 verified    = true
@@ -4934,6 +4922,22 @@ tests       = [
   { file = "web/src/lib/transcriptFold.test.ts", name = "結果待ちのツールは残す" },
 ]
 breaks_when = "transcriptFold.ts の foldSummaryParts で、0件の種類を省く `if (count > 0)` を `if (count > -1)` にすると、名指しの「語順は固定で、0件の種類は省く」が「expect(foldSummary(counts)).toBe('思考 2・コマンド 1・編集 1・サブエージェント 1')」で落ちる（読み取り 0・その他のツール 0・未知のレコード 0 まで並ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "見ていないとき（スクロールの外・裏の PJT タブやブラウザのタブ・横並びの外・入力欄の下）も見せる時間の時計は進み、期限が来た行は動きなしでしまう。戻った最初のコマから畳まれていて、読んでいた行の高さは変わらない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "見えていない間も時計は進み、過ぎた物は動きなしでしまう。回収中に触れば読み直せる" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "横並びの外でも時計は進み、戻ると畳まれていて動かない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "浮いた入力欄の下に隠れた新着も、期限が来たら読んでいる位置を動かさず、動きなしでしまう" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "PJT のタブを裏へ回している間に届いた思考・途中の発言・吹き出しは、戻った最初のコマから畳まれていて、動かない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "PJT のタブを裏へ回している間に上の行がしまわれても、読んでいた行は同じ高さに在る" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "ブラウザのタブを裏へ回している間に届いた思考・途中の発言・吹き出しは、戻った最初のコマから畳まれていて、動かない" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "ブラウザのタブを裏へ回している間に上の行がしまわれても、読んでいた行は同じ高さに在る" },
+]
+breaks_when = "時計を見えている間だけ進める作り（2026-12-28 より前の foldReveal.ts・useFoldReveal.ts・transcript.ts）へ戻すと、「PJT のタブを裏へ回している間に届いた…」が、戻った直後のコマに思考・途中の発言・実行の行・吹き出しの6行が開いたまま在って落ちる（2026-12-28 に実測）"
 verified    = true
 
 [[entry]]

@@ -36,7 +36,7 @@ import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { clearWithdrawals, markWithdrawn, sentPromptAwaitingReply, withdrawalOf } from './withdrawn'
 import { hasContextUsageHead } from '@/lib/machineMessage'
 import { isMachine } from '@/lib/messageOrigin'
-import { held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
+import { dueAt, held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, type FoldEpoch, type Source } from '@/lib/foldReveal'
 import { disposeEpoch, foldViewport, scheduleNearestDeadline, type FoldChange } from './foldScheduler'
 import type {
   ChangeCount,
@@ -330,7 +330,9 @@ interface Batch {
   nodes: TreeNode[]
   source: Source
   epoch: number
+  at: number
 }
+const ARRIVAL_SPAN_MS = 500
 let epoch = 0
 const pending = new Map<string, Batch[]>()
 let scheduled = false
@@ -1287,6 +1289,10 @@ function publishChanges(cardId: CardId, state: CardState, arrival = false) {
   scheduleNearestDeadline()
 }
 
+export function transcriptRows(cardId: CardId) {
+  return snapshot(cardId)
+}
+
 export function resumeTranscriptView(cardId: CardId) {
   const state = cards.get(cardId)
   const view = foldViewport(cardId)
@@ -1315,7 +1321,7 @@ function promoteRemarks(state: CardState) {
       if (shown === undefined || !mid.has(id)) continue
       r.entries.set(id, {
         phase: 'held', remainingMs: 0, runningSince: null, readyOrder: 0, entered: shown,
-        blockers: new Set(['outside']), epoch: r.epoch, eligible: true, diff: false, remark: true,
+        blockers: new Set(), epoch: r.epoch, eligible: true, diff: false, remark: true,
       })
       r.texts.delete(id)
     }
@@ -1331,24 +1337,29 @@ function flush() {
     const state = cards.get(cardId)
     if (!state) continue
     let changed = false
-    for (const { nodes, source, epoch } of batches) {
-      if (epoch !== state.reveal.epoch) continue
-      for (const node of nodes) {
+    let pendingSince: number | null = null
+    const presented = new Set([...state.reveal.entries].filter(([, entry]) => entry.phase !== 'held').map(([id]) => id))
+    batches.forEach(({ nodes, source, epoch, at }, index) => {
+      if (epoch === state.reveal.epoch) for (const node of nodes) {
         const old = state.byId.get(node.id)
         if (old?.node.kind === 'tool_call' && old.node.status !== 'pending' &&
           node.node.kind === 'tool_call' && node.node.status === 'pending') continue
         upsert(state, node)
         reconcileReveal(state, node, old, source)
+        pendingSince ??= at
         changed = true
       }
-    }
+      const next = batches[index + 1]
+      if (pendingSince === null || (next && next.at - pendingSince < ARRIVAL_SPAN_MS)) return
+      pendingSince = null
+      withdrawalOf(cardId, state.byId)
+      promoteRemarks(state)
+      resolveHeld(state, at)
+    })
     if (!changed) continue
     state.subagents = null
     state.todos = null
     state.rewindTargets = null
-    withdrawalOf(cardId, state.byId)
-    promoteRemarks(state)
-    resolveHeld(state)
     for (const [id, entry] of state.reveal.entries) {
       let parent = state.byId.get(id)?.parent
       if (!parent) continue
@@ -1364,6 +1375,9 @@ function flush() {
         parent = ancestor.parent
       }
     }
+    const now = performance.now()
+    const late = [...state.reveal.entries].filter(([id, entry]) => !presented.has(id) && dueAt(entry) <= now).map(([id]) => id)
+    commitFoldBatch(cardId, state.reveal.epoch, late, 'expired', false)
     publishChanges(cardId, state, batches.some(batch => batch.source === 'stream'))
   }
 }
@@ -1388,7 +1402,7 @@ export function appendNodes(cardId: CardId, received: TreeNode[], delivery?: Pic
   if (!nodes.length) return
   const state = delivery ? cards.get(cardId) : stateOf(cardId)
   if (!state || (delivery && state.reveal.epoch !== delivery.epoch)) return
-  const batch: Batch = { nodes, source: delivery?.source ?? 'snapshot', epoch: state.reveal.epoch }
+  const batch: Batch = { nodes, source: delivery?.source ?? 'snapshot', epoch: state.reveal.epoch, at: performance.now() }
   const queued = pending.get(cardId)
   if (queued) queued.push(batch)
   else pending.set(cardId, [batch])

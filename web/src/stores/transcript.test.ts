@@ -31,6 +31,8 @@ import {
   toggleRewound,
 } from './transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
+import { dueAt } from '@/lib/foldReveal'
+import { registerFoldViewport } from './foldScheduler'
 
 /**
  * 構造化ビューのストア（テスト計画フェーズ5「ストア」「TranscriptTree」）。
@@ -1703,7 +1705,7 @@ describe('作業の記録の畳み', () => {
       stream([at('t1', 'a1', tool('pending'))])
       const entry = foldEpoch(CARD)!.entries.get('a1')
       expect(entry).toMatchObject({ phase: 'held', remark: true, eligible: true, entered: true })
-      expect(entry?.blockers.has('outside')).toBe(true)
+      expect(entry?.runningSince).toBeNull()
       expect(
         rowsOf(CARD).some((row) => row.kind === 'node' && row.id === 'a1'),
       ).toBe(true)
@@ -1720,6 +1722,26 @@ describe('作業の記録の畳み', () => {
       const entry = foldEpoch(CARD)!.entries.get('a1')
       expect(entry?.phase).toBe('showing')
       expect(entry?.remainingMs).toBe(4000)
+    })
+
+    it('反映を待つ間に4秒を過ぎた束は、開いた姿を作らずに畳みへ入れる', () => {
+      const frames: FrameRequestCallback[] = []
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+      const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+      const unregister = registerFoldViewport(CARD, {
+        before: () => {}, reset: () => {}, tick: () => {}, deadline: () => Infinity, busy: () => false,
+      })
+      stream([at('h1', null, { kind: 'thinking', text: '一つ目' })])
+      now.mockReturnValue(3000)
+      stream([at('h2', null, { kind: 'thinking', text: '二つ目' })])
+      now.mockReturnValue(6000)
+      for (const frame of frames.splice(0)) frame(0)
+      expect(shape()).toEqual(['fold', 'h2'])
+      expect(foldEpoch(CARD)!.entries.has('h1')).toBe(false)
+      expect(dueAt(foldEpoch(CARD)!.entries.get('h2')!)).toBe(7000)
+      unregister()
+      now.mockRestore()
+      vi.unstubAllGlobals()
     })
 
     it('履歴として読んだ発言には控えを作らず、最初から畳んだ形のまま', () => {
@@ -1740,7 +1762,7 @@ describe('作業の記録の畳み', () => {
       ])
       const entry = foldEpoch(CARD)!.entries.get('b1')
       expect(entry).toMatchObject({ remark: true, eligible: true, entered: false })
-      expect(entry?.blockers.has('outside')).toBe(true)
+      expect(entry?.runningSince).not.toBeNull()
       expect(entry?.phase).toBe('showing')
       expect(entry?.remainingMs).toBe(4000)
       expect(shape()).toEqual(['fold', 'b1'])

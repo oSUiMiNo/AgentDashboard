@@ -377,9 +377,10 @@ export function TranscriptTree({
     return () => shown.disconnect()
   }, [])
   const resetManual = useCallback(() => { 控え.current.clear(); 戻す先.current = null }, [])
+  const alignedToEnd = useRef(false)
   const { layer, quiet } = useFoldReveal({
     cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
-    resetManual,
+    resetManual, placed: alignedToEnd, atEnd: 末尾に居る,
   })
   const 跳び終えた依頼 = useRef(0)
   useEffect(() => {
@@ -546,7 +547,6 @@ export function TranscriptTree({
   */
   // **1件の不具合でログを埋めないための印**（下の覗き口で使う）
   const toldTail = useRef(false)
-  const alignedToEnd = useRef(false)
   const lastHeight = useRef(-1)
   useLayoutEffect(() => {
     if (alignedToEnd.current || rows.length === 0) {

@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { cancelFiling, dueAt, limitReady, setBlocker, startFiling } from '@/lib/foldReveal'
 import { SETTLE_FRAME_LIMIT, settled } from '@/lib/tailAnchor'
 import { registerFoldViewport, scheduleNearestDeadline, type FoldChange } from '@/stores/foldScheduler'
-import { commitFoldBatch, foldEpoch, resumeTranscriptView, type FlatRow } from '@/stores/transcript'
+import { commitFoldBatch, foldEpoch, resumeTranscriptView, transcriptRows, type FlatRow } from '@/stores/transcript'
 import { useSettingsStore, type MotionQuiet } from '@/stores/settings'
 import { foldMotion, renderedRows, type RenderedRow } from './foldMotion'
 
@@ -15,6 +15,8 @@ interface Options {
   suppressed: boolean
   updateTail: () => void
   resetManual: () => void
+  placed: RefObject<boolean>
+  atEnd: RefObject<boolean>
 }
 
 interface Anchor {
@@ -50,6 +52,10 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   let disposed = false
   let outside = false
   let deferred = false
+  let fresh = true
+  let veiled = false
+  let atEnd: RefObject<boolean> | undefined
+  let returning = false
   let anchor: Anchor | undefined
   let frame = 0
   let revision = 0
@@ -66,12 +72,55 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   let spot = ''
   const current = () => foldEpoch(cardId)
   const busy = () => navigating || suppressed
-  const disabled = () => pageHidden || doc.hidden || !!box.closest('[hidden],[inert],.hidden') || box.checkVisibility?.({ visibilityProperty: true }) === false
+  const concealed = () => !!box.closest('[hidden],[inert],.hidden') || box.checkVisibility?.({ visibilityProperty: true }) === false
+  const disabled = () => pageHidden || doc.hidden || concealed()
 
   function abortFiling() {
     const now = performance.now()
     for (const e of current()?.entries.values() ?? []) cancelFiling(e, now)
     motion.cancelMotion()
+  }
+
+  function lapseFiling() {
+    const now = performance.now()
+    for (const e of current()?.entries.values() ?? []) {
+      if (e.phase !== 'filing') continue
+      cancelFiling(e, now)
+      e.remainingMs = 0
+    }
+    motion.cancelMotion()
+  }
+
+  function forgetPointer() {
+    touches.clear()
+    pointer = null
+  }
+
+  function back(change: () => void) {
+    returning = true
+    try {
+      change()
+    } finally {
+      returning = false
+    }
+  }
+
+  function settle(now = performance.now()) {
+    const r = current()
+    if (!r || concealed()) return false
+    const ids = [...r.entries].filter(([, e]) => dueAt(e) <= now).map(([id]) => id)
+    if (!ids.length) return false
+    back(() => commitFoldBatch(cardId, r.epoch, ids, 'expired'))
+    return true
+  }
+
+  function catchUp(placed: boolean) {
+    const stale = transcriptRows(cardId) !== rows
+    rendered = renderedRows(box, rows)
+    const folded = settle()
+    if (!folded && stale) back(() => resumeTranscriptView(cardId))
+    if (!placed) anchor = undefined
+    return folded || stale
   }
 
   function reset() {
@@ -85,11 +134,13 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     anchor = undefined
     navigating = false
     idleAt = Infinity
-    touches.clear()
-    pointer = null
+    forgetPointer()
     resetManual()
-    abortFiling()
-    for (const entry of current()?.entries.values() ?? []) setBlocker(entry, 'outside', true, performance.now())
+    lapseFiling()
+    const now = performance.now()
+    for (const entry of current()?.entries.values() ?? []) {
+      for (const touch of ['pointer', 'focus', 'selection'] as const) setBlocker(entry, touch, false, now)
+    }
     local?.disconnect()
     screen?.disconnect()
     local = screen = undefined
@@ -101,7 +152,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
 
   function deadline() {
     let due = Math.min(idleAt, motion.deadline())
-    if (busy()) return due
+    if (busy() || concealed()) return due
     let filing = Infinity
     for (const entry of current()?.entries.values() ?? []) {
       if (entry.phase === 'filing') filing = Math.min(filing, dueAt(entry))
@@ -113,6 +164,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
 
   function before(change: FoldChange) {
     revision = change.revision
+    if (outside && change.reason === 'expired') deferred = false
     if (outside && rows.length && (change.reason === 'append' || change.reason === 'overflow')) {
       deferred = true
       anchor = undefined
@@ -126,11 +178,11 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       cancelAnimationFrame(frame)
       return
     }
-    if (!box.clientHeight || disabled()) {
+    if (!box.clientHeight || concealed()) {
       if (change.reason === 'timeout') motion.cancelMotion()
       return
     }
-    const tail = !suppressed && box.scrollHeight - box.scrollTop - box.clientHeight <= 80
+    const tail = !suppressed && ((returning && !!atEnd?.current) || box.scrollHeight - box.scrollTop - box.clientHeight <= 80)
     if (tail && (change.reason !== 'timeout' || !motion.hasFlight())) {
       anchor = { change, tail, old: new Map(), visible: [] }
       return
@@ -156,7 +208,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     cancelAnimationFrame(frame)
     function align() {
       frame = 0
-      if (disposed || revision !== change.revision || current()?.epoch !== change.epoch || busy() || disabled()) return
+      if (disposed || revision !== change.revision || current()?.epoch !== change.epoch || busy() || concealed()) return
       if (tail) {
         if (Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop) > 1) {
           virtualizer.scrollToEnd({ behavior: 'auto' })
@@ -242,8 +294,16 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     }
   }
 
+  const shown = new Set<string>()
+
   function check(now = performance.now()) {
     if (disposed) return
+    shown.clear()
+    if (concealed()) veiled = true
+    else if (veiled) {
+      veiled = false
+      settle(now)
+    }
     const r = current()
     if (!r || !r.entries.size) {
       if (motion.deadline() !== Infinity && disabled()) motion.cancelMotion()
@@ -267,13 +327,12 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
         visible = Math.min(b.bottom, rect.bottom, innerHeight) > Math.max(b.top, rect.top, 0) &&
           Math.min(b.right, rect.right, innerWidth) > Math.max(b.left, rect.left, 0)
       }
+      if (visible) shown.add(id)
       if (entry.phase === 'held') {
         if (visible) entry.entered = true
         continue
       }
       const filing = entry.phase === 'filing'
-      setBlocker(entry, 'outside', !visible, now)
-      setBlocker(entry, 'hidden', hidden, now)
       setBlocker(entry, 'focus', own.some(row => row.box.contains(doc.activeElement)), now)
       setBlocker(entry, 'selection', own.some(row => ranges.some(range => range.intersectsNode(row.box))), now)
       setBlocker(entry, 'pointer', own.some(row => touched(row.box, pointer) || [...touches.values()].some(el => row.box.contains(el))), now)
@@ -286,7 +345,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
         if (mode() === 'lively') entering.add(main.surface)
       }
     }
-    if (cancel || (hidden && motion.deadline() !== Infinity)) abortFiling()
+    if (hidden && motion.deadline() !== Infinity) lapseFiling()
+    else if (cancel) abortFiling()
     for (const el of entering) motion.enter(el)
     if (!busy()) commitFoldBatch(cardId, r.epoch, limitReady(r.entries), 'overflow')
     scheduleNearestDeadline()
@@ -300,7 +360,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     if (now >= motion.deadline()) motion.cancelMotion()
     check(now)
     const r = current()
-    if (!r || busy()) return
+    if (!r || busy() || concealed()) return
     const due = [...r.entries].filter(([, e]) => dueAt(e) <= now)
     const done = due.filter(([, e]) => e.phase === 'filing').map(([id]) => id)
     if (done.length) {
@@ -309,17 +369,27 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     }
     const ids = due.map(([id]) => id)
     if (!ids.length) return
+    const unseen = ids.filter(id => !shown.has(id))
+    if (unseen.length) {
+      commitFoldBatch(cardId, r.epoch, unseen, 'expired')
+      return
+    }
     const duration = motion.playGather(rendered, ids, mode(), now)
     for (const [, entry] of due) startFiling(entry, now, duration)
   }
 
-  function sync(next: Options, nextQuiet: MotionQuiet) {
+  function sync(next: Options, nextQuiet: MotionQuiet): boolean {
     if (quiet !== nextQuiet) {
       quiet = nextQuiet
       abortFiling()
     }
     suppressed = next.suppressed
+    atEnd = next.atEnd
     rows = next.rows
+    if (fresh) {
+      fresh = false
+      if (catchUp(next.placed.current)) return true
+    }
     if (anchor || current()?.entries.size || rendered.length || observed.size) {
       if (current()?.entries.size) watch(true)
       rendered = renderedRows(box, rows)
@@ -332,6 +402,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       check()
       if (!current()?.entries.size && !frame) rendered = []
     }
+    return false
   }
 
   function scroll() {
@@ -351,8 +422,8 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     check()
   }
   function changeMode() { abortFiling(); check() }
-  function hide() { pageHidden = true; abortFiling(); check() }
-  function show() { pageHidden = false; observe(); check() }
+  function hide() { pageHidden = true; forgetPointer(); lapseFiling(); check() }
+  function show() { pageHidden = false; settle(); observe(); check() }
   function visibility() { if (doc.hidden) hide(); else show() }
   function update() { check() }
   function pointerChange(event: PointerEvent) {
@@ -425,12 +496,15 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     if (outside === away) return
     outside = away
     if (outside) {
-      abortFiling()
+      lapseFiling()
       check()
-    } else if (deferred) {
-      deferred = false
-      resumeTranscriptView(cardId)
-    } else check()
+      return
+    }
+    const behind = deferred
+    deferred = false
+    const folded = settle()
+    if (behind) resumeTranscriptView(cardId)
+    else if (!folded) check()
   }, { threshold: [0, .001] })
   pane?.observe(box)
   const unregister = registerFoldViewport(cardId, {
@@ -453,12 +527,13 @@ export function useFoldReveal(options: Options) {
   const quiet = useSettingsStore(s => s.settings.motion_quiet)
   const layer = useRef<HTMLDivElement>(null)
   const view = useRef<ReturnType<typeof viewport> | null>(null)
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
   useLayoutEffect(() => {
     if (!scrollRef.current || !layer.current) return
     const instance = viewport(scrollRef.current, layer.current, { cardId, virtualizer, updateTail, resetManual })
     view.current = instance
     return () => { instance.dispose(); view.current = null }
   }, [cardId, scrollRef, virtualizer, updateTail, resetManual])
-  useLayoutEffect(() => { view.current?.sync(options, quiet) })
+  useLayoutEffect(() => { if (view.current?.sync(options, quiet)) redraw() })
   return { layer, quiet }
 }

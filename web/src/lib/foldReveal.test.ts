@@ -3,6 +3,7 @@ import { cancelFiling, dueAt, held, limitReady, newFoldEpoch, reconcileReveal, r
 import { registerFoldViewport, scheduleNearestDeadline } from '@/stores/foldScheduler'
 
 function example() {
+  const clock = { now: 0 }
   const tree = { byId: new Map<string, TreeNode>(), children: new Map<string, string[]>(), reveal: newFoldEpoch(1, 10) }
   function put(id: string, node: Node, source: Source = 'stream', parent: string | null = null) {
     const next = { id, node, branch: 0, ts: 11, parent }
@@ -10,51 +11,68 @@ function example() {
     tree.byId.set(id, next)
     if (!old && parent) tree.children.set(parent, [...(tree.children.get(parent) ?? []), id])
     reconcileReveal(tree, next, old, source)
-    resolveHeld(tree)
+    resolveHeld(tree, clock.now)
     return tree.reveal.entries.get(id)
   }
-  return { tree, put, r: tree.reveal }
+  return { tree, put, r: tree.reveal, clock }
 }
 
 const thinking: Node = { kind: 'thinking', text: '検討' }
 const pending: Extract<Node, { kind: 'tool_call' }> = { kind: 'tool_call', name: 'Edit', status: 'pending', result: null, input: {}, subagent: null }
 const patch = { filePath: 'a.ts', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }
 
-it.each(['思考', '編集の差分'])('%s は、表示された時間だけ 4000 ms、収納の96msとは別に数える', kind => {
+it.each(['思考', '編集の差分'])('%s は、しまえるようになった時から 4000 ms、収納の96msとは別に数える', kind => {
   const duration = 4000
-  const { put, r } = example()
+  const { put, r, clock } = example()
+  clock.now = 1000
   const item = put('a', kind === '思考' ? thinking : pending)!
-  expect(dueAt(item)).toBe(Infinity)
   if (kind === '編集の差分') {
     expect(item.phase).toBe('held')
+    expect(dueAt(item)).toBe(Infinity)
+    clock.now = 60000
     put('a', { ...pending, result: patch, status: 'ok' })
   }
   const e = r.entries.get('a')!
+  const from = clock.now
   expect(e.remainingMs).toBe(duration)
-  setBlocker(e, 'outside', false, 60000)
-  startFiling(e, 60000 + duration - 1, 96)
+  expect(dueAt(e)).toBe(from + duration)
+  startFiling(e, from + duration - 1, 96)
   expect(e.phase).toBe('showing')
-  startFiling(e, 60000 + duration, 96)
+  startFiling(e, from + duration, 96)
   expect(e.phase).toBe('filing')
-  expect(dueAt(e)).toBeGreaterThan(60000 + duration + 95)
-  expect(dueAt(e)).toBe(60000 + duration + 96)
-  setBlocker(e, 'selection', true, 60000 + duration + 95)
+  expect(dueAt(e)).toBe(from + duration + 96)
+  setBlocker(e, 'selection', true, from + duration + 95)
   expect(e.phase).toBe('showing')
   expect(e.remainingMs).toBe(600)
 })
 
-it('停止理由がすべて消えるまで進めず、仮想化で外れても数え直さない', () => {
+it('人が触っている理由がすべて消えるまで進めず、仮想化で外れても数え直さない', () => {
   const e = example().put('a', thinking)!
-  setBlocker(e, 'outside', false, 0)
+  expect(dueAt(e)).toBe(4000)
   setBlocker(e, 'pointer', true, 1700)
-  for (const b of ['focus', 'selection', 'hidden', 'outside', 'detail'] as const) setBlocker(e, b, true, 2000)
-  for (const b of ['focus', 'selection', 'pointer', 'outside', 'detail'] as const) setBlocker(e, b, false, 7000)
+  for (const b of ['focus', 'selection', 'detail'] as const) setBlocker(e, b, true, 2000)
+  for (const b of ['focus', 'selection', 'pointer'] as const) setBlocker(e, b, false, 7000)
   expect(dueAt(e)).toBe(Infinity)
-  setBlocker(e, 'hidden', false, 10000)
+  setBlocker(e, 'detail', false, 10000)
   expect(dueAt(e)).toBe(12300)
   startFiling(e, 12300, 96)
   cancelFiling(e, 12321)
   expect(dueAt(e)).toBe(12921)
+})
+
+it('待ちの間に開いていた行は、待ちが解けても触っている間は時計が始まらない', () => {
+  const { put, r, tree } = example()
+  r.status = { kind: 'waiting_permission' }
+  const ask = { ...pending, name: 'AskUserQuestion' }
+  put('ask', ask)
+  const e = put('ask', { ...ask, status: 'ok' })!
+  setBlocker(e, 'detail', true, 100)
+  r.status = { kind: 'working' }
+  resolveHeld(tree, 500)
+  expect(e.phase).toBe('showing')
+  expect(dueAt(e)).toBe(Infinity)
+  setBlocker(e, 'detail', false, 9000)
+  expect(dueAt(e)).toBe(13000)
 })
 
 it('裏で20件完了、直近4件と読んでいるものと待ちだけを残す', () => {
