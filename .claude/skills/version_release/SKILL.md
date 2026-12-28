@@ -65,7 +65,8 @@ git -C /home/osuim/Dev/AgentDashboard status --short -- server/ web/
 - 決まり（`CHANGELOG.md` の冒頭）：実装の言葉ではなく「触って何が変わるか」を書く。**前の版へ戻せるか**（記録の形＝DB の表を変えたか）を必ず書く。文書・テスト・改善案だけのコミットは書かない
 - `（触って何が変わるかを1文で）`・`<!-- 実装語 -->` を残さない（`changelog-set` が断る）
 
-### 2-4. 署名行と E2E
+### 2-4. 署名行と E2E、Mac と Windows の組み立て
+- **Mac と Windows の組み立ては、門1では試されない**（門1は Linux だけ。落ちるのはタグを押した後の GitHub の Release で、リリースが作られない）。作業役を起こす前に、`git -C /home/osuim/Dev/AgentDashboard diff v<前の版>..<HEAD> -- server | grep -E '^\+' | grep -E 'os::unix|PermissionsExt|ExitStatusExt|symlink'` を流し、出た行が `#[cfg(unix)]` の中にあるかを見る。大文字と小文字だけが違うファイル名は、`web/src/fileNames.test.ts` が門1で止める
 - 署名行：作業役が作るコミットの末尾に付ける。作業役はローワーカなので `Claude Haiku 5.5 <noreply@anthropic.com>`
 - E2E：門1（`make ci`）は E2E を流さない。配る差分が `web/` を触っているなら、呼び出し側がイシューの作業の中で E2E を流したか（流した spec と結果）を書く。流していなければ「流していない」と書く。作業役は報告に写すだけ
 
