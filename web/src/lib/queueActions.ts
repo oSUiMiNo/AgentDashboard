@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { CardId } from '@/lib/protocol'
-import { requestQueueFill } from '@/lib/composerBridge'
+import { requestQueueFill, type QueuedImages } from '@/lib/composerBridge'
 import { sendTerminalKey } from '@/lib/terminalBridge'
 import { onQueuedChange, queuedItems, takenQueuedIds } from '@/stores/transcript'
 
@@ -57,7 +57,7 @@ function begin(
   kind: QueueOpKind,
   press: () => boolean,
   timeoutMessage: string,
-  onGone: (texts: readonly string[]) => void,
+  onGone: (texts: readonly string[], images: QueuedImages) => void,
 ): void {
   if (running.has(cardId)) {
     return
@@ -68,6 +68,7 @@ function begin(
   }
   const ids = items.map((item) => item.id)
   const texts = items.map((item) => item.text)
+  const images = items.map((item) => item.images)
   if (!press()) {
     publish(cardId, { busy: null, error: NO_TERMINAL_MESSAGE })
     return
@@ -81,7 +82,7 @@ function begin(
       return
     }
     settle(cardId, IDLE)
-    onGone(texts)
+    onGone(texts, images)
   })
   const timer = setTimeout(() => {
     settle(cardId, { busy: null, error: timeoutMessage })
@@ -96,8 +97,9 @@ export function cancelQueuedToComposer(cardId: CardId): void {
     'cancel',
     () => sendTerminalKey(cardId, 'up') !== false,
     CANCEL_TIMEOUT_MESSAGE,
-    (texts) => {
-      requestQueueFill(cardId, texts)
+    (texts, images) => {
+      if (images.some((one) => one && one.length > 0)) requestQueueFill(cardId, texts, images)
+      else requestQueueFill(cardId, texts)
     },
   )
 }

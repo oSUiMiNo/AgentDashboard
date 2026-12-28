@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { BODY_FOLD_GRACE_LINES } from '../src/lib/markdown'
 import {
   archiveAll,
+  命令を送る,
   dequeue,
   enqueue,
   FIXTURES,
@@ -1440,11 +1441,10 @@ test('遡っている最中に履歴が増えても、引き戻されない', as
   await expect(status).toHaveAttribute('data-at-end', 'false')
   const before = Number(await status.getAttribute('data-row-count'))
 
-  // **構造化ビューを見たまま**追記する。入力欄はタブの外に常設されているので、
-  // ターミナルへ切り替えずに擬似 claude へ命令を送れる（切り替えると、隠れている間の
+  // **構造化ビューを見たまま**追記する（ターミナルへ切り替えると、隠れている間の
   // 追記になって「引き戻されるか」を確かめられない）
-  await page.getByTestId('composer-input').fill(`jsonl ${FIXTURES}/v2.1.220/basic-tools/session.jsonl`)
-  await page.keyboard.press('Control+Enter')
+  const [card] = (await (await page.request.get('/api/sessions')).json()) as { card_id: string }[]
+  await 命令を送る(page, card!.card_id, `jsonl ${FIXTURES}/v2.1.220/basic-tools/session.jsonl`)
 
   await expect
     .poll(async () => Number(await status.getAttribute('data-row-count')), {

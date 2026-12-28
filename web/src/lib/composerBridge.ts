@@ -1,13 +1,19 @@
-import type { CardId } from '@/lib/protocol'
+import type { CardId, QueuedImage } from '@/lib/protocol'
 import { sameSentText } from '@/lib/sentText'
+import type { SentEcho } from '@/stores/sentEcho'
 
 export interface ComposerHandle {
   /** 裏の画面に残してある入力欄か（`lib/pjtTabScope`） */
   parked?: () => boolean
   restoreOnEsc: () => boolean
-  appendQueued: (texts: readonly string[]) => void
+  appendQueued: (texts: readonly string[], images?: QueuedImages) => void
+  /** 届いていない控えを入力欄へ戻す */
+  restoreSent?: (echo: SentEcho) => void
   restoreRewound: (text: string) => boolean
 }
+
+/** 待ちの文ごとの絵。並びは文と同じ */
+export type QueuedImages = readonly (readonly QueuedImage[] | undefined)[]
 
 const handles = new Map<CardId, Set<ComposerHandle>>()
 
@@ -30,16 +36,16 @@ export function markComposerRestored(cardId: CardId, text: string, images = 0): 
   restoredMarks.set(cardId, fresh)
 }
 
-function takeUnrestored(cardId: CardId, texts: readonly string[]): string[] {
+function takeUnrestored(cardId: CardId, texts: readonly string[]): number[] {
   const now = Date.now()
   const marks = (restoredMarks.get(cardId) ?? []).filter((mark) => now - mark.at < RESTORED_MARK_MS)
-  const rest: string[] = []
-  for (const text of texts) {
+  const rest: number[] = []
+  for (const [index, text] of texts.entries()) {
     const at = marks.findIndex((mark) => sameSentText(normalized(text), mark.text))
     if (at >= 0) {
       marks.splice(at, 1)
     } else {
-      rest.push(text)
+      rest.push(index)
     }
   }
   if (marks.length === 0) {
@@ -92,6 +98,7 @@ export function requestEscRestore(cardId: CardId): boolean {
 export function requestQueueFill(
   cardId: CardId,
   texts: readonly string[],
+  images?: QueuedImages,
 ): boolean {
   const set = handles.get(cardId)
   if (!set || set.size === 0) {
@@ -101,8 +108,19 @@ export function requestQueueFill(
   if (rest.length === 0) {
     return true
   }
-  shownFirst(set)[0]?.appendQueued(rest)
+  const handle = shownFirst(set)[0]
+  const kept = rest.map((index) => texts[index]!)
+  if (images?.some((one) => one && one.length > 0)) {
+    handle?.appendQueued(kept, rest.map((index) => images[index]))
+  } else {
+    handle?.appendQueued(kept)
+  }
   return true
+}
+
+export function requestSentRestore(cardId: CardId, echo: SentEcho): void {
+  const set = handles.get(cardId)
+  if (set) shownFirst(set)[0]?.restoreSent?.(echo)
 }
 
 export type RewoundTextResult = 'restored' | 'in_use' | 'no_composer'

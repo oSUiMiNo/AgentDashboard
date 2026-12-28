@@ -877,7 +877,11 @@ fn main() {
         if !pending_images.is_empty() {
             image_turns += 1;
             let images = std::mem::take(&mut pending_images);
-            append_image_turn(&injected, line, &images, image_turns);
+            // 本物の記録は、貼った場所がパスではなく `[Image #N]` のチップになる
+            let text = images.iter().fold(line.to_string(), |text, (number, path)| {
+                text.replace(path.as_str(), &format!("[Image #{number}]"))
+            });
+            append_image_turn(&injected, &text, &images, image_turns);
             // **書いただけでは読まれない。** 本物はターンの終わりにフックを撃ち、
             // それがセッションホストに履歴を読ませる契機になる（初期実装§5）。
             // ここを省くと「ファイルには在るのに画面に出ない」形で E2E だけが落ちる
