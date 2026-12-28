@@ -154,6 +154,11 @@ const TEXTS: Record<string, string> = {
   '\u25CF Ctrl+Alt+K to reference files or lines in your input': 'Ctrl+Alt+K で、入力欄からファイルや行を指せます',
   '\u26A0 No code restore': '\u26A0 コードは戻せません',
   'Agent MCPs': 'エージェントの MCP',
+  Shells: 'コマンド',
+  'Background agents': 'サブエージェント',
+  shell: 'コマンド',
+  Output: '出力',
+  'No output yet': 'まだ出力がありません',
 }
 
 const PATTERNS: [RegExp, string][] = [
@@ -206,6 +211,11 @@ const PATTERNS: [RegExp, string][] = [
   [/([\d.]+[KM]?) installs$/u, '入れた人 $1'],
   [/^(\d+) tools$/u, '道具 $1個'],
   [/^Earlier in this session \((\d+)\)$/u, 'この会話の前の作業 $1件'],
+  [/^(\d+) background tasks?$/u, '動いている作業 $1件'],
+  [/^running\b/u, '動いています'],
+  [/^(?:completed|done)\b/u, '終わりました'],
+  [/^failed\b/u, '失敗しました'],
+  [/^(?:killed|stopped)\b/u, '止めました'],
 ]
 
 export function wordsOf(text: string): string {
@@ -215,6 +225,8 @@ export function wordsOf(text: string): string {
 
 const PAIR_NAMES: Record<string, string> = {
   Status: 'いまの状態',
+  Runtime: '動いている時間',
+  Command: 'コマンド',
   Extension: '拡張機能',
   'By default': 'いつも使うか',
 }

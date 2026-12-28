@@ -131,6 +131,7 @@ const ACTION_LABELS: Record<string, string> = {
   sort: '並べ替える',
   add: '足す',
   copy: 'コピー',
+  stop: '止める',
   fork: '会話を分ける',
   browse: '前の質問を見る',
   'clear history': '質問の履歴を消す',
@@ -454,6 +455,11 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
       continue
     }
     const label = ACTION_LABELS[does.toLowerCase()] ?? does
+    if (lower === 'enter/space' && does === 'close') continue
+    if (keys === '←' && does === 'go back') {
+      actions.push({ key: 'left', keyLabel: '←', label, stays: true })
+      continue
+    }
     if (/^[↑↓←→/]+$/u.test(keys) || lower === 'tab/arrow keys') {
       if (keys === '←/→' && (does === 'adjust' || does.startsWith('switch')) && !adjustRow) {
         adjust = { label: does === 'adjust' ? '左右で調整' : 'タブを切り替え' }

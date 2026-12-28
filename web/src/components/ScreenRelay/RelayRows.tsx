@@ -319,6 +319,12 @@ function EntryBlock({
   )
 }
 
+function leadOf(lines: readonly string[]): number {
+  const blank = lines.findIndex((line, at) => at > 0 && line.trim() === '')
+  if (blank < 0 || !isPlainText(lines.slice(0, blank)) || pairsOf(lines) !== null) return 0
+  return pairsOf(lines.slice(blank + 1)) === null ? 0 : blank + 1
+}
+
 export function RelayBlocks({
   blocks,
   screen,
@@ -351,12 +357,15 @@ export function RelayBlocks({
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
     const qr = qrOf(lines)
     if (qr) return <RelayQr key={index} rows={qr} />
-    const table = pairsOf(lines)
+    const lead = leadOf(lines)
+    const table = pairsOf(lines.slice(lead))
     if (table) {
+      const from = block.start + lead
       return (
         <Fragment key={index}>
-          <RelayPairs pairs={table.pairs} screen={screen} styled={styled} start={block.start} />
-          <RelayNotes screen={screen} styled={styled} start={block.start + table.rest} end={block.end} />
+          {lead > 0 && <RelayNotes screen={screen} styled={styled} start={block.start} end={from} />}
+          <RelayPairs pairs={table.pairs} screen={screen} styled={styled} start={from} />
+          <RelayNotes screen={screen} styled={styled} start={from + table.rest} end={block.end} />
         </Fragment>
       )
     }

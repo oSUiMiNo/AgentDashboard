@@ -1,0 +1,29 @@
+import { render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { beforeEach, expect, it } from 'vitest'
+import { resetDockKeys } from '@/lib/dockKeys'
+import { LivePanel } from './RelayPanel'
+
+function cardOf(name: string) {
+  const all = readFileSync(resolve(__dirname, `../../../../fixtures/v2.1.358/screens/${name}.txt`), 'utf8')
+  const text = all.split(/^─{40,}\n/mu).at(-1)!
+  render(<LivePanel cardId="c" relay={{ text, requested_at: 1, rev: 1, decides: true }} />)
+  return screen.getByTestId('screen-relay')
+}
+
+beforeEach(() => resetDockKeys())
+
+it('裏で動いている作業の一覧は、端末の英語を残さず、止めるボタンを出す', () => {
+  const card = cardOf('tasks-running')
+  expect(card).toHaveTextContent('動いている作業 2件')
+  expect(card.textContent).not.toMatch(/background tasks|Shells|Background agents|running|stop/u)
+  expect(within(card).getByRole('button', { name: /止める/u })).toBeInTheDocument()
+})
+
+it('作業を1つ開いた窓は、項目と値に分け、一覧へ戻るボタンを出す', () => {
+  const card = cardOf('tasks-detail')
+  expect([...card.querySelectorAll('dt')].map((name) => name.textContent)).toEqual(['いまの状態', '動いている時間', 'コマンド'])
+  expect(card.textContent).not.toMatch(/Output|No output yet|enter\/space/u)
+  expect(within(card).getByRole('button', { name: /戻る/u })).toBeInTheDocument()
+})
