@@ -127,7 +127,7 @@ export function originLabel(origin: MessageOrigin): string {
     case 'subagent_prompt':
       return 'サブエージェントへの指示'
     case 'interrupted':
-      return '中断（人が止めた印）'
+      return '中断'
     case 'other':
       return OTHER_LABELS[origin.name] ?? origin.name
     default:

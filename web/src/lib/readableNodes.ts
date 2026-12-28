@@ -84,12 +84,20 @@ function shellOf(item: TreeNode): TreeNode | null {
   }
 }
 
+const STOPPED: Record<string, string> = {
+  '[Request interrupted by user]': 'あなたが返事を止めました',
+  '[Request interrupted by user for tool use]': 'あなたがツールの実行を止めました',
+}
+
 function withoutMarks(item: TreeNode): TreeNode {
   const shell = shellOf(item)
   if (shell) {
     return shell
   }
   const node = item.node
+  if (node.kind === 'user_message' && node.origin?.kind === 'interrupted') {
+    return { ...item, node: { ...node, text: STOPPED[node.text.trim()] ?? node.text } }
+  }
   if (node.kind !== 'user_message' && node.kind !== 'queued_message') {
     return item
   }

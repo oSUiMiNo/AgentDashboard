@@ -88,6 +88,15 @@ describe('readableNodes', () => {
     expect(readableNodes(貼った)).toEqual(貼った)
   })
 
+  it('止めた印は、端末の英語の定型文でなく、自分が何を止めたかの文にする。同じ字を人が打った文はそのまま', () => {
+    const 止めた = (text: string) =>
+      readableNodes([at({ kind: 'user_message', text, origin: { kind: 'interrupted' } })])[0].node
+    expect(止めた('[Request interrupted by user]')).toMatchObject({ text: 'あなたが返事を止めました' })
+    expect(止めた('[Request interrupted by user for tool use]')).toMatchObject({ text: 'あなたがツールの実行を止めました' })
+    const 打った = [at({ kind: 'user_message', text: '[Request interrupted by user]', origin: { kind: 'human' } })]
+    expect(readableNodes(打った)).toEqual(打った)
+  })
+
   it('サブエージェントの報告は、ふつうの返答として読ませる', () => {
     expect(readableNodes([at(報告({ message: '終わりました' }))])).toEqual([
       at({ kind: 'assistant_text', text: '終わりました' }),
