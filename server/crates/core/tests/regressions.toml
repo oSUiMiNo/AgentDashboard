@@ -3854,7 +3854,7 @@ behavior    = "人が打っていない吹き出しに題（サブエージェ�
 gate        = "unit"
 tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "サブエージェントの報告は、どの作業の報告かを名札に出す" }]
 breaks_when = "TranscriptRow.tsx の origin-label の font-bold を font-medium へ戻す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4770,6 +4770,7 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す" },
 ]
 breaks_when = "TranscriptRow.tsx の queuedImageItemsOf が、いつも空を返すようにする"
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -5455,6 +5456,14 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "送った指示がまだ読まれていないとき、吹き出しの地を、読まれた後の青より暗い青にし、灰色には寄せない"
+gate        = "unit"
+tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.queued.test.tsx", name = "待機中の地は、読まれた後の青より暗い青で、灰色には寄せない" }]
+breaks_when = "index.css の待機中の吹き出しの --bubble-ground の倍率を、前の灰色（l * 1.02・c * 0.24）へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送った直後に Esc を押したとき、入力欄が空なら送った本文が入力欄へ戻り、打ち直した字があれば上書きしない"
 gate        = "e2e"
 tests       = [
@@ -5728,7 +5737,7 @@ behavior    = "青い吹き出しの中にスラッシュコマンドがある�
 gate        = "unit"
 tests       = [{ file = "web/src/index.css.test.ts", name = "シアンそのものより暗く、色味を落とした色で描く" }]
 breaks_when = "index.css の .slash-command の color を #3dd9e6 へ戻す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "止まっていて入力待ちのはずのセッションがが停滞ステータスになっている"
