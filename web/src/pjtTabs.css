@@ -54,6 +54,8 @@
   padding: 8px 0 8px 4px;
   overflow-y: auto;
   list-style: none;
+  /* 選んだ行を見せる時に、端のぼかしの下へ入れない */
+  scroll-padding-block: var(--edge-y, 32px);
 }
 .pjt-section + .pjt-section {
   margin-top: 6px;

@@ -301,6 +301,27 @@ test.describe('左の列', () => {
     await expect(列の区切り(page, '列の先').getByTestId('pjt-tab')).toHaveCount(2)
   })
 
+  test('画面を開いた時、選んでいる行は端のぼかしに掛からない位置に出る', async ({ page }) => {
+    const 組: { id: string; box: Locator }[] = []
+    for (let i = 0; i < 12; i += 1) 組.push(await 枠(page, `col-reveal-${i}`))
+    const 相手 = 行(page.getByTestId('pjt-tabs'), 'col-reveal-3').first()
+    await 相手.locator('.pjt-tab-main').click()
+    await expect(相手).toHaveAttribute('data-selected', 'true')
+
+    await page.setViewportSize({ width: 1280, height: 360 })
+    await page.reload()
+    await expect(相手).toHaveAttribute('data-selected', 'true')
+    const 列 = page.locator('.pjt-list')
+    await expect.poll(() => 列.evaluate((e) => e.scrollTop)).toBeGreaterThan(0)
+    await expect
+      .poll(async () => {
+        const 枠の下 = await 列.evaluate((e) => e.getBoundingClientRect().bottom)
+        const 行の下 = await 相手.evaluate((e) => e.getBoundingClientRect().bottom)
+        return 枠の下 - 行の下
+      })
+      .toBeGreaterThanOrEqual(31)
+  })
+
   test('見出しを掴んで順を変えると、一覧も同じ順になる', async ({ page }) => {
     const a = await 枠(page, 'col-order-a')
     await グループを作る(page, '上の組', [a.id])
