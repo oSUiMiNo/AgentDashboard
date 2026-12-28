@@ -2,13 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   arrange,
   HARNESS_GROUP_NAME,
-  layoutOf,
-  moveToGroup,
-  reorderGroups,
-  reorderWithin,
   suggestByFolder,
 } from '@/lib/projectGroups'
-import type { ProjectGroupView, ProjectView } from '@/lib/protocol'
+import type { ProjectGroupView } from '@/lib/protocol'
 
 const group = (id: string, position: number): ProjectGroupView => ({ id, name: id, position })
 
@@ -45,25 +41,6 @@ describe('arrange', () => {
 
   it('ハーネスの枠も未登録のフォルダも無ければ、その区切りは出さない', () => {
     expect(shape(arrange([{ key: 'a', projectId: 'a' }], []))).toEqual([['ungrouped', ['a']]])
-  })
-})
-
-describe('layoutOf', () => {
-  it('設定フォルダを除き、全部の PJT を1回ずつ並べる', () => {
-    const project = (id: string, group_id?: string, kind: 'project' | 'harness' = 'project') =>
-      ({ id, host: 'local', path: `/${id}`, created_at: 0, position: 0, kind, group_id }) as ProjectView
-    expect(
-      layoutOf(
-        [project('a', 'g'), project('h', undefined, 'harness'), project('b')],
-        [group('g', 0), group('空', 1)],
-      ),
-    ).toEqual({
-      groups: [
-        { id: 'g', project_ids: ['a'] },
-        { id: '空', project_ids: [] },
-      ],
-      ungrouped: ['b'],
-    })
   })
 })
 
@@ -136,6 +113,20 @@ describe('suggestByFolder', () => {
     ])
   })
 
+  it('固定の見出しと同じ名前のフォルダは、番号を付ける', () => {
+    const projects = [
+      at('/w/グループなし/1'),
+      at('/w/グループなし/2'),
+      at('/w/未登録のフォルダ/1'),
+      at('/w/未登録のフォルダ/2'),
+      ...others,
+    ]
+    expect(suggestByFolder(projects).map((each) => each.name)).toEqual([
+      'グループなし 2',
+      '未登録のフォルダ 2',
+    ])
+  })
+
   it('設定フォルダは分けず、母数にも数えない。固定のグループの名前は使わない', () => {
     const projects = [
       at('/w/ハーネス/1'),
@@ -160,35 +151,5 @@ describe('suggestByFolder', () => {
     expect(suggestByFolder(projects).map((each) => [each.name, each.projects.length])).toEqual([
       ['dev', 2],
     ])
-  })
-})
-
-describe('配置の組み替え', () => {
-  const layout = {
-    groups: [
-      { id: 'g1', project_ids: ['a', 'b', 'c'] },
-      { id: 'g2', project_ids: ['d'] },
-    ],
-    ungrouped: ['e', 'f'],
-  }
-
-  it('移した先の末尾へ入れる（グループなしも）', () => {
-    expect(moveToGroup(layout, ['a', 'e'], 'g2')).toEqual({
-      groups: [
-        { id: 'g1', project_ids: ['b', 'c'] },
-        { id: 'g2', project_ids: ['d', 'a', 'e'] },
-      ],
-      ungrouped: ['f'],
-    })
-    expect(moveToGroup(layout, ['d'], null).ungrouped).toEqual(['e', 'f', 'd'])
-  })
-
-  it('区切りの中の並び替えは、隠れている枠の位置を動かさない', () => {
-    expect(reorderWithin(layout, 'g1', ['c', 'a']).groups[0].project_ids).toEqual(['c', 'b', 'a'])
-    expect(reorderWithin(layout, null, ['f', 'e']).ungrouped).toEqual(['f', 'e'])
-  })
-
-  it('グループの順を入れ替える', () => {
-    expect(reorderGroups(layout, ['g2', 'g1']).groups.map((group) => group.id)).toEqual(['g2', 'g1'])
   })
 })

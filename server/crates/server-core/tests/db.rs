@@ -2451,7 +2451,7 @@ async fn グループは末尾に作られ_並べ直すと枠の順が通しで�
         let a = 枠を足す(db_, "/dev/a").await;
         let b = 枠を足す(db_, "/dev/b").await;
         let c = 枠を足す(db_, "/dev/c").await;
-        let d = 枠を足す(db_, "/dev/d").await;
+        枠を足す(db_, "/dev/d").await;
         let 仕事 = グループを作る(db_, "仕事", &[a, b]).await;
         let 遊び = グループを作る(db_, "  遊び ", &[b, c]).await;
 
@@ -2479,26 +2479,29 @@ async fn グループは末尾に作られ_並べ直すと枠の順が通しで�
         );
         assert_eq!(group_of("/dev/d"), None);
 
-        db::project_groups::apply_layout(
-            db_,
-            db::LOCAL_ACCOUNT_ID,
-            &db::project_groups::Layout {
-                groups: vec![
-                    db::project_groups::LayoutGroup {
-                        id: 遊び,
-                        project_ids: vec![c, a],
-                    },
-                    db::project_groups::LayoutGroup {
-                        id: 仕事,
-                        project_ids: vec![],
-                    },
-                ],
-                ungrouped: vec![d, b],
+        // 仕事には a、遊びには b・c、グループなしに d
+        for op in [
+            db::project_groups::LayoutOp::Groups {
+                group_ids: vec![遊び, 仕事],
             },
-        )
-        .await
-        .expect("書けること")
-        .expect("断られないこと");
+            db::project_groups::LayoutOp::Move {
+                project_ids: vec![a],
+                group_id: Some(遊び),
+            },
+            db::project_groups::LayoutOp::Move {
+                project_ids: vec![b],
+                group_id: None,
+            },
+            db::project_groups::LayoutOp::Order {
+                group_id: Some(遊び),
+                project_ids: vec![a, c],
+            },
+        ] {
+            db::project_groups::apply_layout(db_, db::LOCAL_ACCOUNT_ID, &op)
+                .await
+                .expect("書けること")
+                .expect("断られないこと");
+        }
 
         let (groups, projects) = グループの姿(db_).await;
         assert_eq!(
@@ -2515,8 +2518,8 @@ async fn グループは末尾に作られ_並べ直すと枠の順が通しで�
         assert_eq!(
             placed,
             vec![
-                ("/dev/c", 0, Some("遊び")),
-                ("/dev/a", 1, Some("遊び")),
+                ("/dev/a", 0, Some("遊び")),
+                ("/dev/c", 1, Some("遊び")),
                 ("/dev/d", 2, None),
                 ("/dev/b", 3, None),
             ],
@@ -2538,8 +2541,8 @@ async fn グループは末尾に作られ_並べ直すと枠の順が通しで�
 }
 
 #[tokio::test]
-async fn 欠けや重複や知らないものを含む並べ直しは_1つも書かない() {
-    use db::project_groups::{GroupRefusal, Layout, LayoutGroup};
+async fn 重複や知らないものを含む操作は_1つも書かない() {
+    use db::project_groups::{GroupRefusal, LayoutOp};
 
     for backend in common::backends("group-refuse").await {
         let db_ = &backend.db;
@@ -2560,64 +2563,50 @@ async fn 欠けや重複や知らないものを含む並べ直しは_1つも書
         let 二 = グループを作る(db_, "二", &[]).await;
         let before = グループの姿(db_).await;
 
-        let group = |id, project_ids: &[uuid::Uuid]| LayoutGroup {
-            id,
-            project_ids: project_ids.to_vec(),
+        let moving = |project_ids: Vec<uuid::Uuid>| LayoutOp::Move {
+            project_ids,
+            group_id: Some(二),
         };
         let unknown = uuid::Uuid::new_v4();
-        // どの並びも、正しい部分は今と違う形にしてある（途中まで書けば姿が変わる）
-        let cases: Vec<(&str, Vec<LayoutGroup>, Vec<uuid::Uuid>, GroupRefusal)> = vec![
+        // どの操作も、正しい部分は今と違う形にしてある（途中まで書けば姿が変わる）
+        for (what, op, expected) in [
             (
-                "グループが欠けている",
-                vec![group(二, &[b, a])],
-                vec![],
-                GroupRefusal::Incomplete,
-            ),
-            (
-                "枠が欠けている",
-                vec![group(二, &[b]), group(一, &[])],
-                vec![],
-                GroupRefusal::Incomplete,
-            ),
-            (
-                "枠が2回",
-                vec![group(二, &[b, a]), group(一, &[a])],
-                vec![],
-                GroupRefusal::Duplicate(a),
-            ),
-            (
-                "グループが2回",
-                vec![group(二, &[b, a]), group(二, &[]), group(一, &[])],
-                vec![],
-                GroupRefusal::Duplicate(二),
-            ),
-            (
-                "知らないグループ",
-                vec![group(二, &[b, a]), group(一, &[]), group(unknown, &[])],
-                vec![],
+                "知らない移し先",
+                LayoutOp::Move {
+                    project_ids: vec![b],
+                    group_id: Some(unknown),
+                },
                 GroupRefusal::Unknown,
             ),
             (
                 "知らない枠",
-                vec![group(二, &[b, a]), group(一, &[])],
-                vec![unknown],
+                moving(vec![b, unknown]),
+                GroupRefusal::Unknown,
+            ),
+            ("枠が2回", moving(vec![b, b]), GroupRefusal::Duplicate(b)),
+            (
+                "設定フォルダ",
+                moving(vec![b, harness]),
+                GroupRefusal::Harness(harness),
+            ),
+            (
+                "知らないグループ",
+                LayoutOp::Groups {
+                    group_ids: vec![二, 一, unknown],
+                },
                 GroupRefusal::Unknown,
             ),
             (
-                "設定フォルダ",
-                vec![group(二, &[b, a]), group(一, &[])],
-                vec![harness],
-                GroupRefusal::Harness(harness),
+                "グループが2回",
+                LayoutOp::Groups {
+                    group_ids: vec![二, 二],
+                },
+                GroupRefusal::Duplicate(二),
             ),
-        ];
-        for (what, groups, ungrouped, expected) in cases {
-            let refused = db::project_groups::apply_layout(
-                db_,
-                db::LOCAL_ACCOUNT_ID,
-                &Layout { groups, ungrouped },
-            )
-            .await
-            .expect("読めること");
+        ] {
+            let refused = db::project_groups::apply_layout(db_, db::LOCAL_ACCOUNT_ID, &op)
+                .await
+                .expect("読めること");
             assert_eq!(refused, Err(expected), "[{}] {what}", backend.name);
             assert_eq!(
                 グループの姿(db_).await,
@@ -2660,11 +2649,11 @@ async fn 欠けや重複や知らないものを含む並べ直しは_1つも書
         let reserved = db::project_groups::create(db_, db::LOCAL_ACCOUNT_ID, " ハーネス ", &[b], 1)
             .await
             .expect("読めること");
-        assert_eq!(reserved, Err(GroupRefusal::ReservedName));
-        let reserved = db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 二, "ハーネス")
+        assert_eq!(reserved, Err(GroupRefusal::ReservedName("ハーネス")));
+        let reserved = db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 二, "グループなし")
             .await
             .expect("読めること");
-        assert_eq!(reserved, Err(GroupRefusal::ReservedName));
+        assert_eq!(reserved, Err(GroupRefusal::ReservedName("グループなし")));
         assert_eq!(グループの姿(db_).await, before, "[{}]", backend.name);
         db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 一, "一")
             .await
@@ -2687,7 +2676,7 @@ async fn 並べ直しが書いている途中で落ちても_半分だけは残�
         let db_ = &backend.db;
         let a = 枠を足す(db_, "/dev/a").await;
         let b = 枠を足す(db_, "/dev/b").await;
-        let 一 = グループを作る(db_, "一", &[]).await;
+        グループを作る(db_, "一", &[]).await;
         let 二 = グループを作る(db_, "二", &[]).await;
         let before = グループの姿(db_).await;
         db_.execute_unprepared(
@@ -2697,22 +2686,13 @@ async fn 並べ直しが書いている途中で落ちても_半分だけは残�
         .await
         .expect("仕掛けを置けること");
 
-        // グループの順と /dev/a を書いた後、/dev/b で落ちる
+        // /dev/a を書いた後、/dev/b で落ちる
         let outcome = db::project_groups::apply_layout(
             db_,
             db::LOCAL_ACCOUNT_ID,
-            &db::project_groups::Layout {
-                groups: vec![
-                    db::project_groups::LayoutGroup {
-                        id: 二,
-                        project_ids: vec![a, b],
-                    },
-                    db::project_groups::LayoutGroup {
-                        id: 一,
-                        project_ids: vec![],
-                    },
-                ],
-                ungrouped: vec![],
+            &db::project_groups::LayoutOp::Move {
+                project_ids: vec![a, b],
+                group_id: Some(二),
             },
         )
         .await;

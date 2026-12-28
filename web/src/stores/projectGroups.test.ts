@@ -5,9 +5,11 @@ import {
   clearProjectGroups,
   createPjtGroup,
   getPjtGroups,
+  movePjts,
+  orderPjtGroups,
+  orderPjts,
   removePjtGroup,
   renamePjtGroup,
-  savePjtLayout,
 } from '@/stores/projectGroups'
 import { clearProjects, getProjects, loadProjects, upsertProjects } from '@/stores/projects'
 import { clearSessions, getProjectGroups } from '@/stores/sessions'
@@ -105,14 +107,68 @@ describe('グループのストア', () => {
     applyProjectGroups([group('g', 0)])
     expect(await createPjtGroup('仕事', ['a'])).toBe('「仕事」という名前のグループはもうあります')
     expect(await renamePjtGroup('g', '本業')).toBeNull()
-    expect(await savePjtLayout({ groups: [{ id: 'g', project_ids: [] }], ungrouped: ['a'] })).toBeNull()
+    expect(await movePjts(['a'], null)).toBeNull()
+    expect(await orderPjts('g', ['b', 'a'])).toBeNull()
+    expect(await orderPjtGroups(['g'])).toBeNull()
     expect(await removePjtGroup('g')).toBeNull()
     expect(getPjtGroups()).toEqual([group('g', 0)])
     expect(calls).toEqual([
       ['POST', '/api/project-groups', { name: '仕事', project_ids: ['a'] }],
       ['PUT', '/api/project-groups/g', { name: '本業' }],
-      ['PUT', '/api/projects/layout', { groups: [{ id: 'g', project_ids: [] }], ungrouped: ['a'] }],
+      ['PUT', '/api/projects/layout', { op: 'move', project_ids: ['a'], group_id: null }],
+      ['PUT', '/api/projects/layout', { op: 'order', group_id: 'g', project_ids: ['b', 'a'] }],
+      ['PUT', '/api/projects/layout', { op: 'groups', group_ids: ['g'] }],
       ['DELETE', '/api/project-groups/g', undefined],
     ])
+  })
+
+  it('並びの操作は前の返事を待ってから次を送り、断られても次は送る', async () => {
+    const sent: string[] = []
+    const answers: ((response: unknown) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((resolve) => {
+            sent.push(JSON.parse(String(init.body)).op)
+            answers.push(resolve)
+          }),
+      ),
+    )
+    const results = [movePjts(['a'], 'g'), orderPjts('g', ['a']), orderPjtGroups(['g'])]
+    await vi.waitFor(() => expect(sent).toEqual(['move']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent).toEqual(['move'])
+
+    answers[0]({ ok: false, text: async () => '断り' })
+    await vi.waitFor(() => expect(sent).toEqual(['move', 'order']))
+    answers[1]({ ok: true })
+    await vi.waitFor(() => expect(sent).toEqual(['move', 'order', 'groups']))
+    answers[2]({ ok: true })
+    expect(await Promise.all(results)).toEqual(['断り', null, null])
+  })
+
+  it('返事が来ないまま時間が切れたら、断りにして次を送る', async () => {
+    const giveUp: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      giveUp.push(new AbortController())
+      return giveUp.at(-1)!.signal
+    })
+    const fetch = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((resolve, reject) => {
+          init.signal!.addEventListener('abort', () => reject(new Error('timeout')))
+          if (giveUp.length > 1) resolve({ ok: true })
+        }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    const stuck = movePjts(['a'], 'g')
+    const after = orderPjtGroups(['g'])
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    giveUp[0].abort()
+    expect(await stuck).toBe('並べ替えを保存できませんでした')
+    expect(await after).toBeNull()
+    expect(timeout.mock.calls).toEqual([[10_000], [10_000]])
+    timeout.mockRestore()
   })
 })

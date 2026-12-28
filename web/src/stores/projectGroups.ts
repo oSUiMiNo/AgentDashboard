@@ -13,7 +13,6 @@
 
 import { useSyncExternalStore } from 'react'
 import type { ProjectGroupView } from '@/lib/protocol'
-import type { ProjectLayout } from '@/lib/projectGroups'
 
 let groups: ProjectGroupView[] = []
 const listeners = new Set<() => void>()
@@ -32,6 +31,7 @@ export function applyProjectGroups(list: readonly ProjectGroupView[]) {
 
 /** テストの後始末用。 */
 export function clearProjectGroups() {
+  layoutQueue = Promise.resolve()
   applyProjectGroups([])
 }
 
@@ -77,10 +77,12 @@ async function send(
   url: string,
   body: unknown,
   failed: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   try {
     const response = await fetch(url, {
       method,
+      signal,
       ...(body === undefined
         ? {}
         : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
@@ -116,12 +118,45 @@ export function removePjtGroup(id: string): Promise<string | null> {
   return send('DELETE', `/api/project-groups/${id}`, undefined, 'グループを消せませんでした')
 }
 
+/** 返事がこの時間を超えたら諦める。待ち続けると、後ろの操作が送れなくなる */
+const LAYOUT_TIMEOUT_MS = 10_000
+
+let layoutQueue: Promise<unknown> = Promise.resolve()
+
 /**
- * グループの順・枠の所属・枠の順を丸ごと送る。
- *
- * **全部のグループと全部の PJT がちょうど1回ずつ要る**（絞り込みで隠れている枠も）。
- * 組み立ては [`layoutOf`](@/lib/projectGroups) から始める。
+ * 並びへの操作は、前の返事が来てから次を送る。別々の接続で追い越されると、
+ * 最後の操作が負けるため。
  */
-export function savePjtLayout(layout: ProjectLayout): Promise<string | null> {
-  return send('PUT', '/api/projects/layout', layout, '並べ替えを保存できませんでした')
+function sendLayout(op: Record<string, unknown>): Promise<string | null> {
+  const result = layoutQueue.then(() =>
+    send(
+      'PUT',
+      '/api/projects/layout',
+      op,
+      '並べ替えを保存できませんでした',
+      AbortSignal.timeout(LAYOUT_TIMEOUT_MS),
+    ),
+  )
+  layoutQueue = result
+  return result
+}
+
+/** `ids` をこの順で `groupId`（`null` はグループなし）の末尾へ移す。 */
+export function movePjts(ids: readonly string[], groupId: string | null): Promise<string | null> {
+  return sendLayout({ op: 'move', project_ids: ids, group_id: groupId })
+}
+
+/**
+ * 区切りの中の順を変える。名指した枠が今いる場所だけが入れ替わるので、
+ * 絞り込みで隠れている枠は渡さなくてよい。
+ */
+export function orderPjts(
+  groupId: string | null,
+  ids: readonly string[],
+): Promise<string | null> {
+  return sendLayout({ op: 'order', group_id: groupId, project_ids: ids })
+}
+
+export function orderPjtGroups(ids: readonly string[]): Promise<string | null> {
+  return sendLayout({ op: 'groups', group_ids: ids })
 }

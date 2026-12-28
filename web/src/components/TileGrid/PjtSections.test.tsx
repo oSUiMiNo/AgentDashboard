@@ -268,13 +268,7 @@ describe('グループを作る・直す・入れる', () => {
       [
         'PUT',
         '/api/projects/layout',
-        {
-          groups: [
-            { id: 'g1', project_ids: ['a'] },
-            { id: 'g2', project_ids: ['b'] },
-          ],
-          ungrouped: [],
-        },
+        { op: 'move', project_ids: ['b'], group_id: 'g2' },
       ],
     ])
     expect(sections().find((each) => each.key === 'g2')?.boxes).toEqual(['b'])
@@ -306,7 +300,7 @@ describe('グループを作る・直す・入れる', () => {
     fireEvent.click(screen.getByTestId('bulk-move-forward'))
     await waitFor(() =>
       expect(sent).toEqual([
-        ['PUT', '/api/projects/layout', { groups: [{ id: 'g1', project_ids: ['c', 'a'] }], ungrouped: ['b'] }],
+        ['PUT', '/api/projects/layout', { op: 'order', group_id: 'g1', project_ids: ['c', 'a'] }],
       ]),
     )
   })

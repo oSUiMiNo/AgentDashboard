@@ -529,7 +529,11 @@ describe('全部の PJT と区切り', () => {
   it('Ctrl+Shift+↑↓ で、行は区切りの中を、見出しはグループどうしを動かし、焦点が付いていく', async () => {
     const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetch)
-    const 送った = () => fetch.mock.calls.map(([url, init]) => [url, JSON.parse(init!.body as string)])
+    // 先の試験が貯めたログの送信も、この `fetch` に来うる
+    const 送った = () =>
+      fetch.mock.calls
+        .filter(([url]) => url === '/api/projects/layout')
+        .map(([url, init]) => [url, JSON.parse(init!.body as string)])
     const 運ぶ = (element: Element, key: string) =>
       act(async () => void fireEvent.keyDown(element, { key, ctrlKey: true, shiftKey: true }))
     const g1: [string, string] = ['g1', '一']
@@ -544,7 +548,7 @@ describe('全部の PJT と区切り', () => {
     expect(送った()).toEqual([
       [
         '/api/projects/layout',
-        { groups: [{ id: 'g1', project_ids: ['b', 'a'] }, { id: 'g2', project_ids: ['c'] }], ungrouped: ['d'] },
+        { op: 'order', group_id: 'g1', project_ids: ['b', 'a'] },
       ],
     ])
     グループ([g1, g2], [['b', { group: 'g1' }], ['a', { group: 'g1' }], ['c', { group: 'g2' }], ['d']])
@@ -561,7 +565,7 @@ describe('全部の PJT と区切り', () => {
     expect(送った()).toEqual([
       [
         '/api/projects/layout',
-        { groups: [{ id: 'g2', project_ids: ['c'] }, { id: 'g1', project_ids: ['b', 'a'] }], ungrouped: ['d'] },
+        { op: 'groups', group_ids: ['g2', 'g1'] },
       ],
     ])
     グループ([g2, g1], [['b', { group: 'g1' }], ['a', { group: 'g1' }], ['c', { group: 'g2' }], ['d']])

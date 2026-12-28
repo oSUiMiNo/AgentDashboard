@@ -2,7 +2,7 @@
  * PJT のグループの純関数。`window` も `document` もストアも読まない。
  */
 
-import type { ProjectGroupView, ProjectKind, ProjectView } from '@/lib/protocol'
+import type { ProjectGroupView, ProjectKind } from '@/lib/protocol'
 import { kindOf } from '@/lib/path'
 
 /** 設定フォルダの枠がいつも入る、固定のグループの名前。サーバの同名の定数と同じ値。 */
@@ -99,96 +99,6 @@ export const isClosed = <T>(
 export const boxKey = (box: { host: string; project: string }) =>
   `${box.host}\u0000${box.project}`
 
-/** `PUT /api/projects/layout` の中身。 */
-export interface ProjectLayout {
-  groups: { id: string; project_ids: string[] }[]
-  ungrouped: string[]
-}
-
-/** いまの並びを、丸ごと送る形にする。**ここから組み替えて送る。** */
-export function layoutOf(
-  projects: readonly ProjectView[],
-  groups: readonly ProjectGroupView[],
-): ProjectLayout {
-  const items = projects.map((project) => ({
-    projectId: project.id,
-    groupId: project.group_id,
-    kind: project.kind,
-  }))
-  const layout: ProjectLayout = { groups: [], ungrouped: [] }
-  for (const section of arrange(items, groups)) {
-    if (section.kind === 'user') {
-      layout.groups.push({
-        id: section.group.id,
-        project_ids: section.items.map((item) => item.projectId),
-      })
-    } else if (section.kind === 'ungrouped') {
-      layout.ungrouped = section.items.map((item) => item.projectId)
-    }
-  }
-  return layout
-}
-
-const listOf = (layout: ProjectLayout, groupId: string | null): readonly string[] =>
-  groupId === null
-    ? layout.ungrouped
-    : (layout.groups.find((group) => group.id === groupId)?.project_ids ?? [])
-
-const withList = (
-  layout: ProjectLayout,
-  groupId: string | null,
-  ids: string[],
-): ProjectLayout =>
-  groupId === null
-    ? { ...layout, ungrouped: ids }
-    : {
-        ...layout,
-        groups: layout.groups.map((group) =>
-          group.id === groupId ? { ...group, project_ids: ids } : group,
-        ),
-      }
-
-/** `ids` をこの順で `to`（`null` はグループなし）の末尾へ移す。 */
-export function moveToGroup(
-  layout: ProjectLayout,
-  ids: readonly string[],
-  to: string | null,
-): ProjectLayout {
-  const moving = new Set(ids)
-  const without = (list: readonly string[]) => list.filter((id) => !moving.has(id))
-  const rest: ProjectLayout = {
-    groups: layout.groups.map((group) => ({ ...group, project_ids: without(group.project_ids) })),
-    ungrouped: without(layout.ungrouped),
-  }
-  return withList(rest, to, [...listOf(rest, to), ...ids])
-}
-
-/**
- * 区切りの中の並びを入れ替える。`visible` は画面に出ている枠の新しい順で、
- * 絞り込みで隠れている枠の位置は動かさない。
- */
-export function reorderWithin(
-  layout: ProjectLayout,
-  groupId: string | null,
-  visible: readonly string[],
-): ProjectLayout {
-  const shown = new Set(visible)
-  let at = 0
-  const next = listOf(layout, groupId).map((id) => (shown.has(id) ? visible[at++] : id))
-  return withList(layout, groupId, next)
-}
-
-/** グループの順を `ids` の順にする。 */
-export function reorderGroups(layout: ProjectLayout, ids: readonly string[]): ProjectLayout {
-  const rank = new Map(ids.map((id, at) => [id, at]))
-  return {
-    ...layout,
-    groups: [...layout.groups].sort(
-      (a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length),
-    ),
-  }
-}
-
 /** グループの名前の上限（字数）。サーバの `NAME_LIMIT` と同じ値。 */
 const NAME_LIMIT = 60
 
@@ -256,7 +166,8 @@ export function suggestByFolder<T extends { host: string; path: string; kind?: P
 
   const found = [...chosen.values()].filter((entry) => entry.projects.length >= 2)
   const baseName = (folder: Folder) => folder.parts[folder.parts.length - 1]
-  const used = new Set([...taken, HARNESS_GROUP_NAME])
+  // 固定の見出しの名前はサーバが断る
+  const used = new Set([...taken, ...Object.values(SECTION_NAME)])
   return found.map(({ folder, projects }) => {
     const base = baseName(folder)
     const shared = found.filter((other) => baseName(other.folder) === base).length > 1

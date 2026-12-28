@@ -10,14 +10,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { GridGlyph } from '@/components/ui/glyphs'
 import { projectDisplayName } from '@/lib/path'
 import { composerBusyIn } from '@/lib/composerBusy'
-import {
-  isClosed,
-  isTitled,
-  layoutOf,
-  reorderGroups,
-  reorderWithin,
-  sectionKey,
-} from '@/lib/projectGroups'
+import { isClosed, isTitled, sectionKey } from '@/lib/projectGroups'
 import { moveItem } from '@/lib/reorder'
 import { cardIdFromPath, HARNESS, HOME, projectPath } from '@/lib/routes'
 import { usePjtMove } from '@/lib/usePjtMove'
@@ -33,8 +26,8 @@ import {
   type PjtTab,
 } from '@/stores/pjtTabs'
 import { pushReplyNotice } from '@/stores/appNotices'
-import { getPjtGroups, savePjtLayout, usePjtGroups } from '@/stores/projectGroups'
-import { getProjects, saveProjectOrder, useProjects, useProjectsSettled } from '@/stores/projects'
+import { orderPjtGroups, orderPjts, usePjtGroups } from '@/stores/projectGroups'
+import { saveProjectOrder, useProjects, useProjectsSettled } from '@/stores/projects'
 import { useSectionCollapse } from '@/stores/sectionCollapse'
 import { getSessionCard, hasSessionSnapshotArrived, useLooseFolders } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
@@ -215,13 +208,7 @@ function Column({ overlay }: { overlay: boolean }) {
     const reason =
       section === 'harness'
         ? await saveProjectOrder(ids)
-        : await savePjtLayout(
-            reorderWithin(
-              layoutOf(getProjects(), getPjtGroups()),
-              section === 'ungrouped' ? null : section,
-              ids,
-            ),
-          )
+        : await orderPjts(section === 'ungrouped' ? null : section, ids)
     if (reason !== null) pushReplyNotice(reason)
     return reason
   })
@@ -232,9 +219,7 @@ function Column({ overlay }: { overlay: boolean }) {
   })
 
   const groupOrder = useStableCallback(async (next: readonly string[]) => {
-    const reason = await savePjtLayout(
-      reorderGroups(layoutOf(getProjects(), getPjtGroups()), next),
-    )
+    const reason = await orderPjtGroups(next)
     if (reason !== null) pushReplyNotice(reason)
     return reason
   })

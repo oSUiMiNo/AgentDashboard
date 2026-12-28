@@ -797,12 +797,23 @@ enum ProjectGroupCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    /// グループを並べ替える
+    Reorder {
+        /// 並べたい順に、グループの名前か ID の先頭。書かなかったグループは今の順のまま後ろ
+        groups: Vec<String>,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
     /// PJT をグループへ入れる・外す
+    #[command(group(clap::ArgGroup::new("destination").required(true).args(["group", "none"])))]
     Set {
         /// PJT の枠ID。先頭の数文字で足りる（一覧は `project ls`）
         project: String,
-        /// 移し先の名前か ID の先頭。`none` でグループから外す
-        group: String,
+        /// 移し先の名前か ID の先頭
+        group: Option<String>,
+        /// グループから外す
+        #[arg(long)]
+        none: bool,
         #[command(flatten)]
         out: OutputArgs,
     },
@@ -1900,12 +1911,21 @@ async fn client_project_group(
             );
             println!("{}", output::pick(out.json, &raw, &human));
         }
+        ProjectGroupCmd::Reorder { groups, out } => {
+            let ordered = client::project_group_reorder(target, &groups).await?;
+            let raw = serde_json::json!({ "ids": ordered }).to_string();
+            let human = format!("グループを並べ替えました：{} 個", ordered.len());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
         ProjectGroupCmd::Set {
             project,
             group,
+            // `group` が無ければ `--none`（clap がどちらか1つを要る）
+            none: _,
             out,
         } => {
-            let (id, destination) = client::project_group_set(target, &project, &group).await?;
+            let (id, destination) =
+                client::project_group_set(target, &project, group.as_deref()).await?;
             let raw = serde_json::json!({
                 "project_id": id,
                 "group_id": destination.as_ref().map(|found| found.id),
@@ -2401,6 +2421,21 @@ mod tests {
         assert!(parsed(&["--harness"]).is_ok());
         assert!(parsed(&["--harness", "--json"]).is_ok());
         assert!(parsed(&["--harnes"]).is_err());
+    }
+
+    #[test]
+    fn 枠の入れ先はグループか_none_のどちらか1つ() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["agentdashboard", "project", "group", "set", "abcd1234"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all)
+        };
+        assert!(parse(&["仕事"]).is_ok());
+        assert!(parse(&["--none"]).is_ok());
+        // `none` は特別な名前ではなく、ただのグループ名
+        assert!(parse(&["none"]).is_ok());
+        assert!(parse(&[]).is_err(), "どちらか1つが要る");
+        assert!(parse(&["仕事", "--none"]).is_err(), "両方は断る");
     }
 
     #[test]

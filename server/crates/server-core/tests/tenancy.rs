@@ -2782,12 +2782,9 @@ async fn 他人のグループと枠は_グループの口から見えず触れ�
         assert_eq!(listed[0]["name"], "じぶん");
 
         // ② 他人のものへの操作は、知らないものと同じ 404・同じ文
-        let body_of = |group: Uuid, project: Uuid| {
-            serde_json::json!({
-                "groups": [{ "id": group, "project_ids": [project] }],
-                "ungrouped": [],
-            })
-            .to_string()
+        let move_to = |group: Uuid, project: Uuid| {
+            serde_json::json!({ "op": "move", "project_ids": [project], "group_id": group })
+                .to_string()
         };
         let rename = serde_json::json!({ "name": "のっとり" }).to_string();
         let asks = |group: Uuid, project: Uuid| {
@@ -2809,12 +2806,37 @@ async fn 他人のグループと枠は_グループの口から見えず触れ�
                 (
                     "PUT",
                     "/api/projects/layout".to_string(),
-                    Some(body_of(group, ours.id)),
+                    Some(move_to(group, ours.id)),
                 ),
                 (
                     "PUT",
                     "/api/projects/layout".to_string(),
-                    Some(body_of(our_group.id, project)),
+                    Some(move_to(our_group.id, project)),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(
+                        serde_json::json!({
+                            "op": "order", "group_id": group, "project_ids": [ours.id],
+                        })
+                        .to_string(),
+                    ),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(
+                        serde_json::json!({
+                            "op": "order", "group_id": null, "project_ids": [project],
+                        })
+                        .to_string(),
+                    ),
+                ),
+                (
+                    "PUT",
+                    "/api/projects/layout".to_string(),
+                    Some(serde_json::json!({ "op": "groups", "group_ids": [group] }).to_string()),
                 ),
             ]
         };
@@ -2864,14 +2886,7 @@ async fn 他人のグループと枠は_グループの口から見えず触れ�
         assert_eq!(status, 200, "[{}] {body}", backend.name);
         let made: serde_json::Value = serde_json::from_str(&body).expect("読めること");
         let made = made["id"].as_str().expect("ID があること").to_string();
-        let layout = serde_json::json!({
-            "groups": [
-                { "id": made, "project_ids": [] },
-                { "id": our_group.id, "project_ids": [ours.id] },
-            ],
-            "ungrouped": [],
-        })
-        .to_string();
+        let layout = serde_json::json!({ "op": "groups", "group_ids": [made] }).to_string();
         for (method, path, body) in [
             ("PUT", "/api/projects/layout".to_string(), Some(layout)),
             (

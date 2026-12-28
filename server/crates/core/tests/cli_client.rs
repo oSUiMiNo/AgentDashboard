@@ -447,10 +447,10 @@ async fn グループは画面と同じことがコマンドからできる() {
         .expect("作れること");
 
     // 名前でも ID の先頭でも指せる
-    client::project_group_set(&target, &short[1], "仕事")
+    client::project_group_set(&target, &short[1], Some("仕事"))
         .await
         .expect("入れられること");
-    client::project_group_set(&target, &short[0], &play.id.to_string()[..8])
+    client::project_group_set(&target, &short[0], Some(&play.id.to_string()[..8]))
         .await
         .expect("移せること");
     client::project_group_rename(&target, "遊び", "趣味")
@@ -486,10 +486,10 @@ async fn グループは画面と同じことがコマンドからできる() {
         .id
         .to_string();
     for refused in [
-        client::project_group_set(&target, &harness, "仕事")
+        client::project_group_set(&target, &harness, Some("仕事"))
             .await
             .map(|_| ()),
-        client::project_group_set(&target, &harness, "none")
+        client::project_group_set(&target, &harness, None)
             .await
             .map(|_| ()),
         client::project_group_add(&target, "設定", std::slice::from_ref(&harness))
@@ -507,19 +507,50 @@ async fn グループは画面と同じことがコマンドからできる() {
         client::project_group_remove(&target, "ハーネス")
             .await
             .map(|_| ()),
-        client::project_group_set(&target, &short[0], "ハーネス")
+        client::project_group_set(&target, &short[0], Some("ハーネス"))
             .await
             .map(|_| ()),
     ] {
         let message = format!("{}", refused.expect_err("断られること"));
         assert!(
-            message.contains("固定のグループ")
+            message.contains("固定の")
                 || message.contains("設定フォルダはグループに入れられません"),
             "断りの言葉が違う: {message}"
         );
     }
 
-    client::project_group_set(&target, &short[0], "none")
+    // 書かなかったグループは今の順のまま後ろ
+    let ordered = client::project_group_reorder(&target, &["趣味".to_string()])
+        .await
+        .expect("並べ替えられること");
+    assert_eq!(ordered, vec![play.id]);
+    let (groups, _) = client::project_groups(&target).await.expect("引けること");
+    let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+    assert_eq!(names, vec!["趣味", "仕事"]);
+    client::project_group_reorder(&target, &[work.id.to_string()[..8].to_string()])
+        .await
+        .expect("ID の先頭でも指せること");
+    let (groups, _) = client::project_groups(&target).await.expect("引けること");
+    assert_eq!(groups[0].name, "仕事");
+    let err = client::project_group_reorder(&target, &["無いグループ".to_string()])
+        .await
+        .expect_err("断られること");
+    assert!(format!("{err}").contains("見つかりません"), "{err}");
+
+    // `none` という名前のグループは、外すことと取り違えない
+    let (named, _) = client::project_group_add(&target, "none", &[])
+        .await
+        .expect("作れること");
+    client::project_group_set(&target, &short[0], Some("none"))
+        .await
+        .expect("入れられること");
+    let (projects, _) = client::projects(&target).await.expect("引けること");
+    assert!(projects.iter().any(|view| view.group_id == Some(named.id)));
+    client::project_group_remove(&target, "none")
+        .await
+        .expect("消せること");
+
+    client::project_group_set(&target, &short[0], None)
         .await
         .expect("外せること");
     client::project_group_remove(&target, "仕事")

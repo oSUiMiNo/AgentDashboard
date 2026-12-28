@@ -29,6 +29,15 @@ pub const NAME_LIMIT: usize = 60;
 /// この名前を付けられない（画面で2つ並んで見分けが付かなくなる）。
 pub const HARNESS_GROUP_NAME: &str = "ハーネス";
 
+/// どのグループにも入れない枠の見出し。
+pub const UNGROUPED_NAME: &str = "グループなし";
+
+/// 枠の記録が無いフォルダの見出し（画面だけが出す）。
+pub const UNREGISTERED_NAME: &str = "未登録のフォルダ";
+
+/// 利用者のグループに付けられない、固定の見出しの名前。
+const RESERVED_NAMES: [&str; 3] = [HARNESS_GROUP_NAME, UNGROUPED_NAME, UNREGISTERED_NAME];
+
 /// グループの操作を断る理由。どれで断っても1行も書かない。
 #[derive(Debug, PartialEq, Eq)]
 pub enum GroupRefusal {
@@ -38,33 +47,141 @@ pub enum GroupRefusal {
     Duplicate(Uuid),
     /// 設定フォルダの枠はグループに入らない
     Harness(Uuid),
-    /// 並びの丸ごと差し替えに、足りないグループか枠がある
-    Incomplete,
     EmptyName,
     LongName,
-    /// 固定のグループの名前
-    ReservedName,
+    /// 固定の見出しの名前（当たった名前）
+    ReservedName(&'static str),
     /// 同じ名前のグループが既にある
     NameTaken(String),
 }
 
-/// 並びの丸ごと差し替え（`PUT /api/projects/layout` の中身）。
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Layout {
-    /// グループを並べたい順に。**全部のグループを1回ずつ**
-    pub groups: Vec<LayoutGroup>,
-    /// どのグループにも入れない枠を、並べたい順に
-    pub ungrouped: Vec<Uuid>,
-}
-
+/// `PUT /api/projects/layout` の中身。並びへの操作を1つ。
+///
+/// 丸ごとの並びではなく操作を受けるのは、送り手の手元が古くても、ほかの変更を
+/// 元へ戻さないため。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct LayoutGroup {
-    pub id: Uuid,
-    /// そのグループの中の枠を、並べたい順に
-    pub project_ids: Vec<Uuid>,
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum LayoutOp {
+    /// この順で、移し先（`None` はグループなし）の末尾へ移す
+    Move {
+        project_ids: Vec<Uuid>,
+        group_id: Option<Uuid>,
+    },
+    /// 区切りの中の順を変える。名指された枠が今いる場所だけを、この順で入れ替える
+    Order {
+        group_id: Option<Uuid>,
+        project_ids: Vec<Uuid>,
+    },
+    /// グループの順。名指されないグループは、今の順のまま後ろ
+    Groups { group_ids: Vec<Uuid> },
 }
 
-/// 前後の空白を落とし、空・長すぎる名前・固定のグループの名前を断る。
+/// 枠の並び（グループの順と、区切りごとの枠の順）。
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    groups: Vec<(Uuid, Vec<Uuid>)>,
+    ungrouped: Vec<Uuid>,
+}
+
+impl Layout {
+    /// `groups` と `rows` は並び順。設定フォルダの枠は入れない。
+    fn of(groups: &[Uuid], rows: &[projects::Model]) -> Self {
+        let mut layout = Self {
+            groups: groups.iter().map(|id| (*id, Vec::new())).collect(),
+            ungrouped: Vec::new(),
+        };
+        for row in rows {
+            if ProjectKind::from_column(&row.kind) == ProjectKind::Project {
+                let at = row.group_id.filter(|id| groups.contains(id));
+                layout.section(at).push(row.id);
+            }
+        }
+        layout
+    }
+
+    /// `group_id` は `groups` にあるものだけを渡す。
+    fn section(&mut self, group_id: Option<Uuid>) -> &mut Vec<Uuid> {
+        match self.groups.iter_mut().find(|(id, _)| Some(*id) == group_id) {
+            Some((_, members)) => members,
+            None => &mut self.ungrouped,
+        }
+    }
+}
+
+/// いまの並びに操作を当てた並びを作る。**DB に触らない。**
+fn rearrange(
+    groups: &[Uuid],
+    rows: &[projects::Model],
+    op: &LayoutOp,
+) -> Result<Layout, GroupRefusal> {
+    let mut layout = Layout::of(groups, rows);
+    let known_group = |group_id: Option<Uuid>| match group_id {
+        Some(id) if !groups.contains(&id) => Err(GroupRefusal::Unknown),
+        _ => Ok(()),
+    };
+    let known_projects = |ids: &[Uuid]| {
+        let mut seen = HashSet::new();
+        ids.iter()
+            .try_for_each(|id| check_project(rows, &mut seen, *id))
+    };
+    match op {
+        LayoutOp::Move {
+            project_ids,
+            group_id,
+        } => {
+            known_group(*group_id)?;
+            known_projects(project_ids)?;
+            for members in layout
+                .groups
+                .iter_mut()
+                .map(|(_, members)| members)
+                .chain([&mut layout.ungrouped])
+            {
+                members.retain(|id| !project_ids.contains(id));
+            }
+            layout.section(*group_id).extend_from_slice(project_ids);
+        }
+        LayoutOp::Order {
+            group_id,
+            project_ids,
+        } => {
+            known_group(*group_id)?;
+            known_projects(project_ids)?;
+            let members = layout.section(*group_id);
+            // ほかの端末が移して今は居ない枠は飛ばす
+            let named: Vec<Uuid> = project_ids
+                .iter()
+                .copied()
+                .filter(|id| members.contains(id))
+                .collect();
+            let mut next = named.iter();
+            for member in members.iter_mut() {
+                if named.contains(member) {
+                    *member = *next.next().expect("名指された数と居る場所の数は同じ");
+                }
+            }
+        }
+        LayoutOp::Groups { group_ids } => {
+            let mut seen = HashSet::new();
+            for id in group_ids {
+                if !seen.insert(*id) {
+                    return Err(GroupRefusal::Duplicate(*id));
+                }
+                known_group(Some(*id))?;
+            }
+            // 安定な並べ替えなので、名指されないものは今の順のまま後ろに残る
+            layout.groups.sort_by_key(|(id, _)| {
+                group_ids
+                    .iter()
+                    .position(|named| named == id)
+                    .unwrap_or(group_ids.len())
+            });
+        }
+    }
+    Ok(layout)
+}
+
+/// 前後の空白を落とし、空・長すぎる名前・固定の見出しの名前を断る。
 pub fn clean_name(raw: &str) -> Result<String, GroupRefusal> {
     let name = raw.trim();
     if name.is_empty() {
@@ -73,8 +190,8 @@ pub fn clean_name(raw: &str) -> Result<String, GroupRefusal> {
     if name.chars().count() > NAME_LIMIT {
         return Err(GroupRefusal::LongName);
     }
-    if name == HARNESS_GROUP_NAME {
-        return Err(GroupRefusal::ReservedName);
+    if let Some(fixed) = RESERVED_NAMES.into_iter().find(|fixed| *fixed == name) {
+        return Err(GroupRefusal::ReservedName(fixed));
     }
     Ok(name.to_string())
 }
@@ -218,78 +335,58 @@ pub async fn remove(
     Ok(Ok(()))
 }
 
-/// グループの順・枠の所属・枠の順を丸ごと差し替える。
+/// グループの順・枠の所属・枠の順に、操作を1つ当てる。
 ///
-/// 全部のグループと、種類が PJT の全部の枠が**ちょうど1回ずつ**要る。枠の `position` は
-/// グループの順 → 中の順 → グループなしの順で 0 から振り直す。設定フォルダの枠は触らない。
+/// 今の並びは鍵を取った後で読む。枠の `position` はグループの順 → 中の順 →
+/// グループなしの順で 0 から振り直す。設定フォルダの枠は触らない。
 pub async fn apply_layout(
     db: &DatabaseConnection,
     account_id: Uuid,
-    layout: &Layout,
+    op: &LayoutOp,
 ) -> Result<Result<(), GroupRefusal>, DbErr> {
     let txn = db.begin().await?;
     lock(&txn, account_id).await?;
 
     let groups = list(&txn, account_id).await?;
     let rows = super::projects::list(&txn, account_id).await?;
+    let group_ids: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
+    let layout = match rearrange(&group_ids, &rows, op) {
+        Ok(layout) => layout,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
 
-    let mut seen_groups = HashSet::new();
-    for entry in &layout.groups {
-        if !seen_groups.insert(entry.id) {
-            return Ok(Err(GroupRefusal::Duplicate(entry.id)));
+    for (position, (id, _)) in layout.groups.iter().enumerate() {
+        let position = index(position);
+        if groups
+            .iter()
+            .any(|group| group.id == *id && group.position == position)
+        {
+            continue;
         }
-        if !groups.iter().any(|group| group.id == entry.id) {
-            return Ok(Err(GroupRefusal::Unknown));
-        }
-    }
-    let ordered: Vec<(Option<Uuid>, Uuid)> = layout
-        .groups
-        .iter()
-        .flat_map(|entry| {
-            entry
-                .project_ids
-                .iter()
-                .map(|project| (Some(entry.id), *project))
-        })
-        .chain(layout.ungrouped.iter().map(|project| (None, *project)))
-        .collect();
-    let mut seen = HashSet::new();
-    for (_, project) in &ordered {
-        if let Err(refusal) = check_project(&rows, &mut seen, *project) {
-            return Ok(Err(refusal));
-        }
-    }
-    let expected = rows
-        .iter()
-        .filter(|row| ProjectKind::from_column(&row.kind) == ProjectKind::Project)
-        .count();
-    if seen_groups.len() != groups.len() || seen.len() != expected {
-        return Ok(Err(GroupRefusal::Incomplete));
-    }
-
-    for (position, entry) in layout.groups.iter().enumerate() {
         project_groups::Entity::update_many()
-            .col_expr(
-                project_groups::Column::Position,
-                Expr::value(index(position)),
-            )
-            .filter(project_groups::Column::Id.eq(entry.id))
+            .col_expr(project_groups::Column::Position, Expr::value(position))
+            .filter(project_groups::Column::Id.eq(*id))
             .filter(project_groups::Column::AccountId.eq(account_id))
             .exec(&txn)
             .await?;
     }
-    for (position, (group_id, project)) in ordered.iter().enumerate() {
+    let mut ordered: Vec<(Option<Uuid>, Uuid)> = Vec::new();
+    for (group, members) in layout.groups {
+        ordered.extend(members.into_iter().map(|project| (Some(group), project)));
+    }
+    ordered.extend(layout.ungrouped.into_iter().map(|project| (None, project)));
+    for (position, (group_id, project)) in ordered.into_iter().enumerate() {
         let position = index(position);
         if rows
             .iter()
-            .any(|row| row.id == *project && row.position == position && row.group_id == *group_id)
+            .any(|row| row.id == project && row.position == position && row.group_id == group_id)
         {
             continue;
         }
         projects::Entity::update_many()
             .col_expr(projects::Column::Position, Expr::value(position))
-            .col_expr(projects::Column::GroupId, Expr::value(*group_id))
-            .filter(projects::Column::Id.eq(*project))
+            .col_expr(projects::Column::GroupId, Expr::value(group_id))
+            .filter(projects::Column::Id.eq(project))
             .filter(projects::Column::AccountId.eq(account_id))
             .exec(&txn)
             .await?;
@@ -357,5 +454,206 @@ mod tests {
             clean_name(&"あ".repeat(NAME_LIMIT + 1)),
             Err(GroupRefusal::LongName)
         );
+    }
+
+    #[test]
+    fn 固定の見出し3つの名前は付けられず_当たった名前を返す() {
+        for fixed in ["ハーネス", "グループなし", "未登録のフォルダ"] {
+            assert_eq!(
+                clean_name(&format!(" {fixed}\u{3000}")),
+                Err(GroupRefusal::ReservedName(fixed))
+            );
+        }
+        assert!(clean_name("グループなし 2").is_ok());
+    }
+
+    const G1: Uuid = Uuid::from_u128(0x101);
+    const G2: Uuid = Uuid::from_u128(0x102);
+    const G3: Uuid = Uuid::from_u128(0x103);
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    fn ids(numbers: &[u128]) -> Vec<Uuid> {
+        numbers.iter().copied().map(id).collect()
+    }
+
+    fn row(n: u128, group_id: Option<Uuid>, kind: ProjectKind) -> projects::Model {
+        projects::Model {
+            id: id(n),
+            account_id: id(0xacc),
+            agent_id: id(0xa9),
+            path: format!("/dev/{n}"),
+            created_at: 0,
+            position: 0,
+            kind: kind.as_str().to_string(),
+            group_id,
+        }
+    }
+
+    /// G1 に 1・2・3、G2 に 4、G3 は空、グループなしに 5・6。9 は設定フォルダ。
+    fn board() -> Vec<projects::Model> {
+        let project = ProjectKind::Project;
+        vec![
+            row(9, None, ProjectKind::Harness),
+            row(1, Some(G1), project),
+            row(5, None, project),
+            row(2, Some(G1), project),
+            row(4, Some(G2), project),
+            row(3, Some(G1), project),
+            row(6, Some(id(0xdead)), project),
+        ]
+    }
+
+    fn after(op: LayoutOp) -> Result<Layout, GroupRefusal> {
+        rearrange(&[G1, G2, G3], &board(), &op)
+    }
+
+    fn layout(groups: [(Uuid, &[u128]); 3], ungrouped: &[u128]) -> Layout {
+        Layout {
+            groups: groups
+                .into_iter()
+                .map(|(group, members)| (group, ids(members)))
+                .collect(),
+            ungrouped: ids(ungrouped),
+        }
+    }
+
+    #[test]
+    fn 移すと移し先の末尾へ送った順で入る() {
+        assert_eq!(
+            after(LayoutOp::Move {
+                project_ids: ids(&[5, 1]),
+                group_id: Some(G2),
+            }),
+            Ok(layout([(G1, &[2, 3]), (G2, &[4, 5, 1]), (G3, &[])], &[6]))
+        );
+        assert_eq!(
+            after(LayoutOp::Move {
+                project_ids: ids(&[2]),
+                group_id: None,
+            }),
+            Ok(layout([(G1, &[1, 3]), (G2, &[4]), (G3, &[])], &[5, 6, 2]))
+        );
+    }
+
+    #[test]
+    fn 順の入れ替えは名指された枠の場所だけで_隠れた枠は動かない() {
+        assert_eq!(
+            after(LayoutOp::Order {
+                group_id: Some(G1),
+                project_ids: ids(&[3, 1]),
+            }),
+            Ok(layout([(G1, &[3, 2, 1]), (G2, &[4]), (G3, &[])], &[5, 6]))
+        );
+        assert_eq!(
+            after(LayoutOp::Order {
+                group_id: None,
+                project_ids: ids(&[6, 5]),
+            }),
+            Ok(layout([(G1, &[1, 2, 3]), (G2, &[4]), (G3, &[])], &[6, 5]))
+        );
+    }
+
+    #[test]
+    fn 順の入れ替えは今その区切りに居ない枠を飛ばす() {
+        // 4 は G2、5 はグループなしへ移されている
+        assert_eq!(
+            after(LayoutOp::Order {
+                group_id: Some(G1),
+                project_ids: ids(&[4, 2, 5, 1]),
+            }),
+            Ok(layout([(G1, &[2, 1, 3]), (G2, &[4]), (G3, &[])], &[5, 6]))
+        );
+    }
+
+    #[test]
+    fn グループの順は名指された順で_残りは今の順のまま後ろ() {
+        assert_eq!(
+            after(LayoutOp::Groups {
+                group_ids: vec![G3]
+            }),
+            Ok(Layout {
+                groups: vec![(G3, vec![]), (G1, ids(&[1, 2, 3])), (G2, ids(&[4]))],
+                ungrouped: ids(&[5, 6]),
+            })
+        );
+        assert_eq!(
+            after(LayoutOp::Groups {
+                group_ids: vec![G2, G1, G3]
+            })
+            .map(|layout| layout.groups.iter().map(|each| each.0).collect::<Vec<_>>()),
+            Ok(vec![G2, G1, G3])
+        );
+    }
+
+    #[test]
+    fn 知らないもの_2回_設定フォルダを含む操作は断る() {
+        let unknown = id(0xbeef);
+        let moving = |project_ids: Vec<Uuid>, group_id| LayoutOp::Move {
+            project_ids,
+            group_id,
+        };
+        let ordering = |project_ids: Vec<Uuid>, group_id| LayoutOp::Order {
+            group_id,
+            project_ids,
+        };
+        let groups = |group_ids| LayoutOp::Groups { group_ids };
+        for (op, expected) in [
+            (moving(ids(&[1]), Some(unknown)), GroupRefusal::Unknown),
+            (moving(vec![unknown], Some(G1)), GroupRefusal::Unknown),
+            (
+                moving(ids(&[1, 1]), Some(G2)),
+                GroupRefusal::Duplicate(id(1)),
+            ),
+            (moving(ids(&[9]), Some(G2)), GroupRefusal::Harness(id(9))),
+            (ordering(ids(&[1]), Some(unknown)), GroupRefusal::Unknown),
+            (ordering(vec![unknown], Some(G1)), GroupRefusal::Unknown),
+            (
+                ordering(ids(&[2, 2]), Some(G1)),
+                GroupRefusal::Duplicate(id(2)),
+            ),
+            (ordering(ids(&[9]), None), GroupRefusal::Harness(id(9))),
+            (groups(vec![G1, unknown]), GroupRefusal::Unknown),
+            (groups(vec![G2, G2]), GroupRefusal::Duplicate(G2)),
+        ] {
+            assert_eq!(after(op.clone()), Err(expected), "{op:?}");
+        }
+    }
+
+    #[test]
+    fn 操作は画面が送る形のまま読める() {
+        for (text, expected) in [
+            (
+                format!(
+                    r#"{{"op":"move","project_ids":["{}"],"group_id":null}}"#,
+                    id(1)
+                ),
+                LayoutOp::Move {
+                    project_ids: ids(&[1]),
+                    group_id: None,
+                },
+            ),
+            (
+                format!(r#"{{"op":"order","group_id":"{G1}","project_ids":[]}}"#),
+                LayoutOp::Order {
+                    group_id: Some(G1),
+                    project_ids: vec![],
+                },
+            ),
+            (
+                format!(r#"{{"op":"groups","group_ids":["{G2}"]}}"#),
+                LayoutOp::Groups {
+                    group_ids: vec![G2],
+                },
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<LayoutOp>(&text).ok(),
+                Some(expected),
+                "{text}"
+            );
+        }
     }
 }

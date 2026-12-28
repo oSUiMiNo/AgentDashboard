@@ -317,7 +317,7 @@ command = "project group rename"
 [[entry]]
 kind = "rest"
 target = "PUT /api/projects/layout"
-command = "project group set"
+command = "project group set / project group reorder"
 
 [[entry]]
 kind = "rest"

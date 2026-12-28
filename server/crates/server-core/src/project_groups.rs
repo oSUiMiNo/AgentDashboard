@@ -20,7 +20,7 @@ use axum::{
 use protocol::ws::{ProjectGroupView, ProjectView, ServerMessage};
 use uuid::Uuid;
 
-pub use crate::db::project_groups::{HARNESS_GROUP_NAME, Layout, LayoutGroup};
+pub use crate::db::project_groups::{HARNESS_GROUP_NAME, LayoutOp, UNGROUPED_NAME};
 
 /// `POST /api/project-groups` の中身。
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -97,13 +97,13 @@ pub async fn api_remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `PUT /api/projects/layout` — グループの順・枠の所属・枠の順を丸ごと差し替える。
+/// `PUT /api/projects/layout` — グループの順・枠の所属・枠の順に、操作を1つ当てる。
 pub async fn api_layout(
     State(state): State<AppState>,
     axum::Extension(identity): axum::Extension<Identity>,
-    Json(layout): Json<Layout>,
+    Json(op): Json<LayoutOp>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    db::project_groups::apply_layout(state.registry.db(), identity.account_id, &layout)
+    db::project_groups::apply_layout(state.registry.db(), identity.account_id, &op)
         .await
         .map_err(unavailable)?
         .map_err(refusal)?;
@@ -164,11 +164,6 @@ fn refusal(refusal: GroupRefusal) -> (StatusCode, String) {
             StatusCode::BAD_REQUEST,
             "設定フォルダはグループに入れられません".to_string(),
         ),
-        GroupRefusal::Incomplete => (
-            StatusCode::CONFLICT,
-            "PJT かグループが増減しています。画面を読み直してから、もう一度やり直してください"
-                .to_string(),
-        ),
         GroupRefusal::EmptyName => (
             StatusCode::BAD_REQUEST,
             "グループの名前を入れてください".to_string(),
@@ -180,9 +175,9 @@ fn refusal(refusal: GroupRefusal) -> (StatusCode, String) {
                 db::project_groups::NAME_LIMIT
             ),
         ),
-        GroupRefusal::ReservedName => (
+        GroupRefusal::ReservedName(fixed) => (
             StatusCode::BAD_REQUEST,
-            format!("「{HARNESS_GROUP_NAME}」は固定のグループの名前なので、付けられません"),
+            format!("「{fixed}」は固定の見出しの名前なので、付けられません"),
         ),
         GroupRefusal::NameTaken(name) => (
             StatusCode::CONFLICT,

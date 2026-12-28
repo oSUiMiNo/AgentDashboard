@@ -19,14 +19,7 @@ import { BoxGrid, PjtSections } from '@/components/TileGrid/PjtSections'
 import { ReviveBudgetDialog } from '@/components/TileGrid/ReviveBudgetDialog'
 import { Button } from '@/components/ui/button'
 import { ChevronGlyph, GroupGlyph, PowerGlyph, TrashGlyph } from '@/components/ui/glyphs'
-import {
-  arrange,
-  boxKey as 鍵,
-  layoutOf,
-  reorderGroups,
-  reorderWithin,
-  sectionKey,
-} from '@/lib/projectGroups'
+import { arrange, boxKey as 鍵, sectionKey } from '@/lib/projectGroups'
 import { moveItem } from '@/lib/reorder'
 import { nicknameOf } from '@/lib/protocol'
 import type { ProjectKind } from '@/lib/protocol'
@@ -60,7 +53,7 @@ import {
 } from '@/stores/sessions'
 import { moveFocusByArrow } from '@/lib/arrowFocus'
 import { saveProjectOrder, useProjectsSettled } from '@/stores/projects'
-import { getPjtGroups, savePjtLayout, usePjtGroups } from '@/stores/projectGroups'
+import { orderPjtGroups, orderPjts, usePjtGroups } from '@/stores/projectGroups'
 import { clearSelection, getSelection, isSelected, restoreSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
 import { useWsStore } from '@/stores/ws'
@@ -194,15 +187,13 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
   }, [])
 
   const pjtGroups = usePjtGroups()
-  const いまの配置 = () => layoutOf(getProjects(), getPjtGroups())
   const 区切りの順 = async (key: string, next: readonly string[]) => {
-    const groupId = key === 'ungrouped' ? null : key
-    const reason = await savePjtLayout(reorderWithin(いまの配置(), groupId, idsOf(next)))
+    const reason = await orderPjts(key === 'ungrouped' ? null : key, idsOf(next))
     setOrderError(reason)
     return reason
   }
   const グループの順 = async (next: readonly string[]) => {
-    const reason = await savePjtLayout(reorderGroups(いまの配置(), next))
+    const reason = await orderPjtGroups(next)
     setOrderError(reason)
     return reason
   }

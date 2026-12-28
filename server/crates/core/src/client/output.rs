@@ -339,7 +339,7 @@ pub fn render_project_groups(
     }
     for (name, rest) in [
         (
-            "グループなし",
+            server_core::project_groups::UNGROUPED_NAME,
             members(protocol::ws::ProjectKind::Project, None),
         ),
         (server_core::project_groups::HARNESS_GROUP_NAME, harness),

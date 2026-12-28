@@ -2194,27 +2194,57 @@ pub async fn project_group_remove(
 
 /// `project group set`（`PUT /api/projects/layout`）。PJT 1つを移し先の末尾へ置く。
 ///
-/// `group` が `none` ならグループから外す。戻り値は移した枠の ID と移し先。
+/// `group` が `None` ならグループから外す。戻り値は移した枠の ID と移し先。
 pub async fn project_group_set(
     target: &Target,
     project: &str,
-    group: &str,
+    group: Option<&str>,
 ) -> Result<(uuid::Uuid, Option<protocol::ws::ProjectGroupView>), ClientError> {
     let (list, _) = projects(target).await?;
-    let (groups, _) = project_groups(target).await?;
     let id = resolve_grouped_project(&list, project)?.id;
-    let destination = if group == "none" {
-        None
-    } else {
-        Some(resolve_group(&groups, group)?.clone())
+    let destination = match group {
+        None => None,
+        Some(spec) => {
+            let (groups, _) = project_groups(target).await?;
+            Some(resolve_group(&groups, spec)?.clone())
+        }
     };
-    let layout = moved_layout(
-        &list,
-        &groups,
-        id,
-        destination.as_ref().map(|found| found.id),
-    );
-    let body = serde_json::to_string(&layout).expect("並びは必ず JSON にできる");
+    send_layout(
+        target,
+        &server_core::project_groups::LayoutOp::Move {
+            project_ids: vec![id],
+            group_id: destination.as_ref().map(|found| found.id),
+        },
+    )
+    .await?;
+    Ok((id, destination))
+}
+
+/// `project group reorder`（`PUT /api/projects/layout`）。名指したグループをこの順で先頭へ。
+pub async fn project_group_reorder(
+    target: &Target,
+    specs: &[String],
+) -> Result<Vec<uuid::Uuid>, ClientError> {
+    let (groups, _) = project_groups(target).await?;
+    let ids = specs
+        .iter()
+        .map(|spec| resolve_group(&groups, spec).map(|group| group.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    send_layout(
+        target,
+        &server_core::project_groups::LayoutOp::Groups {
+            group_ids: ids.clone(),
+        },
+    )
+    .await?;
+    Ok(ids)
+}
+
+async fn send_layout(
+    target: &Target,
+    op: &server_core::project_groups::LayoutOp,
+) -> Result<(), ClientError> {
+    let body = serde_json::to_string(op).expect("操作は必ず JSON にできる");
     write_ok(
         target,
         "PUT",
@@ -2222,44 +2252,7 @@ pub async fn project_group_set(
         Some(http::Payload::json(body)),
     )
     .await?;
-    Ok((id, destination))
-}
-
-/// いまの並びから、`project` を `destination` の末尾へ移した丸ごとの並びを組む。
-fn moved_layout(
-    list: &[protocol::ws::ProjectView],
-    groups: &[protocol::ws::ProjectGroupView],
-    project: uuid::Uuid,
-    destination: Option<uuid::Uuid>,
-) -> server_core::project_groups::Layout {
-    let members = |group: Option<uuid::Uuid>| -> Vec<uuid::Uuid> {
-        let mut ids: Vec<uuid::Uuid> = list
-            .iter()
-            .filter(|view| view.kind == protocol::ws::ProjectKind::Project)
-            .filter(|view| view.id != project)
-            // 一覧に無いグループを指す枠は、グループなしとして扱う
-            .filter(|view| {
-                view.group_id
-                    .filter(|id| groups.iter().any(|known| known.id == *id))
-                    == group
-            })
-            .map(|view| view.id)
-            .collect();
-        if group == destination {
-            ids.push(project);
-        }
-        ids
-    };
-    server_core::project_groups::Layout {
-        groups: groups
-            .iter()
-            .map(|group| server_core::project_groups::LayoutGroup {
-                id: group.id,
-                project_ids: members(Some(group.id)),
-            })
-            .collect(),
-        ungrouped: members(None),
-    }
+    Ok(())
 }
 
 /// グループへ入れる・外す枠を、ID の前方一致で引く。設定フォルダの枠は断る。
