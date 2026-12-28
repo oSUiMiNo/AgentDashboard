@@ -9,6 +9,7 @@ import type { CardId, NodeId } from '@/lib/protocol'
 import { forgetHarvests } from '@/lib/slashHarvest'
 import { clearSessions, setCardError } from '@/stores/sessions'
 import { resetUnreadSends } from '@/lib/unreadSends'
+import { refuseOutgoing, resetOutbox } from '@/stores/outbox'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
@@ -40,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   resetUnreadSends()
+  resetOutbox()
   resetComposerRestoredMarks()
   dropDraft(CARD, null)
   forgetHarvests()
@@ -121,7 +123,7 @@ describe('文の途中へ入れる', () => {
     入れる(1, 5)
     await 送る()
 
-    expect(sendInput).toHaveBeenCalledWith(CARD, '😀ここのを直して', [PATH, PATH], [null, 4])
+    expect(sendInput).toHaveBeenCalledWith(CARD, '😀ここのを直して', [PATH, PATH], [null, 4], expect.any(String))
   })
 
   it('1つも入れていなければ、位置の引数を渡さない', async () => {
@@ -130,7 +132,7 @@ describe('文の途中へ入れる', () => {
     await 付ける()
     await 送る()
 
-    expect(sendInput.mock.calls[0]).toEqual([CARD, '直して', [PATH]])
+    expect(sendInput.mock.calls[0]).toEqual([CARD, '直して', [PATH], undefined, expect.any(String)])
   })
 
   it('文の中の印を消すと、画像は札に残って位置なしで送る', async () => {
@@ -142,7 +144,7 @@ describe('文の途中へ入れる', () => {
 
     expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
     await 送る()
-    expect(sendInput.mock.calls[0]).toEqual([CARD, '直して', [PATH]])
+    expect(sendInput.mock.calls[0]).toEqual([CARD, '直して', [PATH], undefined, expect.any(String)])
   })
 
   it('札の × で外すと、文の中の印も消える', async () => {
@@ -207,12 +209,15 @@ describe('文の途中へ入れる', () => {
     await 送る()
     await waitFor(() => expect(欄().value).toBe(''))
 
-    act(() => setCardError(CARD, '画像の印が出ませんでした', 'send_input'))
+    act(() => {
+      setCardError(CARD, '画像の印が出ませんでした', 'send_input')
+      refuseOutgoing([sendInput.mock.calls.at(-1)![4] as string])
+    })
 
     await waitFor(() => expect(欄().value).toBe(送る前))
     expect(screen.getAllByTestId('composer-attachment')).toHaveLength(1)
     await 送る()
-    expect(sendInput).toHaveBeenLastCalledWith(CARD, 'ここのを直して', [PATH], [3])
+    expect(sendInput).toHaveBeenLastCalledWith(CARD, 'ここのを直して', [PATH], [3], expect.any(String))
   })
 
   it('読まれる前に取り消した発言は、画像も位置もそのまま入力欄へ戻る', async () => {
@@ -252,7 +257,7 @@ describe('文の途中へ入れる', () => {
     入れる(0, 2)
     await 送る()
 
-    expect(sendInput).toHaveBeenCalledWith(CARD, '前後', ['/state/9.png', '/state/8.png'], [1, 1])
+    expect(sendInput).toHaveBeenCalledWith(CARD, '前後', ['/state/9.png', '/state/8.png'], [1, 1], expect.any(String))
   })
 })
 

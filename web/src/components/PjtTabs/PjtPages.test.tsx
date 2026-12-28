@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '@/components/Composer/Composer'
 import { composerBusyCount, composerBusyIn } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
+import { refuseOutgoing, resetOutbox } from '@/stores/outbox'
 import { openPjtPage, readPjtTabs, seenPaths, tabKey, usePjtTabs } from '@/stores/pjtTabs'
 import { applyProjectSnapshot, clearProjects } from '@/stores/projects'
 import { resetSeenSessions } from '@/stores/seenSessions'
@@ -68,6 +69,8 @@ const 添付する = (name: string) => 中で添付する(`page-${name}`)
 const 添付の数 = (testId: string) =>
   within(screen.getByTestId(testId)).queryAllByRole('img').length
 
+let sendInput: ReturnType<typeof vi.fn>
+
 beforeEach(() => {
   clearSessions()
   clearProjects()
@@ -75,7 +78,8 @@ beforeEach(() => {
   resetSeenSessions()
   seenPaths.clear()
   usePjtTabs.setState({ ...readPjtTabs(), drawer: false })
-  useWsStore.setState({ sendInput: vi.fn(() => true) } as never)
+  sendInput = vi.fn(() => true)
+  useWsStore.setState({ sendInput } as never)
   vi.stubGlobal('URL', {
     ...URL,
     createObjectURL: vi.fn(() => 'blob:preview'),
@@ -84,6 +88,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetOutbox()
   cleanup()
   vi.unstubAllGlobals()
 })
@@ -144,7 +149,10 @@ describe('PJT タブの中身', () => {
     expect(composerBusyCount()).toBe(0)
 
     await 開く('/p/local/beta')
-    await act(async () => setCardError('card-alpha' as CardId, '断り', 'send_input'))
+    await act(async () => {
+      setCardError('card-alpha' as CardId, '断り', 'send_input')
+      refuseOutgoing([sendInput.mock.calls.at(-1)![4] as string])
+    })
     // 断りは5秒で行から下りる。下りた後に戻っても、もう入力欄に在る
     await act(async () => clearCardNotices('card-alpha' as CardId, 'send_input'))
     // 裏に居る間に、版の切り替えの読み直しからも守られる

@@ -8,6 +8,7 @@ import * as hostfs from '@/lib/hostfs'
 import type { CardId, NodeId, TreeNode } from '@/lib/protocol'
 import * as terminalBridge from '@/lib/terminalBridge'
 import { resetUnreadSends } from '@/lib/unreadSends'
+import { refuseOutgoing, resetOutbox } from '@/stores/outbox'
 import { SENT_ECHO_STALE_MS, sentEchoesOf } from '@/stores/sentEcho'
 import { clearSessions, setCardError } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts, getRows, queuedTailIdOf, resetTranscript, type FlatRow } from '@/stores/transcript'
@@ -34,6 +35,7 @@ afterEach(() => {
   dropDraft(CARD, null)
   resetComposerRestoredMarks()
   resetUnreadSends()
+  resetOutbox()
   clearSessions()
   clearAllTranscripts()
   vi.useRealTimers()
@@ -58,6 +60,12 @@ async function 選ぶ() {
       target: { files: [new File([new Uint8Array(8)], 'a.png', { type: 'image/png' })] },
     })
   })
+}
+
+/** 送った1件への断りが届いたことにする */
+function 断る(message: string, at = -1) {
+  setCardError(CARD, message, 'send_input')
+  refuseOutgoing([sendInput.mock.calls.at(at)![4] as string])
 }
 
 function 記録(id: string, ts: number, node: TreeNode['node']) {
@@ -134,7 +142,7 @@ describe('押した瞬間の吹き出し', () => {
   it('送信の断りで消える', () => {
     置く()
     送る('断られる')
-    act(() => setCardError(CARD, '断り'))
+    act(() => 断る('断り'))
     expect(sentEchoesOf(CARD)).toHaveLength(0)
     expect(欄().value).toBe('断られる')
   })
@@ -145,7 +153,7 @@ describe('押した瞬間の吹き出し', () => {
     送る('起動中に送った文')
     await act(async () => void vi.advanceTimersByTime(90_000))
     fireEvent.change(欄(), { target: { value: '次の文' } })
-    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    act(() => 断る('起動がまだ終わっていません'))
     expect(sentEchoesOf(CARD)).toHaveLength(0)
     expect(欄().value).toBe('次の文\n起動中に送った文')
   })
@@ -157,10 +165,10 @@ describe('押した瞬間の吹き出し', () => {
     await act(async () => void vi.advanceTimersByTime(80_000))
     送る('後の文')
     await act(async () => void vi.advanceTimersByTime(10_000))
-    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    act(() => 断る('起動がまだ終わっていません', 0))
     expect(sentEchoesOf(CARD).map((echo) => echo.plain)).toEqual(['後の文'])
     expect(欄().value).toBe('先の文')
-    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    act(() => 断る('起動がまだ終わっていません', 1))
     expect(sentEchoesOf(CARD)).toHaveLength(0)
     expect(欄().value).toBe('先の文\n後の文')
   })
@@ -172,7 +180,7 @@ describe('押した瞬間の吹き出し', () => {
     fireEvent.change(もう1つ.getAllByTestId('composer-input')[0]!, { target: { value: '一度だけ' } })
     fireEvent.submit(もう1つ.getAllByTestId('composer')[0]!)
     await act(async () => void vi.advanceTimersByTime(90_000))
-    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    act(() => 断る('起動がまだ終わっていません'))
     const values = screen.getAllByTestId<HTMLTextAreaElement>('composer-input').map((one) => one.value)
     expect(values.filter((value) => value === '一度だけ')).toHaveLength(1)
     expect(sentEchoesOf(CARD)).toHaveLength(0)

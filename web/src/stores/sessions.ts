@@ -1010,24 +1010,6 @@ export function useCardError(cardId: CardId): string | null {
   )
 }
 
-/**
- * そのカードに断りが積まれるたびに呼ぶ。返るのは取り下げ。
- *
- * **描画を通さない**——裏に回した PJT タブの部品は購読が止まり、断りは5秒で行から
- * 下りるので、`useCardError` を見ていると裏に居る間の断りに気づけない。
- */
-export function watchCardNotices(cardId: CardId, onNotice: (kind: ErrorKind) => void): () => void {
-  const newest = () => cardNotices.get(cardId)?.at(-1)?.seq ?? 0
-  let seen = newest()
-  return subscribeCard(cardId, () => {
-    const last = seen
-    seen = Math.max(seen, newest())
-    for (const notice of [...(cardNotices.get(cardId) ?? [])]) {
-      if (notice.seq > last) onNotice(notice.kind)
-    }
-  })
-}
-
 /** 定位置の行に出す1件（無ければ `undefined`）。 */
 function 行に出すもの(cardId: CardId): Notice | undefined {
   const 溜まり = cardNotices.get(cardId)

@@ -23,6 +23,7 @@ import {
   resetComposerRestoredMarks,
 } from '@/lib/composerBridge'
 import { resetUnreadSends } from '@/lib/unreadSends'
+import { refuseOutgoing, resetOutbox } from '@/stores/outbox'
 import { anyComposerBusy } from '@/lib/composerBusy'
 import type { CardId } from '@/lib/protocol'
 import * as hostfs from '@/lib/hostfs'
@@ -66,11 +67,18 @@ afterEach(() => {
   forgetHarvests()
   resetComposerRestoredMarks()
   resetUnreadSends()
+  resetOutbox()
   clearSessions()
   clearAllTranscripts()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+/** 送った1件への断りが届いたことにする。番号の無い送信の断りは何も戻さない */
+function 送信が断られる(message: string, at = -1) {
+  setCardError(CARD, message, 'send_input')
+  refuseOutgoing([sendInput.mock.calls.at(at)![4] as string])
+}
 
 /** 記録に「読まれた」印が付いたことにする（取り消し 設計§4）。 */
 function 読まれたことにする(text: string, id = 'u1') {
@@ -332,7 +340,7 @@ describe('送る', () => {
     await waitFor(() =>
       expect(sendInput).toHaveBeenCalledWith(CARD, 'これを見て', [
         '/state/x.png',
-      ]),
+      ], undefined, expect.any(String)),
     )
   })
 
@@ -343,7 +351,7 @@ describe('送る', () => {
     })
     fireEvent.submit(screen.getByTestId('composer'))
     await waitFor(() =>
-      expect(sendInput).toHaveBeenCalledWith(CARD, 'ふつうの指示', []),
+      expect(sendInput).toHaveBeenCalledWith(CARD, 'ふつうの指示', [], undefined, expect.any(String)),
     )
   })
 
@@ -441,7 +449,7 @@ describe('断られたら戻す', () => {
     // **種別は実経路に合わせる。** `stores/ws.ts` はサーバの `kind` をそのまま渡すので、
     // 送信の断りは `send_input` で届く。ここを省いて `other` にすると、送信前の地ならしで
     // 消えず、**実際には起きない筋**（前の断りが残ったまま次が届く）を固定してしまう
-    act(() => setCardError(CARD, '画像の印が 1 枚ぶん出ませんでした', 'send_input'))
+    act(() => 送信が断られる('画像の印が 1 枚ぶん出ませんでした'))
   }
 
   it('入力欄の本文が戻る', async () => {
@@ -487,7 +495,7 @@ describe('断られたら戻す', () => {
     // **種別を渡す。** 実際の経路（`stores/ws.ts`）はサーバの `kind` をそのまま渡すので、
     // 送信の断りは `send_input` で届く。送信前の地ならしが消すのもこの種別だけである
     // ——種別を省くと**復旧の失敗など「消えない側」まで巻き添えで消える**
-    act(() => setCardError(CARD, 同じ文言, 'send_input'))
+    act(() => 送信が断られる(同じ文言))
 
     await waitFor(() =>
       expect(
@@ -504,7 +512,7 @@ describe('断られたら戻す', () => {
     await waitFor(() => expect(sendInput).toHaveBeenCalled())
 
     fireEvent.change(screen.getByTestId('composer-input'), { target: { value: '新しい文' } })
-    act(() => setCardError(CARD, '断り'))
+    act(() => 送信が断られる('断り'))
 
     await waitFor(() =>
       expect(
@@ -514,8 +522,7 @@ describe('断られたら戻す', () => {
   })
 
   it('窓を過ぎたら控えを捨て、そのあとの断りでは戻さない', async () => {
-    // 断りには**相関IDが無い**ので、いつまでも待つと無関係な断り（権限モードの切替が
-    // 断られた等）で古い本文が戻ってしまう
+    // 番号の無い断り（権限モードの切替が断られた等）で、古い本文を戻さない
     vi.useFakeTimers()
     try {
       置けたことにする()
@@ -563,7 +570,7 @@ describe('断られたら戻す', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20_999)
       })
-      act(() => setCardError(CARD, '画像の印が出ませんでした', 'send_input'))
+      fireEvent.keyDown(screen.getByTestId('composer-input'), { key: 'ArrowUp' })
       expect(screen.getAllByTestId('composer-attachment-remove')).toHaveLength(1)
     } finally {
       vi.useRealTimers()
@@ -1698,7 +1705,7 @@ describe('窓を開いた命令は、後の断りで入力欄へ戻さない', (
     expect(screen.getByTestId('composer-input')).toHaveValue('')
   }
 
-  const 断る = () => act(() => setCardError(CARD, '端末の表示が変わったので押せません', 'other'))
+  const 断る = () => act(() => 送信が断られる('端末の表示が変わったので押せません'))
   const 欄 = () => screen.getByTestId('composer-input')
 
   beforeEach(() => {
@@ -1752,7 +1759,7 @@ describe('窓を開いた命令は、後の断りで入力欄へ戻さない', (
     fireEvent.change(欄(), { target: { value: '直して' } })
     fireEvent.submit(screen.getByTestId('composer'))
     act(() => sessions.patchSessionRelay(CARD, 中継(100)))
-    断る()
+    fireEvent.keyDown(欄(), { key: 'ArrowUp' })
     expect(欄()).toHaveValue('直して')
   })
 

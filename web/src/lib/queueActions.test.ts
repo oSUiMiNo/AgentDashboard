@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CardId, TreeNode } from '@/lib/protocol'
 import * as bridge from '@/lib/composerBridge'
+import { dropDraft, readDraft } from '@/lib/drafts'
 import * as terminal from '@/lib/terminalBridge'
 import { appendNodes, clearAllTranscripts, queuedItems, resetTranscript } from '@/stores/transcript'
 import {
@@ -65,6 +66,15 @@ describe('待ちの行の操作', () => {
 
     expect(fill).toHaveBeenCalledTimes(1)
     expect(fill).toHaveBeenCalledWith(CARD, ['一つ目', '二つ目'])
+  })
+
+  it('取り消し：戻る先の入力欄が画面に無いときは、本文を下書きへ置く', async () => {
+    fill.mockReturnValue(false)
+    await 待ちを入れる('一つ目', '二つ目')
+    cancelQueuedToComposer(CARD)
+    await 読まれたことにする('一つ目', '二つ目')
+    expect(readDraft(CARD, null)).toBe('一つ目\n二つ目')
+    dropDraft(CARD, null)
   })
 
   it('取り消し：サブエージェントの完了の知らせも待っているときは、人の指示だけを入力欄へ渡し、知らせが読まれるのを待たない', async () => {

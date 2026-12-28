@@ -100,6 +100,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
+import { dropOutgoing, forgetOutgoingOf, refuseOutgoing } from '@/stores/outbox'
 import { dropSentEchoesOf } from '@/stores/sentEcho'
 import { appendNodes, beginTranscriptEpoch, foldEpoch, loadSubagentRoster, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
@@ -282,7 +283,10 @@ interface WsState {
     text: string,
     attachments?: string[],
     attachmentsAt?: (number | null)[],
+    op?: string,
   ) => boolean
+  /** 番号の送信をやめてもらう。返事は無い */
+  cancelInput: (cardId: CardId, op: string) => boolean
   /** ターミナルの購読を始める。戻り値を呼ぶと購読を止める */
   subscribeTerminal: (
     cardId: CardId,
@@ -924,7 +928,7 @@ export const useWsStore = create<WsState>((set) => ({
   },
 
   setFlow: (cardId, state) => send({ t: 'pty_flow', card_id: cardId, state }),
-  sendInput: (cardId, text, attachments, attachmentsAt) => {
+  sendInput: (cardId, text, attachments, attachmentsAt, op) => {
     const placed = attachmentsAt?.some((at) => at !== null) ?? false
     const sent = send({
       t: 'send_input',
@@ -932,10 +936,13 @@ export const useWsStore = create<WsState>((set) => ({
       text,
       attachments,
       ...(placed ? { attachments_at: attachmentsAt } : {}),
+      op,
     })
     if (sent) noteCommand(cardId, text)
     return sent
   },
+
+  cancelInput: (cardId, op) => send({ t: 'cancel_input', card_id: cardId, op }),
 
   sendPtyInput: (cardId, data) => {
     if (socket?.readyState !== WebSocket.OPEN) {
@@ -1021,6 +1028,7 @@ function handleJson(raw: string, set: SetState) {
     case 'session_removed':
       removeSession(message.card_id)
       forgetPrompts(message.card_id)
+      forgetOutgoingOf(message.card_id)
       feeds.delete(message.card_id)
       transcripts.delete(message.card_id)
       resetTranscript(message.card_id)
@@ -1059,6 +1067,9 @@ function handleJson(raw: string, set: SetState) {
       break
     case 'prompt_result':
       applyOutboxResult(message.op, message.ok, message.message)
+      break
+    case 'input_sent':
+      dropOutgoing(message.op)
       break
     case 'rewind_outcome':
       // 結果は成功も失敗も同じ口で受ける。入力欄への戻しと知らせは `stores/rewind.ts` が持つ
@@ -1173,6 +1184,7 @@ function handleJson(raw: string, set: SetState) {
         }
         noteRefusal(message.card_id, message.kind)
       }
+      if (message.ops) refuseOutgoing(message.ops)
       break
     default:
       // **`ServerMessage` を足して腕を書き忘れると、ここで `tsc` が落ちる。**

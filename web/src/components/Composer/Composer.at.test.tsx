@@ -385,7 +385,7 @@ describe('@ のファイル補完', () => {
     await 参照の一覧が出るまで()
     fireEvent.keyDown(入力欄(), { key: 'Tab' })
     fireEvent.keyDown(入力欄(), { key: 'Enter', ctrlKey: true })
-    await waitFor(() => expect(sendInput).toHaveBeenCalledWith(CARD, '@README.md ', []))
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith(CARD, '@README.md ', [], undefined, expect.any(String)))
   })
 })
 
@@ -524,7 +524,7 @@ describe('入力履歴（↑↓）', () => {
     置く()
     fireEvent.keyDown(入力欄(), { key: 'ArrowUp' })
     fireEvent.keyDown(入力欄(), { key: 'Enter', ctrlKey: true })
-    await waitFor(() => expect(sendInput).toHaveBeenCalledWith(CARD, '過去', []))
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith(CARD, '過去', [], undefined, expect.any(String)))
     expect(入力欄()).toHaveValue('')
   })
 })
