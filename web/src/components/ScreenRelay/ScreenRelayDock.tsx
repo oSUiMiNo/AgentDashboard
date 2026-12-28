@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { CopyMessageButton } from '@/components/TranscriptTree/CopyMessageButton'
 import { CloseGlyph } from '@/components/ui/glyphs'
+import { RunningRing } from '@/components/ui/RunningRing'
 import type { CardId } from '@/lib/protocol'
 import { SCREEN_RELAY_STATUS_LABEL } from '@/lib/protocol'
 import { dismissRewindOutcome, useRewindView } from '@/stores/rewind'
@@ -105,6 +106,7 @@ export function ScreenRelayDock({ cardId }: { cardId: CardId }) {
           data-testid="rewind-running"
           className="relay-strip operation-busy bg-popover text-muted-foreground min-w-0 rounded-xl px-3 py-2 text-sm shadow-[var(--lift-1)]"
         >
+          <RunningRing />
           巻き戻しています…
         </section>
       )}

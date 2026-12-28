@@ -150,7 +150,7 @@ describe('サブエージェントの一覧（閲覧の作り直し §4.1）', (
     appendNodes(CARD, 会話())
     await 一覧を開く(u)
     const [running, done] = 行()
-    expect(running.querySelector('.operation-pulse')).toBeInTheDocument()
+    expect(within(running).getByTestId('running-ring')).toBeInTheDocument()
     expect(done.querySelector('.operation-done')).toBeInTheDocument()
     expect(within(running).getByTestId('subagent-elapsed')).toHaveTextContent('経過 5秒')
     now.mockReturnValue(8_500)

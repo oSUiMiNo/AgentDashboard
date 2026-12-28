@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/glyphs'
 import { NoticeBell } from '@/components/NoticeBell/NoticeBell'
 import { PowerButton } from '@/components/ui/power-button'
+import { RunningRing } from '@/components/ui/RunningRing'
 import { NicknameInput } from '@/components/SessionNickname/NicknameInput'
 import { InputDock } from '@/components/InputDock/InputDock'
 import { MemoPane } from '@/components/MemoPane/MemoPane'
@@ -406,8 +407,9 @@ export function SessionView({
             {実行中のサブエージェント > 0 && (
               <span
                 data-testid="subagent-running-count"
-                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
+                className="flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
               >
+                <RunningRing className="ring-inherit size-2 border-[1.5px]" />
                 {実行中のサブエージェント}
               </span>
             )}

@@ -150,6 +150,7 @@ export interface ActivityRow {
   counts: ActivitySummaryInput
   failed: number
   waiting?: string
+  running?: boolean
   /** 子の差分の合計（設計§3-2）。編集を1つも含まなければ `null` */
   diff: { added: number; removed: number } | null
   /** どの畳みに属するか（設計§10）。畳みの中に出す行だけが持つ */
@@ -912,6 +913,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
         expanded,
         counts,
         failed,
+        ...(waiting.has('実行中') ? { running: true } : {}),
         ...(waiting.size ? { waiting: [...waiting].map(([label, count]) => `${label} ${count}件`).join('・') } : {}),
         diff: edits ? { added, removed } : null,
         fold: { foldId, ownerIds: [...members] },

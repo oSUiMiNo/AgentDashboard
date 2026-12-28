@@ -84,6 +84,7 @@ import { DiffPreview } from './DiffPreview'
 import { DiffView } from './DiffView'
 import { FoldEnd } from './FoldEnd'
 import { FoldHeader } from './FoldHeader'
+import { RunningRing } from '@/components/ui/RunningRing'
 import { SlashCommandLine } from './SlashCommandLine'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { useToday } from '@/lib/sessions'
@@ -213,8 +214,25 @@ function toolMark(node: Node): string {
     case 'error':
       return '✗'
     case 'pending':
-      return '…'
+      return ''
   }
+}
+
+function RunningMark({ cardId, node }: { cardId: CardId; node: Node }) {
+  const pending = node.kind === 'tool_call' && node.status === 'pending'
+  const running = pending || (node.kind === 'subagent' && node.progress?.outcome === 'running')
+  const kind = useSessionCard(ownerCardOf(cardId))?.status.kind
+  if (!running) {
+    return null
+  }
+  if (kind === 'working' || kind === 'waiting_subagents') {
+    return <RunningRing className="self-center" />
+  }
+  return pending ? (
+    <span data-testid="tool-status" className="text-muted-foreground">
+      …
+    </span>
+  ) : null
 }
 
 /**
@@ -407,6 +425,7 @@ function RewoundHeader({
  * くすんだ前景色で従に見せる（設計§5-3）。
  */
 function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => void }) {
+  const done = activitySummary(row.counts)
   return (
     <div
       data-testid="transcript-row"
@@ -424,7 +443,9 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
         className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left"
       >
         <span className="text-fold-muted min-w-0 shrink truncate">
-          {[row.waiting, activitySummary(row.counts)].filter(Boolean).join('・')}
+          {row.waiting}
+          {row.running && <RunningRing className="ml-1.5 align-[-0.06em]" />}
+          {done !== '' && (row.waiting ? `・${done}` : done)}
         </span>
         {row.failed > 0 && (
           <span data-testid="activity-failed" className="shrink-0 whitespace-nowrap text-red-400">
@@ -484,6 +505,7 @@ function NodeRowView({
       {/* **種別名は等幅の札で分ける**（未知のレコード）。
           括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
       {recordTypeTag(row.node)}
+      <RunningMark cardId={cardId} node={row.node} />
       {mark && (
         <span
           data-testid="tool-status"

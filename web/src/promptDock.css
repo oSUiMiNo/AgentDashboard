@@ -144,19 +144,6 @@
   gap: 0.5rem;
 }
 
-.operation-busy::before, .operation-pulse {
-  content: '';
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.operation-busy::before {
-  background: var(--accent-solid);
-}
-
 .operation-done {
   display: inline-flex;
   flex: none;
@@ -230,10 +217,6 @@
   .prompt-choices > .prompt-face:nth-last-child(2) { animation-delay: 70ms; }
   .prompt-choices > .prompt-face:last-child { animation-delay: 50ms; }
 
-  .operation-busy::before, .operation-pulse {
-    animation: operation-pulse 1.6s ease-in-out infinite;
-  }
-
   .rewind-popover[data-state='open'] {
     animation: rewind-open 180ms cubic-bezier(.2,.8,.2,1);
   }
@@ -271,7 +254,7 @@
   translate: none;
 }
 
-[data-quiet] :is(.prompt-face, .prompt-mark, .prompt-action, .operation-pulse, .operation-done, .viewer-body, .todo-current, .todo-progress, [data-testid='todo-list']),
+[data-quiet] :is(.prompt-face, .prompt-mark, .prompt-action, .operation-done, .viewer-body, .todo-current, .todo-progress, [data-testid='todo-list']),
 [data-quiet] .operation-busy::before {
   animation: none;
   transition: none;
@@ -298,11 +281,6 @@
 @keyframes operation-advance {
   from { transform: translateY(5px); }
   to { transform: none; }
-}
-
-@keyframes operation-pulse {
-  0%, 100% { scale: 1; }
-  50% { scale: .68; }
 }
 
 @keyframes rewind-open {

@@ -440,6 +440,30 @@ describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
     expect(本文()).not.toHaveTextContent('[Image #')
   })
 
+  it('まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す', async () => {
+    const readBlob = 絵がある()
+    appendNodes(CARD, [
+      {
+        id: 'queue:s1:0',
+        parent: null,
+        node: {
+          kind: 'queued_message',
+          text: 'ここの[Image #4] を直して',
+          taken: false,
+          images: [{ path: '/state/attachments/c/one.png', number: 4 }],
+        },
+        ts: 0,
+        branch: 0,
+      },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    const 小 = await screen.findByTestId('inline-image')
+    expect(小.previousSibling?.textContent).toBe('ここの')
+    expect(await screen.findAllByTestId('transcript-image')).toHaveLength(1)
+    expect(readBlob).toHaveBeenCalledWith('local', '/state/attachments/c/one.png')
+    expect(本文()).not.toHaveTextContent('[Image #')
+  })
+
   it('コピーする文からは、画像の番号だけを外す', async () => {
     絵がある()
     appendNodes(CARD, [

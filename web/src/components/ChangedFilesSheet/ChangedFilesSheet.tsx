@@ -22,6 +22,7 @@ import {
   type ChangedFiles,
   type FileChange,
 } from '@/lib/changedFiles'
+import { RunningRing } from '@/components/ui/RunningRing'
 import type { CardId, NodeId } from '@/lib/protocol'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
@@ -136,6 +137,7 @@ function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls
           )}
           {summary.pending > 0 && (
             <p data-testid="changed-files-pending" className="text-muted-foreground px-2 text-xs">
+              <RunningRing className="mr-1.5 align-[-0.1em]" />
               実行中の編集 {summary.pending} 件は、終わると加わります
             </p>
           )}

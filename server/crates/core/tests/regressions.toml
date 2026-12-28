@@ -620,6 +620,7 @@ tests       = [
 ]
 breaks_when = "ModelPicker の畳んだ表示を、CLI が名乗った版番号つきの表示名のまま出す形へ戻す（※壊し方の記録が無く、実装から書いた）"
 verified    = false
+retired     = { by = "構造化ビュー強化", on = "2026-12-28" }
 
 [[entry]]
 issue       = "クローズ/イシューグループ_2026-0813-2125/上の行数が最終活動時間の表記によって動く"
@@ -3251,6 +3252,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "いま動いているモデルを出すとき、CLI の名乗り・対応表・id・設定の説明の順に版を探し、端末の表示と同じく版まで出す。どこにも無いときは名前か id をそのまま出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/models.test.ts", name = "CLI が版つきで名乗ったら、括弧の補足だけ落としてそのまま出す" },
+  { file = "web/src/lib/models.test.ts", name = "名乗りが無ければ、対応表と id の形から版まで読む" },
+  { file = "web/src/lib/models.test.ts", name = "別名だけの名乗りは、設定の説明の先頭に在る版を使う" },
+  { file = "web/src/components/ModelPicker/ModelPicker.test.tsx", name = "閉じているときは、いま動いているモデルを版まで出す" },
+]
+breaks_when = "models.ts の runningModelName の `return given` を `return withoutFamilyVersion(given)` に変え、nameFromId を通さない"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "しまうとき、札は要約の増える種類の件数へ着地し、要約が長くて件数が横に遠い場合でも退避せずに届き、既存の語は跳ばずに横へ滑る"
 gate        = "e2e"
 tests       = [
@@ -3387,6 +3401,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サブエージェントが動いているとき、その記録の最後の返答が名乗ったモデルとエフォートを出し、親のモデルや内部の印（<synthetic>）を混ぜない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "動いているモデルは相手の最後の返答から取り_本体のモデルや内部の印は混ぜない" },
+]
+breaks_when = "thread.rs の note_model の `!model.starts_with('<')` を外す"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントが報告を道具（SubagentHandback）で渡して終わったときでも、報告を本文として読める"
 gate        = "unit"
 tests       = [
@@ -3419,6 +3443,16 @@ tests       = [
   { file = "web/e2e/structured-ops.spec.ts", name = "入口を押すと一覧が出て、1つ選ぶと中身が構造化ビューのまま出る。戻る・閉じるも効く" },
 ]
 breaks_when = "（未検証）SubagentSheet の選択から中身の描画への経路を外すと、名指しの試験が落ちる見込み"
+verified    = false
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの一覧と中身を開いたとき、動いているモデルとエフォートが行と見出しの両方に出る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/SubagentSheet/SubagentSheet.test.tsx", name = "動いているモデルとエフォートを、一覧の行と中身の見出しの両方に出す" },
+]
+breaks_when = "SubagentSheet.tsx の Facts から subagent-model の要素を外す"
 verified    = false
 
 [[entry]]
@@ -3618,6 +3652,17 @@ tests       = [
 ]
 breaks_when = "promptOutbox.ts の送り直しの時限を外すと、送った数の期待で落ちる"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "ツールやサブエージェントが動いているとき、「実行中」の行と開いた中の行に回る輪が付き、許可を待っているときと終わった後は出ない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "動いている間は「実行中」の行に輪が付き、開いた中のツールの行にも付く" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "許可を待っている間と、終わった後は輪を出さない" },
+]
+breaks_when = "TranscriptRow.tsx の RunningMark が、状態を見ずにいつも `<RunningRing>` を返し、ActivityHeader の `row.running &&` を外す"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4563,6 +4608,16 @@ tests       = [
 ]
 breaks_when = "transcript.ts の imagesByMessage を外して画像を自分の行へ戻す、または記録の番号を見ずに直前の発言へ付ける"
 verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を付けて送った指示がまだ読まれていないときでも、吹き出しの中に画像を出し、文の中の番号を小さい絵にする"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す" },
+]
+breaks_when = "TranscriptRow.tsx の queuedImageItemsOf が、いつも空を返すようにする"
+verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"

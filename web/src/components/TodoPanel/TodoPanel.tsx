@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { RunningRing } from '@/components/ui/RunningRing'
 import type { CardId } from '@/lib/protocol'
 import { currentLabel, type TodoStatus } from '@/lib/todos'
+import { useSessionCard } from '@/stores/sessions'
 import { useTodos } from '@/stores/transcript'
 
 const STATUS_WORD: Record<TodoStatus, string> = {
@@ -17,6 +19,8 @@ const STATUS_DOT: Record<TodoStatus, string> = {
 
 export function TodoPanel({ cardId }: { cardId: CardId }) {
   const todos = useTodos(cardId)
+  const status = useSessionCard(cardId)?.status.kind
+  const moving = status === 'working' || status === 'waiting_subagents'
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -68,9 +72,10 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
                 role="img"
                 aria-label={STATUS_WORD[item.status]}
                 title={STATUS_WORD[item.status]}
-                className={`todo-state mt-1 size-3 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
+                className={`todo-state mt-1 size-3 shrink-0 rounded-full ${moving && item.status === 'in_progress' ? 'text-amber-300' : STATUS_DOT[item.status]}`}
               >
                 {item.status === 'completed' && <span aria-hidden className="operation-done" />}
+                {moving && item.status === 'in_progress' && <RunningRing className="ring-inherit" />}
               </span>
               <span
                 className={`min-w-0 flex-1 break-words ${
@@ -103,10 +108,11 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
         <span
           aria-hidden
           className={`todo-state size-3 shrink-0 rounded-full ${
-            complete ? STATUS_DOT.completed : todos.current ? STATUS_DOT.in_progress : STATUS_DOT.pending
+            complete ? STATUS_DOT.completed : !todos.current ? STATUS_DOT.pending : moving ? 'text-amber-300' : STATUS_DOT.in_progress
           }`}
         >
           {complete && <span className="operation-done" />}
+          {moving && !complete && todos.current && <RunningRing className="ring-inherit" />}
         </span>
         <span key={label} data-testid="todo-current" className="todo-current min-w-0 truncate">
           {label}

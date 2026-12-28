@@ -117,3 +117,43 @@ describe('作業中の走る人（修正ラッシュ_2026-1206-0342 要望17）'
     expect(走る人()).toHaveAttribute('data-quiet', 'still')
   })
 })
+
+describe('実行中の物に付く、回る輪', () => {
+  const ツール = (status: 'pending' | 'ok'): TreeNode => ({
+    id: 't1',
+    parent: 'a1',
+    node: { kind: 'tool_call', name: 'Bash', input: { command: 'make' }, status, result: null, subagent: null },
+    ts: NOW,
+    branch: 0,
+  })
+
+  async function 道具を置く(status: SessionStatus, result: 'pending' | 'ok') {
+    applySessionSnapshot([meta(status)])
+    appendNodes(CARD, [行('a1'), ツール(result)])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitFor(() => expect(document.querySelector('[data-kind="activity"]')).not.toBeNull())
+    return document.querySelector<HTMLElement>('[data-kind="activity"]')!
+  }
+
+  it('動いている間は「実行中」の行に輪が付き、開いた中のツールの行にも付く', async () => {
+    const 要約 = await 道具を置く({ kind: 'working' }, 'pending')
+    expect(要約).toHaveTextContent('実行中 1件')
+    expect(要約.querySelector('.running-ring')).not.toBeNull()
+    act(() => 要約.querySelector('button')!.click())
+    await waitFor(() =>
+      expect(document.querySelector('[data-kind="tool_call"] .running-ring')).not.toBeNull(),
+    )
+  })
+
+  it('許可を待っている間と、終わった後は輪を出さない', async () => {
+    const 要約 = await 道具を置く({ kind: 'waiting_permission' }, 'pending')
+    expect(要約).toHaveTextContent('承認待ち 1件')
+    expect(document.querySelector('.running-ring')).toBeNull()
+    act(() => {
+      upsertSession(meta({ kind: 'working' }))
+      appendNodes(CARD, [ツール('ok')])
+    })
+    await waitFor(() => expect(document.body).not.toHaveTextContent('承認待ち'))
+    expect(document.querySelector('.running-ring')).toBeNull()
+  })
+})

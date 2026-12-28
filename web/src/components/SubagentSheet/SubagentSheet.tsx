@@ -28,6 +28,7 @@ import {
   useSubagents,
   useTranscriptBirth,
 } from '@/stores/transcript'
+import { RunningRing } from '@/components/ui/RunningRing'
 import { useSessionCard } from '@/stores/sessions'
 import { modelTableFor, useSettingsStore } from '@/stores/settings'
 import { useKeptEffect } from '@/lib/pjtTabScope'
@@ -45,7 +46,7 @@ const OUTCOME_FACE: Record<SubagentOutcome, { word: string; tone: string }> = {
 
 function OutcomeGlyph({ outcome }: { outcome: SubagentOutcome }) {
   if (outcome === 'running') {
-    return <span aria-hidden className="operation-pulse" />
+    return <RunningRing className="ring-inherit" />
   }
   if (outcome === 'completed') {
     return <span aria-hidden className="operation-done" />
