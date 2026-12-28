@@ -14,70 +14,24 @@
  * 引き戻すと「読んでいる途中で勝手に飛ぶ」という、いちばん困る挙動になる。
  */
 
-import {
-  defaultRangeExtractor,
-  measureElement as measureRow,
-  useVirtualizer,
-  type Range,
-  type Virtualizer,
-} from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { isApiError } from '@/lib/messageOrigin'
+import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
-import {
-  SETTLE_FRAME_LIMIT,
-  planBodyToggle,
-  resolveEndThreshold,
-  settled,
-} from '@/lib/tailAnchor'
+import { bodyIdOf, outerIndexOf, outerItemsOf, outerKeyOf } from '@/lib/foldBody'
+import { resolveEndThreshold } from '@/lib/tailAnchor'
 import { keepAtEnd } from '@/lib/keepAtEnd'
 import type { CardId, SessionStatus } from '@/lib/protocol'
-import type { FlatRow, FoldSpan, NodeRow } from '@/stores/transcript'
-import {
-  foldSpansOf,
-  isSubagentView,
-  ownerCardOf,
-  toggleActivity,
-  toggleBody,
-  toggleDiff,
-  toggleFold,
-  toggleNode,
-  toggleRewound,
-  useTranscript,
-} from '@/stores/transcript'
+import { foldSpansOf, isSubagentView, ownerCardOf, useTranscript } from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
+import { FoldBody, type BodyHandle, type BodyMemory } from './FoldBody'
+import { RowShell } from './RowShell'
+import { ESTIMATED_ROW, PLANE_STEP_REM, measureShownRow } from './rowModel'
 import { useFoldReveal } from './useFoldReveal'
-import { TranscriptRow } from './TranscriptRow'
+import { useToggleAnchor } from './useToggleAnchor'
 import { showsWorking, TranscriptWorking, WORKING_FOOTER_PX } from './TranscriptWorking'
 import { useKeptEffect } from '@/lib/pjtTabScope'
-
-/**
- * 行の見込み高さ。実測（`measureElement`）が入るまでの当たり。
- *
- * **本文を常に出すようになってから、「折り畳んだ1行」は当たりではなくなった。**
- * 実測（幅780px・既存フィクスチャの混在12行）は次のとおり。
- *
- * | 行 | 高さ |
- * |---|---|
- * | ツールコール（畳んだまま） | 29px |
- * | 本文が1行のアシスタント | 53px |
- * | 本文が数行のアシスタント | 118px |
- * | **混在の平均** | **42px** |
- *
- * 測ったときは思考も畳んだ1行（29px）だったが、**2026-12-03 から思考も本文を常に出す**
- * （長ければ10行で畳む）。平均は上へ動くので、**この見込みは前より低い側へ外れうる**——
- * 遡るときに画面が跳ねたら、思考を含む実物で測り直して上げること。
- *
- * 2026-12-28 に吹き出しの内側と上下の空きを広げたので、48 から 52 へ上げた。
- *
- * 42 ではなく少し上を採るのは、**実物の本文はフィクスチャより長い**ため
- * （実測：フィクスチャは最長175文字、実物は中央値107文字・p99 1,461文字）。
- * そして**低いほうへ外すと「遡っている最中に画面が跳ねる」**——まだ測っていない行が
- * 多いほど総高が伸び続けるので、外すなら高い側へ外す。
- */
-const ESTIMATED_ROW = 52
 
 /** 「末尾を見ている」とみなす余白（px）。 */
 const END_THRESHOLD = 80
@@ -114,107 +68,6 @@ function rowElementOf(box: HTMLElement, rowId: string): HTMLElement | null {
   return null
 }
 
-const PLANE_STEP_REM = 0.25
-
-function planesEndingAt(spans: readonly FoldSpan[], index: number): FoldSpan[] {
-  return spans.filter(({ from, to }) => to === index && from < to)
-}
-
-function insideFoldOf(
-  spans: readonly FoldSpan[],
-  index: number,
-  row: FlatRow,
-): 'start' | 'middle' | 'last' | 'end' | undefined {
-  const span = spans.find(({ from, to, level }) => level === 0 && from <= index && index <= to && from < to)
-  if (span === undefined) {
-    return undefined
-  }
-  if (index === span.from) {
-    return 'start'
-  }
-  return index < span.to ? 'middle' : row.kind === 'fold-end' ? 'end' : 'last'
-}
-
-function foldHeadOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
-  if (row.kind !== 'fold' && row.kind !== 'rewound') {
-    return undefined
-  }
-  const level = spans.filter(({ from, to }) => from < index && index <= to).length
-  return level % 2 === 0 ? 'outer' : 'inner'
-}
-
-function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
-  return 'expanded' in row && row.expanded ? undefined : foldHeadOf(spans, index, row)
-}
-
-/**
- * 吹き出しの行か。`error`（APIのエラーの面）は、下に時刻の行を持つ分だけ下の扱いが違う。
- */
-function bubbleRowOf(row: FlatRow | undefined): 'bubble' | 'error' | undefined {
-  if (row?.kind !== 'node') {
-    return undefined
-  }
-  if (row.node.kind === 'user_message' || row.node.kind === 'queued_message') {
-    return 'bubble'
-  }
-  return isApiError(row.node) ? 'error' : undefined
-}
-
-/**
- * 吹き出しの隣の行が、どんな形でこちらを向いているか。
- *
- * 行の端から字の外枠までの空きは行の形ごとに違うので、吹き出しの側がその分を引いて、
- * 見た目の空きをそろえる（`index.css` の `[data-bubble-row]`）。
- */
-function neighborOf(
-  rows: readonly FlatRow[],
-  spans: readonly FoldSpan[],
-  index: number,
-  side: 'above' | 'below',
-): 'bubble' | 'meta' | 'answer' | 'thought' | 'card' | 'head' | 'activity' | 'tool' | 'line' | undefined {
-  const row = rows[index]
-  if (!row) {
-    return undefined
-  }
-  const bubble = bubbleRowOf(row)
-  if (bubble) {
-    return bubble === 'error' && side === 'above' ? 'meta' : 'bubble'
-  }
-  if (row.kind === 'node' && row.node.kind === 'assistant_text') {
-    return side === 'above' ? 'meta' : 'answer'
-  }
-  if (row.kind === 'node' && row.node.kind === 'thinking') {
-    return 'thought'
-  }
-  if (row.kind === 'activity') {
-    return 'activity'
-  }
-  if (row.kind === 'node' && row.node.kind === 'tool_call' && side === 'above') {
-    return 'tool'
-  }
-  const inside = insideFoldOf(spans, index, row)
-  if (inside === 'start' && side === 'below') {
-    return 'head'
-  }
-  return closedCardOf(spans, index, row) && !inside ? 'card' : 'line'
-}
-
-/**
- * 隠れている間は、前に測った高さを使い続ける。ターミナルへ切り替えると箱ごと `display: none` に
- * なり、行の高さが全部 0 と届く。それを覚えると、戻った瞬間に 0 から積み直して読んでいた位置を失う。
- */
-function measureShownRow(
-  element: Element,
-  entry: ResizeObserverEntry | undefined,
-  instance: Virtualizer<HTMLDivElement, Element>,
-): number {
-  if (entry && instance.scrollElement?.clientHeight === 0) {
-    const index = instance.indexFromElement(element)
-    return instance.measurementsCache[index]?.size ?? ESTIMATED_ROW
-  }
-  return measureRow(element, entry, instance)
-}
-
 export function TranscriptTree({
   cardId,
   jump = null,
@@ -246,123 +99,44 @@ export function TranscriptTree({
     [cardId, subscribeTranscript],
   )
 
-  const 位置をそろえる = useCallback(() => {
-    if (scrollRef.current && 仮想化.current) {
-      仮想化.current.scrollOffset = scrollRef.current.scrollTop
-    }
-  }, [])
-
-  /*
-    行へ渡す手は**同一性を保つ**。`TranscriptRow` は `memo` で包んであるが、ここで
-    毎回新しい関数を作ると props が変わったことになり、**包んだ意味が消える**。
-
-    依存が `cardId` だけで済むのは、`toggleNode` / `toggleBody` / `toggleRewound` /
-    `toggleActivity` がストアの**モジュール関数**（`stores/transcript.ts`）で、描画の
-    たびに作り直されないため。
-  */
-  const onToggle = useCallback(
-    (target: FlatRow) => {
-      位置をそろえる()
-      switch (target.kind) {
-        case 'rewound':
-          return toggleRewound(cardId)
-        // まとめ行の鍵は合成IDなので、ノードとは別の口へ渡す（設計§2-5）
-        case 'activity':
-          return toggleActivity(cardId, target.id)
-        /*
-          畳みの開け閉めも、本文と同じ位置の制御を共用する（設計§6・§10）。
-          **開くときは押した見出しを動かさず、閉じたときだけ元の位置へ戻す。**
-        */
-        case 'diff-preview':
-        case 'fold': {
-          const 手 = planBodyToggle(
-            target.expanded,
-            scrollRef.current?.scrollTop ?? 0,
-            控え.current.get(target.id),
-          )
-          if (手.覚える === null) {
-            控え.current.delete(target.id)
-          } else {
-            控え.current.set(target.id, 手.覚える)
-          }
-          戻す先.current = 手.戻す
-          setAnchorSuppressed(true)
-          return target.kind === 'fold' ? toggleFold(cardId, target.id) : toggleDiff(cardId, target.ownerId)
-        }
-        case 'fold-end': {
-          const header = 最新の行.current.findIndex((row) => row.id === target.foldId)
-          const offset = header < 0 ? undefined : 仮想化.current?.getOffsetForIndex(header, 'center')?.[0]
-          戻す先.current = 控え.current.get(target.foldId) ?? offset ?? null
-          控え.current.delete(target.foldId)
-          setAnchorSuppressed(true)
-          return toggleFold(cardId, target.foldId)
-        }
-        // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
-
-        default:
-          return toggleNode(cardId, target.id)
-      }
-    },
-    [cardId, 位置をそろえる],
-  )
-  /*
-    **開け閉めの間だけ、末尾の錨を黙らせる**（細かい修正 項目10）。
-
-    末尾に貼り付いたまま「続きを読む」を押すと、仮想化が**伸びたぶんだけ位置を下へ動かす**。
-    実測（末尾から0px で押す）では**総高 +2949 に対し位置も +2949**——読もうとして押した
-    のに、開いた本文の頭が画面のはるか上へ流れ、**その文章の末尾に着く**。
-
-    止め方と、なぜこの形なのかは [`resolveEndThreshold`] の説明に書いてある。
-    **黙らせる側に分岐を書かないこと**——開くときも畳むときも同じように黙らせる。
-    片方だけにすると「畳むときだけ跳ねる」が残る。
-
-    **戻す側は畳むときだけである**（2026-09-08・利用者の指摘）。跳ねが消えたことで、
-    今度は**畳んだあとに迷子になる**のが見えるようになった——本文が消えたぶん下の行が
-    迫り上がってくるので、位置は同じでも**読んでいた行が画面のどこにも無い**。
-    控えるのは「開く前に居た場所」で、決めているのは [`planBodyToggle`]。
-  */
-  const [anchorSuppressed, setAnchorSuppressed] = useState(false)
-  /** 行ごとに「開く前に居た位置」を控える。戻したら消す（[`planBodyToggle`]） */
-  const 控え = useRef(new Map<string, number>())
-  /** 落ち着くまでのあいだ、毎フレーム書き戻す先。`null` なら動かさない */
-  const 戻す先 = useRef<number | null>(null)
+  const items = useMemo(() => outerItemsOf(rows, spans), [rows, spans])
+  const 最新の項目 = useRef(items)
+  最新の項目.current = items
+  /** 開いた畳みの中を送った位置。畳むまで覚える */
+  const 中の位置 = useRef(new Map<string, BodyMemory>())
+  const 中の箱 = useRef(new Map<string, BodyHandle>())
   const 末尾を見届ける = useRef<(() => void) | null>(null)
   useKeptEffect(() => () => 末尾を見届ける.current?.(), [])
-  const onToggleBody = useCallback(
-    (target: NodeRow) => {
-      位置をそろえる()
-      // `target` は押す**前**の姿。`bodyOpen` は切り替わる前の値である
-      const 手 = planBodyToggle(
-        target.bodyOpen,
-        scrollRef.current?.scrollTop ?? 0,
-        控え.current.get(target.id),
-      )
-      if (手.覚える === null) {
-        控え.current.delete(target.id)
-      } else {
-        控え.current.set(target.id, 手.覚える)
-      }
-      戻す先.current = 手.戻す
-      setAnchorSuppressed(true)
-      toggleBody(cardId, target.id)
-    },
-    [cardId, 位置をそろえる],
+  const 末尾を手放す = useCallback(() => 末尾を見届ける.current?.(), [])
+  const 見出しの位置 = useCallback(
+    (index: number) => 仮想化.current?.getOffsetForIndex(outerIndexOf(最新の項目.current, index), 'center')?.[0],
+    [],
   )
+  const toggle = useToggleAnchor({
+    cardId,
+    scrollRef,
+    virtualizerRef: 仮想化,
+    rowsRef: 最新の行,
+    headOffset: 見出しの位置,
+    onHush: 末尾を手放す,
+  })
+  const { suppressed: anchorSuppressed, hush, onToggle, onToggleBody, reset: resetToggle } = toggle
 
-  // カードを切り替えたら控えは捨てる。別の会話の位置へ戻ってはいけない
-  useKeptEffect(() => {
-    const 箱 = 控え.current
-    return () => {
-      箱.clear()
-      戻す先.current = null
-    }
-  }, [cardId])
-
-  const itemKey = useCallback((index: number) => rows[index]?.id ?? index, [rows])
+  const itemKey = useCallback(
+    (index: number) => {
+      const item = items[index]
+      return item ? outerKeyOf(rows, item) : index
+    },
+    [items, rows],
+  )
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ESTIMATED_ROW,
+    estimateSize: (index) => {
+      const item = items[index]
+      return item?.kind === 'body' ? ESTIMATED_ROW * Math.min(item.to - item.head, 8) : ESTIMATED_ROW
+    },
+    indexAttribute: 'data-outer-index',
     measureElement: measureShownRow,
     // 並び替えや開け閉めで位置がずれるため、添字ではなくノードIDで同一性を見る。
     // 添字にすると、上に行が増えるたびに実測した高さが誤って捨てられる
@@ -431,10 +205,29 @@ export function TranscriptTree({
     shown.observe(box)
     return () => shown.disconnect()
   }, [])
-  const resetManual = useCallback(() => { 控え.current.clear(); 戻す先.current = null }, [])
+  const resetManual = useCallback(() => {
+    resetToggle()
+    for (const body of 中の箱.current.values()) body.reset()
+  }, [resetToggle])
+  useLayoutEffect(() => {
+    const open = new Set(items.map((item) => outerKeyOf(rows, item)))
+    for (const key of 中の位置.current.keys()) if (!open.has(key)) 中の位置.current.delete(key)
+  }, [items, rows])
+  useLayoutEffect(() => {
+    const box = scrollRef.current
+    if (!box) return
+    // 開いた畳みの高さの上限は CSS が計算する。見えている高さだけを渡す
+    const write = () => {
+      if (box.clientHeight > 0) box.style.setProperty('--view-h', `${box.clientHeight}px`)
+    }
+    write()
+    const sized = new ResizeObserver(write)
+    sized.observe(box)
+    return () => sized.disconnect()
+  }, [])
   const alignedToEnd = useRef(false)
-  const { layer, quiet } = useFoldReveal({
-    cardId, rows, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
+  const { layer, quiet, rescan } = useFoldReveal({
+    cardId, rows, items, scrollRef, virtualizer, suppressed: anchorSuppressed, updateTail: 末尾かを見る,
     resetManual, placed: alignedToEnd, atEnd: 末尾に居る,
   })
   const 跳び終えた依頼 = useRef(0)
@@ -442,7 +235,7 @@ export function TranscriptTree({
     if (jump === null || 跳び終えた依頼.current === jump.nonce) {
       return
     }
-    setAnchorSuppressed(true)
+    hush()
     let frame = 0
     let calm = 0
     let id = 0
@@ -453,6 +246,9 @@ export function TranscriptTree({
       if (box) {
         const index = 最新の行.current.findIndex((row) => row.id === jump.nodeId)
         const element = index >= 0 ? rowElementOf(box, jump.nodeId) : null
+        const outer = index >= 0 ? outerIndexOf(最新の項目.current, index) : -1
+        const item = 最新の項目.current[outer]
+        const body = item?.kind === 'body' ? bodyIdOf(最新の行.current[item.head]!.id) : null
         if (element) {
           const area = box.getBoundingClientRect()
           const shown = element.getBoundingClientRect()
@@ -460,9 +256,18 @@ export function TranscriptTree({
           const tall = shown.height > (bottom - area.top) * 0.6
           const gap = shown.top + shown.height / 2 - (area.top + (bottom - area.top) / 2)
           settled = tall ? shown.top < bottom && shown.bottom > area.top : Math.abs(gap) < 40
+          const inner = element.closest('[data-fold-scroll]')?.getBoundingClientRect()
+          if (inner) {
+            // 中の行は、端の近くでは中央へ寄せきれないので、中と外の両方の見える範囲に在れば着いたとする
+            const top = Math.max(area.top, inner.top)
+            const low = Math.min(bottom, inner.bottom)
+            const middle = shown.top + shown.height / 2
+            settled = tall ? shown.top < low && shown.bottom > top : middle > top && middle < low
+          }
         }
         if (!settled && index >= 0) {
-          virtualizer.scrollToIndex(index, { align: 'center' })
+          virtualizer.scrollToIndex(outer, { align: 'center' })
+          if (body) 中の箱.current.get(body)?.toRow(index)
         }
         calm = settled ? calm + 1 : 0
         if (calm >= 2 && (jump.refine?.(box) ?? true)) {
@@ -478,7 +283,7 @@ export function TranscriptTree({
     }
     id = requestAnimationFrame(step)
     return () => cancelAnimationFrame(id)
-  }, [jump, virtualizer])
+  }, [jump, virtualizer, hush])
 
   const 最新へ = useCallback(() => {
     /*
@@ -505,52 +310,6 @@ export function TranscriptTree({
       virtualizer.scrollToEnd({ behavior: 'auto' })
     }
   }, [footer, virtualizer])
-
-  /*
-    **抑制を下ろす。** 総高が2フレーム続けて同じになったら落ち着いたとみなす。
-
-    **上限フレームは保険ではなく必須**——落ち着かない本文で下りないまま残ると、
-    そこから先の追記を追わなくなる。上限で必ず下ろすので、最悪でも
-    「抑制が短すぎて跳ねが残る」＝**直す前と同じ**にしかならない。
-
-    測るのは `scrollHeight` だけにする。ここで `getTotalSize()` を呼ぶと仮想化の
-    再計算が走って描き直しを呼び、**輪になる**（上の初期位置合わせが同じ罠を踏んでいる）。
-  */
-  useEffect(() => {
-    if (!anchorSuppressed) {
-      return
-    }
-    末尾を見届ける.current?.()
-    let frame = 0
-    let 前の高さ = -1
-    let id = 0
-    const 見る = () => {
-      const container = scrollRef.current
-      const 高さ = container?.scrollHeight ?? -1
-      /*
-        **畳んだときだけ、控えた位置へ戻す。** 毎フレーム書くのは、縮み終わるまで
-        ブラウザが**文書の末尾より下は詰めてくる**ため——1回だけ書くと、そのあとの
-        縮みで押し戻される。
-
-        **ここで殴り合いにならないのは、抑制が効いているからである**（`tailAnchor.ts`）。
-        仮想化は位置を書き換えてこないので、書いた値がそのまま残る。
-      */
-      if (container && 戻す先.current !== null) {
-        container.scrollTop = 戻す先.current
-      }
-      if (settled(前の高さ, 高さ, frame, SETTLE_FRAME_LIMIT)) {
-        戻す先.current = null
-        setAnchorSuppressed(false)
-        return
-      }
-      前の高さ = 高さ
-      frame += 1
-      id = requestAnimationFrame(見る)
-    }
-    id = requestAnimationFrame(見る)
-    return () => cancelAnimationFrame(id)
-    // カードを切り替えたら、前の回のフレームを残さず張り直す
-  }, [anchorSuppressed, cardId])
 
   /*
     開いたら、いちばん下（最新）から見せる（設計§3）。
@@ -711,7 +470,7 @@ export function TranscriptTree({
           4辺を囲っていた。囲むと、読む面の左右が細るうえ、区画の区切り線と二重になる。
         */
         data-edge-fade-y=""
-        style={{ '--overlay-scroll-bottom-inset': 'var(--dock-h, 0px)' } as CSSProperties}
+        style={{ '--overlay-scroll-bottom-inset': 'var(--dock-h, 0px)', '--top-inset': `${topInset}px` } as CSSProperties}
         className="transcript-panel min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {rows.length === 0 ? (
@@ -727,79 +486,67 @@ export function TranscriptTree({
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
             {spans.map(({ from, to, level }) => {
-              const first = virtualizer.measurementsCache[from]
-              const last = virtualizer.measurementsCache[to]
-              const under = planesEndingAt(spans, to).filter((span) => span.level < level).length
-              const above = level === 0 ? 1 : 0
+              // 中の面は、開いた畳みの箱の中で描く
+              if (level !== 0 || from >= to) return null
+              const first = virtualizer.measurementsCache[outerIndexOf(items, from)]
+              const last = virtualizer.measurementsCache[outerIndexOf(items, to)]
               return (
-                from < to &&
                 first &&
                 last && (
                   <div
                     key={first.key}
                     aria-hidden
-                    data-fold-plane={level % 2 === 0 ? 'outer' : 'inner'}
+                    data-fold-plane="outer"
                     style={
                       {
-                        top: `calc(${first.start}px + ${above * PLANE_STEP_REM}rem)`,
-                        height: `calc(${last.end - first.start}px - ${(under + above) * PLANE_STEP_REM}rem)`,
-                        '--plane-level': Math.min(level, 2),
+                        top: `calc(${first.start}px + ${PLANE_STEP_REM}rem)`,
+                        height: `calc(${last.end - first.start}px - ${PLANE_STEP_REM}rem)`,
+                        '--plane-level': 0,
                       } as CSSProperties
                     }
                   />
                 )
               )
             })}
-            {virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index]
-              if (!row) {
+            {virtualizer.getVirtualItems().map((shown) => {
+              const item = items[shown.index]
+              if (!item) {
                 return null
               }
-              const ends = planesEndingAt(spans, item.index).length
-              const bubble = bubbleRowOf(row)
+              if (item.kind === 'row') {
+                return rows[item.index] ? (
+                  <RowShell
+                    key={shown.key}
+                    cardId={cardId}
+                    rows={rows}
+                    spans={spans}
+                    index={item.index}
+                    virtual={{ attribute: 'data-outer-index', index: shown.index, start: shown.start, measure: virtualizer.measureElement }}
+                    onToggle={onToggle}
+                    onToggleBody={onToggleBody}
+                  />
+                ) : null
+              }
               return (
                 <div
-                  key={item.key}
-                  data-index={item.index}
-                  /* **動かす相手と測る相手を分ける**（設計§6・§10）。外側は仮想化専用、
-                     その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
-                  data-row-id={row.id}
-                  data-inside-fold={insideFoldOf(spans, item.index, row)}
-                  data-fold-head={foldHeadOf(spans, item.index, row)}
-                  data-fold-card={closedCardOf(spans, item.index, row)}
-                  data-bubble-row={bubble}
-                  data-above={bubble && neighborOf(rows, spans, item.index - 1, 'above')}
-                  data-below={bubble && neighborOf(rows, spans, item.index + 1, 'below')}
+                  key={shown.key}
+                  data-outer-index={shown.index}
                   ref={virtualizer.measureElement}
-                  style={{
-                    ...(bubble &&
-                      ({
-                        '--plane-ends': ends,
-                        '--above-ends': planesEndingAt(spans, item.index - 1).length,
-                      } as CSSProperties)),
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${item.start}px)`,
-                    paddingBottom: ends > 0 ? `${ends * PLANE_STEP_REM}rem` : undefined,
-                  }}
+                  style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${shown.start}px)` }}
                 >
-                  <div data-fold-motion="">
-                    {/*
-                      **縮めるのは、測る器の内側だけ**（要望73。`index.css` の
-                      `.transcript-scaled` の注を見よ）。ここに掛けると、測った高さも
-                      0.9 倍になり、下の `translateY` が二重に縮んで行が重なる。
-                    */}
-                    <div className="transcript-scaled">
-                      <TranscriptRow
-                        cardId={cardId}
-                        row={row}
-                        onToggle={onToggle}
-                        onToggleBody={onToggleBody}
-                      />
-                    </div>
-                  </div>
+                  <FoldBody
+                    cardId={cardId}
+                    rows={rows}
+                    spans={spans}
+                    head={item.head}
+                    to={item.to}
+                    headSize={virtualizer.measurementsCache[shown.index - 1]?.size ?? ESTIMATED_ROW}
+                    memory={中の位置.current}
+                    handles={中の箱.current}
+                    onHush={hush}
+                    onClose={onToggle}
+                    onShown={rescan}
+                  />
                 </div>
               )
             })}

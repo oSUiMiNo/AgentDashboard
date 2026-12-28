@@ -1,6 +1,7 @@
-import { useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { cancelFiling, dueAt, limitReady, setBlocker, startFiling } from '@/lib/foldReveal'
+import { outerIndexOf, type OuterItem } from '@/lib/foldBody'
 import { SETTLE_FRAME_LIMIT, settled } from '@/lib/tailAnchor'
 import { registerFoldViewport, scheduleNearestDeadline, type FoldChange } from '@/stores/foldScheduler'
 import { commitFoldBatch, foldEpoch, resumeTranscriptView, transcriptRows, type FlatRow } from '@/stores/transcript'
@@ -11,6 +12,7 @@ interface Options {
   cardId: string
   scrollRef: RefObject<HTMLDivElement | null>
   rows: FlatRow[]
+  items: readonly OuterItem[]
   virtualizer: Virtualizer<HTMLDivElement, Element>
   suppressed: boolean
   updateTail: () => void
@@ -45,6 +47,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   const doc = box.ownerDocument
   let rendered: RenderedRow[] = []
   let rows: FlatRow[] = []
+  let items: readonly OuterItem[] = []
   let suppressed = false
   let navigating = false
   let idleAt = Infinity
@@ -193,8 +196,11 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     for (const { row, box: element } of rendered.length ? rendered : renderedRows(box, rows)) {
       const b = element.getBoundingClientRect()
       if (b.bottom <= rect.top || b.top >= rect.bottom) continue
+      const body = element.closest('[data-fold-scroll]')?.getBoundingClientRect()
+      if (body && (b.bottom <= body.top || b.top >= body.bottom)) continue
       old.set(row.id, b.top - rect.top)
-      visible.push(row.id)
+      // 開いた畳みの中の行は、中の箱が自分で位置を保つ。外を送る目印には使わない
+      if (!body) visible.push(row.id)
     }
     const footer = box.querySelector<HTMLElement>('[data-fold-footer]')
     if (footer) old.set('#footer', footer.getBoundingClientRect().top - rect.top)
@@ -222,7 +228,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
           if (Math.abs(delta) > .5) box.scrollTop += delta
         } else if (!rounds) {
           const index = rows.findIndex(row => row.id === fixed)
-          const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, 'start') : undefined
+          const offset = index >= 0 ? virtualizer.getOffsetForIndex(outerIndexOf(items, index), 'start') : undefined
           if (offset) box.scrollTop = offset[0] - old.get(fixed)!
         }
       }
@@ -386,6 +392,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     suppressed = next.suppressed
     atEnd = next.atEnd
     rows = next.rows
+    items = next.items
     if (fresh) {
       fresh = false
       if (catchUp(next.placed.current)) return true
@@ -403,6 +410,14 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       if (!current()?.entries.size && !frame) rendered = []
     }
     return false
+  }
+
+  function rescan() {
+    if (!current()?.entries.size && !rendered.length && !observed.size) return
+    rendered = renderedRows(box, rows)
+    observe()
+    check()
+    if (!current()?.entries.size && !frame) rendered = []
   }
 
   function scroll() {
@@ -512,6 +527,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   })
   return {
     sync,
+    rescan,
     dispose() {
       disposed = true
       pane?.disconnect()
@@ -535,5 +551,6 @@ export function useFoldReveal(options: Options) {
     return () => { instance.dispose(); view.current = null }
   }, [cardId, scrollRef, virtualizer, updateTail, resetManual])
   useLayoutEffect(() => { if (view.current?.sync(options, quiet)) redraw() })
-  return { layer, quiet }
+  const rescan = useCallback(() => view.current?.rescan(), [])
+  return { layer, quiet, rescan }
 }
