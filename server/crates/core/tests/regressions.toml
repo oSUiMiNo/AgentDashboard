@@ -3403,6 +3403,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "「!」の出力にバッククォートが十数万個あるときも、例外を出さずに会話へ取り込む。コピーでは、先頭の空行と末尾の空白も端末に出たとおりに写す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/readableNodes.test.ts", name = "「!」で流したコマンドは打った形に、その出力は包みを外してコマンドの結果にする" },
+]
+breaks_when = "readableNodes.ts の fenced を Math.max へ全部広げる形に戻すか、printed に前後を削った文を入れると、名指しの試験が落ちる（直す前の版で確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "「!」の出力に機械の包みに似た字や続く空行があるときも、読み解かず原文のまま持つ"
 gate        = "unit"
 tests       = [
@@ -4704,6 +4714,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "待っている指示が待ちから出たとき、読まれたのか、入力欄へ引き戻されたのかを画面へ伝える"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/transcript-parser/src/thread.rs", name = "待ちから出た行は_読まれたのか引き戻されたのかを名乗る" },
+]
+breaks_when = "thread.rs の popAll で付ける QueueEnd を Read にすると、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "後ろの発言の末尾が「…」のときでも、画面の数える同じ本文の数がサーバの一覧の照合と一致する"
 gate        = "unit"
 tests       = [
@@ -4801,6 +4821,16 @@ tests       = [
   { file = "server/crates/session-host-core/tests/relay_dialog.rs", name = "操作の列からモデルを切り替えている間は_確かめの画面を台に出さない" },
 ]
 breaks_when = "relay.rs の sync_screen_relay の allowed から is_driving_screen を外すと、「★自動で答えている最中の画面が、台に出た」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "改行のある文に画像の番号（[Image #1]）を字で書いて画像を付けたときも、本物の画像の印を見分けて送る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "文に画像の番号を字で書いてあっても_添付した画像の印を見分けて送る" },
+]
+breaks_when = "mod.rs の write_pieces で、書いた文の印の数を数えられなくすると、本物の印を見落として5秒待った末に断り、名指しの試験が落ちる（壊して確かめた）"
 verified    = true
 
 [[entry]]
@@ -5024,6 +5054,16 @@ tests       = [
   { file = "web/src/components/Composer/Composer.inline.test.tsx", name = "画像だけの指示を ↑ で戻した後に、同じ待ちの取消が届いても、番号の字を足さない" },
 ]
 breaks_when = "戻せる画像を直前の1回ぶん・約20秒しか持たない版に実際に起きた（2026-12-28 のレビュー）。今は lib/unreadSends.ts が読まれるまで持つ"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を付けずに「[Image #1]」と字で書いて送ったとき、送った直後の吹き出しでも、字のまま出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "画像を付けずに送った文は、送った直後の吹き出しでも、書いた [Image #1] を字のまま出す" },
+]
+breaks_when = "TranscriptRow.tsx の pending から、送った直後の控え（SENT_ECHO_PREFIX）を除く条件を外すと、名指しの試験が落ちる（壊して確かめた）"
 verified    = true
 
 [[entry]]

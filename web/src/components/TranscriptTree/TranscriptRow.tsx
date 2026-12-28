@@ -917,7 +917,11 @@ function RowBody({
       )
       const full = node.kind === 'queued_message' ? undefined : copyTextOf(node)
       const copy = full === undefined || numbers.size === 0 ? full : withoutSentMarks(full, numbers)
-      const pending = node.kind === 'queued_message' && items.length === 0 && hasSentMarks(text)
+      const pending =
+        node.kind === 'queued_message' &&
+        !row.id.startsWith(SENT_ECHO_PREFIX) &&
+        items.length === 0 &&
+        hasSentMarks(text)
       return (
         <MarkdownBody
           cardId={cardId}

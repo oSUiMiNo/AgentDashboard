@@ -50,6 +50,16 @@ test('低い画面（高さ390px）で長い畳みを開いても、カード全
   await 三分の二に収まる(page)
 })
 
+test('会話の見える高さがとても低い（画面の高さ270px）ときも、開いた畳みの中身が2行分は読める', async ({ page }, info) => {
+  await 畳みを開く(page, info, (input, past) => 長い作業(input, past))
+  await page.locator(fold).getByRole('button').click()
+  const 箱 = page.locator(scroller)
+  await expect.poll(async () => (await 中の量(箱)).見える, arrived).toBeGreaterThan(100)
+  await page.setViewportSize({ width: 1100, height: 270 })
+  await expect.poll(async () => (await 中の量(箱)).見える, arrived).toBeLessThan(60)
+  expect((await 中の量(箱)).見える).toBeGreaterThanOrEqual(36)
+})
+
 async function 三分の二に収まる(page: Page) {
   const 要約 = page.locator(`${fold} [data-fold-target]`)
   const 前 = (await 要約.boundingBox())!

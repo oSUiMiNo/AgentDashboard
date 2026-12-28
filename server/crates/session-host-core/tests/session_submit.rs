@@ -218,6 +218,30 @@ async fn 画像の印を待つ間に取り消した指示は_確定せずに書�
 }
 
 #[tokio::test]
+async fn 文に画像の番号を字で書いてあっても_添付した画像の印を見分けて送る() {
+    for (name, at) in [("typed-mark-loose", None), ("typed-mark-placed", Some(16))] {
+        let fake = FakeBox::start(name, "marks=200").await;
+        let image = fake.dir.join("a.png").to_string_lossy().into_owned();
+        let started = Instant::now();
+        let sent = fake
+            .session
+            .send_instruction_for("番号の[Image #1] の\n話", &[image], &[at], None)
+            .await;
+        assert!(
+            sent.is_ok(),
+            "{name}: {sent:?}\n{}",
+            fake.session.rendered_screen()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{name}: 印を見落として待ち続けた"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(fake.count("enter-accepted"), 1, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn 書いた後に取り消した指示は_確定を押し直さない() {
     let fake = FakeBox::start("cancel-written", "swallow=100").await;
     let op = OpId::new();

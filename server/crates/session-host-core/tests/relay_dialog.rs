@@ -453,7 +453,7 @@ async fn stopとsessionは項目に着いてから1文字を送り_着けなけ�
     assert_eq!(カーソル行(&done), "2.  Opus");
     assert_eq!(押したキー(&done), ["B", "B", "B", "kx", "A", "A", "ks"]);
 
-    画面.指示("/stuck").await;
+    画面.打つ("\u{15}/stuck");
     tokio::time::sleep(Duration::from_millis(700)).await;
     画面
         .押す(&format!("stop@{haiku}:4.  Haiku"), &done)

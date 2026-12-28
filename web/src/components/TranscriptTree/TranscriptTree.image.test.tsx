@@ -21,7 +21,8 @@ import { TranscriptTree } from './TranscriptTree'
 import * as hostfs from '@/lib/hostfs'
 import { copyToClipboard } from '@/lib/clipboard'
 import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
-import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
+import { dropSentEchoesOf } from '@/stores/sentEcho'
+import { addSentEcho, appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
 vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }))
@@ -461,6 +462,21 @@ describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
     expect(本文()).toHaveTextContent('「[Image #1]」を比べて')
     expect(本文()).not.toHaveTextContent('[Image #4]')
     expect(screen.queryByTestId('inline-image-pending')).toBeNull()
+  })
+
+  it('画像を付けずに送った文は、送った直後の吹き出しでも、書いた [Image #1] を字のまま出す', async () => {
+    addSentEcho(CARD, {
+      plain: '例は「[Image #1]」です',
+      draft: '例は「[Image #1]」です',
+      text: '例は「[Image #1]」です',
+      images: [],
+      attachments: [],
+    })
+    render(<TranscriptTree cardId={CARD} />)
+    await screen.findByTestId('row-body')
+    expect(本文()).toHaveTextContent('例は「[Image #1]」です')
+    expect(screen.queryByTestId('inline-image-pending')).toBeNull()
+    dropSentEchoesOf(CARD)
   })
 
   it('まだ読まれていない指示でも、送った画像を吹き出しの中と文の中に出す', async () => {

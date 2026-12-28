@@ -45,6 +45,7 @@ impl SentImages {
             text,
             taken: false,
             images,
+            ..
         } = &mut item.node
         else {
             return;
@@ -149,6 +150,7 @@ mod tests {
                 text: text.to_string(),
                 taken: false,
                 images: Vec::new(),
+                ended: None,
             },
             ts,
             branch: 0,

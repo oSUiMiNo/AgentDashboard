@@ -39,7 +39,8 @@ use crate::normalize::{self, Block};
 use crate::parse::{Kind, Record, truncate_text};
 use crate::stats::Stats;
 use protocol::{
-    ModelId, Node, NodeId, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus, TreeNode,
+    ModelId, Node, NodeId, QueueEnd, SubagentOutcome, SubagentProgress, SubagentRef, ToolStatus,
+    TreeNode,
 };
 use serde_json::Value;
 use std::collections::hash_map::DefaultHasher;
@@ -1427,7 +1428,7 @@ impl SessionThreader {
                 }
                 let mut emitted: Vec<TreeNode> = overflow
                     .into_iter()
-                    .map(|(id, held)| taken_node(id, held, root.clone(), ts, branch))
+                    .map(|(id, held)| taken_node(id, held, None, root.clone(), ts, branch))
                     .collect();
                 emitted.push(TreeNode {
                     id: node_id,
@@ -1436,6 +1437,7 @@ impl SessionThreader {
                         text,
                         taken: false,
                         images: Vec::new(),
+                        ended: None,
                     },
                     ts,
                     branch,
@@ -1443,17 +1445,28 @@ impl SessionThreader {
                 emitted
             }
             // 本文を持たないので**位置で決める**。実データでアンダーフローは0件だった
-            "dequeue" => self.retire_front(source, root, ts, branch),
+            "dequeue" => self.retire_front(source, Some(QueueEnd::Read), root, ts, branch),
             // 本文の一致で抜く（**先頭とは限らない**）。一致が無ければ最も古いものを落とす
-            "remove" => match record.queue_content() {
-                Some(content) => self.retire_text(source, content, root, ts, branch),
-                None => self.retire_front(source, root, ts, branch),
-            },
+            "remove" => {
+                let ended = record
+                    .raw
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .filter(|reason| *reason == "absorbed_mid_turn")
+                    .map(|_| QueueEnd::Read);
+                match record.queue_content() {
+                    Some(content) => self.retire_text(source, content, ended, root, ts, branch),
+                    None => self.retire_front(source, ended, root, ts, branch),
+                }
+            }
             "popAll" => {
                 let drained: Vec<_> = self.file(source).queued.drain(..).collect();
                 drained
                     .into_iter()
-                    .map(|(id, held)| taken_node(id, held, root.clone(), ts, branch))
+                    .map(|(id, held)| {
+                        let ended = Some(QueueEnd::Withdrawn);
+                        taken_node(id, held, ended, root.clone(), ts, branch)
+                    })
                     .collect()
             }
             // 知らない値は**何もしない**（設計§10）。`popAll` は分類表にもコメントにも
@@ -1467,12 +1480,13 @@ impl SessionThreader {
     fn retire_front(
         &mut self,
         source: &str,
+        ended: Option<QueueEnd>,
         root: Option<NodeId>,
         ts: i64,
         branch: u32,
     ) -> Vec<TreeNode> {
         match self.file(source).queued.pop_front() {
-            Some((id, held)) => vec![taken_node(id, held, root, ts, branch)],
+            Some((id, held)) => vec![taken_node(id, held, ended, root, ts, branch)],
             None => Vec::new(),
         }
     }
@@ -1482,6 +1496,7 @@ impl SessionThreader {
         &mut self,
         source: &str,
         content: &str,
+        ended: Option<QueueEnd>,
         root: Option<NodeId>,
         ts: i64,
         branch: u32,
@@ -1495,8 +1510,8 @@ impl SessionThreader {
                 .and_then(|at| queued.remove(at))
         };
         match hit {
-            Some((id, held)) => vec![taken_node(id, held, root, ts, branch)],
-            None => self.retire_front(source, root, ts, branch),
+            Some((id, held)) => vec![taken_node(id, held, ended, root, ts, branch)],
+            None => self.retire_front(source, ended, root, ts, branch),
         }
     }
 
@@ -1525,7 +1540,10 @@ impl SessionThreader {
                 .and_then(|at| queued.remove(at))
         };
         match hit {
-            Some((id, held)) => vec![taken_node(id, held, root, ts, branch)],
+            Some((id, held)) => {
+                let ended = Some(QueueEnd::Read);
+                vec![taken_node(id, held, ended, root, ts, branch)]
+            }
             None => Vec::new(),
         }
     }
@@ -1664,7 +1682,14 @@ impl SessionThreader {
 ///
 /// 本文を残したまま `taken` だけを立てるのは、**行にしない判断を画面側が持つ**ため
 /// （設計§4）。ここで本文を空にすると、落とす条件を「本文が空か」で書けなくなる。
-fn taken_node(id: NodeId, text: String, parent: Option<NodeId>, ts: i64, branch: u32) -> TreeNode {
+fn taken_node(
+    id: NodeId,
+    text: String,
+    ended: Option<QueueEnd>,
+    parent: Option<NodeId>,
+    ts: i64,
+    branch: u32,
+) -> TreeNode {
     TreeNode {
         id,
         parent,
@@ -1672,6 +1697,7 @@ fn taken_node(id: NodeId, text: String, parent: Option<NodeId>, ts: i64, branch:
             text,
             taken: true,
             images: Vec::new(),
+            ended,
         },
         ts,
         branch,
@@ -2192,6 +2218,29 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         // B を抜く。先頭固定だと A が消えてしまう
         assert_eq!(nodes[0].id, NodeId("queue:s1:1".into()));
+    }
+
+    #[test]
+    fn 待ちから出た行は_読まれたのか引き戻されたのかを名乗る() {
+        let ended = |nodes: &[TreeNode]| match &nodes[0].node {
+            Node::QueuedMessage { ended, .. } => *ended,
+            other => panic!("待ちの行であること: {other:?}"),
+        };
+        let absorbed = r#"{"type":"queue-operation","operation":"remove","timestamp":"2026-07-28T11:19:27.359Z","sessionId":"s1","content":"A","reason":"absorbed_mid_turn"}"#;
+        for (line, expected) in [
+            (queue("dequeue", None), Some(QueueEnd::Read)),
+            (absorbed.to_string(), Some(QueueEnd::Read)),
+            (発言("A"), Some(QueueEnd::Read)),
+            (queue("popAll", None), Some(QueueEnd::Withdrawn)),
+            (queue("remove", Some("A")), None),
+        ] {
+            let mut threader = SessionThreader::new();
+            assert_eq!(
+                ended(&feed(&mut threader, &queue("enqueue", Some("A")))),
+                None
+            );
+            assert_eq!(ended(&feed(&mut threader, &line)), expected, "{line}");
+        }
     }
 
     #[test]

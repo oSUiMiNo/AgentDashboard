@@ -1408,6 +1408,15 @@ pub struct SlashCommand {
     pub expansion: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueEnd {
+    /// claude が読んだ
+    Read,
+    /// 読まれる前に、入力欄へ引き戻された
+    Withdrawn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedImage {
     pub path: String,
@@ -1564,6 +1573,9 @@ pub enum Node {
         /// この PC から送った画像の置き場所。記録には番号しか載らないので、送った側が付ける。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<QueuedImage>,
+        /// 待ちから出た理由。記録から決まらないとき（古い記録・あふれた行）は付けない。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<QueueEnd>,
     },
     /// 寛容パースの受け皿。未知の type / 構造はすべてここへ写像する。
     ///
@@ -2548,11 +2560,13 @@ mod tests {
                     path: "/a.png".to_string(),
                     number: Some(3),
                 }],
+                ended: None,
             },
             Node::QueuedMessage {
                 text: "あとで直して".to_string(),
                 taken: true,
                 images: Vec::new(),
+                ended: Some(QueueEnd::Withdrawn),
             },
             // **`queue-operation` はもう未知ではない**（設計§2-1 で行を作る側へ移した）。
             // 例に使い続けると、次に読む人が分類を取り違える
@@ -2578,6 +2592,7 @@ mod tests {
                 text: "あとで".to_string(),
                 taken: false,
                 images: Vec::new(),
+                ended: None,
             }
         );
     }

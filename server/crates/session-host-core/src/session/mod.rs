@@ -102,6 +102,7 @@ const AUTO_SLEEP_MAX_PER_SWEEP: usize = 2;
 /// 0 にすると2つの書き込みが1回の読み取りにまとまり、TUI が貼り付けの処理で
 /// CR まで飲み込む。人の打鍵より十分速く、TUI の取りこぼしより十分遅い値にする。
 const INSTRUCTION_SETTLE: Duration = Duration::from_millis(30);
+const TYPED_MARKS_WAIT: Duration = Duration::from_secs(1);
 const INPUT_BOX_STEP: Duration = Duration::from_millis(100);
 const INPUT_BOX_MARK: &[u8] = "❯".as_bytes();
 const SUBMIT_LEFT_BEFORE_RETRY: Duration = Duration::from_millis(700);
@@ -2784,7 +2785,7 @@ impl Session {
             if self.is_cancelled(op) {
                 return Ok(Delivery::Cancelled);
             }
-            self.write_pieces(text, &pieces).await?;
+            self.write_pieces(&pieces).await?;
             self.refuse_while_rewinding()?;
             if !self.await_writable_screen(op).await? || self.took_back_written(op).await {
                 return Ok(Delivery::Cancelled);
@@ -2870,8 +2871,9 @@ impl Session {
             .collect()
     }
 
-    async fn write_pieces(&self, text: &str, pieces: &[input::Piece]) -> anyhow::Result<()> {
-        let typed = input::image_mark_numbers(text);
+    async fn write_pieces(&self, pieces: &[input::Piece]) -> anyhow::Result<()> {
+        let mut typed = BTreeSet::new();
+        let mut marks_written = 0;
         let start = self.scrollback_mark();
         let want = pieces
             .iter()
@@ -2886,6 +2888,9 @@ impl Session {
             match piece {
                 input::Piece::Text(body) => {
                     self.write_input(body)?;
+                    let written = input::pasted_text(body);
+                    typed.extend(input::image_mark_numbers(&written));
+                    marks_written += input::count_image_marks(&written);
                     tokio::time::sleep(INSTRUCTION_SETTLE).await;
                 }
                 input::Piece::Images { body, paths } => {
@@ -2893,6 +2898,9 @@ impl Session {
                         &self.scrollback_since(start, ATTACHMENT_TAIL),
                     ));
                     let since = self.scrollback_mark();
+                    // 字で書いた番号と同じ番号の画像は、番号では見分けられない。入力欄に出ている印の数で見る
+                    let countable =
+                        !typed.is_empty() && self.input_box_shows_marks(marks_written).await;
                     self.write_input(body)?;
                     let wait =
                         印を待つ上限(self.attachment_mark_wait, 添付の合計バイト(paths));
@@ -2914,6 +2922,10 @@ impl Session {
                             .iter()
                             .filter(|number| !seen.contains(*number) && !typed.contains(*number))
                             .count();
+                        if countable && fresh < paths.len() {
+                            let shown = rewind::image_marks_in_input_box(&self.rendered_screen());
+                            fresh = fresh.max(shown.saturating_sub(marks_written));
+                        }
                     }
                     tracing::info!(
                         card_id = %self.card_id,
@@ -2923,11 +2935,23 @@ impl Session {
                         "添付の印が出そろいました"
                     );
                     got += paths.len();
+                    marks_written += paths.len();
                     seen.extend(arrived);
                 }
             }
         }
         Ok(())
+    }
+
+    async fn input_box_shows_marks(&self, count: usize) -> bool {
+        let deadline = tokio::time::Instant::now() + TYPED_MARKS_WAIT;
+        while rewind::image_marks_in_input_box(&self.rendered_screen()) != count {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(INSTRUCTION_SETTLE).await;
+        }
+        true
     }
 
     async fn clear_wrapped_input_rows(&self) -> anyhow::Result<()> {

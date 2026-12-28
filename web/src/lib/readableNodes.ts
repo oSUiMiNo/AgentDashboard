@@ -57,7 +57,8 @@ const SHELL_INPUT = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/u
 const SHELL_OUTPUT = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*(?:<bash-stderr>([\s\S]*?)<\/bash-stderr>\s*)?$/u
 
 function fenced(text: string): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/gu)].map((run) => run[0].length))
+  let longest = 2
+  for (const run of text.matchAll(/`+/gu)) longest = Math.max(longest, run[0].length)
   const fence = '`'.repeat(longest + 1)
   return `${fence}\n${text}\n${fence}`
 }
@@ -77,10 +78,10 @@ function shellOf(item: TreeNode): TreeNode | null {
     return null
   }
   const output = [printed[1], printed[2] ?? '']
-    .map((part) => part.replace(TERMINAL_STYLE, '').replace(/^\n+|\s+$/gu, ''))
-    .filter((part) => part !== '' && part !== '(no content)')
-    .join('\n')
-  const body = output === '' ? '出力なし' : fenced(output)
+    .map((part) => part.replace(TERMINAL_STYLE, ''))
+    .filter((part) => part.trim() !== '' && part.trim() !== '(no content)')
+    .reduce((before, part) => (before === '' || before.endsWith('\n') ? before + part : `${before}\n${part}`), '')
+  const body = output === '' ? '出力なし' : fenced(output.replace(/^(?:[^\S\n]*\n)+|\s+$/gu, ''))
   return { ...item, node: { ...node, origin: { kind: 'injected' }, text: body, printed: output } }
 }
 

@@ -583,6 +583,10 @@ pub async fn leave_one_input_row<T: Terminal>(
     Ok(true)
 }
 
+pub fn image_marks_in_input_box(screen: &str) -> usize {
+    super::input::count_image_marks(&input_box_rows(screen).concat())
+}
+
 fn input_box_rows(screen: &str) -> Vec<String> {
     let lines = clean_lines(screen);
     input_box_bounds(&lines).map_or_else(Vec::new, |(top, bottom)| {

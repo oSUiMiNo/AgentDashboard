@@ -91,6 +91,12 @@ describe('readableNodes', () => {
     ])[0].node
     expect(結果).toMatchObject({ origin: { kind: 'injected' } })
     expect(bodyTextOf(結果)).toBe('```\n  a.ts\nb.ts\n警告\n```')
+    expect(結果).toMatchObject({ printed: '  a.ts\nb.ts\n警告' })
+    const 端の空き = readableNodes([
+      at({ kind: 'user_message', text: '<bash-stdout>\n  x  \n\n</bash-stdout><bash-stderr></bash-stderr>' }),
+    ])[0].node
+    expect(端の空き).toMatchObject({ printed: '\n  x  \n\n', text: '```\n  x\n```' })
+    expect(出力(`<bash-stdout>${'`a'.repeat(130_000)}</bash-stdout><bash-stderr></bash-stderr>`)).toMatch(/^```\n`a/u)
     expect(出力('<bash-stdout>```\nx\n```</bash-stdout><bash-stderr></bash-stderr>')).toContain('````\n```\nx\n```\n````')
     expect(出力('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>')).toContain('出力なし')
   })

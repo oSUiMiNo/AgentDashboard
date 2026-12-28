@@ -185,6 +185,14 @@ fn paste(body: &str) -> Vec<u8> {
     format!("{PASTE_BEGIN}{body}{PASTE_END}").into_bytes()
 }
 
+pub fn pasted_text(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text = text
+        .split_once(PASTE_BEGIN)
+        .map_or(&*text, |(_, pasted)| pasted);
+    text.strip_suffix(PASTE_END).unwrap_or(text).to_string()
+}
+
 fn push_text(pieces: &mut Vec<Piece>, body: String) {
     if !body.is_empty() {
         pieces.push(Piece::Text(paste(&body)));
