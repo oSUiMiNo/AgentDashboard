@@ -1,6 +1,6 @@
 import { spanStyle } from '@/lib/relayColor'
 import type { RelaySpan } from '@/lib/protocol'
-import { spansOfLine, type ParsedRelay } from '@/lib/relayScreen'
+import { spansOfLine, type ParsedRelay, type RelayTask } from '@/lib/relayScreen'
 import { labelOf, pairNameOf, pairValueOf, wordsOf } from './relayWords'
 
 export function dropColumns(spans: readonly RelaySpan[], columns: number): RelaySpan[] {
@@ -23,21 +23,24 @@ export function RelayScreenText({
   start,
   end,
   dedent = true,
+  outdent,
 }: {
   screen: ParsedRelay
   styled?: RelaySpan[][] | null
   start: number
   end: number
   dedent?: boolean
+  outdent?: number
 }) {
   const rows = screen.lines.slice(start, end)
   const indents = rows.filter((row) => row.trim() !== '').map((row) => row.length - row.trimStart().length)
-  const columns = dedent && indents.length > 0 ? Math.min(...indents) : 0
+  const shared = dedent && indents.length > 0 ? Math.min(...indents) : 0
   return (
     <pre data-testid="relay-screen" data-edge-fade="" className="relay-mono">
       {rows.map((row, index) => {
         const at = start + index
         const spans = spansOfLine(screen, styled, at)
+        const columns = outdent === undefined ? shared : Math.min(outdent, row.length - row.trimStart().length)
         const body = spans
           ? dropColumns(spans, columns).map((span, nth) => (
               <span key={nth} style={spanStyle(span)}>
@@ -245,67 +248,54 @@ export function RelayPairs({
   )
 }
 
-const STATUS_FIELD = /^\s*Status:/u
-
 export function RelayTaskDetail({
   screen,
+  task,
   styled,
-  start,
-  end,
 }: {
   screen: ParsedRelay
+  task: RelayTask
   styled?: RelaySpan[][] | null
-  start: number
-  end: number
 }) {
-  const lines = screen.lines
-  const status = start + lines.slice(start, end).findIndex((line) => STATUS_FIELD.test(line))
-  const heading = lines.findIndex(
-    (line, at) => at > status && at < end && lines[at - 1].trim() === '' && /^\s*(?:Output|No output yet)\s*$/u.test(line),
-  )
-  const indent = lines[status].length - lines[status].trimStart().length
-  const fields: { name: string; at: number; from: number; rows: string[] }[] = []
-  for (let at = status; at < (heading < 0 ? end : heading); at += 1) {
-    const found = PAIR.exec(lines[at])
-    if (found && found[1].length === indent) {
-      const from = lines[at].length - found[4].length
-      fields.push({ name: found[2], at, from, rows: [found[4]] })
-      continue
-    }
-    const last = fields[fields.length - 1]
-    last.rows.push(lines[at].slice(Math.min(lines[at].length - lines[at].trimStart().length, last.from)))
-  }
-  let outputFrom = heading < 0 ? end : lines[heading].trim() === 'Output' ? heading + 1 : heading
-  let outputTo = end
-  while (outputFrom < outputTo && lines[outputFrom].trim() === '') outputFrom += 1
-  while (outputTo > outputFrom && lines[outputTo - 1].trim() === '') outputTo -= 1
-  const head = lines.slice(start, status)
+  const { titleLine, indent, fields, labelled, output } = task
+  const from = screen.titleLine === null ? titleLine : titleLine + 1
+  const to = fields.length > 0 ? fields[0].at : output.start
+  const head = screen.lines.slice(from, to)
+  const none = output.end - output.start === 1 && screen.lines[output.start].trim() === 'No output yet'
   return (
     <>
       {!head.every((line) => /^(?:shell)?$/u.test(line.trim())) && (
-        <RelayNotes screen={screen} styled={styled} start={start} end={status} />
+        <RelayNotes screen={screen} styled={styled} start={from} end={to} />
       )}
-      <dl data-testid="relay-pairs" className="decision-plane decision-kv relay-pairs">
-        {fields.map((field) => (
-          <div key={field.at} className="contents">
-            <PairName name={field.name} />
-            <dd>
-              {field.name === 'Command' ? (
-                <pre data-testid="relay-command" data-edge-fade="" className="relay-mono">
-                  {field.rows.join('\n').trimEnd()}
-                </pre>
-              ) : (
-                <PairValue name={field.name} screen={screen} styled={styled} at={field.at} from={field.from} />
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {heading >= 0 && lines[heading].trim() === 'Output' && <p className="decision-note">出力</p>}
-      {outputTo - outputFrom === 1 && lines[outputFrom].trim() === 'No output yet' ? (
+      {fields.length > 0 && (
+        <dl data-testid="relay-pairs" className="decision-plane decision-kv relay-pairs">
+          {fields.map((field) => {
+            const value = field.rows.join('\n').trimEnd()
+            const command = field.name === 'Command'
+            return (
+              <div key={field.at} className="contents">
+                <PairName name={field.name} />
+                <dd>
+                  {command || value.includes('\n') ? (
+                    <pre data-testid={command ? 'relay-command' : undefined} data-edge-fade="" className="relay-mono">
+                      {value}
+                    </pre>
+                  ) : (
+                    <PairValue name={field.name} screen={screen} styled={styled} at={field.at} from={field.from} />
+                  )}
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
+      )}
+      {labelled && <p className="decision-note">出力</p>}
+      {none ? (
         <p className="decision-note">{wordsOf('No output yet')}</p>
       ) : (
-        outputFrom < outputTo && <RelayScreenText screen={screen} styled={styled} start={outputFrom} end={outputTo} />
+        output.start < output.end && (
+          <RelayScreenText screen={screen} styled={styled} start={output.start} end={output.end} outdent={indent} />
+        )
       )}
     </>
   )

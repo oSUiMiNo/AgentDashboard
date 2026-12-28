@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, expect, it } from 'vitest'
@@ -36,4 +36,23 @@ it('答えを待つ間は、端末の字の代わりに待っている印を出�
 
 it('1行ずつの答えは、つなげずにそのまま並べる', () => {
   expect(cardOf('btw-scroll')('-answer')?.textContent).toMatch(/^1\n2\n3\n/u)
+})
+
+it('横道の答えに窓の境目や罫線に似た行があるときも、答えのまま出し、選択肢にしない', () => {
+  for (const mark of ['▔'.repeat(12), `▶ next\n    ${'─'.repeat(50)}`]) {
+    const text = [
+      '  /btw 手順は？',
+      '',
+      `    ${mark}`,
+      '    1. first',
+      '    2. second',
+      '',
+      '  c to copy · f to fork · esc to close',
+    ].join('\n')
+    render(<LivePanel cardId="c" relay={{ text, requested_at: 1, rev: 1, decides: true }} />)
+    expect(screen.getByTestId('relay-aside-answer').textContent).toContain('1. first\n2. second')
+    expect(screen.queryByTestId('relay-option')).toBeNull()
+    expect(screen.queryByTestId('relay-decide')).toBeNull()
+    cleanup()
+  }
 })

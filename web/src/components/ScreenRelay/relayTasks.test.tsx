@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -6,9 +6,15 @@ import { resetDockKeys } from '@/lib/dockKeys'
 import { useWsStore } from '@/stores/ws'
 import { LivePanel } from './RelayPanel'
 
+function screenOf(name: string) {
+  return readFileSync(resolve(__dirname, `../../../../fixtures/v2.1.358/screens/${name}.txt`), 'utf8')
+}
+
 function cardOf(name: string) {
-  const all = readFileSync(resolve(__dirname, `../../../../fixtures/v2.1.358/screens/${name}.txt`), 'utf8')
-  const text = all.split(/^─{40,}\n/mu).at(-1)!
+  return shownCard(screenOf(name).split(/^─{40,}\n/mu).at(-1)!)
+}
+
+function shownCard(text: string) {
   render(<LivePanel cardId="c" relay={{ text, requested_at: 1, rev: 1, decides: true }} />)
   return screen.getByTestId('screen-relay')
 }
@@ -96,4 +102,96 @@ it('作業のコマンドと出力は、状態や時間に似た字があって�
   expect([...card.querySelectorAll('dd')].slice(0, 2).map((value) => value.textContent)).toEqual(['終わりました', '1分2秒'])
   expect(within(card).getByTestId('relay-command').textContent).toBe('for f in a b; do\n  echo running\ndone')
   expect(within(card).getByTestId('relay-screen').textContent).toBe('running tests\n  failed: 2\n\n\ndone\n20s')
+})
+
+const RULE = '─'.repeat(60)
+
+function detailWith(output: string[]) {
+  const all = screenOf('tasks-detail')
+  expect(all).toContain('  No output yet\n')
+  return all.replace('  No output yet\n', output.map((line) => `  ${line}\n`).join(''))
+}
+
+function stopKeys(card: HTMLElement) {
+  const sent: string[] = []
+  useWsStore.setState({
+    relayKey: (_card, key) => {
+      sent.push(key)
+      return true
+    },
+  })
+  act(() => vi.advanceTimersByTime(5_000))
+  fireEvent.click(within(card).getByRole('button', { name: /止める/u }))
+  return sent
+}
+
+it('作業の出力に罫線と状態の欄に似た行があるときも、カードは落ちず、欄は本物だけを読む', () => {
+  for (const spaces of ['   ', ' ']) {
+    const text = detailWith([RULE, 'Status: good', 'Runtime:  9h']).replace('Status:   running', `Status:${spaces}running`)
+    const card = shownCard(text)
+    expect([...card.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['動いています', '21秒', 'sleep 60'])
+    expect(within(card).getByTestId('relay-screen').textContent).toBe(`${RULE}\nStatus: good\nRuntime:  9h`)
+    cleanup()
+  }
+})
+
+it('作業の出力が番号やカーソルの行に似ているときは、選択肢にせず、「止める」は x だけを送る', () => {
+  vi.useFakeTimers()
+  for (const output of [
+    ['1. first', '2. second'],
+    ['❯ first', '  second'],
+    ['  ❯ 1. Yes', '    2. No'],
+  ]) {
+    const card = shownCard(detailWith(output))
+    expect(within(card).queryByTestId('relay-decide')).toBeNull()
+    expect(within(card).queryAllByTestId('relay-option')).toEqual([])
+    expect(within(card).queryAllByTestId('relay-line')).toEqual([])
+    expect(within(card).getByTestId('relay-screen').textContent).toBe(output.join('\n'))
+    expect(stopKeys(card)).toEqual(['text:x'])
+    cleanup()
+  }
+  vi.useRealTimers()
+})
+
+it('作業の出力の字下げと中の罫線を、端末に出ているとおりに残すとき', () => {
+  const output = ['    indented', '      two  spaced', '', RULE, '  ▔▔▔▔▔▔▔▔▔▔▔▔', '    after  rule', '  ↑ 3 more']
+  const card = shownCard(detailWith(output))
+  expect(within(card).getByTestId('relay-screen').textContent).toBe(output.join('\n'))
+  expect(card).toHaveTextContent('動いている時間')
+})
+
+it('作業の名前の中に続けた空白があるときも、名前を切らず、状態だけを右に分ける', () => {
+  const all = screenOf('tasks-running')
+  expect(all).toContain('sleep 60            running')
+  const card = shownCard(all.replace('sleep 60            running', 'echo "one  two"     running').split(/^─{40,}\n/mu).at(-1)!)
+  const row = [...card.querySelectorAll('.relay-line')].find((one) => one.textContent?.startsWith('echo'))!
+  expect(row.querySelector('.relay-cell')?.textContent).toBe('echo "one  two"')
+  expect(row.querySelector('.relay-value')?.textContent).toBe('動いています')
+})
+
+it('サブエージェントの詳細で指示の文が選択肢の行に似ているときも、「止める」は x だけを送る', () => {
+  vi.useFakeTimers()
+  const prompt = ['❯ first', '  second', '1. third', RULE]
+  const card = shownCard(
+    [
+      '  3秒待つ係',
+      '  general-purpose · 3s · 1.2k tokens · 1 tool · Haiku 5.5',
+      '',
+      '  Progress',
+      '  › Bash(sleep 3)',
+      '',
+      '  Prompt',
+      ...prompt.map((line) => `  ${line}`),
+      '',
+      '  ← to go back · x to stop · f to foreground · enter/space to close · esc to close',
+    ].join('\n'),
+  )
+  expect(within(card).getByTestId('relay-title').textContent).toBe('3秒待つ係')
+  expect(card).toHaveTextContent('general-purpose · 3s')
+  expect(within(card).getByTestId('relay-screen').textContent).toBe(['Progress', '› Bash(sleep 3)', '', 'Prompt', ...prompt].join('\n'))
+  expect(within(card).queryByTestId('relay-decide')).toBeNull()
+  expect(within(card).queryAllByTestId('relay-option')).toEqual([])
+  expect(within(card).queryAllByTestId('relay-line')).toEqual([])
+  expect(stopKeys(card)).toEqual(['text:x'])
+  vi.useRealTimers()
 })

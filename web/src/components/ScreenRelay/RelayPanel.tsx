@@ -37,7 +37,7 @@ import { followed, shownIndex, stepFrom, type LocalMark, type MarkItem } from '.
 import { RelayPermissionBody } from './RelayPermissionBody'
 import { RelayRewindBody, RelayRewindWarning } from './RelayRewindBody'
 import { RelayBlocks, type LineRows } from './RelayRows'
-import { RelayScreenText } from './RelayScreenText'
+import { RelayScreenText, RelayTaskDetail } from './RelayScreenText'
 import { movementWordsOf, optionWordsOf, permissionHead, RELAY_TITLE, tabNameOf, windowHead } from './relayWords'
 import { readRewindConfirm } from './rewindConfirm'
 import { useAmend } from './useAmend'
@@ -1155,7 +1155,7 @@ export function LivePanel({
   const others = rest.filter((action) => !action.label.includes('切り替え') && !(rows.onSearch && action.key === 'text:/'))
   const listed = permission === null && special === null && structured
   const windowKey = `${relay.requested_at}|${named}|${permission?.heading ?? ''}`
-  const rewind = permission ? null : readRewindConfirm(screen, relay.text)
+  const rewind = permission || screen.task ? null : readRewindConfirm(screen, relay.text)
 
   return (
     <DecisionCard
@@ -1276,6 +1276,8 @@ export function LivePanel({
             <RelayPermissionBody permission={permission} />
           ) : screen.aside ? (
             <RelayAsideBody aside={screen.aside} />
+          ) : screen.task ? (
+            <RelayTaskDetail screen={screen} task={screen.task} styled={styled} />
           ) : rewind ? (
             <>
               <RelayRewindBody rewind={rewind} />

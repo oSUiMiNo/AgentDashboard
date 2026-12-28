@@ -2,11 +2,10 @@ import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
 import { RunningRing } from '@/components/ui/RunningRing'
 import type { RelaySpan } from '@/lib/protocol'
-import { CHECKED, spansOfLine, TASK_MARK, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
-import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, RelayTaskDetail, isPlainText, pairsOf, qrOf } from './RelayScreenText'
+import { CHECKED, spansOfLine, TASK_MARK, TASK_STATES, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, isPlainText, pairsOf, qrOf } from './RelayScreenText'
 import {
   isSettings,
-  isTaskDetail,
   labelOf,
   settingNameOf,
   settingValueOf,
@@ -35,7 +34,8 @@ const SEARCH_HINT = /^(type to search|Search\b.*…)$/iu
 const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
 const RUNNING = /\S\s{2,}running(?= · |$)/u
-const TASK = /\S\s{2,}(?:running|completed|done|failed|killed|stopped)(?= · |$)/u
+const TASK = new RegExp(`\\S\\s{2,}(?:${TASK_STATES})(?= · |$)`, 'u')
+const TASK_ROW = new RegExp(`^(.*\\S)\\s{2,}((?:${TASK_STATES})(?: · .*)?)$`, 'u')
 const COLUMNS = /\S\s{2,}\S/u
 
 function textStartOf(line: string): number {
@@ -81,10 +81,11 @@ function cellsOf(line: string, userNamed: boolean): [Label, Label] {
     const when = where.join(' ').replace(PLAIN_COMMAND, '').replace(ANY_TOOL, 'すべての道具')
     return [{ name: command, badge: sourceWordsOf(sourced[1]) }, { name: when }]
   }
-  const [name, ...rest] = text.split(/\s{2,}/u)
+  const task = TASK_ROW.exec(text)
+  const [name, ...rest] = task ? [task[1], task[2]] : text.split(/\s{2,}/u)
   const earlier = /^Earlier in this session \((\d+)\)$/u.exec(name)
   if (earlier) return [{ name: 'この会話の前の作業', badge: earlier[1] }, { name: '' }]
-  if (TASK.test(line.trimEnd())) {
+  if (task) {
     const values = rest.map((value) => stateWordsOf(value.replace(/ \((\w+)\)$/u, ' $1')))
     return [{ name }, labelOf(values.map(valueWordsOf).join(' '))]
   }
@@ -393,9 +394,6 @@ export function RelayBlocks({
     if (diff) return <DiffSurface key={index} lines={diff} lang={null} testId="relay-screen" />
     const qr = qrOf(lines)
     if (qr) return <RelayQr key={index} rows={qr} />
-    if (isTaskDetail(screen) && lines.some((line) => /^\s*Status:/u.test(line))) {
-      return <RelayTaskDetail key={index} screen={screen} styled={styled} start={block.start} end={block.end} />
-    }
     const lead = leadOf(lines)
     const table = pairsOf(lines.slice(lead))
     if (table) {
