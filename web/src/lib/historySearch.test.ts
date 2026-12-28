@@ -39,6 +39,11 @@ describe('searchableTextOf', () => {
     expect(text).toContain('展開された長い指示')
   })
 
+  it('発言の中の画像の番号は、抜き書きに出さない', () => {
+    expect(searchableTextOf({ kind: 'user_message', text: 'ここの[Image #6] を直して' } as Node)).toBe('ここのを直して')
+    expect(searchableTextOf({ kind: 'queued_message', text: '[Image #1] これ', taken: false })).toBe('これ')
+  })
+
   it('ツールは名前・入力の値・結果の値を探せる。差分に出ない元ファイル全文は探さない', () => {
     const text = searchableTextOf(
       tool(

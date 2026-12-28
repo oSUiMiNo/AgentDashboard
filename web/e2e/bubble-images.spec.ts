@@ -32,10 +32,11 @@ async function 送った画像が吹き出しに入る(page: Page, info: TestInf
   送る('[Image #1] リンクかパス以外無理なのは不便だな。', files.slice(0, 1))
   送る('[Image #2] [Image #3] [Image #4] [Image #5] 4枚見て。', [...files, info.outputPath('gone.png')])
   送る(Array.from({ length: 60 }, (_, at) => `${at + 1} 行目の長いお願い。`).join('\n\n'), files.slice(1, 2))
+  送る('ここの[Image #6] を直して', files.slice(0, 1))
   await input.send()
 
-  await expect(page.locator(bubble)).toHaveCount(4, arrived)
-  await expect(page.locator(picture)).toHaveCount(5, arrived)
+  await expect(page.locator(bubble)).toHaveCount(5, arrived)
+  await expect(page.locator(picture)).toHaveCount(6, arrived)
   await expect(page.locator(blank)).toHaveText('この画像は保管期間を過ぎました')
   await expect(page.locator('[data-testid="transcript-row"][data-kind^="image"]')).toHaveCount(0)
   await page.mouse.move(1, 1)
@@ -63,6 +64,29 @@ async function 送った画像が吹き出しに入る(page: Page, info: TestInf
         .toEqual([Math.round(札[0]!.width), Math.round(札[0]!.height)])
     }
   }
+  const 途中 = 器.nth(4)
+  await 途中.scrollIntoViewIfNeeded()
+  const 小 = 途中.locator('[data-testid="inline-image"]')
+  await expect(小).toHaveCount(1)
+  await expect.poll(() => 小.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(1)
+  const 寸法 = await 小.evaluate((el) => {
+    const { width, height, top, bottom } = el.getBoundingClientRect()
+    const beside = [el.previousSibling, el.nextSibling].map((node) => {
+      const range = document.createRange()
+      range.selectNodeContents(node!)
+      const rect = range.getClientRects()[0]!
+      return { top: rect.top, bottom: rect.bottom }
+    })
+    return { width, height, middle: (top + bottom) / 2, beside, font: parseFloat(getComputedStyle(el.parentElement!).fontSize) * el.currentCSSZoom }
+  })
+  expect(Math.abs(寸法.width - 寸法.font), '幅は字の大きさ').toBeLessThanOrEqual(1)
+  expect(Math.abs(寸法.height - 寸法.font), '高さは字の大きさ').toBeLessThanOrEqual(1)
+  for (const line of 寸法.beside) {
+    expect(寸法.middle, '前後の字と同じ行').toBeGreaterThan(line.top)
+    expect(寸法.middle, '前後の字と同じ行').toBeLessThan(line.bottom)
+  }
+  expect(await 途中.getByTestId('row-body').innerText()).not.toContain('[Image #')
+  await shot(page, `文の途中の画像-${幅}`)
   await 器.nth(1).scrollIntoViewIfNeeded()
   await shot(page, `画像の入った吹き出し-${幅}`)
 

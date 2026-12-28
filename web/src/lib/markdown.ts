@@ -961,6 +961,42 @@ export const MEMO_REMARK_PLUGINS = [remarkGfm, remarkDropTrailingBreakMark, rema
 /** 上と対。生の HTML の `<br/>` を `br` 要素へ変える段。 */
 export const REHYPE_PLUGINS = [rehypeLineBreaks]
 
+const IMAGE_MARK = /(\[Image #\d+\] ?)/u
+
+export function rehypeImageMarks() {
+  return (tree: Root): void => {
+    markImages(tree)
+  }
+}
+
+function markImages(node: Root | Element): void {
+  const next: RootContent[] = []
+  for (const child of node.children as RootContent[]) {
+    if (child.type === 'text') {
+      for (const [at, value] of child.value.split(IMAGE_MARK).entries()) {
+        if (at % 2 === 1) {
+          next.push({
+            type: 'element',
+            tagName: 'image-mark',
+            properties: { dataNumber: Number(value.replace(/\D/gu, '')) },
+            children: [{ type: 'text', value }],
+          })
+        } else if (value !== '') {
+          next.push({ ...child, value })
+        }
+      }
+      continue
+    }
+    if (child.type === 'element' && child.tagName !== 'code' && child.tagName !== 'pre') {
+      markImages(child)
+    }
+    next.push(child)
+  }
+  ;(node as { children: RootContent[] }).children = next
+}
+
+export const IMAGE_REHYPE_PLUGINS = [rehypeLineBreaks, rehypeImageMarks]
+
 /**
  * 行そのものから畳み方を決める、**製品コードの入口**
  * （`人が打っていないものを、人の発言として出さない` 設計§6-8）。

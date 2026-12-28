@@ -814,7 +814,13 @@ export type ClientMessage =
    *
    * 省いてよい（Rust 側が `#[serde(default)]` で受ける）。
    */
-  | { t: 'send_input'; card_id: CardId; text: string; attachments?: string[] }
+  | {
+      t: 'send_input'
+      card_id: CardId
+      text: string
+      attachments?: string[]
+      attachments_at?: (number | null)[]
+    }
   /**
    * メモ（メモ設計§12-1）。**宛先は引数であって、別の口ではない。**
    *

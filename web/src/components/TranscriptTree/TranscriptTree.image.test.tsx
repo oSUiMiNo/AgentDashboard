@@ -19,9 +19,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, TreeNode } from '@/lib/protocol'
 import { TranscriptTree } from './TranscriptTree'
 import * as hostfs from '@/lib/hostfs'
+import { copyToClipboard } from '@/lib/clipboard'
 import { PjtTabScopeProvider, type PjtTabScope } from '@/lib/pjtTabScope'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
+
+vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }))
 
 const CARD = '11111111-2222-3333-4444-555555555555'
 const PATH = '/state/attachments/x/20260902-010203-a1b2c3d4.png'
@@ -357,5 +360,102 @@ describe('送った画像は、発言の吹き出しの中に出る', () => {
       expect(screen.getByTestId('transcript-image-blank')).toHaveTextContent('保管期間を過ぎました'),
     )
     expect(screen.getByTestId('transcript-image-blank').className).toContain('size-24')
+  })
+})
+
+describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
+  function 発言(text: string): TreeNode {
+    return {
+      id: 'a.0',
+      parent: null,
+      node: { kind: 'user_message', text, origin: { kind: 'human' } },
+      ts: 0,
+      branch: 0,
+    }
+  }
+  const 絵がある = () =>
+    vi.spyOn(hostfs, 'readBlob').mockResolvedValue({
+      url: 'blob:picture',
+      bytes: 8,
+      mediaType: 'image/png',
+    })
+  const 本文 = () => screen.getByTestId('row-body')
+
+  it('文の中の位置に出て、大きい札も残り、読むのは1回で、押すと大きく見る', async () => {
+    const readBlob = 絵がある()
+    appendNodes(CARD, [発言('ここの[Image #4] を直して'), { ...画像ノード(), id: 'a.1' }])
+    render(<TranscriptTree cardId={CARD} />)
+    const 小 = await screen.findByTestId('inline-image')
+    expect(本文().contains(小)).toBe(true)
+    expect(小.previousSibling?.textContent).toBe('ここの')
+    expect(小.nextSibling?.textContent).toBe('を直して')
+    expect(小.getAttribute('aria-label')).toBe('スクショ.png を大きく見る')
+    expect(小.className).toContain('size-[1em]')
+    expect(小.querySelector('img')?.getAttribute('src')).toBe('blob:picture')
+    expect(本文()).not.toHaveTextContent('[Image #')
+    expect(screen.getAllByTestId('transcript-image')).toHaveLength(1)
+    expect(readBlob).toHaveBeenCalledTimes(1)
+    fireEvent.click(小)
+    expect(await screen.findByTestId('transcript-image-preview')).toBeTruthy()
+  })
+
+  it('人が字として打った番号は、字のまま残る', async () => {
+    絵がある()
+    appendNodes(CARD, [発言('[Image #40] 「[Image #1]」みたい'), { ...画像ノード(), id: 'a.1' }])
+    render(<TranscriptTree cardId={CARD} />)
+    await screen.findByTestId('inline-image')
+    expect(screen.getAllByTestId('inline-image')).toHaveLength(1)
+    expect(本文()).toHaveTextContent('「[Image #1]」みたい')
+  })
+
+  it('画像の無い発言は、字のままにする', async () => {
+    appendNodes(CARD, [発言('[Image #1] と書いただけ')])
+    render(<TranscriptTree cardId={CARD} />)
+    expect(await screen.findByTestId('row-body')).toHaveTextContent('[Image #1] と書いただけ')
+    expect(screen.queryByTestId('inline-image')).toBeNull()
+  })
+
+  it('読めないときは、同じ大きさの面に理由を持たせる', async () => {
+    vi.spyOn(hostfs, 'readBlob').mockRejectedValue(new hostfs.HostFsError(404, 'ありません'))
+    appendNodes(CARD, [発言('ここの[Image #4]'), { ...画像ノード(), id: 'a.1' }])
+    render(<TranscriptTree cardId={CARD} />)
+    await waitFor(() =>
+      expect(screen.getByTestId('inline-image-blank').title).toBe('この画像は保管期間を過ぎました'),
+    )
+    expect(screen.getByTestId('inline-image-blank').className).toContain('size-[1em]')
+  })
+
+  it('待ちの行は、全部を画像の印にする', async () => {
+    appendNodes(CARD, [
+      {
+        id: 'queue:s1:0',
+        parent: null,
+        node: { kind: 'queued_message', text: 'ここの[Image #4] と[Image #5]', taken: false },
+        ts: 0,
+        branch: 0,
+      },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    expect(await screen.findAllByRole('img', { name: '画像' })).toHaveLength(2)
+    expect(本文()).not.toHaveTextContent('[Image #')
+  })
+
+  it('コピーする文からは、画像の番号だけを外す', async () => {
+    絵がある()
+    appendNodes(CARD, [
+      発言('ここの[Image #4] を「[Image #1]」にして'),
+      { ...画像ノード(), id: 'a.1' },
+    ])
+    render(<TranscriptTree cardId={CARD} />)
+    fireEvent.click(await screen.findByTestId('copy-message'))
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('ここのを「[Image #1]」にして'))
+  })
+
+  it('番号だけの発言は、コピーのボタンを出さない', async () => {
+    絵がある()
+    appendNodes(CARD, [発言('[Image #4]'), { ...画像ノード(), id: 'a.1' }])
+    render(<TranscriptTree cardId={CARD} />)
+    await screen.findByTestId('inline-image')
+    expect(screen.queryByTestId('copy-message')).toBeNull()
   })
 })

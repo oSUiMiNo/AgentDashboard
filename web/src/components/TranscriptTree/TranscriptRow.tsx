@@ -45,14 +45,15 @@ import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import type { ElementContent } from 'hast'
 import type { CardId, Node, TreeNode } from '@/lib/protocol'
-import { HostFsError, readBlob } from '@/lib/hostfs'
-import { useKeptEffect } from '@/lib/pjtTabScope'
+import { useSharedBlob } from '@/lib/sharedBlob'
+import { INLINE_THUMB, hasSentMarks, sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { hostOf } from '@/lib/reviveBudget'
 import { useSessionCard } from '@/stores/sessions'
 import { diffForTool } from '@/lib/diff'
 import { AskAnswerBody } from '@/components/PromptDock/AskAnswerBody'
 import { askSummary } from '@/components/PromptDock/askAnswer'
 import {
+  IMAGE_REHYPE_PLUGINS,
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
   activitySummary,
@@ -645,54 +646,9 @@ function ImageBlank({ text }: { text: string }) {
 function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: CardId }) {
   const session = useSessionCard(ownerCardOf(cardId))
   const host = hostOf(session?.agent_id)
-  const [url, setUrl] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [拡大, set拡大] = useState(false)
   const path = node.path
-
-  // 裏の PJT タブから戻るたびに読み直すと、絵が一度消えて読んでいた位置がずれる
-  useKeptEffect(() => {
-    if (path === null) {
-      return
-    }
-    // **前のぶんを戻してから読みに行く。** 戻さないと、一度失敗した行が
-    // `host` の変化で読み直せても「読めませんでした」を出したままになる
-    // （描画が `error !== null` で先に返るため）。`url` も同じで、後始末が古い
-    // `blob:` を捨てたあとに残っていると、**捨てた URL を `<img src>` へ渡す**。
-    setError(null)
-    setUrl(null)
-    let alive = true
-    let made: string | null = null
-    void (async () => {
-      try {
-        const found = await readBlob(host, path)
-        made = found.url
-        if (alive) {
-          setUrl(found.url)
-        } else {
-          URL.revokeObjectURL(found.url)
-          made = null
-        }
-      } catch (err) {
-        if (alive) {
-          setError(
-            err instanceof HostFsError && err.status === 404
-              ? 'この画像は保管期間を過ぎました'
-              : err instanceof Error
-                ? err.message
-                : '画像を読めませんでした',
-          )
-        }
-      }
-    })()
-    return () => {
-      alive = false
-      // **作った URL は必ず捨てる。** 忘れると、開くたびにブラウザの中で溜まる
-      if (made !== null) {
-        URL.revokeObjectURL(made)
-      }
-    }
-  }, [host, path])
+  const { url, error } = useSharedBlob(host, path)
 
   // 置き場所そのものが無い（claude がクリップボードから直に受けた画像。§21 読み替え1）。
   // **絵は出せないが、画像があったことは出せる**
@@ -757,6 +713,100 @@ function imageItemsOf(nodes: readonly (TreeNode | undefined)[]): { id: string; n
   return nodes.flatMap((item) => (item?.node.kind === 'image' ? [{ id: item.id, node: item.node }] : []))
 }
 
+const INLINE_SHAPE = `${INLINE_THUMB} mx-[0.12em] align-[-0.125em]`
+
+function InlineImage({ node, cardId }: { node: ImageNode; cardId: CardId }) {
+  const session = useSessionCard(ownerCardOf(cardId))
+  const [open, setOpen] = useState(false)
+  const path = node.path
+  const { url, error } = useSharedBlob(hostOf(session?.agent_id), path)
+
+  const reason =
+    path === null ? 'この画像は手元に残っていません' : (error ?? (url === null ? '読み込み中…' : null))
+  if (reason !== null || url === null) {
+    return (
+      <span
+        data-testid="inline-image-blank"
+        role="img"
+        aria-label={reason ?? undefined}
+        title={reason ?? undefined}
+        className={`${INLINE_SHAPE} bg-foreground/10`}
+      />
+    )
+  }
+  const name = node.file_name ?? '添付した画像'
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="inline-image"
+        aria-label={`${name} を大きく見る`}
+        title={name}
+        onClick={() => setOpen(true)}
+        className={INLINE_SHAPE}
+      >
+        <img src={url} alt="" className="size-full object-cover" />
+      </button>
+      {open && (
+        <ImagePreview
+          name={node.file_name ?? 'image.png'}
+          src={url}
+          testId="transcript-image-preview"
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+
+function PendingImageMark() {
+  return (
+    <span
+      data-testid="inline-image-pending"
+      role="img"
+      aria-label="画像"
+      title="画像"
+      className={`${INLINE_SHAPE} bg-foreground/10`}
+    >
+      <svg
+        aria-hidden
+        viewBox="0 0 16 16"
+        className="size-full"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="10.5" cy="5.5" r="1.5" />
+        <path d="M2.5 12.5 6 8l3 3.5 1.5-1.5 3 2.5" />
+      </svg>
+    </span>
+  )
+}
+
+interface ImageMarks {
+  cardId: CardId
+  items: { id: string; node: ImageNode }[]
+  numbers: ReadonlyMap<number, number>
+  pending: boolean
+}
+
+const ImageMarksContext = createContext<ImageMarks | null>(null)
+
+function ImageMark({ node, children }: ComponentProps<'span'> & ExtraProps) {
+  const marks = useContext(ImageMarksContext)
+  if (marks?.pending) {
+    return <PendingImageMark />
+  }
+  const at = marks?.numbers.get(Number(node?.properties.dataNumber))
+  const item = at === undefined ? undefined : marks?.items[at]
+  if (!marks || !item) {
+    return <>{children}</>
+  }
+  return <InlineImage key={item.id} node={item.node} cardId={marks.cardId} />
+}
+
 /**
  * コピーのボタンで写す全文。**畳む前の本文**で、空なら打ったスラッシュコマンドの形、
  * どちらも空なら出さない（写すものが無い）。
@@ -795,22 +845,29 @@ function RowBody({
     // 灰色側へ寄せた値へ差し替える。**派生元を差し替える形にしてある**ので、
     // 吹き出しの中の囲みコード・表・引用も自動で付いてくる（要件1-3）
     case 'queued_message':
-    case 'assistant_text':
+    case 'assistant_text': {
       // 発言は**主**。太めのウェイトと明るい前景色で、活動の行と読み分ける（設計§5-3）
       //
       // **器は種別で分ける**（フェーズ11・設計§6-7-2）。利用者は吹き出し、アシスタントは
       // 平たい器。**アシスタントにも器を用意する**のは、帯を器そのものへ敷くようになった
       // ためで、無いと帯がページの地へ直に透ける（要望③の実体）。**片方だけ直さないこと**
+      const items = imageItemsOf(row.images ?? [])
+      const text = bodyTextOf(node)
+      const numbers = sentMarkImages(text, items.length)
+      const full = node.kind === 'queued_message' ? undefined : copyTextOf(node)
+      const copy = full === undefined || numbers.size === 0 ? full : withoutSentMarks(full, numbers)
+      const pending = node.kind === 'queued_message' && hasSentMarks(text)
       return (
         <MarkdownBody
           cardId={cardId}
           // **打った形は本文に入らない**（設計§11-4）。押せる部品として `head` が
           // 別に描くので、本文へ混ぜると同じ字が2つ並ぶ。継ぐ判断は `bodyTextOf` が
           // 持つ——ここで `if` を書かない
-          text={bodyTextOf(node)}
+          text={text}
           // **写せるのは利用者の発言とアシスタントの本文だけ**（待ちの発言は含めない）。
           // 渡すのは畳む前の全文で、畳んでいても見えているぶんだけにならない
-          copyText={node.kind === 'queued_message' ? undefined : copyTextOf(node)}
+          copyText={copy?.trim() === '' ? undefined : copy}
+          imageMarks={numbers.size > 0 || pending ? { cardId, items, numbers, pending } : undefined}
           row={row}
           shell={node.kind === 'assistant_text' ? 'panel' : 'bubble'}
           // **エラーは赤い字にする**（利用者の指定。設計§14-2）。色は `DESIGN.md` §11.2 の
@@ -829,7 +886,7 @@ function RowBody({
           error={isApiError(node)}
           images={
             row.images ? (
-              <ImageBody items={imageItemsOf(row.images)} cardId={cardId} className="mt-1 mb-2" />
+              <ImageBody items={items} cardId={cardId} className="mt-1 mb-2" />
             ) : undefined
           }
           // **スラッシュコマンドのときだけ部品を作る。** 作らない行でも `useSessionCard`
@@ -851,6 +908,7 @@ function RowBody({
           onToggleBody={onToggleBody}
         />
       )
+    }
     case 'thinking':
       // **発言と同じ道で畳む**（2026-12-03）。長ければ末尾を薄れさせ、下に「続きを読む」を出す。
       // かつては見出しの記号で開け閉めし、畳んでいるあいだ先頭1行だけを覗かせていた。
@@ -959,7 +1017,8 @@ function UnknownRecordBody({
  * 残った HTML は `react-markdown` がテキストノードへ落とすので、**描かれることは無い**。
  *
  * 改行の決まりは `lib/markdown.ts` の `REMARK_PLUGINS` ／ `REHYPE_PLUGINS` が持つ（素の改行と
- * `<br/>` の2つ。あちらの表を見ること）。**ここと `FileView` は同じ配列を使う**ので、同じ字を
+ * `<br/>` の2つ。あちらの表を見ること）。**ここと `FileView` は同じ配列を使う**（画像のある行だけ、
+ * [`IMAGE_REHYPE_PLUGINS`] で段が1つ多い）ので、同じ字を
  * 貼れば同じ見え方になる。**`rehype-raw` は入れない**——入れないこと自体が「任意の HTML を
  * 描く道が無い」の実体になっている。
  */
@@ -997,6 +1056,7 @@ function MarkdownBody({
   images,
   head,
   rewind,
+  imageMarks,
   onToggleBody,
 }: {
   cardId: CardId
@@ -1034,6 +1094,7 @@ function MarkdownBody({
    * すぐ右に置く（`DESIGN.md` §60）。人の発言にだけ渡す。
    */
   rewind?: React.ReactNode
+  imageMarks?: ImageMarks
   onToggleBody: () => void
 }) {
   // 畳んでいる行だけを持つ。**種別を引くために行そのものが要る**——1段目は器ごとに
@@ -1110,13 +1171,15 @@ function MarkdownBody({
       >
         <div className={`prose-dashboard prose-body${fade ? ' body-fade-text' : ''}`}>
           <FenceCutContext.Provider value={fenceClosedAt}>
-            <ReactMarkdown
-              remarkPlugins={REMARK_PLUGINS}
-              rehypePlugins={REHYPE_PLUGINS}
-              components={MARKDOWN_COMPONENTS}
-            >
-              {body}
-            </ReactMarkdown>
+            <ImageMarksContext.Provider value={imageMarks ?? null}>
+              <ReactMarkdown
+                remarkPlugins={REMARK_PLUGINS}
+                rehypePlugins={imageMarks ? IMAGE_REHYPE_PLUGINS : REHYPE_PLUGINS}
+                components={imageMarks ? IMAGE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}
+              >
+                {body}
+              </ReactMarkdown>
+            </ImageMarksContext.Provider>
           </FenceCutContext.Provider>
         </div>
       </div>
@@ -1338,8 +1401,10 @@ function CodeBlock({ node, children, className, ...rest }: ComponentProps<'pre'>
   )
 }
 
-/** 本文の整形に差し込む部品の表。**モジュールに1つだけ置く**（[`FenceCutContext`]）。 */
+/** 本文の整形に差し込む部品の表。**モジュールの定数として置き、描くたびに作らない**（[`FenceCutContext`]）。 */
 const MARKDOWN_COMPONENTS: Components = { pre: CodeBlock }
+
+const IMAGE_MARKDOWN_COMPONENTS = { ...MARKDOWN_COMPONENTS, 'image-mark': ImageMark } as Components
 
 function showsAsFields(value: unknown): boolean {
   return typeof value === 'object' && value !== null

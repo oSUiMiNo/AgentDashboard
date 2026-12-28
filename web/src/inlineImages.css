@@ -1,0 +1,119 @@
+@font-face {
+  font-family: 'AD Inline Mark';
+  src: url('./assets/inline-mark.woff2') format('woff2');
+  unicode-range: U+E900-E9FF;
+  font-display: block;
+}
+
+.composer-inline-text {
+  font-family: 'AD Inline Mark', var(--font-sans);
+}
+
+.composer-inline-layer {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.composer-inline-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-style: solid;
+  border-color: transparent;
+  visibility: hidden;
+}
+
+.composer-inline-thumb {
+  position: absolute;
+  display: flex;
+  width: 1em;
+  height: 1em;
+  pointer-events: auto;
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.composer-inline-thumb::before {
+  position: absolute;
+  inset: -3px -1px;
+  content: '';
+}
+
+.composer-inline-thumb > span {
+  padding: 1px;
+}
+
+.composer-inline-thumb img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.composer-inline-thumb[data-selected] > span::after {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklch, var(--primary) 40%, transparent);
+  content: '';
+}
+
+.composer-inline-card {
+  transition:
+    opacity 0.12s,
+    scale 0.12s,
+    box-shadow 0.12s;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.composer-inline-card[data-held] {
+  box-shadow: var(--lift-1);
+  scale: 1.04;
+}
+
+.composer-inline-card[data-lifted],
+.composer-inline-thumb[data-lifted] {
+  opacity: 0.35;
+}
+
+html.inline-image-dragging,
+html.inline-image-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.composer-inline-line {
+  position: fixed;
+  z-index: 1000;
+  display: none;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+  pointer-events: none;
+}
+
+.composer-inline-ghost {
+  position: fixed;
+  z-index: 1000;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid color-mix(in oklch, var(--foreground) 30%, transparent);
+  border-radius: 0.5rem;
+  background: var(--background);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.5);
+  object-fit: cover;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-inline-card {
+    transition: none;
+  }
+}

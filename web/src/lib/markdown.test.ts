@@ -10,6 +10,7 @@ import {
   FADE_DEEP_LINES,
   FADE_SHALLOW_LINES,
   NOMINAL_COLUMNS,
+  IMAGE_REHYPE_PLUGINS,
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
   activitySummary,
@@ -19,6 +20,7 @@ import {
   foldLinesFor,
   foldMarkdown,
   foldMarkdownByLines,
+  rehypeImageMarks,
   rehypeLineBreaks,
   remarkSoftBreaks,
   shouldFoldBody,
@@ -910,5 +912,47 @@ describe('畳んだ末尾に、薄れる相手が残る', () => {
     const { head } = foldMarkdownByLines(text, 75)
 
     expect(head).toContain('npm test')
+  })
+})
+
+describe('[Image #N] の字を、画像の要素に替える', () => {
+  const text = (value: string) => ({ type: 'text' as const, value })
+  const element = (tagName: string, value: string): Element => ({
+    type: 'element',
+    tagName,
+    properties: {},
+    children: [text(value)],
+  })
+
+  it('文の途中の字だけを要素にし、番号を持たせる', () => {
+    const tree: Root = { type: 'root', children: [element('p', 'ここの[Image #4] と[Image #12]だ')] }
+    rehypeImageMarks()(tree)
+    const mark = (number: number, after = '') => ({
+      type: 'element',
+      tagName: 'image-mark',
+      properties: { dataNumber: number },
+      children: [text(`[Image #${number}]${after}`)],
+    })
+    expect((tree.children[0] as Element).children).toEqual([
+      text('ここの'),
+      mark(4, ' '),
+      text('と'),
+      mark(12),
+      text('だ'),
+    ])
+  })
+
+  it('code と pre の中は替えない', () => {
+    const tree: Root = {
+      type: 'root',
+      children: [element('code', '[Image #1]'), element('pre', '[Image #2]')],
+    }
+    const before = structuredClone(tree)
+    rehypeImageMarks()(tree)
+    expect(tree).toEqual(before)
+  })
+
+  it('`<br/>` の段は残したまま足す', () => {
+    expect(IMAGE_REHYPE_PLUGINS).toEqual([...REHYPE_PLUGINS, rehypeImageMarks])
   })
 })

@@ -29,6 +29,7 @@ import { isReportRow, readableNodes } from '@/lib/readableNodes'
 import { fetchSubagentRoster } from '@/lib/subagentApi'
 import { computeRewindTargets, isHumanPrompt, type RewindTargetInfo } from '@/lib/rewind'
 import { effectiveBranch, recordKeyOf, rewoundIdsOf } from '@/lib/rewound'
+import { sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { sameSentText } from '@/lib/sentText'
 import { isTodoCall, summarizeTodos, type TodoSummary } from '@/lib/todos'
 import { clearWithdrawals, markWithdrawn, sentPromptAwaitingReply, withdrawalOf } from './withdrawn'
@@ -2172,11 +2173,14 @@ export function humanPromptTexts(cardId: CardId): string[] {
     return []
   }
   const humans: { ts: number; text: string }[] = []
+  const images = imagesByMessage([...state.byId.keys()], state.byId)
   for (const item of state.byId.values()) {
     if (item.node.kind !== 'user_message' || isMachine(item.node)) {
       continue
     }
-    humans.push({ ts: item.ts, text: item.node.command?.typed ?? item.node.text })
+    const text = item.node.command?.typed ?? item.node.text
+    const own = sentMarkImages(text, images?.get(item.id)?.length ?? 0)
+    humans.push({ ts: item.ts, text: withoutSentMarks(text, own) })
   }
   humans.sort((a, b) => a.ts - b.ts)
   return humans.map((one) => one.text)

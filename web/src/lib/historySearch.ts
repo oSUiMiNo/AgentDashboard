@@ -19,6 +19,7 @@
  * ノードが差し替わったときだけ作り直され、入力のたびに全部を平らにし直さない。
  */
 
+import { withoutAnySentMarks } from '@/lib/inlineImages'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
 
 export interface SearchEntry {
@@ -79,13 +80,14 @@ export function searchableTextOf(node: Node): string {
   switch (node.kind) {
     case 'user_message': {
       const typed = node.command?.typed
-      return typed ? `${typed}\n${node.text}` : node.text
+      const text = withoutAnySentMarks(node.text)
+      return typed ? `${typed}\n${text}` : text
     }
     case 'assistant_text':
     case 'thinking':
       return node.text
     case 'queued_message':
-      return node.taken ? '' : node.text
+      return node.taken ? '' : withoutAnySentMarks(node.text)
     case 'tool_call': {
       const parts: string[] = [node.name]
       collectLeaves(node.input, NO_KEYS, parts, 0)

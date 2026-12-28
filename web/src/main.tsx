@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import './inlineImages.css'
 import App from './App.tsx'
 import { installClientLogs, reactErrorHandlers } from '@/lib/clientLogs'
 import { installEdgeFades } from '@/lib/edgeFade'

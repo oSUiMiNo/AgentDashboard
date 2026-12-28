@@ -99,6 +99,7 @@ export interface Attachment {
   bytes: Blob
   /** 小窓に出す絵。`URL.createObjectURL` の値なので、外すときに捨てる */
   preview: string
+  mark?: string | null
 }
 
 /** ふるいの結果。**断ったものも返す**——黙って消えると、付けたつもりのまま送られる。 */

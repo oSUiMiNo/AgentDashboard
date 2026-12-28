@@ -278,6 +278,7 @@ interface WsState {
     cardId: CardId,
     text: string,
     attachments?: string[],
+    attachmentsAt?: (number | null)[],
   ) => boolean
   /** ターミナルの購読を始める。戻り値を呼ぶと購読を止める */
   subscribeTerminal: (
@@ -916,8 +917,15 @@ export const useWsStore = create<WsState>((set) => ({
   },
 
   setFlow: (cardId, state) => send({ t: 'pty_flow', card_id: cardId, state }),
-  sendInput: (cardId, text, attachments) => {
-    const sent = send({ t: 'send_input', card_id: cardId, text, attachments })
+  sendInput: (cardId, text, attachments, attachmentsAt) => {
+    const placed = attachmentsAt?.some((at) => at !== null) ?? false
+    const sent = send({
+      t: 'send_input',
+      card_id: cardId,
+      text,
+      attachments,
+      ...(placed ? { attachments_at: attachmentsAt } : {}),
+    })
     if (sent) noteCommand(cardId, text)
     return sent
   },
