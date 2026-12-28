@@ -32,7 +32,8 @@
   }
 
   [data-rail-pane][data-pane-active] {
-    border-radius: 0.375rem;
+    /* 上は操作の行、下は入力欄の角と同じ丸み */
+    border-radius: calc(var(--radius) * 0.8) calc(var(--radius) * 0.8) calc(var(--radius) * 1.4) calc(var(--radius) * 1.4);
     background-image: linear-gradient(
       to bottom,
       color-mix(in oklab, var(--accent-solid) calc(15% * var(--pane-lit)), transparent),
@@ -54,6 +55,16 @@
   /* 履歴の端のぼかし・浮いた入力欄の下敷き・大きいファイルの操作の帯は地の色で塗っている。光った面の色に合わせないと、暗い帯になる */
   [data-rail-pane][data-pane-active] :is(.transcript-edges, .session-dock-float, .file-window-bar, .viewer) {
     --pane-face: color-mix(in oklab, var(--accent-solid) 11%, var(--background));
+  }
+
+  /* 面の下の角まで塗る物は、四角いままだと面の丸い角から出っ張る */
+  [data-rail-pane][data-pane-active] :is(.session-dock-float, .viewer) {
+    border-end-start-radius: calc(var(--radius) * 1.4);
+    border-end-end-radius: calc(var(--radius) * 1.4);
+  }
+
+  [data-rail-pane][data-pane-active] .viewer {
+    overflow: clip;
   }
 
   [data-rail-pane][data-pane-active] .band-face {
