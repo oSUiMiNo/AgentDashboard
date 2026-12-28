@@ -454,7 +454,7 @@ function readFooter(footer: string, structured: boolean, checkbox: boolean, adju
       movement.push('文字を打つと探せる')
       continue
     }
-    const label = ACTION_LABELS[does.toLowerCase()] ?? does
+    const label = Object.hasOwn(ACTION_LABELS, does.toLowerCase()) ? ACTION_LABELS[does.toLowerCase()] : does
     if (lower === 'enter/space' && does === 'close') continue
     if (keys === '←' && does === 'go back') {
       actions.push({ key: 'left', keyLabel: '←', label, stays: true })

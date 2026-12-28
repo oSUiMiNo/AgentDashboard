@@ -129,7 +129,7 @@ export function originLabel(origin: MessageOrigin): string {
     case 'interrupted':
       return '中断'
     case 'other':
-      return OTHER_LABELS[origin.name] ?? origin.name
+      return (Object.hasOwn(OTHER_LABELS, origin.name) ? OTHER_LABELS[origin.name] : undefined) ?? origin.name
     default:
       return ''
   }

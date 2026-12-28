@@ -103,7 +103,9 @@ function stoppedOf(item: TreeNode): TreeNode | null {
   if (!inside && node.origin?.kind !== 'interrupted') {
     return null
   }
-  const text = (inside ? STOPPED_SUBAGENT : STOPPED)[node.text.trim()]
+  const words = inside ? STOPPED_SUBAGENT : STOPPED
+  const said = node.text.trim()
+  const text = Object.hasOwn(words, said) ? words[said] : undefined
   return text === undefined ? null : { ...item, node: { ...node, origin: { kind: 'interrupted' }, text } }
 }
 

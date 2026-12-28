@@ -154,7 +154,7 @@ export function applyRewindOutcome(cardId: CardId, outcome: RewindOutcome, answe
 }
 
 export function relayRewindAction(option: string): RewindAction | null {
-  return RELAY_ACTIONS[option]?.action ?? null
+  return Object.hasOwn(RELAY_ACTIONS, option) ? RELAY_ACTIONS[option].action : null
 }
 
 export function noteRelayRewind(cardId: CardId, chosen: RelayRewind | null) {

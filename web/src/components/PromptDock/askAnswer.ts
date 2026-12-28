@@ -71,7 +71,7 @@ export function readAskUserQuestion(node: ToolCallNode): AskReading {
   const lines = questions.map((item) => ({
     header: item.header,
     question: item.question,
-    answer: answers?.[item.question] ?? null,
+    answer: answers !== null && Object.hasOwn(answers, item.question) ? answers[item.question] : null,
   }))
   if (node.status === 'pending') {
     return { outcome: 'pending', lines, reason: null }

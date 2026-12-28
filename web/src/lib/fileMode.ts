@@ -44,7 +44,8 @@ export function 既定のモード(
   path: string,
   設定: Record<string, FileMode>,
 ): FileMode {
-  const 選ばれたもの = 設定[拡張子(path)]
+  const 拡張 = 拡張子(path)
+  const 選ばれたもの = Object.hasOwn(設定, 拡張) ? 設定[拡張] : undefined
   // **ビュアーを持たない種別に「見る」を選ばれても、行き先が無い。** 押せて何も
   // 起きないものを出さないのと同じ理由で、**受けたふりをせず既定へ落とす**
   if (選ばれたもの && !(選ばれたもの === 'viewer' && !ビュアーがある(kind))) {
