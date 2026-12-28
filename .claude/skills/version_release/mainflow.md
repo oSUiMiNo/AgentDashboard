@@ -140,6 +140,8 @@ h=$(git -C /home/osuim/Dev/AgentDashboard rev-parse HEAD); [ "$h" = "<HEAD>" ] &
 `<HEAD>` を、共有の測る用ツリーでそのまま `make ci`（lint → test → build）に通す。他のセッションの書きかけは混ざらない。
 **E2E（`make e2e`）は門1に入っていない。**
 
+門1は、始める前に次の3つをする。どれも正常なので、そのまま待つ：札 `__重いテスト__` を取る（終わると離す）・PC が混んでいれば静かになるまで最大20分待つ（待ち切れなければ混んだまま測る）・壊れた空のビルド成果物を消す。
+
 ```
 /home/osuim/Dev/AgentDashboard/.claude/skills/version_release/bin/bg start gate1 -- /home/osuim/Dev/AgentDashboard/.claude/skills/version_release/bin/gate1 <HEAD>
 ```
