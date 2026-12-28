@@ -490,18 +490,16 @@ export function SessionTile({
         体系を主役にしない」と §11.2「細い線と小バッジだけでは比率に到達しない」の
         向きに合う。
 
-        **同時にカードを 288px → 294px へ広げている。** 輪を 3px ぶん太くすると
-        中身の内容領域が 260px → 254px に狭まり、**①行のはみ出しがぶり返す**——
-        8状態とも右端が 260px ぴったりで通っていた（フェーズ6 の目視）。6px 広げて
-        260px を保つ。スマホ幅 390px での余りは 52px → 46px になるが、2枚並べるには
-        588px 要るので**1列であることは変わらない**（§10-1-1）。
+        **幅は入れ物の箱に合わせる**（`ProjectGroup`）。箱の最小幅 318px から余白を引いた
+        294px が下限で、これより狭いと中身の内容領域が 260px を割り、**①行がはみ出す**
+        （8状態とも右端が 260px ぴったり。フェーズ6 の目視）。
 
         中身の角丸も引き直す。枠 2px のときは 12−2＝10px で同心だったので、5px なら
         **7px** になる。
       */}
       <div
         ref={frameRef}
-        className="tile-frame relative w-[294px] overflow-hidden rounded-[0_12px_12px_12px] p-[5px]"
+        className="tile-frame relative w-full overflow-hidden rounded-[0_12px_12px_12px] p-[5px]"
         /*
           **見えているカードは、本体（`<button>`）より 5px 広い。**
 
