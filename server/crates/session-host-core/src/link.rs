@@ -482,6 +482,7 @@ fn to_agent_message(event: &ServerMessage) -> Option<AgentMessage> {
         | ServerMessage::BusStatus { .. }
         | ServerMessage::ProjectUpsert { .. }
         | ServerMessage::ProjectRemoved { .. }
+        | ServerMessage::ProjectGroups { .. }
         | ServerMessage::NoticeCreated { .. }
         | ServerMessage::NoticeRead { .. }
         | ServerMessage::Memos { .. }

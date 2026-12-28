@@ -422,6 +422,123 @@ async fn 並べ替えは画面と同じことがCLIからできる() {
 }
 
 #[tokio::test]
+async fn グループは画面と同じことがコマンドからできる() {
+    let dir = work_dir("group-cli");
+    let server = TestServer::start().await;
+    let target = target_of(&server);
+
+    for name in ["a", "b"] {
+        let path = dir.join(name);
+        let body = format!(r#"{{"host":"local","path":"{}"}}"#, path.to_string_lossy());
+        let (status, response) = server.request("POST", "/api/projects", Some(&body)).await;
+        assert_eq!(status, 200, "枠を足せること: {response}");
+    }
+    let (projects, _) = client::projects(&target).await.expect("枠を引けること");
+    let short: Vec<String> = projects
+        .iter()
+        .map(|view| view.id.to_string()[..8].to_string())
+        .collect();
+
+    let (work, _) = client::project_group_add(&target, "仕事", &short[..1])
+        .await
+        .expect("作れること");
+    let (play, _) = client::project_group_add(&target, "遊び", &[])
+        .await
+        .expect("作れること");
+
+    // 名前でも ID の先頭でも指せる
+    client::project_group_set(&target, &short[1], "仕事")
+        .await
+        .expect("入れられること");
+    client::project_group_set(&target, &short[0], &play.id.to_string()[..8])
+        .await
+        .expect("移せること");
+    client::project_group_rename(&target, "遊び", "趣味")
+        .await
+        .expect("名前を変えられること");
+
+    let (groups, _) = client::project_groups(&target).await.expect("引けること");
+    let (projects, _) = client::projects(&target).await.expect("引けること");
+    let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+    assert_eq!(names, vec!["仕事", "趣味"]);
+    let of = |id: &str| {
+        projects
+            .iter()
+            .find(|view| view.id.to_string().starts_with(id))
+            .expect("枠があること")
+            .group_id
+    };
+    assert_eq!(of(&short[0]), Some(play.id));
+    assert_eq!(of(&short[1]), Some(work.id));
+
+    // 設定フォルダの枠は固定の「ハーネス」に居て、どの道からも動かせない
+    let body = format!(
+        r#"{{"host":"local","path":"{}","kind":"harness"}}"#,
+        dir.join(".claude").to_string_lossy()
+    );
+    let (status, response) = server.request("POST", "/api/projects", Some(&body)).await;
+    assert_eq!(status, 200, "枠を足せること: {response}");
+    let (listed, _) = client::projects(&target).await.expect("引けること");
+    let harness = listed
+        .iter()
+        .find(|view| view.kind == protocol::ws::ProjectKind::Harness)
+        .expect("設定フォルダの枠があること")
+        .id
+        .to_string();
+    for refused in [
+        client::project_group_set(&target, &harness, "仕事")
+            .await
+            .map(|_| ()),
+        client::project_group_set(&target, &harness, "none")
+            .await
+            .map(|_| ()),
+        client::project_group_add(&target, "設定", std::slice::from_ref(&harness))
+            .await
+            .map(|_| ()),
+        client::project_group_add(&target, "ハーネス", &[])
+            .await
+            .map(|_| ()),
+        client::project_group_rename(&target, "仕事", "ハーネス")
+            .await
+            .map(|_| ()),
+        client::project_group_rename(&target, "ハーネス", "別の名前")
+            .await
+            .map(|_| ()),
+        client::project_group_remove(&target, "ハーネス")
+            .await
+            .map(|_| ()),
+        client::project_group_set(&target, &short[0], "ハーネス")
+            .await
+            .map(|_| ()),
+    ] {
+        let message = format!("{}", refused.expect_err("断られること"));
+        assert!(
+            message.contains("固定のグループ")
+                || message.contains("設定フォルダはグループに入れられません"),
+            "断りの言葉が違う: {message}"
+        );
+    }
+
+    client::project_group_set(&target, &short[0], "none")
+        .await
+        .expect("外せること");
+    client::project_group_remove(&target, "仕事")
+        .await
+        .expect("消せること");
+    let (projects, _) = client::projects(&target).await.expect("引けること");
+    assert_eq!(projects.len(), 3, "枠は消えないこと");
+    assert!(projects.iter().all(|view| view.group_id.is_none()));
+
+    let err = client::project_group_remove(&target, "無いグループ")
+        .await
+        .expect_err("断られること");
+    assert!(
+        format!("{err}").contains("見つかりません"),
+        "断りの言葉が違う: {err}"
+    );
+}
+
+#[tokio::test]
 async fn CLIから並べ替えるとブラウザにも届く() {
     // 画面を開いたまま CLI で並べ替えたとき、**開いているタブが古い並びのまま
     // 残らないこと**。残ると、次にそのタブで触ったときに古い並びで上書きされる

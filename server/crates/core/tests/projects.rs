@@ -740,3 +740,222 @@ async fn ハーネスの枠の配下の鍵のファイルは一覧に出ず開�
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 配られたグループの便を全部集める（枠の1枚ずつの便が混ざっていないことも見る）。
+async fn group_events(
+    events: &mut tokio::sync::broadcast::Receiver<server_core::registry::AccountEvent>,
+) -> Vec<ServerMessage> {
+    let mut found = Vec::new();
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await
+    {
+        if matches!(
+            event.message,
+            ServerMessage::ProjectGroups { .. }
+                | ServerMessage::ProjectUpsert { .. }
+                | ServerMessage::ProjectRemoved { .. }
+        ) {
+            found.push(event.message);
+        }
+    }
+    found
+}
+
+/// 1通だけ配られたことを確かめて、グループの名前と枠の（パス, 所属の名前）を返す。
+fn one_group_event(found: Vec<ServerMessage>) -> (Vec<String>, Vec<(String, Option<String>)>) {
+    let [ServerMessage::ProjectGroups { groups, projects }] = found.as_slice() else {
+        panic!("グループの便が1通だけであること: {found:?}");
+    };
+    let placed = projects
+        .iter()
+        .map(|project| {
+            let group = project.group_id.map(|id| {
+                groups
+                    .iter()
+                    .find(|group| group.id == id)
+                    .expect("同じ便のグループを指すこと")
+                    .name
+                    .clone()
+            });
+            (project.path.clone(), group)
+        })
+        .collect();
+    (
+        groups.iter().map(|group| group.name.clone()).collect(),
+        placed,
+    )
+}
+
+#[tokio::test]
+async fn グループの操作は_変わった枠と一緒に1通で配られる() {
+    let server = common::TestServer::start_with(config_for("groups")).await;
+    let mut ids = Vec::new();
+    for path in ["/home/example/dev/a", "/home/example/dev/b"] {
+        let body = serde_json::json!({ "host": "local", "path": path }).to_string();
+        let (status, text) = server.request("POST", "/api/projects", Some(&body)).await;
+        assert_eq!(status, 200, "{text}");
+        let added: serde_json::Value = serde_json::from_str(&text).expect("読めること");
+        ids.push(added["project"]["id"].as_str().expect("ID").to_string());
+    }
+    let mut events = server.registry.subscribe_events();
+    let a = |group: Option<&str>| ("/home/example/dev/a".to_string(), group.map(str::to_string));
+    let b = |group: Option<&str>| ("/home/example/dev/b".to_string(), group.map(str::to_string));
+
+    let body = serde_json::json!({ "name": " 仕事 ", "project_ids": [ids[0]] }).to_string();
+    let (status, text) = server
+        .request("POST", "/api/project-groups", Some(&body))
+        .await;
+    assert_eq!(status, 200, "{text}");
+    let group: serde_json::Value = serde_json::from_str(&text).expect("読めること");
+    assert_eq!(group["name"], "仕事");
+    assert_eq!(group["position"], 0);
+    let id = group["id"].as_str().expect("ID").to_string();
+    let (names, placed) = one_group_event(group_events(&mut events).await);
+    assert_eq!(names, vec!["仕事"]);
+    assert_eq!(placed, vec![b(None), a(Some("仕事"))]);
+
+    let (status, text) = server.get("/api/projects").await;
+    assert_eq!(status, 200);
+    let listed: Vec<serde_json::Value> = serde_json::from_str(&text).expect("読めること");
+    assert!(
+        listed[0].get("group_id").is_none(),
+        "所属の無い枠は欄ごと省く: {text}"
+    );
+    assert_eq!(listed[1]["group_id"], id.as_str());
+
+    let layout = serde_json::json!({
+        "groups": [{ "id": id, "project_ids": [ids[0], ids[1]] }],
+        "ungrouped": [],
+    })
+    .to_string();
+    let (status, text) = server
+        .request("PUT", "/api/projects/layout", Some(&layout))
+        .await;
+    assert_eq!(status, 204, "{text}");
+    let (_, placed) = one_group_event(group_events(&mut events).await);
+    assert_eq!(placed, vec![a(Some("仕事")), b(Some("仕事"))]);
+
+    let (status, text) = server
+        .request(
+            "PUT",
+            &format!("/api/project-groups/{id}"),
+            Some(r#"{"name":"本業"}"#),
+        )
+        .await;
+    assert_eq!(status, 204, "{text}");
+    let (names, placed) = one_group_event(group_events(&mut events).await);
+    assert_eq!(names, vec!["本業"]);
+    assert!(placed.is_empty(), "名前だけの変更は枠を運ばない");
+
+    // 断った操作は何も配らない。文は利用者がそのまま読める日本語
+    for (body, expected_status, expected) in [
+        (r#"{"name":"本業"}"#.to_string(), 409, "もうあります"),
+        (r#"{"name":"  "}"#.to_string(), 400, "名前を入れてください"),
+        (
+            serde_json::json!({ "name": "あ".repeat(61) }).to_string(),
+            400,
+            "60字まで",
+        ),
+    ] {
+        let (status, text) = server
+            .request("POST", "/api/project-groups", Some(&body))
+            .await;
+        assert_eq!(status, expected_status, "{text}");
+        assert!(text.contains(expected), "{text}");
+    }
+    let stale = serde_json::json!({
+        "groups": [{ "id": id, "project_ids": [ids[0]] }],
+        "ungrouped": [],
+    })
+    .to_string();
+    let (status, text) = server
+        .request("PUT", "/api/projects/layout", Some(&stale))
+        .await;
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("読み直して"), "{text}");
+    assert!(
+        group_events(&mut events).await.is_empty(),
+        "断ったのに配られた"
+    );
+
+    let (status, text) = server
+        .request("DELETE", &format!("/api/project-groups/{id}"), None)
+        .await;
+    assert_eq!(status, 204, "{text}");
+    let (names, placed) = one_group_event(group_events(&mut events).await);
+    assert!(names.is_empty());
+    assert_eq!(placed, vec![a(None), b(None)]);
+}
+
+#[tokio::test]
+async fn 設定フォルダの枠はどの口からもグループへ入れられず_固定の名前は使えない() {
+    let server = common::TestServer::start_with(config_for("groups-harness")).await;
+    let add = async |path: &str, kind: &str| {
+        let body = serde_json::json!({ "host": "local", "path": path, "kind": kind }).to_string();
+        let (status, text) = server.request("POST", "/api/projects", Some(&body)).await;
+        assert_eq!(status, 200, "{text}");
+        let added: serde_json::Value = serde_json::from_str(&text).expect("読めること");
+        added["project"]["id"].as_str().expect("ID").to_string()
+    };
+    let project = add("/home/example/dev/a", "project").await;
+    let harness = add("/home/example/.claude", "harness").await;
+    let (status, text) = server
+        .request("POST", "/api/project-groups", Some(r#"{"name":"仕事"}"#))
+        .await;
+    assert_eq!(status, 200, "{text}");
+    let group: serde_json::Value = serde_json::from_str(&text).expect("読めること");
+    let id = group["id"].as_str().expect("ID").to_string();
+    let mut events = server.registry.subscribe_events();
+
+    for (method, path, body, expected) in [
+        (
+            "POST",
+            "/api/project-groups".to_string(),
+            serde_json::json!({ "name": "設定", "project_ids": [harness] }),
+            "設定フォルダはグループに入れられません",
+        ),
+        (
+            "PUT",
+            "/api/projects/layout".to_string(),
+            serde_json::json!({
+                "groups": [{ "id": id, "project_ids": [project, harness] }],
+                "ungrouped": [],
+            }),
+            "設定フォルダはグループに入れられません",
+        ),
+        (
+            "PUT",
+            "/api/projects/layout".to_string(),
+            serde_json::json!({
+                "groups": [{ "id": id, "project_ids": [project] }],
+                "ungrouped": [harness],
+            }),
+            "設定フォルダはグループに入れられません",
+        ),
+        (
+            "POST",
+            "/api/project-groups".to_string(),
+            serde_json::json!({ "name": "ハーネス" }),
+            "固定のグループの名前",
+        ),
+        (
+            "PUT",
+            format!("/api/project-groups/{id}"),
+            serde_json::json!({ "name": "ハーネス" }),
+            "固定のグループの名前",
+        ),
+    ] {
+        let (status, text) = server.request(method, &path, Some(&body.to_string())).await;
+        assert_eq!(status, 400, "{method} {path} {body}: {text}");
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(
+        group_events(&mut events).await.is_empty(),
+        "断ったのに配られた"
+    );
+    let (_, text) = server.get("/api/projects").await;
+    assert!(!text.contains("group_id"), "所属が書かれた: {text}");
+    let (_, text) = server.get("/api/project-groups").await;
+    let groups: Vec<serde_json::Value> = serde_json::from_str(&text).expect("読めること");
+    assert_eq!(groups.len(), 1, "{text}");
+    assert_eq!(groups[0]["name"], "仕事");
+}

@@ -51,6 +51,11 @@ command = "notice rm <id>"
 
 [[entry]]
 kind = "rest"
+target = "DELETE /api/project-groups/{id}"
+command = "project group remove"
+
+[[entry]]
+kind = "rest"
 target = "DELETE /api/projects/{id}"
 command = "project rm"
 
@@ -129,6 +134,11 @@ command = "memo blob"
 kind = "rest"
 target = "GET /api/notices"
 command = "notice ls"
+
+[[entry]]
+kind = "rest"
+target = "GET /api/project-groups"
+command = "project group list"
 
 [[entry]]
 kind = "rest"
@@ -265,6 +275,11 @@ command = "notice read"
 
 [[entry]]
 kind = "rest"
+target = "POST /api/project-groups"
+command = "project group add"
+
+[[entry]]
+kind = "rest"
 target = "POST /api/projects"
 command = "project add"
 
@@ -293,6 +308,16 @@ command = "version install"
 kind = "rest"
 target = "PUT /api/hosts/{host}/file"
 command = "host write"
+
+[[entry]]
+kind = "rest"
+target = "PUT /api/project-groups/{id}"
+command = "project group rename"
+
+[[entry]]
+kind = "rest"
+target = "PUT /api/projects/layout"
+command = "project group set"
 
 [[entry]]
 kind = "rest"

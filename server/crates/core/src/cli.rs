@@ -758,6 +758,54 @@ enum ProjectCmd {
         #[command(flatten)]
         out: OutputArgs,
     },
+    /// PJT のグループ（画面の一覧と左の列の見出し）
+    #[command(subcommand)]
+    Group(ProjectGroupCmd),
+}
+
+#[derive(Subcommand)]
+enum ProjectGroupCmd {
+    /// グループと中の PJT の一覧
+    #[command(visible_alias = "ls")]
+    List {
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループを作る。PJT を並べると、作ると同時に入れる
+    Add {
+        /// グループの名前（60字まで）
+        name: String,
+        /// 入れる PJT の枠ID。先頭の数文字で足りる（一覧は `project ls`）
+        projects: Vec<String>,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループの名前を変える
+    Rename {
+        /// いまの名前か、ID の先頭の数文字
+        group: String,
+        /// 新しい名前
+        name: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// グループを消す（中の PJT は「グループなし」へ戻り、消えない）
+    #[command(visible_alias = "rm")]
+    Remove {
+        /// 名前か、ID の先頭の数文字
+        group: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
+    /// PJT をグループへ入れる・外す
+    Set {
+        /// PJT の枠ID。先頭の数文字で足りる（一覧は `project ls`）
+        project: String,
+        /// 移し先の名前か ID の先頭。`none` でグループから外す
+        group: String,
+        #[command(flatten)]
+        out: OutputArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1806,6 +1854,67 @@ async fn client_project(
             // DELETE の応答は本文なし（204）なので、`--json` には消したIDの受け取り証を出す
             let raw = serde_json::json!({ "removed": removed }).to_string();
             let human = format!("PJT 枠を外しました：{}", output::short_id(&removed));
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectCmd::Group(cmd) => client_project_group(cmd, target).await?,
+    }
+    Ok(())
+}
+
+async fn client_project_group(
+    cmd: ProjectGroupCmd,
+    target: &client::Target,
+) -> Result<(), client::ClientError> {
+    match cmd {
+        ProjectGroupCmd::List { out } => {
+            let (groups, raw) = client::project_groups(target).await?;
+            let (projects, _) = client::projects(target).await?;
+            let human = output::render_project_groups(&groups, &projects, home().as_deref());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Add {
+            name,
+            projects,
+            out,
+        } => {
+            let (group, raw) = client::project_group_add(target, &name, &projects).await?;
+            let human = format!(
+                "グループを作りました：{}（{}）",
+                group.name,
+                output::short_id(&group.id.to_string())
+            );
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Rename { group, name, out } => {
+            let id = client::project_group_rename(target, &group, &name).await?;
+            let raw = serde_json::json!({ "renamed": id }).to_string();
+            let human = format!("グループの名前を変えました：{}", name.trim());
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Remove { group, out } => {
+            let removed = client::project_group_remove(target, &group).await?;
+            let raw = serde_json::json!({ "removed": removed.id }).to_string();
+            let human = format!(
+                "グループを消しました（中の PJT は残ります）：{}",
+                removed.name
+            );
+            println!("{}", output::pick(out.json, &raw, &human));
+        }
+        ProjectGroupCmd::Set {
+            project,
+            group,
+            out,
+        } => {
+            let (id, destination) = client::project_group_set(target, &project, &group).await?;
+            let raw = serde_json::json!({
+                "project_id": id,
+                "group_id": destination.as_ref().map(|found| found.id),
+            })
+            .to_string();
+            let human = match destination {
+                Some(found) => format!("PJT をグループ「{}」へ入れました", found.name),
+                None => "PJT をグループから外しました".to_string(),
+            };
             println!("{}", output::pick(out.json, &raw, &human));
         }
     }
