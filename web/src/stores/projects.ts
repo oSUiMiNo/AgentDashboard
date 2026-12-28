@@ -17,7 +17,7 @@
 import { useSyncExternalStore } from 'react'
 import { kindOf } from '@/lib/path'
 import type { ProjectKind, ProjectView } from '@/lib/protocol'
-import { applyProjectGroups, fetchPjtGroups } from '@/stores/projectGroups'
+import { applyProjectGroups, fetchPjtGroups, queueLayout } from '@/stores/projectGroups'
 
 /** 利用者が並べた順（`position`）のまま持つ（並べ替え設計§2-3）。 */
 let projects: ProjectView[] = []
@@ -26,8 +26,12 @@ let settled = false
 let newsCount = 0
 /** いちばん後から始めた `loadProjects` の番号 */
 let latestLoad = 0
-/** 知らせが届き続けるときに、読み直しを打ち切る回数 */
+/** 知らせが届き続けるときに、続けて読み直す回数 */
 const RELOAD_LIMIT = 5
+/** 続けて読み直しても知らせが届く時に、数え直すまでの間 */
+const RELOAD_PAUSE_MS = 1000
+/** 枠かグループが読めなかった時の、読み直しまでの間 */
+const RETRY_DELAYS_MS = [500, 1000, 2000]
 const listeners = new Set<() => void>()
 
 function notify() {
@@ -110,6 +114,8 @@ export function removeProject(projectId: string) {
 
 /** テストの後始末用。ストアがモジュール単位で生き残るので、明示的に畳む。 */
 export function clearProjects() {
+  // 読み直しを待っている読み込みも止める
+  latestLoad += 1
   projects = []
   settled = false
   notify()
@@ -167,42 +173,65 @@ export function hasProject(host: string, path: string, kind?: ProjectKind): bool
   )
 }
 
+/** `GET /api/projects` を読む。読めなければ `null`。 */
+async function fetchProjects(): Promise<ProjectView[] | null> {
+  try {
+    const response = await fetch('/api/projects')
+    if (!response.ok) {
+      return null
+    }
+    const list = (await response.json()) as unknown
+    return Array.isArray(list) ? (list as ProjectView[]) : null
+  } catch {
+    return null
+  }
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 /**
  * サーバから枠とグループの一覧を取り直す。
  *
  * **両方そろってから、続けて取り込む。** 片方だけ先に入ると、空のグループと
- * グループなしの枠が一瞬描かれる。
+ * グループなしの枠が一瞬描かれる。片方が読めない時も、間を置いて読み直してから、
+ * 読めた物だけを取り込む。
  *
  * 読んでいる間に知らせが届いたら、古い中身で上書きしないように読み直す（サーバは書けてから
  * 配るので、読み直した返事には入っている）。呼び出しが重なったら、後から始めた方だけが取り込む。
  */
 export async function loadProjects(): Promise<void> {
   const load = ++latestLoad
-  try {
-    for (let reload = 0; ; reload += 1) {
-      const before = newsCount
-      const [response, groups] = await Promise.all([fetch('/api/projects'), fetchPjtGroups()])
-      const list = response.ok ? ((await response.json()) as ProjectView[]) : null
-      if (load !== latestLoad) {
-        return
-      }
-      if (newsCount !== before && reload < RELOAD_LIMIT) {
+  let reloads = 0
+  let failures = 0
+  while (load === latestLoad) {
+    const before = newsCount
+    const [list, groups] = await Promise.all([fetchProjects(), fetchPjtGroups()])
+    if (load !== latestLoad) {
+      return
+    }
+    if ((list === null || groups === null) && failures < RETRY_DELAYS_MS.length) {
+      // 画面は待たせない。枠が無い状態＝カードから逆算した箱だけが並ぶ
+      settleProjects()
+      await wait(RETRY_DELAYS_MS[failures])
+      failures += 1
+    } else if (newsCount !== before) {
+      if (reloads < RELOAD_LIMIT) {
+        reloads += 1
         continue
       }
+      settleProjects()
+      await wait(RELOAD_PAUSE_MS)
+      reloads = 0
+    } else {
       if (groups !== null) {
         applyProjectGroups(groups)
       }
       if (list === null) {
         settleProjects()
-        return
+      } else {
+        applyProjectSnapshot(list)
       }
-      applyProjectSnapshot(list)
       return
-    }
-  } catch {
-    // 読めなくても画面は出す。枠が無い状態＝カードから逆算した箱だけが並ぶ
-    if (load === latestLoad) {
-      settleProjects()
     }
   }
 }
@@ -220,18 +249,6 @@ export async function loadProjects(): Promise<void> {
  *
  * 戻り値は断られた理由。通れば `null`。
  */
-export async function saveProjectOrder(ids: readonly string[]): Promise<string | null> {
-  try {
-    const response = await fetch('/api/projects/order', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ids }),
-    })
-    if (!response.ok) {
-      return (await response.text()).trim() || '並べ替えを保存できませんでした'
-    }
-    return null
-  } catch {
-    return '並べ替えを保存できませんでした'
-  }
+export function saveProjectOrder(ids: readonly string[]): Promise<string | null> {
+  return queueLayout('/api/projects/order', { ids })
 }

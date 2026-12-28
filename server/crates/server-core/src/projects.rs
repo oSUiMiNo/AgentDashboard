@@ -230,6 +230,7 @@ pub async fn api_reorder(
         }
     }
 
+    let _news = state.registry.layout_news().lock().await;
     // 全部を配り直す。**動いた枠だけを配ると、受け手が「動かなかった枠の番号」を
     // 推し量ることになる**——枠は高々数十なので、丸ごと配るほうが読み違えが無い
     for row in db::projects::list(db, identity.account_id)

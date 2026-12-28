@@ -85,6 +85,31 @@ async function 角(target: Locator) {
   return { x: box.x + 6, y: box.y + 6 }
 }
 
+/**
+ * 画面の中の上端。掴んだ物は指への追従・縮み・傾きが掛かるので、それを含まない配置の位置で測る
+ */
+const 配置の上端 = (target: Locator) =>
+  target.evaluate((element) => {
+    let top = 0
+    for (let e = element as HTMLElement | null; e; e = e.offsetParent as HTMLElement | null) {
+      top += e.offsetTop
+    }
+    for (let e = element.parentElement; e; e = e.parentElement) top -= e.scrollTop
+    return top
+  })
+
+async function 掴んだ直後のずれ(page: Page, heading: Locator, 掴んだ印: Locator) {
+  const before = await 配置の上端(heading)
+  const from = await 中心(heading)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 8, from.y, { steps: 4 })
+  await expect(掴んだ印).toHaveAttribute('data-dragging', 'true')
+  const moved = (await 配置の上端(heading)) - before
+  await page.mouse.up()
+  return Math.abs(moved)
+}
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1700, height: 1000 })
   await openDashboard(page)
@@ -222,6 +247,15 @@ test('見出しを掴んでグループの順を変えると、読み込み直�
   expect((await 見出しの順(page)).slice(0, 2)).toEqual(['二番目', '一番目'])
 })
 
+test('2つ目の見出しを掴んでも、見出しは指の下から動かない', async ({ page }) => {
+  const a = await 枠(page, 'hold-a')
+  await グループを作る(page, '上の段', [a.id])
+  await グループを作る(page, '下の段')
+  const 段 = 区切り(page, '下の段')
+
+  expect(await 掴んだ直後のずれ(page, 段.getByTestId('pjt-group-toggle'), 段)).toBeLessThanOrEqual(2)
+})
+
 test.describe('指で触る画面', () => {
   test.use({ hasTouch: true, isMobile: true })
 
@@ -336,6 +370,20 @@ test.describe('左の列', () => {
     expect((await 列の見出しの順(page)).slice(0, 2)).toEqual(['下の組', '上の組'])
     expect((await 見出しの順(page)).slice(0, 2)).toEqual(['下の組', '上の組'])
     await expect(列の区切り(page, '上の組').getByTestId('pjt-tab')).toHaveCount(1)
+  })
+
+  test('2つ目の見出しを掴んでも、見出しは指の下から動かない', async ({ page }) => {
+    const a = await 枠(page, 'col-hold-a')
+    await グループを作る(page, '列の上の段', [a.id])
+    await グループを作る(page, '列の下の段')
+
+    expect(
+      await 掴んだ直後のずれ(
+        page,
+        列の見出し(page, '列の下の段'),
+        列の区切り(page, '列の下の段'),
+      ),
+    ).toBeLessThanOrEqual(2)
   })
 
   test('見出しは矢印で止まり、左右で畳んで開く', async ({ page }) => {

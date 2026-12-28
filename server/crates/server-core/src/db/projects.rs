@@ -20,7 +20,7 @@ use super::entity::projects;
 use protocol::{AgentId, ws::ProjectKind};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, sea_query::Expr,
+    QueryFilter, QueryOrder, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -236,7 +236,11 @@ pub async fn reorder(
     account_id: Uuid,
     ids: &[Uuid],
 ) -> Result<Result<(), ReorderRefusal>, DbErr> {
-    let rows = list(db, account_id).await?;
+    // グループの並びの書き換え（`project_groups::apply_layout`）も同じ列を書くので、
+    // 同じ鍵を取ってから読む
+    let txn = db.begin().await?;
+    super::project_groups::lock(&txn, account_id).await?;
+    let rows = list(&txn, account_id).await?;
 
     let mut seen = std::collections::HashSet::new();
     for id in ids {
@@ -268,9 +272,10 @@ pub async fn reorder(
             .col_expr(projects::Column::Position, position.into())
             .filter(projects::Column::Id.eq(*id))
             .filter(projects::Column::AccountId.eq(account_id))
-            .exec(db)
+            .exec(&txn)
             .await?;
     }
+    txn.commit().await?;
     Ok(Ok(()))
 }
 

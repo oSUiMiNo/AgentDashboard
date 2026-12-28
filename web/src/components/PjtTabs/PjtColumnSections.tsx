@@ -67,6 +67,7 @@ export function PjtColumnSections({
   const userIds = useMemo(() => (userKey === '' ? [] : userKey.split('\0')), [userKey])
   const headings = useReorder({ ids: userIds, scroller, onCommit: onGroupOrder })
   const { folded, track, grab } = useHeadingFold(headings.bind, scroller, userIds)
+  const quiet = useSettingsStore((store) => store.settings.motion_quiet)
 
   const byId = new Map(
     sections.flatMap((one) => (one.kind === 'user' ? [[one.group.id, one] as const] : [])),
@@ -100,6 +101,7 @@ export function PjtColumnSections({
                   'data-reorder-kind': 'section',
                   'data-reordering': headings.reordering ? 'true' : 'false',
                   'data-dragging': headings.dragging === key ? 'true' : undefined,
+                  'data-quiet': quiet === 'lively' ? undefined : quiet,
                 }
               : {})}
             className="pjt-section"

@@ -118,6 +118,7 @@ async fn announce(
     with_projects: bool,
 ) -> Result<(), (StatusCode, String)> {
     let db = state.registry.db();
+    let _news = state.registry.layout_news().lock().await;
     let groups = db::project_groups::list(db, account_id)
         .await
         .map_err(unavailable)?;

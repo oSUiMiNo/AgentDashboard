@@ -116,7 +116,7 @@ export function ViewerFrame({
       data-testid={`${kind}-viewer`}
       aria-label={label}
       data-quiet={quiet}
-      className="viewer bg-background @container absolute inset-0 flex min-h-0 min-w-0 flex-col gap-1.5 outline-none"
+      className="viewer bg-[var(--pane-face,var(--background))] @container absolute inset-0 flex min-h-0 min-w-0 flex-col gap-1.5 outline-none"
     >
       <div
         data-testid="viewer-head"

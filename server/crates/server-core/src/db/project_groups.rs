@@ -413,7 +413,7 @@ fn check_project(
     }
 }
 
-async fn lock<C: ConnectionTrait>(db: &C, account_id: Uuid) -> Result<(), DbErr> {
+pub(super) async fn lock<C: ConnectionTrait>(db: &C, account_id: Uuid) -> Result<(), DbErr> {
     projects::Entity::update_many()
         .col_expr(
             projects::Column::Position,

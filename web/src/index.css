@@ -1978,9 +1978,9 @@
   padding-inline: 0.75rem;
   background: linear-gradient(
     to top,
-    var(--background) 0,
-    var(--background) 62%,
-    color-mix(in srgb, var(--background) 55%, transparent) 82%,
+    var(--pane-face, var(--background)) 0,
+    var(--pane-face, var(--background)) 62%,
+    color-mix(in srgb, var(--pane-face, var(--background)) 55%, transparent) 82%,
     transparent 100%
   );
 }
@@ -2508,7 +2508,7 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
     position: absolute;
     inset-inline: 0;
     height: var(--edge-y, 32px);
-    background: linear-gradient(to bottom, var(--background), transparent);
+    background: linear-gradient(to bottom, var(--pane-face, var(--background)), transparent);
   }
   .transcript-edges::before { top: 0; }
   .transcript-edges::after {

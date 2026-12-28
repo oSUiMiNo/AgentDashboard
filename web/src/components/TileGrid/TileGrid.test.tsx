@@ -1861,6 +1861,80 @@ describe('まとめて操作の帯', () => {
     }
   })
 
+  const 後ろへ押す = async () => {
+    await act(async () => void fireEvent.click(screen.getByTestId('bulk-move-forward')))
+  }
+  const 位置つき = (...ids: string[]) =>
+    applySessionSnapshot(ids.map((id, position) => meta(id, { project: '/dev/same', position })))
+
+  it('知らせが届く前に続けて押すと、2つ分動いた並びを送る。端に着いた後は何も送らない', async () => {
+    const 送った = 送り先を偽る()
+    位置つき('a', 'b', 'c')
+    renderGrid()
+    await userEvent.click(screen.getAllByTestId('session-tile')[0])
+    await 後ろへ押す()
+    await 後ろへ押す()
+    await 後ろへ押す()
+
+    expect(送った.map((each) => (each.body as { card_ids: string[] }).card_ids)).toEqual([
+      ['b', 'a', 'c'],
+      ['b', 'c', 'a'],
+    ])
+  })
+
+  it('届いた並びを別の道で元へ戻された後は、戻った並びから1歩動かす', async () => {
+    const 送った = 送り先を偽る()
+    位置つき('a', 'b', 'c')
+    renderGrid()
+    await userEvent.click(screen.getAllByTestId('session-tile')[0])
+    await 後ろへ押す()
+    act(() => 位置つき('b', 'a', 'c'))
+    act(() => 位置つき('a', 'b', 'c'))
+    await 後ろへ押す()
+
+    expect(送った.map((each) => (each.body as { card_ids: string[] }).card_ids)).toEqual([
+      ['b', 'a', 'c'],
+      ['b', 'a', 'c'],
+    ])
+  })
+
+  it('選んだ枠も、知らせが届く前に続けて押すと2つ分動いた並びを送る', async () => {
+    const 送った = 送り先を偽る()
+    applyProjectSnapshot(
+      ['a', 'b', 'c'].map((id, position) => ({
+        id,
+        host: 'local',
+        path: `/home/example/${id}`,
+        created_at: NOW,
+        position,
+        kind: 'project' as const,
+      })),
+    )
+    renderGrid()
+    act(() => toggleSelect('project', 'a'))
+    await 後ろへ押す()
+    await 後ろへ押す()
+
+    await waitFor(() =>
+      expect(送った.map((each) => (each.body as { project_ids: string[] }).project_ids)).toEqual([
+        ['b', 'a', 'c'],
+        ['b', 'c', 'a'],
+      ]),
+    )
+  })
+
+  it('絞り込みを変えたら、選択を外す', async () => {
+    applySessionSnapshot([meta('a', { toml_account: 'しごと' }), meta('b', { toml_account: 'あそび' })])
+    renderGrid()
+    act(() => toggleSelect('card', 'b'))
+
+    // 一覧の地を押すと外れるので、押さずに値だけ変える（キーボードで選んだ時と同じ）
+    fireEvent.change(screen.getByTestId('account-filter'), { target: { value: 'しごと' } })
+
+    expect(getSelection().ids).toEqual([])
+    act(() => setAccountFilter(null))
+  })
+
   it('帯の高さは固定のまま（増やしたボタンで崩していない）', async () => {
     applySessionSnapshot([meta('a')])
     renderGrid()

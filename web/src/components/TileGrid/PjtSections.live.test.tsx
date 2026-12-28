@@ -55,8 +55,12 @@ const show = () =>
 
 const section = (key: string) =>
   screen.getAllByTestId('pjt-section').find((each) => each.dataset.section === key) as HTMLElement
+/** 見えている箱だけ。見出しを運ぶ間の箱は、隠して残す */
 const boxes = () =>
-  screen.queryAllByTestId('project-group').map((box) => box.dataset.project?.split('/').pop())
+  screen
+    .queryAllByTestId('project-group')
+    .filter((box) => box.closest('[hidden]') === null)
+    .map((box) => box.dataset.project?.split('/').pop())
 
 const pointer = { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 10, clientY: 10 }
 const grab = (element: Element, to = { clientX: 10, clientY: 40 }) => {
@@ -113,6 +117,25 @@ describe('見出しを掴んでいる間にグループが消える', () => {
 
     release()
     await waitFor(() => expect(boxes()).toEqual(['b']))
+  })
+})
+
+describe('見出しを掴んで離した後の箱', () => {
+  it('「ほか N」で開いた箱は、開いたまま', async () => {
+    groups('g1', 'g2')
+    applyProjectSnapshot([project('a', 0, 'g1'), project('b', 1, 'g2')])
+    applySessionSnapshot(
+      ['c1', 'c2', 'c3'].map((id) => card(id, '/dev/work/a', { kind: 'working' })),
+    )
+    show()
+    act(() => void fireEvent.click(screen.getByTestId('pjt-box-more')))
+    grabHeading('g1')
+    expect(boxes()).toEqual([])
+
+    release()
+    await waitFor(() => expect(boxes()).toEqual(['a', 'b']))
+
+    expect(screen.getByTestId('pjt-box-more')).toHaveAttribute('aria-expanded', 'true')
   })
 })
 

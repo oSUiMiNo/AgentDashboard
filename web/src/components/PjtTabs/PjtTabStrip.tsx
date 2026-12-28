@@ -12,6 +12,7 @@ import { projectDisplayName } from '@/lib/path'
 import { composerBusyIn } from '@/lib/composerBusy'
 import { isClosed, isTitled, sectionKey } from '@/lib/projectGroups'
 import { moveItem } from '@/lib/reorder'
+import { sameOrder, SentOrders } from '@/lib/sentOrders'
 import { cardIdFromPath, HARNESS, HOME, projectPath } from '@/lib/routes'
 import { usePjtMove } from '@/lib/usePjtMove'
 import { useStableCallback } from '@/lib/useStableCallback'
@@ -98,6 +99,8 @@ function pathOf(tab: PjtTab): string {
 }
 
 const HOME_ROW = 'home'
+/** `SentOrders` の控えの中で、グループの順を指す鍵（区切りの鍵とは重ならない） */
+const GROUP_ORDER = 'groups'
 
 function Column({ overlay }: { overlay: boolean }) {
   const tabs = usePjtTabs((state) => state.tabs)
@@ -162,16 +165,57 @@ function Column({ overlay }: { overlay: boolean }) {
     return projectPath(host, project)
   }
 
+  /** 記録のある行だけ。区切りの中で動かせるのはこれだけ */
+  const rowKeys = (section: (typeof sections)[number] | undefined) =>
+    section?.items.flatMap((item) => (item.projectId === undefined ? [] : [item.key])) ?? []
+  const groupIds = sections.flatMap((one) => (one.kind === 'user' ? [one.group.id] : []))
+
+  // 送ったがまだ届いていない並び。区切りごとと、グループの順
+  const sent = useRef(new Map<string, SentOrders>())
+  const ordersOf = (of: string) => {
+    const orders = sent.current.get(of) ?? new SentOrders()
+    sent.current.set(of, orders)
+    return orders
+  }
+
   // キーで動かした行は、並びが変わって DOM が差し直されると焦点を失う。動いた後に戻す
-  const moved = useRef<string | null>(null)
+  const moved = useRef<{ row: string; of: string } | null>(null)
   const orderKey = sections
     .flatMap((one) => [sectionKey(one), ...one.items.map((item) => item.key)])
     .join('\0')
+  const arriving = JSON.stringify([
+    [GROUP_ORDER, groupIds],
+    ...sections.map((one) => [sectionKey(one), rowKeys(one)]),
+  ])
   useLayoutEffect(() => {
-    const row = moved.current
-    moved.current = null
-    if (row !== null) list.current?.querySelector<HTMLElement>(row)?.focus()
-  }, [orderKey])
+    const held = moved.current
+    const current = new Map(JSON.parse(arriving) as [string, string[]][])
+    // 届いたその時に覚えから外す。次に押すまで待つと、ほかの道で元へ戻された並びを見落とす
+    let waiting = false
+    for (const [of, orders] of sent.current) {
+      const now = current.get(of) ?? []
+      const arrived = sameOrder(orders.from(now), now)
+      if (of === held?.of) waiting = !arrived
+    }
+    if (held === null) return
+    // 続けて押した分は1つずつ届き、そのたびに差し直されうる
+    if (!waiting) moved.current = null
+    const active = document.activeElement
+    if (active === null || active === document.body || list.current?.closest('nav')?.contains(active)) {
+      list.current?.querySelector<HTMLElement>(held.row)?.focus()
+    }
+  }, [orderKey, arriving])
+
+  const send = (of: string, row: string, next: readonly string[], save: () => Promise<string | null>) => {
+    const orders = ordersOf(of)
+    orders.push(next)
+    moved.current = { row, of }
+    void save().then((reason) => {
+      if (reason === null) return
+      orders.forget()
+      moved.current = null
+    })
+  }
 
   const select = useStableCallback((key: string) => {
     usePjtTabs.getState().setDrawer(false)
@@ -227,21 +271,20 @@ function Column({ overlay }: { overlay: boolean }) {
   const stepRow = (key: string, step: number) => {
     const section = sections.find((one) => one.items.some((item) => item.key === key))
     if (section === undefined || isClosed(section, grouped, collapse)) return
-    const keys = section.items.flatMap((item) => (item.projectId === undefined ? [] : [item.key]))
+    const of = sectionKey(section)
+    const keys = ordersOf(of).from(rowKeys(section))
     const at = keys.indexOf(key)
     const next = moveItem(keys, at, at + step)
     if (next === keys) return
-    moved.current = `[data-pjt-key="${CSS.escape(key)}"] [data-pjt-row]`
-    void order(sectionKey(section), next)
+    send(of, `[data-pjt-key="${CSS.escape(key)}"] [data-pjt-row]`, next, () => order(of, next))
   }
 
   const stepGroup = (id: string, step: number) => {
-    const ids = sections.flatMap((one) => (one.kind === 'user' ? [one.group.id] : []))
+    const ids = ordersOf(GROUP_ORDER).from(groupIds)
     const at = ids.indexOf(id)
     const next = moveItem(ids, at, at + step)
     if (next === ids) return
-    moved.current = `[data-section="${CSS.escape(id)}"] .pjt-head [data-pjt-row]`
-    void groupOrder(next)
+    send(GROUP_ORDER, `[data-section="${CSS.escape(id)}"] .pjt-head [data-pjt-row]`, next, () => groupOrder(next))
   }
 
   const onKeys = (event: KeyboardEvent<HTMLElement>) => {

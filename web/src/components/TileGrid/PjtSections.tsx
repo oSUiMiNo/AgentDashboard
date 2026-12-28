@@ -5,6 +5,8 @@
  * グループの順は見出しだけの `useReorder` が持つ。
  */
 
+import { useEffect } from 'react'
+
 import { GroupHeading } from '@/components/PjtGroups/GroupHeading'
 import { useCardsState } from '@/components/PjtGroups/usePjtStates'
 import { ProjectGroup } from '@/components/ProjectGroup/ProjectGroup'
@@ -22,7 +24,9 @@ import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useSectionDrop, type SectionDrop } from '@/lib/useSectionDrop'
 import { removePjtGroup, renamePjtGroup } from '@/stores/projectGroups'
 import { setSectionCollapsed, useSectionCollapse } from '@/stores/sectionCollapse'
+import { unselect } from '@/stores/selection'
 import type { ProjectGrouping } from '@/stores/sessions'
+import { useSettingsStore } from '@/stores/settings'
 
 /** 箱は同じ大きさで、入るだけ横に並べる。1つでも横いっぱいには伸ばさない */
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(min(318px,100%),1fr))] gap-3'
@@ -107,6 +111,7 @@ export function PjtSections({
   onGroupOrder,
 }: SectionsProps) {
   const collapse = useSectionCollapse('home')
+  const quiet = useSettingsStore((state) => state.settings.motion_quiet)
   const drop = useSectionDrop({
     accepts: (key) => grouped && key !== 'unregistered' && key !== 'harness',
     scroller,
@@ -121,6 +126,15 @@ export function PjtSections({
     grab: grabHeading,
   } = useHeadingFold(headings.bind, scroller, userIds)
 
+  // 見えない物を選んだままにすると、まとめて操作が道連れにする（畳んだ所へ運び込んだ物も）
+  useEffect(() => {
+    const hidden = sections
+      .filter((section) => isClosed(section, grouped, collapse))
+      .flatMap((section) => section.items)
+    unselect('card', hidden.flatMap((item) => item.cards))
+    unselect('project', hidden.flatMap((item) => item.projectId ?? []))
+  }, [sections, grouped, collapse])
+
   const byId = new Map(
     sections.flatMap((section) => (section.kind === 'user' ? [[section.group.id, section] as const] : [])),
   )
@@ -131,14 +145,14 @@ export function PjtSections({
 
   return (
     <div data-testid="tile-grid" className="flex flex-col gap-4">
-      {folded !== null && folded > 0 && <div aria-hidden style={{ height: folded }} />}
+      {/* 空の要素が1つ増えると隙間も1つ増えるので、下の余白で打ち消す */}
+      {folded !== null && folded > 0 && <div aria-hidden className="-mb-4" style={{ height: folded }} />}
       {ordered.map((section) => {
         const key = sectionKey(section)
         // 掴んでいる見出しは外さない（外れると離した合図が届かない）
         if (filtered && section.items.length === 0 && headings.dragging !== key) return null
         const titled = isTitled(section, grouped)
         const closed = isClosed(section, grouped, collapse)
-        const body = !closed && folded === null
         const user = section.kind === 'user'
         return (
           <div
@@ -157,6 +171,7 @@ export function PjtSections({
                   'data-reorder-kind': 'section',
                   'data-reordering': headings.reordering ? 'true' : 'false',
                   'data-dragging': headings.dragging === key ? 'true' : undefined,
+                  'data-quiet': quiet === 'lively' ? undefined : quiet,
                 }
               : {})}
             className="data-[drop=true]:bg-foreground/[0.07] flex flex-col gap-2 rounded-xl transition-[background-color,box-shadow] data-[drop=true]:shadow-[0_0_0_6px_color-mix(in_oklab,var(--foreground)_7%,transparent)]"
@@ -169,24 +184,28 @@ export function PjtSections({
                 grab={user ? grabHeading(key) : undefined}
               />
             )}
-            {body &&
-              (section.items.length === 0 ? (
-                <p data-testid="pjt-section-empty" className="text-muted-foreground/70 px-1 pb-3 text-xs">
-                  ここへ PJT を運べます
-                </p>
-              ) : (
-                <BoxGrid
-                  items={section.items}
-                  kind="project"
-                  scroller={scroller}
-                  onOrder={(next) => onOrder(key, next)}
-                  drop={
-                    grouped && section.kind !== 'unregistered'
-                      ? { key, track: drop, onDrop: onMove }
-                      : undefined
-                  }
-                />
-              ))}
+            {!closed && (
+              // 見出しを運ぶ間も外さない（外すと、箱の打ちかけや開き具合が消える）
+              <div hidden={folded !== null}>
+                {section.items.length === 0 ? (
+                  <p data-testid="pjt-section-empty" className="text-muted-foreground/70 px-1 pb-3 text-xs">
+                    ここへ PJT を運べます
+                  </p>
+                ) : (
+                  <BoxGrid
+                    items={section.items}
+                    kind="project"
+                    scroller={scroller}
+                    onOrder={(next) => onOrder(key, next)}
+                    drop={
+                      grouped && section.kind !== 'unregistered'
+                        ? { key, track: drop, onDrop: onMove }
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
+            )}
           </div>
         )
       })}

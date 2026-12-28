@@ -59,6 +59,7 @@ import { tokenText } from '@/lib/sessionInfo'
 import { dropDraft } from '@/lib/drafts'
 import { useSnapToFile } from '@/lib/snapToFile'
 import { RAIL_LABEL } from '@/lib/railPanes'
+import { useActivePane } from '@/lib/useActivePane'
 import { useRailPanes } from '@/lib/useRailPanes'
 import { formatElapsed, formatScreenInterval } from '@/lib/time'
 import {
@@ -608,7 +609,7 @@ export function SessionView({
           「レールが受け止める」前提で選ばれていた**——寸法だけを持ってきて前提を
           持ってこなかったので、狭い窓ではセッションの面が **0px** まで潰れていた。
         */}
-        <SessionRail compact={compact} column={column} railRef={railRef}>
+        <SessionRail compact={compact} column={column} railRef={railRef} 選んだ回数={選んだ回数}>
 
         {/*
           **重ねる基準はここ**（十字ボタン設計§10）。横向きのとき、十字ボタンは
@@ -1232,14 +1233,17 @@ function SessionRail({
   compact,
   column,
   railRef,
+  選んだ回数,
   children,
 }: {
   compact: boolean
   column: ReactNode
   railRef: RefObject<HTMLDivElement | null>
+  選んだ回数: number
   children: ReactNode
 }) {
   useRailPanes(railRef)
+  useActivePane(railRef, 選んだ回数)
   if (compact) {
     return children
   }

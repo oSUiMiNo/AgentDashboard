@@ -40,7 +40,6 @@ function notify(): void {
 }
 
 export function setSectionCollapsed(screen: SectionScreen, key: string, collapsed: boolean): void {
-  cache = null
   const now = read()
   cache = { ...now, [screen]: { ...now[screen], [key]: collapsed } }
   try {

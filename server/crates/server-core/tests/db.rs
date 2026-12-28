@@ -2800,3 +2800,76 @@ async fn グループの移行は下げて上げ直せる() {
         backend.finish().await;
     }
 }
+
+#[tokio::test]
+async fn グループの順と枠の順の要求を同時に流しても_番号は重ならず両方の変更が残る() {
+    for backend in common::backends("group-reorder-overlap").await {
+        let db_ = &backend.db;
+        let mut harness = Vec::new();
+        for path in ["/home/example/.claude", "/home/example/.codex"] {
+            let row = db::projects::add_with_kind(
+                db_,
+                db::LOCAL_ACCOUNT_ID,
+                None,
+                path,
+                ProjectKind::Harness,
+                1,
+            )
+            .await
+            .expect("足せること");
+            harness.push(row.id);
+        }
+        let a = 枠を足す(db_, "/dev/a").await;
+        let b = 枠を足す(db_, "/dev/b").await;
+        let 一 = グループを作る(db_, "一", &[a]).await;
+        let 二 = グループを作る(db_, "二", &[b]).await;
+        db::projects::reorder(db_, db::LOCAL_ACCOUNT_ID, &[a, b, harness[0], harness[1]])
+            .await
+            .expect("書けること")
+            .expect("通ること");
+
+        // 枠の順を先に走らせる。読んでから書くまでの間に、グループの順の取引が割り込める形
+        let swapped = [harness[1], harness[0]];
+        let groups = db::project_groups::LayoutOp::Groups {
+            group_ids: vec![二, 一],
+        };
+        let (reordered, laid_out) = tokio::join!(
+            db::projects::reorder(db_, db::LOCAL_ACCOUNT_ID, &swapped),
+            db::project_groups::apply_layout(db_, db::LOCAL_ACCOUNT_ID, &groups),
+        );
+        reordered.expect("書けること").expect("通ること");
+        laid_out.expect("書けること").expect("通ること");
+
+        let rows = db::projects::list(db_, db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読めること");
+        let order_of = |kind: &str| -> Vec<(&str, i32)> {
+            rows.iter()
+                .filter(|row| row.kind == kind)
+                .map(|row| (row.path.as_str(), row.position))
+                .collect()
+        };
+        let projects = order_of("project");
+        assert_eq!(
+            projects.iter().map(|each| each.0).collect::<Vec<_>>(),
+            vec!["/dev/b", "/dev/a"],
+            "[{}] グループの順の変更が消えた: {projects:?}",
+            backend.name
+        );
+        assert!(
+            projects[0].1 < projects[1].1,
+            "[{}] 番号が重なった: {projects:?}",
+            backend.name
+        );
+        assert_eq!(
+            order_of("harness")
+                .iter()
+                .map(|each| each.0)
+                .collect::<Vec<_>>(),
+            vec!["/home/example/.codex", "/home/example/.claude"],
+            "[{}] 枠の順の変更が消えた",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}

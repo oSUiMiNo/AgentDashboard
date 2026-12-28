@@ -46,6 +46,7 @@ import { saveCardOrder, useProjectCards } from '@/stores/sessions'
 import { moveItem } from '@/lib/reorder'
 import { useReorder, type Scroller } from '@/lib/useReorder'
 import { useRailPan } from '@/lib/useRailPan'
+import { useActivePane } from '@/lib/useActivePane'
 import { useRailPanes } from '@/lib/useRailPanes'
 import { useNearPanes } from '@/lib/useNearPanes'
 import { useStableCallback } from '@/lib/useStableCallback'
@@ -216,6 +217,7 @@ export function GroupView({ host, project }: Props) {
     掴んでいる指の下で動かすと掴んだものがずれる
   */
   useSnapToFile(railRef, 選んだ回数, reordering)
+  useActivePane(railRef, 選んだ回数)
   // 見えている区画だけ中身を作る（`DESIGN.md` §63）
   const built = useNearPanes(railRef, order, reordering)
 

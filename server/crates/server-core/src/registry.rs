@@ -542,6 +542,8 @@ pub struct SessionRegistry {
     /// カードごとの会話の行の列の番（[`crate::lane`]）。**番の鍵は `ahead` より後、
     /// `records`・`removed` より先に取る**
     lanes: Mutex<HashMap<CardId, Arc<Lane>>>,
+    /// 枠とグループの知らせの順を揃える鍵（[`Self::layout_news`]）
+    layout_news: tokio::sync::Mutex<()>,
 }
 
 type StatusSight = (SessionStatus, u32, i64);
@@ -1086,7 +1088,14 @@ impl SessionRegistry {
             update_pause: Mutex::new(None),
             ahead: Mutex::new(HashMap::new()),
             lanes: Mutex::new(HashMap::new()),
+            layout_news: tokio::sync::Mutex::new(()),
         }))
+    }
+
+    /// 枠とグループの一覧を「読む→配る」の鍵。配る側はこれを持ったまま読む——別々の要求が
+    /// 重なると、先に読んだ古い一覧が後から配られうる。
+    pub(crate) fn layout_news(&self) -> &tokio::sync::Mutex<()> {
+        &self.layout_news
     }
 
     /// このインスタンスの通し番号（視聴リースの名乗りにも使う。設計§9-4）。

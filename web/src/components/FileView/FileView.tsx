@@ -1087,7 +1087,7 @@ export function FileView({
         （`FileTabs.tsx`・`DESIGN.md` §48.18）。**ここを詰めると、はみ出した箱が
         下の本文へ被さる**——帯は `onPointerMove` を持つので、当たり判定も一緒に降りる。
       */
-      className="file-zoom relative flex h-full min-h-0 flex-col gap-2 pt-2"
+      className="file-zoom relative flex h-full min-h-0 flex-col gap-2 pt-2 [&>p]:px-2"
     >
       {/*
         **1行に保つ**（`flex-nowrap`）。3つの工事（タブ・探す・文字の大きさ）が同じ帯へ
@@ -1399,7 +1399,7 @@ export function FileView({
       {切り替えるか && 箱で描いている && (
         <p
           data-testid="file-find-confirm"
-          className="flex flex-wrap items-center gap-2 text-xs text-amber-300"
+          className="flex flex-wrap items-center gap-2 px-2 text-xs text-amber-300"
         >
           <span>
             この見せ方のままでは中を探せません。生テキストに切り替えて探しますか（表示が
@@ -1837,7 +1837,7 @@ export function FileView({
                新しく作らずに、そのまま戻している。 */
             <pre
               data-testid="file-raw"
-              className="text-muted-foreground file-raw overflow-x-auto whitespace-pre-wrap"
+              className="text-muted-foreground file-raw overflow-x-auto px-2 whitespace-pre-wrap"
             >
               {content.text}
             </pre>

@@ -404,6 +404,20 @@ describe('＋ の窓', () => {
     expect(screen.getByTestId('pjt-tabs-finder')).toHaveTextContent('見つかりません')
   })
 
+  it('グループに入れた PJT が、入っていない PJT より先に出る（一覧と同じ順）', async () => {
+    act(() => {
+      applyProjectGroups([{ id: 'g1', name: '一', position: 0 }])
+      applyProjectSnapshot([
+        { id: '/h/.claude', host: 'local', path: '/h/.claude', kind: 'harness', position: 0, created_at: 0 },
+        { id: '/dev/alpha', host: 'local', path: '/dev/alpha', kind: 'project', position: 1, created_at: 0 },
+        { id: '/dev/beta', host: 'local', path: '/dev/beta', kind: 'project', group_id: 'g1', position: 2, created_at: 0 },
+      ])
+    })
+    置く()
+    await 開ける()
+    expect(候補()).toEqual(['beta', 'alpha', '.claude'])
+  })
+
   it('空の時に、どの PJT も開いてあれば、そう言う', async () => {
     登録('/dev/alpha')
     置く()
@@ -636,6 +650,104 @@ describe('全部の PJT と区切り', () => {
     await 閉じる('d')
     // 上の a は畳んだ中なので、移る先が無い
     expect(at).toBe('/')
+  })
+
+  const 運ぶ = (element: Element, key: string) =>
+    act(async () => void fireEvent.keyDown(element, { key, ctrlKey: true, shiftKey: true }))
+  /** 並びの口を偽って、送った中身を順に返す */
+  const 並びの口 = (status = 204) => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(status === 204 ? null : '断り', { status }))
+    vi.stubGlobal('fetch', fetch)
+    return () =>
+      fetch.mock.calls
+        .filter(([url]) => url === '/api/projects/layout')
+        .map(([, init]) => JSON.parse(init!.body as string))
+  }
+  const 三行 = (...order: string[]) =>
+    グループ([['g1', '一']], order.map((path) => [path, { group: 'g1' }]))
+
+  it('知らせが届く前に2回押すと2つ分動いた並びを送り、焦点は1つずつ届いても付いていく', async () => {
+    const 送った = 並びの口()
+    三行('a', 'b', 'c')
+    置く()
+    act(() => 行('c').focus())
+    await 運ぶ(行('c'), 'ArrowUp')
+    await 運ぶ(行('c'), 'ArrowUp')
+    await vi.waitFor(() =>
+      expect(送った().map((body) => body.project_ids)).toEqual([
+        ['a', 'c', 'b'],
+        ['c', 'a', 'b'],
+      ]),
+    )
+    三行('a', 'c', 'b')
+    expect(document.activeElement).toBe(行('c'))
+    act(() => 行('c').blur())
+    三行('c', 'a', 'b')
+    expect(document.activeElement).toBe(行('c'))
+  })
+
+  it('グループの見出しも、知らせが届く前に2回押すと2つ分動いた並びを送る', async () => {
+    const 送った = 並びの口()
+    const 三組 = () =>
+      グループ(
+        [['g1', '一'], ['g2', '二'], ['g3', '三']],
+        [['a', { group: 'g1' }], ['b', { group: 'g2' }], ['c', { group: 'g3' }]],
+      )
+    三組()
+    置く()
+    const 頭 = () => screen.getByRole('button', { name: '三' })
+    act(() => 頭().focus())
+    await 運ぶ(頭(), 'ArrowUp')
+    await 運ぶ(頭(), 'ArrowUp')
+    await vi.waitFor(() =>
+      expect(送った().map((body) => body.group_ids)).toEqual([
+        ['g1', 'g3', 'g2'],
+        ['g3', 'g1', 'g2'],
+      ]),
+    )
+  })
+
+  it('届いた並びを別の道で元へ戻された後は、戻った並びから1歩動かす', async () => {
+    const 送った = 並びの口()
+    三行('a', 'b', 'c')
+    置く()
+    act(() => 行('c').focus())
+    await 運ぶ(行('c'), 'ArrowUp')
+    三行('a', 'c', 'b')
+    三行('a', 'b', 'c')
+    await 運ぶ(行('b'), 'ArrowUp')
+    await vi.waitFor(() =>
+      expect(送った().map((body) => body.project_ids)).toEqual([
+        ['a', 'c', 'b'],
+        ['b', 'a', 'c'],
+      ]),
+    )
+  })
+
+  it('動かした後に外へ移した焦点は、並びが届いても奪わない', async () => {
+    並びの口()
+    三行('a', 'b')
+    置く()
+    const outside = document.body.appendChild(document.createElement('input'))
+    act(() => 行('b').focus())
+    await 運ぶ(行('b'), 'ArrowUp')
+    act(() => outside.focus())
+    三行('b', 'a')
+    expect(document.activeElement).toBe(outside)
+    outside.remove()
+  })
+
+  it('断られた後は、無関係な並びの変更で焦点が動かない', async () => {
+    const 送った = 並びの口(409)
+    三行('a', 'b', 'c')
+    置く()
+    act(() => 行('b').focus())
+    await 運ぶ(行('b'), 'ArrowUp')
+    await vi.waitFor(() => expect(送った()).toHaveLength(1))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    act(() => 行('c').focus())
+    三行('a', 'c', 'b')
+    expect(document.activeElement).toBe(行('c'))
   })
 
   it('↑↓ は見出しにも止まり、←→ で畳んで開く', async () => {

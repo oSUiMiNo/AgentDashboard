@@ -704,3 +704,49 @@ describe('焦点を持つカードは、出す2枚から外さない', () => {
     expect(screen.getByRole('dialog')).toBe(panel)
   })
 })
+
+describe('選んでいるカードと、出す2枚', () => {
+  const tiles = () => screen.queryAllByTestId('tile-shell').map((each) => each.dataset.cardId)
+  const three = (ask: string | null): SessionMeta[] =>
+    ['a', 'b', 'c'].map((id, position) => ({
+      ...meta(id),
+      position,
+      status: { kind: id === ask ? 'waiting_permission' : 'working' },
+    }))
+
+  beforeEach(() => resetSeenSessions())
+
+  it('状態が変わって2枚が入れ替わっても、選んでいるカードは出したまま', async () => {
+    renderGroup(three(null))
+    expect(tiles()).toEqual(['a', 'b'])
+    act(() => toggleSelect('card', 'b'))
+
+    act(() => applySessionSnapshot(three('c')))
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 500)))
+
+    expect(tiles()).toEqual(['c', 'b'])
+    expect(getSelection().ids).toEqual(['b'])
+  })
+
+  it('箱をたたむと、畳んだ後に出ないカードは選択から外れる', async () => {
+    renderGroup(three(null))
+    await userEvent.click(screen.getByTestId('pjt-box-more'))
+    for (const id of ['a', 'b', 'c']) act(() => toggleSelect('card', id))
+
+    await userEvent.click(screen.getByTestId('pjt-box-more'))
+
+    expect(getSelection().ids).toEqual(['a', 'b'])
+  })
+
+  it('開いた箱で選んだまま別の画面へ行って戻ると、出ていないカードは選択に残らない', async () => {
+    const view = renderGroup(three(null))
+    await userEvent.click(screen.getByTestId('pjt-box-more'))
+    for (const id of ['a', 'b', 'c']) act(() => toggleSelect('card', id))
+    view.unmount()
+
+    renderGroup(three(null))
+
+    expect(tiles()).toEqual(['a', 'b'])
+    expect(getSelection().ids).toEqual(['a', 'b'])
+  })
+})

@@ -1988,6 +1988,59 @@ verified    = false
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "PJT のタブを行き来したときも、光っている面と、字の入る先（焦点のある面）が食い違わない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/useActivePane.test.tsx", name = "戻した時の焦点が別の面にあれば、その面だけが光る" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "戻した後に面が増えても、光は消えない" },
+]
+breaks_when = "useActivePane.ts の last を effect の中の変数へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "PJT の一覧かグループの一覧の片方だけが読めなかったときも、読み直してから取り込み、全部が「グループなし」に見えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/projects.test.ts", name = "通信が例外になっても、同じように読み直す" },
+  { file = "web/src/stores/projects.test.ts", name = "知らせが届き続けるときは古い返事を取り込まず、1秒おいて数え直して読み続ける" },
+]
+breaks_when = "projects.ts の loadProjects から読み直しを外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "キーで並べ替えた後に別の欄へ焦点を移したときも、並びが届いた拍子に焦点を奪い返さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "動かした後に外へ移した焦点は、並びが届いても奪わない" },
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "断られた後は、無関係な並びの変更で焦点が動かない" },
+]
+breaks_when = "PjtTabStrip.tsx で、いまの焦点の居場所を見る条件を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "グループの見出しを運んでいる間でも、箱の「ほか N」で開いた状態や打ちかけが消えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TileGrid/PjtSections.live.test.tsx", name = "「ほか N」で開いた箱は、開いたまま" },
+]
+breaks_when = "PjtSections.tsx で、見出しを運ぶ間に箱を外す形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "グループの順と PJT の順の変更が重なったときも、どちらの変更も残り、番号が重ならない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/tests/db.rs", name = "グループの順と枠の順の要求を同時に流しても_番号は重ならず両方の変更が残る" },
+]
+breaks_when = "db/projects.rs の reorder から取引と鍵を外すと、グループの順の変更が消えて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "ハーネスのフォルダは、どの口から頼んだときも固定の1グループのままで、固定の見出しと同じ名前のグループも作れない"
 gate        = "unit"
 tests       = [
@@ -2015,6 +2068,18 @@ tests       = [
   { file = "web/src/components/TileGrid/PjtSections.live.test.tsx", name = "箱に入っていないカードの確認待ちは出さない" },
 ]
 breaks_when = "PjtSections.tsx の見出しを useSectionState（PJT の全部のセッション）へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "並べ替えのキーやボタンを、前の変更が届く前に続けて押したときも、押した回数だけ動く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/PjtTabs/PjtTabs.test.tsx", name = "知らせが届く前に2回押すと2つ分動いた並びを送り、焦点は1つずつ届いても付いていく" },
+  { file = "web/src/components/TileGrid/TileGrid.test.tsx", name = "知らせが届く前に続けて押すと、2つ分動いた並びを送る。端に着いた後は何も送らない" },
+  { file = "web/src/stores/projectGroups.test.ts", name = "カードの順を続けて送っても、前の返事を待ってから次を送る" },
+]
+breaks_when = "土台を SentOrders を通さずに届いた並びから取ると、2回目も1歩目と同じ並びを送って落ちる"
 verified    = true
 
 [[entry]]
@@ -2056,6 +2121,33 @@ tests       = [
   { file = "web/src/stores/projects.test.ts", name = "後から始めた読みがあるときは、前の接続の遅い返事を取り込まない" },
 ]
 breaks_when = "projects.ts の loadProjects から newsCount と latestLoad の比べを外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "横に並んだセッションとファイルの面のどれかを触ったとき、最後に触った1つだけに印が付く。面の外を触っても、閉じたメニューが焦点を返しても動かない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/useActivePane.test.tsx", name = "面の中の、焦点を取れない所を押しても付き、隣を押すと1つだけが移る" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "面の外（サイドバー）を押しても、印は動かない" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "隣を押した直後に、閉じたメニューが元の面へ焦点を返しても、押した面のまま" },
+  { file = "web/src/lib/useActivePane.test.tsx", name = "ファイルを選んだとき、ファイルの面へ移る。同じ回数のままの描き直しでは動かない" },
+]
+breaks_when = "useActivePane.ts の onFocusIn から pressed の比べを外すと、3本目が落ちる（2026-12-28 に確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "畳む・たたむ・絞り込むなどで画面から消えたときも、消えた物が選択に残らず、まとめて外す操作の道連れにならない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TileGrid/PjtSections.test.tsx", name = "グループを畳むと、中の枠とカードは選択から外れ、外の物は残る" },
+  { file = "web/src/components/TileGrid/PjtSections.test.tsx", name = "選んだ枠を畳んだグループへ移すと、選択から外れる" },
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "箱をたたむと、畳んだ後に出ないカードは選択から外れる" },
+  { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "開いた箱で選んだまま別の画面へ行って戻ると、出ていないカードは選択に残らない" },
+  { file = "web/src/components/TileGrid/TileGrid.test.tsx", name = "絞り込みを変えたら、選択を外す" },
+]
+breaks_when = "ProjectGroup.tsx・PjtSections.tsx の、見えない物を選択から外す effect を消すと落ちる"
 verified    = true
 
 [[entry]]

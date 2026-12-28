@@ -11,7 +11,8 @@ import {
   removePjtGroup,
   renamePjtGroup,
 } from '@/stores/projectGroups'
-import { clearProjects, getProjects, loadProjects, upsertProjects } from '@/stores/projects'
+import { clearProjects, getProjects, loadProjects, saveProjectOrder, upsertProjects } from '@/stores/projects'
+import { saveCardOrder } from '@/stores/sessions'
 import { clearSessions, getProjectGroups } from '@/stores/sessions'
 
 const group = (id: string, position: number): ProjectGroupView => ({ id, name: id, position })
@@ -76,7 +77,8 @@ describe('グループのストア', () => {
     expect(getPjtGroups()).toHaveLength(1)
   })
 
-  it('グループが読めなくても枠は出す', async () => {
+  it('グループが読めなくても、読み直した末に枠は出す', async () => {
+    vi.useFakeTimers()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
@@ -85,8 +87,11 @@ describe('グループのストア', () => {
           : { ok: false, json: async () => ({}) },
       ),
     )
-    await loadProjects()
+    const load = loadProjects()
+    await vi.runAllTimersAsync()
+    await load
     expect(getProjects()).toHaveLength(1)
+    vi.useRealTimers()
   })
 
   it('口を叩くだけでストアは書き換えず、断られた文を返す', async () => {
@@ -146,6 +151,62 @@ describe('グループのストア', () => {
     await vi.waitFor(() => expect(sent).toEqual(['move', 'order', 'groups']))
     answers[2]({ ok: true })
     expect(await Promise.all(results)).toEqual(['断り', null, null])
+  })
+
+  it('枠の順の保存も、前の並びの返事を待ってから送り、後の並びの操作はそれを待つ', async () => {
+    const sent: string[] = []
+    const answers: ((response: unknown) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (url: string) =>
+          new Promise((resolve) => {
+            sent.push(url)
+            answers.push(resolve)
+          }),
+      ),
+    )
+    const results = [movePjts(['a'], 'g'), saveProjectOrder(['h2', 'h1']), orderPjtGroups(['g'])]
+    await vi.waitFor(() => expect(sent).toEqual(['/api/projects/layout']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent).toHaveLength(1)
+
+    answers[0]({ ok: true })
+    await vi.waitFor(() => expect(sent).toEqual(['/api/projects/layout', '/api/projects/order']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent).toHaveLength(2)
+    answers[1]({ ok: false, text: async () => '断り' })
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    answers[2]({ ok: true })
+    expect(await Promise.all(results)).toEqual([null, '断り', null])
+  })
+
+  it('カードの順を続けて送っても、前の返事を待ってから次を送る', async () => {
+    const sent: string[] = []
+    const answers: ((response: unknown) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((resolve) => {
+            sent.push(String(init.body))
+            answers.push(resolve)
+          }),
+      ),
+    )
+    const results = [
+      saveCardOrder('', '/dev/work/a', ['b', 'a', 'c']),
+      saveCardOrder('', '/dev/work/a', ['b', 'c', 'a']),
+    ]
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent).toHaveLength(1)
+
+    answers[0]({ ok: true })
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(JSON.parse(sent[1])).toEqual({ host: '', path: '/dev/work/a', card_ids: ['b', 'c', 'a'] })
+    answers[1]({ ok: true })
+    expect(await Promise.all(results)).toEqual([null, null])
   })
 
   it('返事が来ないまま時間が切れたら、断りにして次を送る', async () => {

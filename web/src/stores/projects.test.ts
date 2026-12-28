@@ -216,6 +216,15 @@ describe('枠の一覧の取得が決着した印', () => {
     expect(result.current).toBe(true)
   })
 
+  /** 読み直しの待ちを全部進めて、読み込みを終える */
+  const 読み終える = async () => {
+    vi.useFakeTimers()
+    const load = loadProjects()
+    await vi.runAllTimersAsync()
+    await load
+    vi.useRealTimers()
+  }
+
   it.each([
     ['応答が失敗のとき', async () => new Response('', { status: 500 })],
     [
@@ -228,9 +237,7 @@ describe('枠の一覧の取得が決着した印', () => {
     vi.stubGlobal('fetch', vi.fn(answer))
     const { result } = renderHook(() => useProjectsSettled())
 
-    await act(async () => {
-      await loadProjects()
-    })
+    await act(読み終える)
 
     expect(result.current).toBe(true)
   })
@@ -240,9 +247,7 @@ describe('枠の一覧の取得が決着した印', () => {
     act(() => applyProjectSnapshot([frame('a', '/a')]))
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })))
-    await act(async () => {
-      await loadProjects()
-    })
+    await act(読み終える)
 
     expect(result.current).toBe(true)
   })
@@ -283,7 +288,9 @@ describe('取り直しの間に届いた知らせ', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
+    clearProjects()
     clearProjectGroups()
   })
 
@@ -323,15 +330,119 @@ describe('取り直しの間に届いた知らせ', () => {
     expect(getPjtGroups().map((group) => group.id)).toEqual(['g2'])
   })
 
-  it('知らせが届き続けるときは、5回読み直したら最後の返事を取り込む', async () => {
+  it('知らせが届き続けるときは古い返事を取り込まず、1秒おいて数え直して読み続ける', async () => {
+    vi.useFakeTimers()
     const load = loadProjects()
+    const { result } = renderHook(() => useProjectsSettled())
+    const 読む = async (n: number, news: boolean) => {
+      if (news) upsertProject(frame('news', '/news'))
+      const pair = held.slice(2 * n, 2 * n + 2)
+      expect(pair).toHaveLength(2)
+      for (const each of pair) {
+        each.answer(each.url === '/api/projects' ? [frame(`read-${n}`, `/${n}`)] : [])
+      }
+      await act(() => vi.advanceTimersByTimeAsync(0))
+    }
+    for (let n = 0; n < 6; n += 1) await 読む(n, true)
+    expect(ids()).toEqual(['news'])
+    expect(result.current).toBe(true)
+    expect(held).toHaveLength(12)
+
+    await act(() => vi.advanceTimersByTimeAsync(999))
+    expect(held).toHaveLength(12)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(held).toHaveLength(14)
+    // 数え直すので、また知らせが来ても続けて読み直す
+    await 読む(6, true)
+    expect(held).toHaveLength(16)
+    await 読む(7, false)
+    await load
+    expect(ids()).toEqual(['read-7'])
+  })
+
+  it('待っている間に後の読みが始まったら、数え直しをやめる', async () => {
+    vi.useFakeTimers()
+    const first = loadProjects()
     for (let n = 0; n < 6; n += 1) {
       upsertProject(frame('news', '/news'))
-      await answer(n, [frame(`read-${n}`, `/${n}`)])
+      held[2 * n].answer([])
+      held[2 * n + 1].answer([])
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    void loadProjects()
+    await vi.advanceTimersByTimeAsync(1000)
+    await first
+    expect(held).toHaveLength(14)
+  })
+
+  it.each([
+    ['枠', '/api/projects'],
+    ['グループ', '/api/project-groups'],
+  ])('%sが読めなければ、読めた方も取り込まずに、0.5秒・1秒おいて読み直す', async (_name, broken) => {
+    vi.useFakeTimers()
+    const load = loadProjects()
+    const { result } = renderHook(() => useProjectsSettled())
+    const group = { id: 'g', name: 'g', position: 0 }
+    const 読む = async (n: number, fail: boolean) => {
+      const pair = held.slice(2 * n, 2 * n + 2)
+      expect(pair).toHaveLength(2)
+      for (const each of pair) {
+        const body = each.url === '/api/projects' ? [frame('a', '/a')] : [group]
+        each.answer(body, fail && each.url === broken ? 500 : 200)
+      }
+      await act(() => vi.advanceTimersByTimeAsync(0))
+    }
+    await 読む(0, true)
+    expect(result.current).toBe(true)
+    expect(ids()).toEqual([])
+    expect(getPjtGroups()).toEqual([])
+    await act(() => vi.advanceTimersByTimeAsync(499))
+    expect(held).toHaveLength(2)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    await 読む(1, true)
+    await act(() => vi.advanceTimersByTimeAsync(999))
+    expect(held).toHaveLength(4)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    await 読む(2, false)
+    await load
+    expect(ids()).toEqual(['a'])
+    expect(getPjtGroups()).toEqual([group])
+  })
+
+  it.each([
+    ['枠', '/api/projects', [], ['g']],
+    ['グループ', '/api/project-groups', ['a'], []],
+  ])('%sが3回読み直しても読めなければ、読めた方だけを取り込む', async (_name, broken, projectIds, groupIds) => {
+    vi.useFakeTimers()
+    const load = loadProjects()
+    for (const [n, wait] of [500, 1000, 2000, 0].entries()) {
+      for (const each of held.slice(2 * n, 2 * n + 2)) {
+        const body = each.url === '/api/projects' ? [frame('a', '/a')] : [{ id: 'g', name: 'g', position: 0 }]
+        each.answer(body, each.url === broken ? 500 : 200)
+      }
+      await act(() => vi.advanceTimersByTimeAsync(wait))
     }
     await load
-    expect(held).toHaveLength(12)
-    expect(ids()).toEqual(['read-5'])
+    expect(held).toHaveLength(8)
+    expect(ids()).toEqual(projectIds)
+    expect(getPjtGroups().map((group) => group.id)).toEqual(groupIds)
+  })
+
+  it('通信が例外になっても、同じように読み直す', async () => {
+    vi.useFakeTimers()
+    let down = true
+    const fetch = vi.fn(async (url: string) => {
+      if (down) throw new TypeError('network')
+      return new Response(JSON.stringify(url === '/api/projects' ? [frame('a', '/a')] : []))
+    })
+    vi.stubGlobal('fetch', fetch)
+    const load = loadProjects()
+    await vi.advanceTimersByTimeAsync(0)
+    down = false
+    await vi.advanceTimersByTimeAsync(500)
+    await load
+    expect(ids()).toEqual(['a'])
+    expect(fetch).toHaveBeenCalledTimes(4)
   })
 
   it('後から始めた読みがあるときは、前の接続の遅い返事を取り込まない', async () => {
@@ -346,6 +457,7 @@ describe('取り直しの間に届いた知らせ', () => {
   })
 
   it('前の読みが失敗しても、決着の印は後から始めた読みが立てる', async () => {
+    vi.useFakeTimers()
     const first = loadProjects()
     const second = loadProjects()
     const { result } = renderHook(() => useProjectsSettled())
@@ -358,8 +470,9 @@ describe('取り直しの間に届いた知らせ', () => {
     await act(async () => {
       held[2].answer('', 500)
       held[3].answer([])
-      await second
+      await vi.advanceTimersByTimeAsync(0)
     })
     expect(result.current).toBe(true)
+    void second
   })
 })

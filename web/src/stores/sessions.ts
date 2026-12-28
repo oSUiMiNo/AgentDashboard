@@ -39,6 +39,7 @@ import type {
 } from '@/lib/protocol'
 import { LOCAL_HOST } from '@/lib/routes'
 import { kindOf } from '@/lib/path'
+import { queueLayout } from '@/stores/projectGroups'
 import { getProjects, subscribeProjects } from '@/stores/projects'
 
 /**
@@ -1304,22 +1305,10 @@ export function getSessions(): SessionMeta[] {
  * （`useReorder`。並べ替え設計§15-4）。戻り値は断られた理由で、通れば `null`——
  * 理由を返すと、掴んだ側が手元の並びを元へ滑らせて戻す。
  */
-export async function saveCardOrder(
+export function saveCardOrder(
   host: string,
   path: string,
   cardIds: readonly string[],
 ): Promise<string | null> {
-  try {
-    const response = await fetch('/api/sessions/order', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ host, path, card_ids: cardIds }),
-    })
-    if (!response.ok) {
-      return (await response.text()).trim() || '並べ替えを保存できませんでした'
-    }
-    return null
-  } catch {
-    return '並べ替えを保存できませんでした'
-  }
+  return queueLayout('/api/sessions/order', { host, path, card_ids: cardIds })
 }
