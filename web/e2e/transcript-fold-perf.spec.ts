@@ -4,7 +4,7 @@ import { loadavg, tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { archiveAll, openDashboard, spawnSession, WORK_DIR } from './helpers'
-import { answer, edit, records, result, thought, use } from './fold-input'
+import { answer, edit, records, result, thought, toolUse } from './fold-input'
 
 const output = process.env.FOLD_PERF
 const baseline = process.env.FOLD_BEFORE
@@ -251,7 +251,7 @@ for (const count of [1, 12]) {
               const set = batches[i]
               const marker = `patch-${i}-${set.lines.length}`
               const length = set.lines.length
-              const key = tick % 4 === 0 ? set.push([use(marker)]) : set.push([thought(`差分を調べています ${marker}`)])
+              const key = tick % 4 === 0 ? set.push([toolUse(marker)]) : set.push([thought(`差分を調べています ${marker}`)])
               if (tick % 4 === 0) set.push([result(marker)], edit(Array.from({ length: 18 }, (_, n) => `${n % 2 ? '+' : '-'}const x${n} = ${n};`)))
               if (tick >= 0) {
                 wanted.add(`${key}.0`)

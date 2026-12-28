@@ -3,7 +3,7 @@ import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { archiveAll, fireHook, openDashboard, openSession, showTerminal, showTranscript, spawnSession, WORK_DIR, 一時の置き場, 見えている } from './helpers'
-import { answer, arrived, edit, failure, live, records, result, thought, use } from './fold-input'
+import { answer, arrived, edit, failure, live, records, result, thought, toolUse } from './fold-input'
 
 const changes = [' export function total(items: Item[]) {', '-  return items.reduce((sum, item) => sum + item.price, 0)', '+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0)', ' }']
 const fold = '[data-kind="fold"]'
@@ -70,7 +70,7 @@ test('未完了を残し、新着の思考も編集差分も、同じ4秒だけ�
   await instrument(page)
   const input = await live(page, info)
   input.push([answer('数量が計算に入っているか、合計を出す関数を確認します。')])
-  input.push([thought('単価だけでなく、各商品の数量も掛け合わせます。'), use('edit')])
+  input.push([thought('単価だけでなく、各商品の数量も掛け合わせます。'), toolUse('edit')])
   await input.send()
   await expect(page.locator(thinking)).toBeVisible(arrived)
   await expect(page.locator(activity)).toContainText('実行中')
@@ -131,9 +131,9 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   const input = await live(page, info)
   input.push([answer('金額の計算を見直します。')])
   input.push([thought('以前の計算を確認します。')], undefined, Date.now() - 60000)
-  input.push([use('first')], undefined, Date.now() - 60000)
+  input.push([toolUse('first')], undefined, Date.now() - 60000)
   input.push([result('first')], edit(['-  const rate = 0', '+  const rate = 1']), Date.now() - 60000)
-  input.push([use('second')])
+  input.push([toolUse('second')])
   input.push([result('second')], edit(changes))
   input.push([answer('**数量を掛けた金額** を合算するように直しました。')])
   await input.send()
@@ -223,9 +223,9 @@ test('同じ見出しに実行中の作業が残るときも、最初のコマ�
   await instrument(page, true)
   await page.clock.install()
   const input = await live(page, info)
-  input.push([use('read', 'Read')])
+  input.push([toolUse('read', 'Read')])
   input.push([result('read')], {})
-  input.push([use('pending')])
+  input.push([toolUse('pending')])
   await input.send()
   await expect(page.locator(activity)).toContainText('実行中', arrived)
   await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
@@ -258,15 +258,15 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
     input.push([thought(`確認中 ${i}`)], undefined, past)
     for (const name of ['Bash', 'Read']) {
       const id = `${name}-${i}`
-      input.push([use(id, name)], undefined, past)
+      input.push([toolUse(id, name)], undefined, past)
       input.push([result(id)], {}, past)
     }
   }
   for (const name of ['Grep', 'WebSearch']) {
-    input.push([use(name, name)], undefined, past)
+    input.push([toolUse(name, name)], undefined, past)
     input.push([result(name)], {}, past)
   }
-  input.push([use('last')])
+  input.push([toolUse('last')])
   input.push([result('last')], edit(changes))
   await input.send()
   await expect(page.locator(preview)).toBeVisible(arrived)
@@ -309,14 +309,14 @@ test('失敗した作業は、畳みを開いた先の行にも見出しと同�
   const input = await live(page, info)
   const past = Date.now() - 120000
   input.push([answer('1つ目を確かめました。')], undefined, past)
-  input.push([use('ok-1', 'Bash')], undefined, past)
+  input.push([toolUse('ok-1', 'Bash')], undefined, past)
   input.push([result('ok-1')], {}, past)
   input.push([answer('1つ目は問題ありませんでした。')], undefined, past)
   input.push([answer('2つ目もお願い。')], undefined, past, true)
   input.push([answer('2つ目を確かめています。')], undefined, past)
-  input.push([use('bad-1', 'Bash')], undefined, past)
+  input.push([toolUse('bad-1', 'Bash')], undefined, past)
   input.push([failure('bad-1')], {}, past)
-  input.push([use('bad-2', 'Read', 'src/missing.ts')], undefined, past)
+  input.push([toolUse('bad-2', 'Read', 'src/missing.ts')], undefined, past)
   input.push([failure('bad-2', 'File does not exist')], {}, past)
   input.push([answer('2つ目は失敗しました。')], undefined, past)
   await input.send()
@@ -338,7 +338,7 @@ test('幅で切れた1行も全文を開ける。新規書き込みの16行は�
   await page.setViewportSize({ width: 390, height: 780 })
   const input = await live(page, info)
   const long = 'const message = "' + '調整'.repeat(70) + '末尾"'
-  input.push([use('edit')])
+  input.push([toolUse('edit')])
   input.push([result('edit')], edit([`+${long}`]))
   await input.send()
   const more = page.getByTestId('diff-preview-more')
@@ -352,7 +352,7 @@ test('幅で切れた1行も全文を開ける。新規書き込みの16行は�
   await expect(page.getByTestId('diff-view')).toBeVisible()
   await page.getByTestId('diff-preview-collapse').click()
   await page.mouse.move(1, 1)
-  input.push([use('new', 'Write', 'src/rates.ts')])
+  input.push([toolUse('new', 'Write', 'src/rates.ts')])
   input.push([result('new')], { type: 'create', filePath: 'src/rates.ts', content: Array.from({length: 20}, (_, i) => `const rate${i} = ${i}`).join('\n') })
   await input.send()
   await expect(page.locator(preview)).toHaveCount(2, arrived)
@@ -377,7 +377,7 @@ test('選択範囲の途中、焦点、接触の間は読んでいた行を取�
   await page.clock.install()
   const input = await live(page, info)
   input.push([answer('変更の前に内容を確認します。')])
-  input.push([thought('まだ読んでいる記録です。'), use('start','Read')])
+  input.push([thought('まだ読んでいる記録です。'), toolUse('start','Read')])
   input.push([result('start')], {})
   input.push([answer('処理を続けます。')])
   await input.send()
@@ -482,7 +482,7 @@ test('上端の長い差分をしまっても次の回答の位置を守り、�
   await instrument(page)
   const input = await live(page, info)
   for (let i = 0; i < 36; i++) input.push([answer(`前の回答 ${i}`)])
-  input.push([use('tall')])
+  input.push([toolUse('tall')])
   input.push([result('tall')], edit(Array.from({ length: 22 }, (_, i) => `${i % 2 ? '+' : '-'}const price${i} = ${i};`)))
   const id = input.push([answer('この回答の位置を固定する')]) + '.0'
   for (let i = 0; i < 28; i++) input.push([answer(`続きの回答 ${i}`)])
@@ -642,10 +642,10 @@ test('途中の発言は思考・コマンドと一緒に1つの畳みに入り�
   const input = await live(page, info)
   const past = Date.now() - 120000
   input.push([thought('手順を考えます。')], undefined, past)
-  input.push([answer('まず合計の関数を確認します。'), use('look', 'Read')], undefined, past)
+  input.push([answer('まず合計の関数を確認します。'), toolUse('look', 'Read')], undefined, past)
   input.push([result('look')], {}, past)
   input.push([thought('次は直し方です。')], undefined, past)
-  input.push([answer('数量を掛ける形に直します。'), use('fix', 'Bash')], undefined, past)
+  input.push([answer('数量を掛ける形に直します。'), toolUse('fix', 'Bash')], undefined, past)
   input.push([result('fix')], {}, past)
   input.push([answer('結論です。数量を掛けて合算するように直しました。')], undefined, past)
   await input.send()
@@ -673,7 +673,7 @@ test('途中の発言は思考・コマンドと一緒に1つの畳みに入り�
 
 test('ストリームで届いた途中の発言は、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る', async ({ page }, info) => {
   const input = await live(page, info)
-  input.push([answer('先に中身を確認します。'), use('look', 'Read')])
+  input.push([answer('先に中身を確認します。'), toolUse('look', 'Read')])
   input.push([result('look')], {})
   input.push([answer('確認できました。これが最終回答です。')])
   await input.send()
@@ -692,7 +692,7 @@ test('ストリームで届いた途中の発言は、読める間だけ外に�
 
 const 完了 = (task: string) => `<task-notification>\n<task-id>${task}</task-id>\n<status>completed</status>\n<summary>裏の作業 ${task} が終わりました</summary>\n</task-notification>`
 
-const 道具 = use
+const 道具 = toolUse
 
 function 待ちながらの依頼(input: ReturnType<typeof records>, past: number) {
   for (const [n, 待ち] of [[1, 'サーバ側の試験の終わりを待っています。'], [2, '画面の試験の終わりを待っています。'], [3, '本物での通しの終わりを待っています。']] as const) {
@@ -845,7 +845,7 @@ test('スマホの幅で、畳みを開いたとき、開いた範囲が地と�
 
 test('作業が続いている間も、前の待ちの報告は次の作業が始まるとしまわれ、外には最新の1つだけが残る', async ({ page }, info) => {
   const input = await live(page, info)
-  input.push([use('run', 'Bash')])
+  input.push([toolUse('run', 'Bash')])
   input.push([result('run')], { stdout: '', backgroundTaskId: 'w1' })
   input.push([answer('試験の終わりを待っています。')])
   await input.send()
@@ -978,7 +978,7 @@ test('差分から実際のファイルを開き、表示の途中で動きの�
   const file = info.outputPath('total.ts')
   await writeFile(file, 'export const total = 42;\n')
   const input = await live(page, info, info.outputDir)
-  input.push([use('file', 'Edit', file)])
+  input.push([toolUse('file', 'Edit', file)])
   input.push([result('file')], edit(['-export const total = 0;', '+export const total = 42;'], file))
   await input.send()
   await expect(page.locator(preview)).toBeInViewport(arrived)
@@ -1055,7 +1055,7 @@ test('末尾で読んでいるとき、後着の長い差分とその収納で�
   const tail = () => tree.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
   await expect(page.locator(thinking)).toBeInViewport(arrived)
   await expect.poll(tail).toBeLessThanOrEqual(2)
-  input.push([use('patch')])
+  input.push([toolUse('patch')])
   await input.send()
   await expect(page.locator(activity)).toContainText('実行中', arrived)
   input.push([result('patch')], edit(Array.from({ length: 20 }, (_, i) => `${i % 2 ? '+' : '-'}const value${i} = ${i};`)))
@@ -1237,7 +1237,7 @@ async function 裏で届いた物は畳んで戻る(page: Page, info: TestInfo, 
   await leave()
   const start = input.lines.length
   for (let i = 0; i < 4; i++) input.push([thought(`裏の思考 ${i}`)])
-  input.push([answer('裏の途中の発言です。'), use('away-read', 'Read')])
+  input.push([answer('裏の途中の発言です。'), toolUse('away-read', 'Read')])
   input.push([result('away-read')], {})
   input.push([answer('裏の吹き出しの知らせです。')], undefined, Date.now(), true,
     { origin: { kind: 'peer', name: 'sample-peer' }, promptSource: 'system', isMeta: true })
@@ -1262,7 +1262,7 @@ async function 裏で届いた物は畳んで戻る(page: Page, info: TestInfo, 
 async function 裏でしまっても読む行は動かない(page: Page, info: TestInfo, how: 離れ方) {
   const { input, arrive, received, leave, back, tree } = await 離れて戻れる画面(page, info, how)
   input.push([answer('上の作業を始めます。')], undefined, Date.now() - 60000, true)
-  for (let i = 0; i < 4; i++) input.push([use(`up-${i}`, 'Read', `/sample/上の記録${i}.ts`)])
+  for (let i = 0; i < 4; i++) input.push([toolUse(`up-${i}`, 'Read', `/sample/上の記録${i}.ts`)])
   for (let i = 0; i < 40; i++) input.push([answer(`読む行 ${i}`)], undefined, Date.now() - 60000)
   await arrive()
   await expect(tree.getByText('読む行 39', { exact: true })).toBeInViewport(arrived)

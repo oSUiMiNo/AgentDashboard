@@ -6,7 +6,7 @@ import { fireHook, openDashboard, openSession, showTranscript, spawnSession, wri
 export const arrived = { timeout: 30_000 }
 export const thought = (thinking: string) => ({ type: 'thinking', thinking })
 export const answer = (text: string) => ({ type: 'text', text })
-export const use = (id: string, name = 'Edit', file = 'src/total.ts') => ({ type: 'tool_use', id, name, input: { file_path: file } })
+export const toolUse = (id: string, name = 'Edit', file = 'src/total.ts') => ({ type: 'tool_use', id, name, input: { file_path: file } })
 export const result = (tool_use_id: string) => ({ type: 'tool_result', tool_use_id, content: 'ok' })
 export const failure = (tool_use_id: string, content = 'Exit code 1') => ({ type: 'tool_result', tool_use_id, content, is_error: true })
 export const edit = (lines: string[], filePath = 'src/total.ts') => ({
