@@ -499,6 +499,13 @@ test('状態は右下のタグに出て、①行は最終活動と接続断が�
       }
     }, cardId)
 
+  // カードの幅は箱に合わせて伸びるので、いちばん狭い 294px にして測る
+  await page
+    .locator(`[data-testid="tile-shell"][data-card-id="${cardId}"]`)
+    .evaluate((shell) => {
+      ;(shell as HTMLElement).style.width = '294px'
+    })
+
   const 実測 = await 測る()
   // **①行は 212px を超えて広がらない**（カードの内容領域 260px から復旧ボタンぶんを引く前）
   expect(実測.行幅).toBeLessThanOrEqual(260)
