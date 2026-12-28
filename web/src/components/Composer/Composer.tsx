@@ -209,14 +209,22 @@ function isEchoed(平文: string, images: number): boolean {
   return 平文.trim() !== '' || images > 0
 }
 
+/** 控えの画像の番号。利用者が字で書いた `[Image #N]` とは重ねない */
+function echoNumbers(平文: string, count: number): number[] {
+  const typed = new Set([...平文.matchAll(/\[Image #(\d+)\]/gu)].map((found) => Number(found[1])))
+  const numbers: number[] = []
+  for (let number = 1; numbers.length < count; number += 1) if (!typed.has(number)) numbers.push(number)
+  return numbers
+}
+
 /** 控えの吹き出しに出す文。画像は記録と同じ `[Image #N]` にする（文の中へ置いていない画像は、文の頭に並ぶ） */
-function echoTextOf(平文: string, 位置: readonly (number | null)[]): string {
+function echoTextOf(平文: string, 位置: readonly (number | null)[], 番号: readonly number[]): string {
   const chars = [...平文]
   const placed = 位置.flatMap((at, index) => (at === null ? [] : [{ at, index }]))
   for (const { at, index } of placed.sort((a, b) => b.at - a.at || b.index - a.index)) {
-    chars.splice(at, 0, `[Image #${index + 1}]`)
+    chars.splice(at, 0, `[Image #${番号[index]}]`)
   }
-  const loose = 位置.flatMap((at, index) => (at === null ? [`[Image #${index + 1}] `] : []))
+  const loose = 位置.flatMap((at, index) => (at === null ? [`[Image #${番号[index]}] `] : []))
   return loose.join('') + chars.join('')
 }
 
@@ -238,12 +246,13 @@ function 吹き出しを出す(
   holdPreviews(owner, 並び)
   const 手放す手: (() => void)[] = []
   const 置く = (path: string, at: number) => 手放す手.push(preplaceBlob(host, path, 並び[at]!.bytes))
-  const images = 並び.map((_, at) => ({ path: `sent-echo/${鍵}/${at}`, number: at + 1 }))
+  const 番号 = echoNumbers(平文, 並び.length)
+  const images = 並び.map((_, at) => ({ path: `sent-echo/${鍵}/${at}`, number: 番号[at]! }))
   images.forEach(({ path }, at) => 置く(path, at))
   const echo: SentEcho = addSentEcho(cardId, {
     plain: 平文,
     draft,
-    text: echoTextOf(平文, 位置),
+    text: echoTextOf(平文, 位置, 番号),
     images,
     attachments: 並び,
     adopt: (paths) => {

@@ -234,6 +234,16 @@ describe('押した瞬間の吹き出し', () => {
     expect(sentEchoesOf(CARD)).toHaveLength(1)
   })
 
+  it('字で書いた画像の番号は、付けた画像の番号と重ねない（字のまま残る）', async () => {
+    vi.spyOn(hostfs, 'uploadAttachment').mockReturnValue(new Promise(() => {}))
+    置く()
+    await 選ぶ()
+    送る('「[Image #1]」という書き方')
+    expect(sentEchoesOf(CARD)).toMatchObject([
+      { text: '[Image #2] 「[Image #1]」という書き方', images: [{ number: 2 }] },
+    ])
+  })
+
   it('画像は運ぶ前に入力欄を空にして出し、運べなければ打ち始めた文の後ろへ戻す', async () => {
     let 断る: (err: Error) => void = () => {}
     vi.spyOn(hostfs, 'uploadAttachment').mockReturnValue(new Promise((_, reject) => (断る = reject)))

@@ -5000,6 +5000,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "画像を付けた文に「[Image #1]」と字で書いて送ったとき、送った直後の吹き出しでも、付けた画像だけが絵になり、書いた字は字のまま残る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "字で書いた画像の番号は、付けた画像の番号と重ねない（字のまま残る）" },
+]
+breaks_when = "Composer.tsx の echoNumbers で、文に書かれた番号を飛ばさない形にすると、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "画像を付けて送ったとき、パソコンの幅でもスマホの幅でも、画像の札が全部吹き出しの内側に収まり、長い文を畳んでも押せる"
 gate        = "e2e"
 tests       = [
