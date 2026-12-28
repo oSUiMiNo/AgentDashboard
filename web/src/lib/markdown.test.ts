@@ -28,6 +28,7 @@ import {
   splitSoftBreaks,
   summarizeInput,
 } from './markdown'
+import { rehypeLeadBrackets } from '@/lib/leadBracket'
 import { CONTEXT_USAGE_FOLD_LINES } from '@/lib/machineMessage'
 
 /**
@@ -369,7 +370,7 @@ describe('プラグインの並び', () => {
   })
 
   it('`<br/>` の段は rehype 側に居る', () => {
-    expect(REHYPE_PLUGINS).toEqual([rehypeLineBreaks])
+    expect(REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeLeadBrackets])
   })
 })
 
@@ -953,6 +954,6 @@ describe('[Image #N] の字を、画像の要素に替える', () => {
   })
 
   it('`<br/>` の段は残したまま足す', () => {
-    expect(IMAGE_REHYPE_PLUGINS).toEqual([...REHYPE_PLUGINS, rehypeImageMarks])
+    expect(IMAGE_REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeImageMarks, rehypeLeadBrackets])
   })
 })

@@ -9,6 +9,7 @@ import { Redo2, Undo2 } from 'lucide-react'
 import { MarkdownSource } from '../../lib/fileMarkdown'
 import { Button } from '../ui/button'
 import { markdownEditorConfig } from './markdown/editorConfig'
+import { leadBracketPlugin } from './markdown/leadBracketPlugin'
 import { markdownSearch } from './markdown/search'
 import type { FileSearchAdapter } from '../../lib/fileSearch'
 import { configureSourceSchema, protectedSourceSchema, sourceIdentityPlugin, type SourceSession } from './markdown/sourcePlugin'
@@ -127,7 +128,7 @@ export default function MarkdownBlockEditor(props: Props) {
       (message) => { if (alive) setError(message) },
       (src) => latest.current.resolveImage?.(src) ?? src,
     ))
-    crepe.editor.use(protectedSourceSchema).use(sourceIdentityPlugin(session)).use(search.plugin).config((ctx) => configureSourceSchema(ctx, true))
+    crepe.editor.use(protectedSourceSchema).use(sourceIdentityPlugin(session)).use(search.plugin).use(leadBracketPlugin).config((ctx) => configureSourceSchema(ctx, true))
     setReady(false)
     setComposing(false)
     pendingSave.current = false

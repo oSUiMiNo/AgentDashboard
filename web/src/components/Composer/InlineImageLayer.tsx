@@ -69,6 +69,7 @@ const COPIED = [
   'word-spacing',
   'line-height',
   'text-indent',
+  'text-spacing-trim',
   'text-transform',
   'text-align',
   'text-rendering',
