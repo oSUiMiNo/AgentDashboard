@@ -496,8 +496,7 @@ describe('断られたら戻す', () => {
     )
   })
 
-  it('押したあとに打ち直していたら、戻さない', async () => {
-    // 押したあとに書き始めた文のほうが新しい。**それを上書きしない**
+  it('押したあとに打ち直していたら、打った文を残して、その後ろへつなぐ', async () => {
     置けたことにする()
     置く()
     fireEvent.change(screen.getByTestId('composer-input'), { target: { value: '古い文' } })
@@ -510,7 +509,7 @@ describe('断られたら戻す', () => {
     await waitFor(() =>
       expect(
         (screen.getByTestId('composer-input') as HTMLTextAreaElement).value,
-      ).toBe('新しい文'),
+      ).toBe('新しい文\n古い文'),
     )
   })
 

@@ -8,7 +8,7 @@ export interface ComposerHandle {
   restoreOnEsc: () => boolean
   appendQueued: (texts: readonly string[], images?: QueuedImages) => void
   /** 届いていない控えを入力欄へ戻す */
-  restoreSent?: (echo: SentEcho) => void
+  restoreSent?: (echo: SentEcho, focus: boolean) => void
   restoreRewound: (text: string) => boolean
 }
 
@@ -118,9 +118,9 @@ export function requestQueueFill(
   return true
 }
 
-export function requestSentRestore(cardId: CardId, echo: SentEcho): void {
+export function requestSentRestore(cardId: CardId, echo: SentEcho, focus = true): void {
   const set = handles.get(cardId)
-  if (set) shownFirst(set)[0]?.restoreSent?.(echo)
+  if (set) shownFirst(set)[0]?.restoreSent?.(echo, focus)
 }
 
 export type RewoundTextResult = 'restored' | 'in_use' | 'no_composer'

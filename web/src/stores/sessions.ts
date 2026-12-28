@@ -993,14 +993,14 @@ export function useCardError(cardId: CardId): string | null {
  * **描画を通さない**——裏に回した PJT タブの部品は購読が止まり、断りは5秒で行から
  * 下りるので、`useCardError` を見ていると裏に居る間の断りに気づけない。
  */
-export function watchCardNotices(cardId: CardId, onNotice: () => void): () => void {
+export function watchCardNotices(cardId: CardId, onNotice: (kind: ErrorKind) => void): () => void {
   const newest = () => cardNotices.get(cardId)?.at(-1)?.seq ?? 0
   let seen = newest()
   return subscribeCard(cardId, () => {
-    const now = newest()
-    if (now > seen) {
-      seen = now
-      onNotice()
+    const last = seen
+    seen = Math.max(seen, newest())
+    for (const notice of [...(cardNotices.get(cardId) ?? [])]) {
+      if (notice.seq > last) onNotice(notice.kind)
     }
   })
 }

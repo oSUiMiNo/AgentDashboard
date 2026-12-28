@@ -614,6 +614,7 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
     // 購読中の履歴。ターミナルと対称に、クライアントごとに持つ。
     // 一覧の配信（events）に混ぜると、履歴を見ていないクライアントにまで流れてしまう
     let mut transcripts: HashMap<CardId, JoinHandle<()>> = HashMap::new();
+    let mut sends: HashMap<CardId, JoinHandle<()>> = HashMap::new();
 
     while let Some(Ok(message)) = stream.next().await {
         match message {
@@ -645,6 +646,7 @@ async fn client_loop(state: AppState, identity: Identity, view: RecordsView, soc
                     &pending,
                     &mut terminals,
                     &mut transcripts,
+                    &mut sends,
                 )
                 .await;
             }
@@ -727,6 +729,7 @@ async fn handle_request(
     pending: &PendingOps,
     terminals: &mut HashMap<CardId, JoinHandle<()>>,
     transcripts: &mut HashMap<CardId, JoinHandle<()>>,
+    sends: &mut HashMap<CardId, JoinHandle<()>>,
 ) {
     // **どのカードへの操作かが分かるものは、まずここで持ち主を確かめる**（設計§8-6）。
     // 個々の分岐で書くと、口を1つ足したときに付け忘れる——そして付け忘れは、
@@ -1406,13 +1409,25 @@ async fn handle_request(
                 .await;
                 return;
             }
-            if let Err(message) = state
-                .agent
-                .send_input(card_id, text, attachments, attachments_at, false)
-                .await
-            {
-                send_error(outbound, Some(card_id), message, ErrorKind::SendInput).await;
-            }
+            let agent = Arc::clone(&state.agent);
+            let outbound = outbound.downgrade();
+            sends.retain(|_, send| !send.is_finished());
+            let previous = sends.remove(&card_id);
+            let send = tokio::spawn(async move {
+                if let Some(previous) = previous
+                    && let Err(err) = previous.await
+                {
+                    tracing::error!(%card_id, "前の指示の送信が壊れました: {err}");
+                }
+                if let Err(message) = agent
+                    .send_input(card_id, text, attachments, attachments_at, false)
+                    .await
+                    && let Some(outbound) = outbound.upgrade()
+                {
+                    send_error(&outbound, Some(card_id), message, ErrorKind::SendInput).await;
+                }
+            });
+            sends.insert(card_id, send);
         }
     }
 }

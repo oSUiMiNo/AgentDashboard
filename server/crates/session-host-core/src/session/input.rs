@@ -223,6 +223,76 @@ pub fn image_mark_numbers(screen: &str) -> BTreeSet<u64> {
         .collect()
 }
 
+const PASTED_MARKS: [&str; 2] = ["[Pastedtext#", "[Image#"];
+const PARTIAL_MIN_CHARS: usize = 24;
+const FOLDABLE_CHARS: usize = 100;
+
+fn mark_at(text: &str) -> Option<(usize, usize, bool)> {
+    let mut from = 0;
+    while let Some(found) = text[from..].find('[') {
+        let start = from + found;
+        for (kind, mark) in PASTED_MARKS.iter().enumerate() {
+            let Some(after) = text[start..].strip_prefix(mark) else {
+                continue;
+            };
+            let Some(end) = after.find(']') else {
+                continue;
+            };
+            let inside = &after[..end];
+            if inside.starts_with(|ch: char| ch.is_ascii_digit())
+                && inside
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '+')
+            {
+                return Some((start, start + mark.len() + end + 1, kind == 1));
+            }
+        }
+        from = start + 1;
+    }
+    None
+}
+
+pub fn left_in_box(boxed: &str, text: &str, attachments: &[String]) -> bool {
+    let squeezed = squeeze(boxed);
+    let typed = squeeze(&sanitize(text));
+    let sent = attachments
+        .iter()
+        .fold(typed.clone(), |sent, path| sent + &squeeze(path));
+    if squeezed.is_empty() || sent.is_empty() {
+        return false;
+    }
+
+    let mut rest = squeezed.as_str();
+    let mut pieces = Vec::new();
+    let (mut images, mut folded) = (false, false);
+    while let Some((start, end, image)) = mark_at(rest) {
+        pieces.push(&rest[..start]);
+        images |= image;
+        folded |= !image;
+        rest = &rest[end..];
+    }
+    pieces.push(rest);
+
+    if !images && !folded {
+        return squeezed == sent
+            || (squeezed.chars().count() >= PARTIAL_MIN_CHARS && sent.contains(&squeezed));
+    }
+    if images && attachments.is_empty() && !typed.contains(PASTED_MARKS[1]) {
+        return false;
+    }
+    if folded && !sanitize(text).contains('\n') && typed.chars().count() < FOLDABLE_CHARS {
+        return false;
+    }
+    let mut from = 0;
+    pieces.iter().all(|piece| match sent[from..].find(piece) {
+        Some(found) => {
+            from += found + piece.len();
+            true
+        }
+        None => false,
+    })
+}
+
 /// 改行コードを LF に揃え、ESC を落とし、末尾の空行を落とす。
 ///
 /// 末尾の改行を落とすのは、送信そのものが最後に CR を付けるため。残したままだと
@@ -636,5 +706,43 @@ mod tests {
         // claude が画像を読み終える前に確定してしまう**——この工事が防ぎたい形そのもの
         let echoed = encoded_with("見て", &["/tmp/a.png", "/tmp/b.jpg"]);
         assert_eq!(count_image_marks(&echoed), 0);
+    }
+
+    #[test]
+    fn 入力欄に残った文は折り返しや畳まれた形でも見分け_別の文は数えない() {
+        let long = "一行目の長い説明の文です。\n二行目もあります。".repeat(8);
+        let none: &[String] = &[];
+        let image = ["/tmp/a.png".to_string()];
+        let note = ["/tmp/a.txt".to_string()];
+
+        assert!(left_in_box("dump", "dump", none));
+        assert!(left_in_box(
+            "これは\nテストの 文です",
+            "これはテストの文です",
+            none
+        ));
+        assert!(
+            left_in_box(&squeeze(&long)[..90], &long, none),
+            "欄に一部だけ見える長い文"
+        );
+        assert!(left_in_box("[Pasted text #1 +15 lines]", &long, none));
+        assert!(left_in_box(
+            "先頭 [Pasted text #2]",
+            &format!("先頭\n{long}"),
+            none
+        ));
+        assert!(left_in_box("[Image #3]", "", &image));
+        assert!(left_in_box("見て [Image #1]", "見て", &image));
+        assert!(left_in_box("前[Image #1]後ろ", "前後ろ", &image));
+        assert!(left_in_box("見て\n/tmp/a.txt", "見て", &note));
+
+        assert!(!left_in_box("", "dump", none));
+        assert!(!left_in_box("別の人が打ち始めた文", "dump", none));
+        assert!(!left_in_box("d", "dump", none));
+        assert!(!left_in_box("dumpと打ち足した", "dump", none));
+        assert!(!left_in_box("Try \"how do I log an error?\"", "dump", none));
+        assert!(!left_in_box("[Pasted text #1 +15 lines]", "短い文", none));
+        assert!(!left_in_box("[Image #1]", "画像の無い文", none));
+        assert!(!left_in_box("打ち始め [Image #1]", "見て", &image));
     }
 }

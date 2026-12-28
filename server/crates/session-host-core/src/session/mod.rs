@@ -102,6 +102,15 @@ const AUTO_SLEEP_MAX_PER_SWEEP: usize = 2;
 /// 0 にすると2つの書き込みが1回の読み取りにまとまり、TUI が貼り付けの処理で
 /// CR まで飲み込む。人の打鍵より十分速く、TUI の取りこぼしより十分遅い値にする。
 const INSTRUCTION_SETTLE: Duration = Duration::from_millis(30);
+const INPUT_BOX_STEP: Duration = Duration::from_millis(100);
+const INPUT_BOX_MARK: &[u8] = "❯".as_bytes();
+const SUBMIT_LEFT_BEFORE_RETRY: Duration = Duration::from_millis(700);
+const SUBMIT_AWAY_SETTLE: Duration = Duration::from_millis(700);
+const SUBMIT_AWAY_POLLS: u32 = 2;
+const SUBMIT_RETRIES: u32 = 5;
+pub const INPUT_BOX_WAIT_REFUSED: &str = "Claude Code の起動がまだ終わっていないので、送っていません。起動が終わってから、もう一度送ってください";
+pub const SUBMIT_UNCONFIRMED: &str =
+    "文は端末の入力欄に入りましたが、送信が効きませんでした。ターミナルを開いて確かめてください";
 
 pub const REWIND_TERMINAL_INPUT_REFUSED: &str =
     "巻き戻しの操作中なので、終わるまで端末へ送れません";
@@ -1361,6 +1370,8 @@ pub struct Session {
     ///
     /// 実際に待つのは、これに画像の大きさのぶんを足した長さ（[`印を待つ上限`]）。
     attachment_mark_wait: Duration,
+    input_box_wait: Duration,
+    input_box_seen: AtomicBool,
     sent_images: Mutex<sent_images::SentImages>,
     /// いま効いていると分かっている**別名**。分からなければ `None`（設計§5）。
     ///
@@ -1400,6 +1411,13 @@ pub struct Session {
     relay_drive: relay::RelayDrive,
     me: Weak<Session>,
     events: Arc<dyn EventSink>,
+}
+
+#[derive(PartialEq)]
+enum BoxAfterSubmit {
+    Left,
+    Gone,
+    Hidden,
 }
 
 struct SendInFlight<'a> {
@@ -1822,7 +1840,7 @@ impl Session {
         // **書く直前に目印を打つ。** これより後に届いたものだけが「この切替への反応」で、
         // 前回の切替で出た確認ダイアログの残骸は目印より前に落ちる
         let mark = self.scrollback_mark();
-        self.write_instruction_now(&model::switch_command(target), &[], &[])
+        self.write_instruction_now(&model::switch_command(target), &[], &[], &|| {})
             .await
             .map_err(|err| ModelSwitchError::Write(format!("{err:#}")))?;
         self.store_model_requested(Some(target.clone()));
@@ -2048,7 +2066,7 @@ impl Session {
             .begin_send()
             .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
         let since = self.scrollback_mark();
-        self.write_instruction_now(effort::OPEN_COMMAND, &[], &[])
+        self.write_instruction_now(effort::OPEN_COMMAND, &[], &[], &|| {})
             .await
             .map_err(|err| EffortSwitchError::Write(format!("{err:#}")))?;
         let result = self.drive_effort_slider(level, since).await;
@@ -2378,6 +2396,143 @@ impl Session {
         let framed = Bytes::from(frame::encode(FrameKind::PtyOutput, self.card_id, payload));
         // 購読者が1人もいないときは Err になるが、それは異常ではない
         let _ = self.output.send(framed);
+        drop(ring);
+        self.note_input_box(payload);
+    }
+
+    fn note_input_box(&self, payload: &[u8]) {
+        if !self.input_box_seen.load(Ordering::Relaxed)
+            && payload
+                .windows(INPUT_BOX_MARK.len())
+                .any(|window| window == INPUT_BOX_MARK)
+            && rewind::input_box_is_live(&self.rendered_screen())
+        {
+            self.input_box_seen.store(true, Ordering::Relaxed);
+        }
+    }
+
+    async fn await_input_box(&self) -> anyhow::Result<()> {
+        if self.input_box_seen.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let started = tokio::time::Instant::now();
+        while !rewind::input_box_is_live(&self.rendered_screen()) {
+            if matches!(self.status(), SessionStatus::Ended { .. }) {
+                anyhow::bail!("セッションが終了しているので、送っていません");
+            }
+            if started.elapsed() >= self.input_box_wait {
+                tracing::warn!(
+                    card_id = %self.card_id,
+                    waited_ms = started.elapsed().as_millis() as u64,
+                    "入力欄が出ないので、指示を書かずに断ります"
+                );
+                anyhow::bail!(INPUT_BOX_WAIT_REFUSED);
+            }
+            tokio::time::sleep(INPUT_BOX_STEP).await;
+        }
+        self.input_box_seen.store(true, Ordering::Relaxed);
+        tracing::debug!(
+            card_id = %self.card_id,
+            waited_ms = started.elapsed().as_millis() as u64,
+            "入力欄が出ています"
+        );
+        Ok(())
+    }
+
+    fn box_after_submit(&self, text: &str, attachments: &[String]) -> BoxAfterSubmit {
+        let screen = self.rendered_screen();
+        let asked = self
+            .meta
+            .lock()
+            .expect("ロックが壊れていない")
+            .pending_prompt
+            .is_some();
+        if asked
+            || !rewind::input_box_is_live(&screen)
+            || asking::hint_below_input_box(&screen)
+            || model::confirmation_is_open(&screen)
+            || effort::read_slider(&screen).is_some()
+        {
+            return BoxAfterSubmit::Hidden;
+        }
+        let columns = self.terminal_size.lock().expect("ロックが壊れていない").0;
+        match rewind::parse_input_box(&screen, columns) {
+            Some(boxed) if input::left_in_box(&boxed, text, attachments) => BoxAfterSubmit::Left,
+            _ => BoxAfterSubmit::Gone,
+        }
+    }
+
+    async fn submit_and_watch(
+        &self,
+        text: &str,
+        attachments: &[String],
+        after_submit: &(dyn Fn() + Sync),
+    ) -> anyhow::Result<()> {
+        let before = self.box_after_submit(text, attachments);
+        self.write_input(input::SUBMIT.as_bytes())?;
+        after_submit();
+        if before == BoxAfterSubmit::Hidden {
+            tracing::debug!(card_id = %self.card_id, "入力欄の無い画面への確定なので、見届けません");
+            return Ok(());
+        }
+        let started = tokio::time::Instant::now();
+        let mut seen_left = before == BoxAfterSubmit::Left;
+        let mut pressed = 0;
+        let mut left_since = None;
+        let mut away_since = None;
+        let mut away = 0;
+        loop {
+            tokio::time::sleep(CONFIRM_STEP).await;
+            if matches!(self.status(), SessionStatus::Ended { .. }) {
+                break;
+            }
+            match self.box_after_submit(text, attachments) {
+                BoxAfterSubmit::Gone | BoxAfterSubmit::Hidden => {
+                    left_since = None;
+                    away += 1;
+                    let since = *away_since.get_or_insert_with(tokio::time::Instant::now);
+                    if (seen_left && away >= SUBMIT_AWAY_POLLS)
+                        || since.elapsed() >= SUBMIT_AWAY_SETTLE
+                    {
+                        break;
+                    }
+                }
+                BoxAfterSubmit::Left => {
+                    (seen_left, away_since, away) = (true, None, 0);
+                    let since = *left_since.get_or_insert_with(tokio::time::Instant::now);
+                    if since.elapsed() < SUBMIT_LEFT_BEFORE_RETRY {
+                        continue;
+                    }
+                    let waited_ms = started.elapsed().as_millis() as u64;
+                    if pressed == SUBMIT_RETRIES {
+                        tracing::warn!(
+                            card_id = %self.card_id,
+                            pressed,
+                            waited_ms,
+                            "確定を押し直しても、文が入力欄に残っています"
+                        );
+                        anyhow::bail!(SUBMIT_UNCONFIRMED);
+                    }
+                    self.refuse_while_rewinding()?;
+                    self.write_input(input::SUBMIT.as_bytes())?;
+                    pressed += 1;
+                    left_since = None;
+                    tracing::warn!(
+                        card_id = %self.card_id,
+                        pressed,
+                        waited_ms,
+                        "文が入力欄に残っているので、確定を押し直しました"
+                    );
+                }
+            }
+        }
+        tracing::debug!(
+            card_id = %self.card_id,
+            pressed,
+            waited_ms = started.elapsed().as_millis() as u64,
+            "確定の後の見届けを終えました"
+        );
+        Ok(())
     }
 
     /// 端末へキーを送り、**送れなかったことだけ**を残す（設計§10-3）。
@@ -2459,11 +2614,12 @@ impl Session {
         attachments: &[String],
         at: &[Option<u32>],
     ) -> anyhow::Result<()> {
-        self.write_instruction(text, attachments, at).await?;
-        if relay::opens_dialog(text) {
-            self.follow_after_command();
-        }
-        Ok(())
+        self.write_instruction(text, attachments, at, &|| {
+            if relay::opens_dialog(text) {
+                self.follow_after_command();
+            }
+        })
+        .await
     }
 
     async fn write_instruction(
@@ -2471,9 +2627,14 @@ impl Session {
         text: &str,
         attachments: &[String],
         at: &[Option<u32>],
+        after_submit: &(dyn Fn() + Sync),
     ) -> anyhow::Result<()> {
+        if !input::encode_parts_with(text, attachments).0.is_empty() {
+            self.await_input_box().await?;
+        }
         let _screen = self.screen_after_drive().await?;
-        self.write_instruction_now(text, attachments, at).await
+        self.write_instruction_now(text, attachments, at, after_submit)
+            .await
     }
 
     async fn screen_after_drive(&self) -> anyhow::Result<tokio::sync::MutexGuard<'_, ()>> {
@@ -2495,8 +2656,12 @@ impl Session {
         text: &str,
         attachments: &[String],
         at: &[Option<u32>],
+        after_submit: &(dyn Fn() + Sync),
     ) -> anyhow::Result<()> {
         let _sending = self.begin_send()?;
+        if !input::encode_parts_with(text, attachments).0.is_empty() {
+            self.await_input_box().await?;
+        }
         if input::sends_in_pieces(text, attachments, at) {
             let pieces = input::encode_pieces(text, attachments, at);
             self.clear_wrapped_input_rows().await;
@@ -2504,7 +2669,7 @@ impl Session {
             self.refuse_while_rewinding()?;
             let paths = pieces.into_iter().flat_map(input::Piece::into_paths);
             self.note_sent_images(text, paths.collect());
-            return self.write_input(input::SUBMIT.as_bytes());
+            return self.submit_and_watch(text, attachments, after_submit).await;
         }
         let (body, submit) = input::encode_parts_with(text, attachments);
         // 印を数えるのは**書いたあとに届いたぶんだけ**にする。末尾から探すと、前回の
@@ -2532,7 +2697,10 @@ impl Session {
         }
         self.refuse_while_rewinding()?;
         self.note_sent_images(text, attachments.to_vec());
-        self.write_input(&submit)
+        if body.is_empty() {
+            return self.write_input(&submit);
+        }
+        self.submit_and_watch(text, attachments, after_submit).await
     }
 
     fn note_sent_images(&self, text: &str, paths: Vec<String>) {
@@ -2647,9 +2815,10 @@ impl Session {
     /// **確かめられないまま確定しない。** 確定だけが通ると、**本文の無い空の送信**に
     /// なって相手のターンを1つ消費する（`await_image_marks` が確定を送らないのと同じ筋）。
     pub async fn send_command_confirmed(&self, text: &str) -> anyhow::Result<()> {
+        self.await_input_box().await?;
         let _screen = self.screen_after_drive().await?;
         let _sending = self.begin_send()?;
-        let (body, submit) = input::encode_parts(text);
+        let (body, _) = input::encode_parts(text);
         // 探す相手は**送る文そのもの**。TUI は入力欄を描き直すので、書いた直後の
         // 目盛りより後ろに必ず現れる
         let needle = text.trim();
@@ -2663,7 +2832,7 @@ impl Session {
             if self.await_echo(since, needle).await {
                 tokio::time::sleep(INSTRUCTION_SETTLE).await;
                 self.refuse_while_rewinding()?;
-                self.write_input(&submit)?;
+                self.submit_and_watch(text, &[], &|| {}).await?;
                 tracing::info!(card_id = %self.card_id, 回, "指示が届いたので確定しました");
                 return Ok(());
             }
@@ -4739,6 +4908,8 @@ impl SessionManager {
         let session = Arc::new_cyclic(|me| Session {
             card_id,
             attachment_mark_wait: Duration::from_millis(self.config.attachment_mark_wait_ms),
+            input_box_wait: Duration::from_millis(self.config.input_box_wait_ms),
+            input_box_seen: AtomicBool::new(false),
             sent_images: Mutex::new(sent_images::SentImages::default()),
             meta: Mutex::new(SessionMeta {
                 card_id,
@@ -7310,13 +7481,11 @@ mod tests {
             "if let Err(err) = self.write_input(bytes) {", // send_key
             "self.write_input(CYCLE_KEY)",                 // switch_permission_mode
             "self.write_input(&body)?;",                   // send_instruction
-            "self.write_input(&submit)",                   // send_instruction
-            // 確かめてから送る口（ブランチ設計§3-7）。**失敗は残る**——`?` で
-            // 呼び手へ返り、`local.rs` / `link.rs` が `ServerMessage::Error` へ
-            // 移して画面まで運ぶ（`send_instruction_with` と同じ道）
-            "self.write_input(&submit)?;", // send_command_confirmed
-            "self.write_input(body)?;",    // write_pieces
-            "return self.write_input(input::SUBMIT.as_bytes());", // write_instruction_now
+            "return self.write_input(&submit);",           // write_instruction_now
+            // 確定と押し直し。**失敗は残る**——`?` で呼び手へ返り、`local.rs` /
+            // `link.rs` が `ServerMessage::Error` へ移して画面まで運ぶ
+            "self.write_input(input::SUBMIT.as_bytes())?;", // submit_and_watch
+            "self.write_input(body)?;",                     // write_pieces
             // 巻き戻しの状態機械が1手ずつ送る口。失敗は呼び手（`rewind::run`）が
             // 結果の `ok:false` へ移して画面まで運ぶ
             "self.write_input(bytes)", // rewind::Terminal::press

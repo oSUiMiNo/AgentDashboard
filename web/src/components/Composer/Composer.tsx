@@ -90,7 +90,7 @@ import {
 import { report } from '@/lib/clientLogs'
 import { applyAtPick } from '@/lib/atMention'
 import type { AtCandidate } from '@/lib/atCandidates'
-import { markComposerRestored, registerComposer } from '@/lib/composerBridge'
+import { markComposerRestored, registerComposer, requestSentRestore } from '@/lib/composerBridge'
 import { markComposerBusy } from '@/lib/composerBusy'
 import { putDraft, readDraft, useDraft } from '@/lib/drafts'
 import {
@@ -128,7 +128,7 @@ import {
   isPlainEscape,
 } from '@/lib/keys'
 import { isEnded, type SessionStatus } from '@/lib/protocol'
-import type { CardId } from '@/lib/protocol'
+import type { CardId, ErrorKind } from '@/lib/protocol'
 import { 控えを持つ長さ } from '@/lib/sendRestoreWindow'
 import {
   builtinHarvest,
@@ -152,7 +152,7 @@ import {
   getSessionCard,
   subscribeSessionChanges,
 } from '@/stores/sessions'
-import { dropSentEcho, dropSentEchoesOf, type SentEcho } from '@/stores/sentEcho'
+import { dropSentEcho, dropSentEchoesOf, sentEchoesOf, type SentEcho } from '@/stores/sentEcho'
 import { addSentEcho, humanPromptTexts, watchUserMessage, withdrawSent } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { AtMenu } from './AtMenu'
@@ -173,6 +173,8 @@ import { useKeptEffect, usePjtHiddenCheck, usePjtScreenKey } from '@/lib/pjtTabS
  * ずっと後で来た無関係な断り（権限モードの切替が断られた等）で古い本文が戻ってしまう。
  */
 const RESTORE_WINDOW_MS = 20_000
+/** 送った文の記録が届くまでの長さの目安。これより古い控えは、まだ送れていない */
+const RECORD_SPAN_MS = 8_000
 const COMMAND_LINE = /^\/[^\s/]+(?:\s|$)/u
 const 写しの型 = 'application/x-agentdashboard-inline'
 
@@ -434,6 +436,13 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     片付けを頼む()
   }
 
+  /** 続けて2つ戻るときも、1つ目を消さない */
+  const 下書きへつなぐ = (one: string) => {
+    const next = appendQueuedToDraft(下書きの今.current, [one].filter(Boolean))
+    下書きの今.current = next
+    setText(next)
+  }
+
   /**
    * 控えを画面へ戻す。
    *
@@ -453,14 +462,9 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
       return false
     }
     控えを捨てる()
-    // **打ち直しの途中なら邪魔しない。** 押したあとに書き始めた文のほうが新しい。
-    // 画像つきは運んでいる間に打てるので、打った文の後ろへつないで戻す
-    const 打ち直し中 = text !== '' || attachments.length > 0
-    if (打ち直し中 && held.attachments.length === 0) {
-      if (held.吹き出し !== null) dropSentEcho(held.吹き出し)
-      return false
-    }
-    setText(appendQueuedToDraft(text, [held.text].filter(Boolean)))
+    // 押したあとに書き始めた文は消さず、その後ろへつないで戻す。戻さないと、出していた
+    // 吹き出しごと送った文が消える
+    下書きへつなぐ(held.text)
     絵を戻す(held.attachments)
     if (held.吹き出し !== null) dropSentEcho(held.吹き出し)
     if (held.送信 !== null) {
@@ -582,20 +586,39 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
     return true
   }
 
-  /** 「まだ届いていないようです」の行から、文と画像を戻す */
-  const 届かない文を戻す = (echo: SentEcho) => {
+  /**
+   * 送信が断られた。断りに相関IDは無いが、同じカードの指示は届いた順に送るので、
+   * まだ記録の無い控えのうち、いちばん古いものへの返事と読む。送ったばかりの控えは
+   * 記録が届く前なだけのことがあるので、そのときは最後に送った文を戻す。
+   */
+  const 断りで戻す = (kind: ErrorKind) => {
+    if (kind !== 'send_input' && kind !== 'not_found' && kind !== 'other') return
+    const oldest = kind === 'send_input' ? sentEchoesOf(cardId)[0] : undefined
+    const held = 控え中.current
+    if (oldest !== undefined && oldest.id !== held?.吹き出し && (held === null || Date.now() - oldest.at >= RECORD_SPAN_MS)) {
+      // 入力欄が2つある（裏に残した画面など）ときも、戻すのは1つだけ
+      requestSentRestore(cardId, oldest, false)
+      return
+    }
+    控えを戻す()
+  }
+
+  /** 届かなかった文と画像を戻す（断り・「まだ届いていないようです」の行） */
+  const 届かない文を戻す = (echo: SentEcho, focus: boolean) => {
     const held = 控え中.current
     if (held?.吹き出し === echo.id) {
       if (held.送信 !== null) dropUnreadSend(held.送信)
       控えを捨てる()
+    } else {
+      for (const sent of findUnreadSends(cardId, [echo.plain])) if (sent) dropUnreadSend(sent)
     }
-    setText(appendQueuedToDraft(text, [echo.draft].filter(Boolean)))
+    下書きへつなぐ(echo.draft)
     絵を戻す(echo.attachments)
     dropSentEcho(echo.id)
-    inputRef.current?.focus()
+    if (focus) inputRef.current?.focus()
   }
 
-  const 操作 = { 控えを戻す, Escで戻す, 待ちの本文を入れる, 待ちを入れる, 届かない文を戻す, 巻き戻した本文を入れる }
+  const 操作 = { 控えを戻す, 断りで戻す, Escで戻す, 待ちの本文を入れる, 待ちを入れる, 届かない文を戻す, 巻き戻した本文を入れる }
   const 手元の操作 = useRef(操作)
   手元の操作.current = 操作
   const 裏か = usePjtHiddenCheck()
@@ -605,7 +628,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
         parked: 裏か,
         restoreOnEsc: () => 手元の操作.current.Escで戻す(),
         appendQueued: (texts, images) => 手元の操作.current.待ちの本文を入れる(texts, images),
-        restoreSent: (echo) => 手元の操作.current.届かない文を戻す(echo),
+        restoreSent: (echo, focus) => 手元の操作.current.届かない文を戻す(echo, focus),
         restoreRewound: (restored) => 手元の操作.current.巻き戻した本文を入れる(restored),
       }),
     [cardId],
@@ -629,7 +652,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
   // `SessionView` が `card-error` として既に出しているので、再掲すると2つ並ぶ
   // **送った直後に別の PJT タブへ移っていても戻す**ので、描画ではなく断りの側から聞く
   useKeptEffect(
-    () => watchCardNotices(cardId, () => void 手元の操作.current.控えを戻す()),
+    () => watchCardNotices(cardId, (kind) => 手元の操作.current.断りで戻す(kind)),
     [cardId],
   )
 

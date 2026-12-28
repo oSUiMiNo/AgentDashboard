@@ -47,15 +47,16 @@ use std::io::{Read as _, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use testkit::fake_claude::{
-    ABSORBED_MARKER, ARGV_PREFIX, ASK_DIALOG, BRANCHED_PREFIX, BYE_MARKER, BYPASS_ACCEPTED_MARKER,
-    BYPASS_NOTICE, BYPASS_OPTIONS, CANCELLED_MARKER, CRASH_MARKER, CYCLE_MODES, DEQUEUED_MARKER,
-    DUMP_END_MARKER, ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN, FOOTER_PREFIX,
-    HOOK_FAILED_PREFIX, HOOK_SENT_PREFIX, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX,
-    MODEL_SET_PREFIX, MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER,
-    QUEUED_PREFIX, READY_MARKER, RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX,
-    STATUS_LINE_SENT_PREFIX, TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE,
-    TRUST_NOTICE, TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines,
-    render_dialog, resolve_model,
+    ABSORBED_MARKER, ARGV_PREFIX, ASK_DIALOG, BOX_EVENT_PREFIX, BRANCHED_PREFIX, BYE_MARKER,
+    BYPASS_ACCEPTED_MARKER, BYPASS_NOTICE, BYPASS_OPTIONS, CANCELLED_MARKER, CRASH_MARKER,
+    CYCLE_MODES, DEQUEUED_MARKER, DUMP_END_MARKER, ENV_PREFIX, FLOOD_END_MARKER, FLOOD_PATTERN,
+    FOOTER_PREFIX, HOOK_FAILED_PREFIX, HOOK_SENT_PREFIX, INPUT_BOX_LOG_FILE, INPUT_BOX_MARKER_FILE,
+    INPUT_BOX_RULE, JSONL_APPENDED_PREFIX, JSONL_FAILED_PREFIX, MODEL_SET_PREFIX,
+    MODEL_SWITCH_NOTICE, MODEL_SWITCH_OPTIONS, OVERDRAW_END_MARKER, QUEUED_PREFIX, READY_MARKER,
+    RECEIVED_PREFIX, REPLIED_PREFIX, RESIZED_PREFIX, SAID_PREFIX, STATUS_LINE_SENT_PREFIX,
+    TREE_END_MARKER, TRUST_ACCEPTED_MARKER, TRUST_MARKER_FILE, TRUST_NOTICE,
+    TRUST_OPTIONS_NO_FIRST, TRUST_OPTIONS_YES_FIRST, footer_for, physical_lines, render_dialog,
+    resolve_model,
 };
 
 /// 起動時に受け取った、フック実行に必要な情報。
@@ -331,11 +332,17 @@ fn main() {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
 
+    if let Ok(spec) = std::fs::read_to_string(INPUT_BOX_MARKER_FILE) {
+        run_input_box(&mut out, &spec);
+        return;
+    }
+
     // 全承認をスキップで起動した初回だけ、本物は責任の受諾を尋ねてくる。
     // **答えるまで起動は完了しない**ので、`ready` もフッタもまだ出さない。
     // ここを先に出してしまうと、受諾より先に指示が届いて黙って捨てられる
     // （テストからは「フックが飛ばない」という分かりにくい形でしか見えない）
     let mut awaiting_accept = launched_bypass;
+    let mut box_shown = false;
     // フォルダ信頼の確認は、全承認スキップの確認より前に出る（本物と同じ順）。
     // 作業ディレクトリに目印のファイルがあるときだけ出す
     let mut awaiting_trust: Option<&'static [&'static str]> = trust_options_from_cwd();
@@ -344,6 +351,8 @@ fn main() {
     } else if awaiting_accept {
         let _ = writeln!(out, "{}", render_dialog(BYPASS_NOTICE, BYPASS_OPTIONS, 0));
     } else {
+        let _ = write!(out, "{}", startup_box());
+        box_shown = true;
         let _ = writeln!(out, "{READY_MARKER}");
         let _ = writeln!(out, "{FOOTER_PREFIX}{}", footer_for(&injected.mode));
     }
@@ -486,6 +495,10 @@ fn main() {
             }
             Input::Line(line) => line,
         };
+        if std::mem::take(&mut box_shown) {
+            let _ = write!(out, "{}", erase_startup_box());
+            let _ = out.flush();
+        }
         let line = line.trim_end_matches('\r');
         let whole = std::mem::take(&mut composed) + &std::mem::take(&mut late_chips);
         let line = if std::mem::take(&mut pastes) >= 2 {
@@ -512,6 +525,8 @@ fn main() {
             if awaiting_accept {
                 let _ = writeln!(out, "{}", render_dialog(BYPASS_NOTICE, BYPASS_OPTIONS, 0));
             } else {
+                let _ = write!(out, "\x1b[H\x1b[2J{}", startup_box());
+                box_shown = true;
                 let _ = writeln!(out, "{READY_MARKER}");
                 let _ = writeln!(out, "{FOOTER_PREFIX}{}", footer_for(&injected.mode));
             }
@@ -542,6 +557,8 @@ fn main() {
                     &mut out,
                     &render_dialog(BYPASS_NOTICE, BYPASS_OPTIONS, choice),
                 );
+                let _ = write!(out, "\x1b[H\x1b[2J{}", startup_box());
+                box_shown = true;
                 let _ = writeln!(out, "{BYPASS_ACCEPTED_MARKER}");
                 let _ = writeln!(out, "{READY_MARKER}");
                 let _ = writeln!(out, "{FOOTER_PREFIX}{}", footer_for(&injected.mode));
@@ -891,6 +908,142 @@ fn main() {
         // 本物は「新しいアシスタントメッセージが届いたとき」に statusLine を走らせる
         conversation_started = true;
         send_status_line(&mut out, &mut injected, true);
+    }
+}
+
+fn startup_box() -> String {
+    format!("{INPUT_BOX_RULE}\n❯ \n{INPUT_BOX_RULE}\n")
+}
+
+fn erase_startup_box() -> &'static str {
+    "\x1b7\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b8\n"
+}
+
+fn run_input_box(out: &mut impl Write, spec: &str) {
+    let value = |key: &str| {
+        spec.split_whitespace()
+            .filter_map(|word| word.split_once('='))
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.to_string())
+    };
+    let number = |key: &str| {
+        value(key)
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let started = std::time::Instant::now();
+    let dialog_until = std::time::Duration::from_millis(number("dialog"));
+    let boot_until = std::time::Duration::from_millis(number("boot")).max(dialog_until);
+    let mut swallow = number("swallow");
+    let mut then = value("then");
+
+    let _ = Command::new("stty")
+        .args(["-icanon", "-echo", "min", "1", "time", "0"])
+        .status();
+    let (sender, inputs) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for input in InputReader::new() {
+            if sender.send(input).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut composed = String::new();
+    let mut dialog_after_submit = false;
+    let mut events = vec![format!("{READY_MARKER}")];
+    loop {
+        let elapsed = started.elapsed();
+        let choosing = dialog_after_submit || elapsed < dialog_until;
+        let _ = write!(out, "\x1b[H\x1b[2J");
+        for event in events.drain(..) {
+            let _ = writeln!(out, "{event}");
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(INPUT_BOX_LOG_FILE)
+            {
+                let _ = writeln!(log, "{event}");
+            }
+        }
+        if choosing {
+            let _ = writeln!(
+                out,
+                "{}",
+                render_dialog("Do you want to proceed?", &["1. Yes", "2. No"], 0)
+            );
+        } else if elapsed < boot_until {
+            let _ = writeln!(out, "starting");
+        } else {
+            let chars: Vec<char> = composed.chars().collect();
+            let rows: Vec<String> = chars
+                .split(|ch| *ch == '\n')
+                .flat_map(|line| {
+                    if line.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        line.chunks(30).map(String::from_iter).collect()
+                    }
+                })
+                .collect();
+            let _ = writeln!(out, "{INPUT_BOX_RULE}");
+            let _ = writeln!(out, "❯ {}", rows.join("\n  "));
+            let _ = writeln!(out, "{INPUT_BOX_RULE}");
+            let _ = writeln!(out, "  ? for shortcuts");
+        }
+        let _ = out.flush();
+
+        let next_change = [dialog_until, boot_until]
+            .into_iter()
+            .filter(|until| *until > elapsed)
+            .min()
+            .map(|until| until - elapsed);
+        let input = match next_change {
+            Some(wait) => match inputs.recv_timeout(wait) {
+                Ok(input) => Some(input),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            },
+            None => match inputs.recv() {
+                Ok(input) => Some(input),
+                Err(_) => return,
+            },
+        };
+        let Some(input) = input else { continue };
+        let elapsed = started.elapsed();
+        let choosing = dialog_after_submit || elapsed < dialog_until;
+        match input {
+            Input::PasteEnd { tail, .. } if choosing => {
+                events.push(format!("{BOX_EVENT_PREFIX}paste-in-dialog {tail}"));
+            }
+            Input::PasteEnd { tail, .. } => composed.push_str(&tail),
+            Input::ClearLine => composed.clear(),
+            Input::Line(_) if choosing => {
+                events.push(format!("{BOX_EVENT_PREFIX}enter-in-dialog"));
+            }
+            Input::Line(_) if elapsed < boot_until => {
+                events.push(format!("{BOX_EVENT_PREFIX}enter-dropped"));
+            }
+            Input::Line(_) if swallow > 0 => {
+                swallow -= 1;
+                events.push(format!("{BOX_EVENT_PREFIX}enter-ignored"));
+            }
+            Input::Line(typed) => {
+                let line = if composed.is_empty() {
+                    typed
+                } else {
+                    std::mem::take(&mut composed)
+                };
+                events.push(format!("{BOX_EVENT_PREFIX}enter-accepted"));
+                events.push(format!("{RECEIVED_PREFIX}{line}"));
+                match then.take().as_deref() {
+                    Some("other") => composed = "別の人が打ち始めた文".to_string(),
+                    Some("dialog") => dialog_after_submit = true,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
     }
 }
 

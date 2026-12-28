@@ -3273,6 +3273,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "あるカードの指示が起動を待っているときも、別のカードの指示はすぐ通り、同じカードの指示は届いた順に送る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/send_queue.rs", name = "起動を待つ間も別のカードの指示は通り_同じカードの指示は順に届く" },
+  { file = "server/crates/core/tests/two_process.rs", name = "起動を待つ間の指示はpc側でも届いた順に送る" },
+]
+breaks_when = "server-core/src/ws.rs の SendInput を読む側でそのまま待つ形へ戻すと、send_queue が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "いまの行の印（❯）が2つある画面（/memory）を開いたとき、灰色でない方をいまの行と読み、どの行も押して動かせる"
 gate        = "unit"
 tests       = [
@@ -4882,6 +4893,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "確定の後も送った文が端末の入力欄に残っているときは確定を押し直し、上限まで残れば送れなかったと返し、選ぶ画面や別の文があるときは押さない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "入力欄に文が残れば確定を押し直し_送れたら止める" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "選ぶ画面が出ている間と別の文がある時は押さない" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "押し直しても残れば送れなかったと返す" },
+]
+breaks_when = "session/mod.rs を確定を1回書くだけの元の書き方へ戻すと、押し直すテストが落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "確認が同時に何件か届いたときは、捨てずに届いた順に並べ、1件ずつ答えられる"
 gate        = "unit"
 tests       = [
@@ -5456,6 +5479,17 @@ verified    = false
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "起こした直後で端末の入力欄がまだ出ていないときに送った指示は、欄が出るまで待ってから書き、上限まで出ないときは書かずに断る"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "入力欄が出る前に送ると出るまで待って1回だけ送る" },
+  { file = "server/crates/session-host-core/tests/session_submit.rs", name = "上限まで入力欄が出なければ書かずに断る" },
+]
+breaks_when = "session/mod.rs を入力欄を待たない元の書き方へ戻すと、出る前に送るテストが落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送ったばかりの吹き出しやまだ読まれていない待ちが末尾にある間に、その上へ続きが入ったとき、末尾を見ていたなら末尾のまま追い、上を読んでいるなら位置を動かさない"
 gate        = "e2e"
 tests       = [
@@ -5551,7 +5585,21 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "送信を押したとき、記録を待たずに会話の末尾へ未読の吹き出しが出て、本物の発言や待ちが届いた場合は二重にも空きにもならずに入れ替わる。つなぎ直しで前の同じ文を読み直しても消えず、断り・取り消し・終了では消え、60 秒届かない場合は入力欄へ戻す道が出る"
+behavior    = "送信が断られたとき、時間がたっていても、続けて送った後でも、断られた文と画像だけが打ち始めた文の後ろへ1回だけ戻り、モデルの切り替えなど別の操作の断りでは戻らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "起動を待った末に断られた文は、時間がたっていても、打ち始めた文の後ろへ戻る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "続けて送ったうち先の文が断られたら、先の文だけを戻し、後の吹き出しは残す" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "入力欄が2つある画面でも、断られた文は1回だけ戻る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "別の操作の断り（モデルの切り替えなど）では、送った文を戻さない" },
+  { file = "web/src/components/Composer/Composer.test.tsx", name = "押したあとに打ち直していたら、打った文を残して、その後ろへつなぐ" },
+]
+breaks_when = "Composer.tsx の「断りで戻す」で、いちばん古い控えを見ず、断りの種類も見ずに、最後に送った文だけを戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送信を押したとき、記録を待たずに会話の末尾へ未読の吹き出しが出て、本物の発言や待ちが届いた場合は二重にも空きにもならずに入れ替わる。つなぎ直しで前の同じ文を読み直しても消えず、断り・取り消し・終了では消え、100 秒届かない場合は入力欄へ戻す道が出る"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "末尾に未読の行が出て、本物の発言が届くと同じ反映で1つになる" },
@@ -5561,7 +5609,7 @@ tests       = [
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "つなぎ直して前の同じ文を読み直しても消えない" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送信の断りで消える" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送った直後の ↑ と、セッションの終了で消える" },
-  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "60秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "100秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "組み込みの `/…` と `!` の行には出さず、スキルの `/…` には出す" },
 ]
 breaks_when = "stores/transcript.ts の flatten の末尾で控えの行を足す行（sentEchoesOf の for）を外すと、行の並びを見る試験が落ちる"

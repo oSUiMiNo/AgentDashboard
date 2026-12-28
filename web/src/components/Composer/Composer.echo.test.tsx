@@ -139,6 +139,53 @@ describe('押した瞬間の吹き出し', () => {
     expect(欄().value).toBe('断られる')
   })
 
+  it('起動を待った末に断られた文は、時間がたっていても、打ち始めた文の後ろへ戻る', async () => {
+    vi.useFakeTimers()
+    置く()
+    送る('起動中に送った文')
+    await act(async () => void vi.advanceTimersByTime(90_000))
+    fireEvent.change(欄(), { target: { value: '次の文' } })
+    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+    expect(欄().value).toBe('次の文\n起動中に送った文')
+  })
+
+  it('続けて送ったうち先の文が断られたら、先の文だけを戻し、後の吹き出しは残す', async () => {
+    vi.useFakeTimers()
+    置く()
+    送る('先の文')
+    await act(async () => void vi.advanceTimersByTime(80_000))
+    送る('後の文')
+    await act(async () => void vi.advanceTimersByTime(10_000))
+    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    expect(sentEchoesOf(CARD).map((echo) => echo.plain)).toEqual(['後の文'])
+    expect(欄().value).toBe('先の文')
+    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+    expect(欄().value).toBe('先の文\n後の文')
+  })
+
+  it('入力欄が2つある画面でも、断られた文は1回だけ戻る', async () => {
+    vi.useFakeTimers()
+    置く()
+    const もう1つ = render(<Composer cardId={CARD} status={{ kind: 'idle' } as never} host="local" />)
+    fireEvent.change(もう1つ.getAllByTestId('composer-input')[0]!, { target: { value: '一度だけ' } })
+    fireEvent.submit(もう1つ.getAllByTestId('composer')[0]!)
+    await act(async () => void vi.advanceTimersByTime(90_000))
+    act(() => setCardError(CARD, '起動がまだ終わっていません', 'send_input'))
+    const values = screen.getAllByTestId<HTMLTextAreaElement>('composer-input').map((one) => one.value)
+    expect(values.filter((value) => value === '一度だけ')).toHaveLength(1)
+    expect(sentEchoesOf(CARD)).toHaveLength(0)
+  })
+
+  it('別の操作の断り（モデルの切り替えなど）では、送った文を戻さない', () => {
+    置く()
+    送る('届いている文')
+    act(() => setCardError(CARD, 'モデルを切り替えられません', 'model'))
+    expect(sentEchoesOf(CARD)).toHaveLength(1)
+    expect(欄().value).toBe('')
+  })
+
   it('送った直後の ↑ と、セッションの終了で消える', () => {
     vi.spyOn(terminalBridge, 'sendTerminalKey').mockReturnValue(true)
     const 画面 = 置く()
@@ -151,7 +198,7 @@ describe('押した瞬間の吹き出し', () => {
     expect(sentEchoesOf(CARD)).toHaveLength(0)
   })
 
-  it('60秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る', async () => {
+  it('100秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る', async () => {
     vi.spyOn(hostfs, 'uploadAttachment').mockResolvedValue({ path: '/state/x.png', media_type: 'image/png', bytes: 8 })
     置く()
     await 選ぶ()

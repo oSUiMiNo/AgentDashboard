@@ -6,7 +6,8 @@ import type { CardId, NodeId, QueuedImage, TreeNode } from '@/lib/protocol'
 import { sameSentText } from '@/lib/sentText'
 
 export const SENT_ECHO_PREFIX = '#sent-echo:'
-export const SENT_ECHO_STALE_MS = 60_000
+/** 起動を待って送る上限（サーバーの `input_box_wait_ms`。既定90秒）より後にする */
+export const SENT_ECHO_STALE_MS = 100_000
 
 export interface SentEchoInit {
   cardId: CardId

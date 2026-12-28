@@ -84,7 +84,11 @@ fn words_of(text: &str) -> String {
     let mut words = String::with_capacity(text.len());
     while let Some(at) = rest.find("[Image #") {
         let (before, mark) = rest.split_at(at);
-        words.extend(before.chars().filter(|ch| !ch.is_whitespace() && *ch != '\u{1b}'));
+        words.extend(
+            before
+                .chars()
+                .filter(|ch| !ch.is_whitespace() && *ch != '\u{1b}'),
+        );
         let body = &mark["[Image #".len()..];
         let digits = body.chars().take_while(char::is_ascii_digit).count();
         if digits > 0 && body[digits..].starts_with(']') {
@@ -94,7 +98,10 @@ fn words_of(text: &str) -> String {
             rest = body;
         }
     }
-    words.extend(rest.chars().filter(|ch| !ch.is_whitespace() && *ch != '\u{1b}'));
+    words.extend(
+        rest.chars()
+            .filter(|ch| !ch.is_whitespace() && *ch != '\u{1b}'),
+    );
     words
 }
 
@@ -107,10 +114,17 @@ fn without_paste_marks(text: &str) -> String {
 }
 
 fn is_paste_mark(line: &str) -> bool {
-    let Some(tag) = line.strip_prefix('<').and_then(|rest| rest.strip_suffix('>')) else {
+    let Some(tag) = line
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+    else {
         return false;
     };
-    let Some(rest) = tag.strip_prefix('/').unwrap_or(tag).strip_prefix("pasted_content") else {
+    let Some(rest) = tag
+        .strip_prefix('/')
+        .unwrap_or(tag)
+        .strip_prefix("pasted_content")
+    else {
         return false;
     };
     rest.is_empty()

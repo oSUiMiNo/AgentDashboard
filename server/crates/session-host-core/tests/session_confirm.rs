@@ -71,23 +71,25 @@ async fn 描いている最中に頼んでも最終的に届く() {
     watcher.wait_for(fake_claude::DUMP_END_MARKER).await;
 }
 
-/// 普通の送信は**確かめない**（§3-7-3）。
+/// 普通の送信は**書く前に静けさや echo を待たない**（§3-7-3）。
 ///
-/// **人が押した送信の振る舞いを変えていないこと**を固定する。届かなければ画面を見て
-/// いる本人が気づくので、機械が確かめる意味が薄く、本文が自由な文字列なので照合も揺れる。
+/// 見るのは確定が端末へ届くまで。確定の後の入力欄の見届けは、呼び出しが返る前に行う。
 #[tokio::test]
 async fn 普通の送信は確かめずにそのまま送る() {
     let manager = common::manager();
     let (session, mut watcher) = common::start_session(&manager).await;
 
     let 始め = std::time::Instant::now();
-    session
-        .send_instruction("dump")
-        .await
-        .expect("そのまま送れること");
-    let かかった = 始め.elapsed();
-
+    let 送る = tokio::spawn({
+        let session = session.clone();
+        async move { session.send_instruction("dump").await }
+    });
     watcher.wait_for(fake_claude::DUMP_END_MARKER).await;
+    let かかった = 始め.elapsed();
+    送る
+        .await
+        .expect("送信が落ちないこと")
+        .expect("そのまま送れること");
 
     // **静けさ（400ms）も echo の待ち（刻み 100ms）も挟んでいないこと。**
     // 挟んでいれば、人が押すたびにその時間だけ待たされる

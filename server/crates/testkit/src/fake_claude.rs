@@ -193,6 +193,12 @@ pub fn render_dialog(header: &str, options: &[&str], selected: usize) -> String 
 /// 受諾の選択肢が選ばれたことを示すマーカー。
 pub const BYPASS_ACCEPTED_MARKER: &str = "[fake-claude] bypass-accepted";
 
+pub const INPUT_BOX_RULE: &str = "────────────────────";
+
+pub const INPUT_BOX_MARKER_FILE: &str = ".fake-claude-box";
+pub const INPUT_BOX_LOG_FILE: &str = ".fake-claude-box.log";
+pub const BOX_EVENT_PREFIX: &str = "[fake-claude] box: ";
+
 /// モードの正規値からフッタの語句を引く。
 pub fn footer_for(mode: &str) -> &'static str {
     FOOTER_LABELS

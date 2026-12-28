@@ -63,6 +63,7 @@ note() {
   printf '%s\n' "$1" >>"$keys"
   if ((open)); then draw; fi
 }
+printf '────────────────────\r\n❯ \r\n────────────────────\r\n'
 echo "[fake-claude] ready"
 while IFS= read -rsn1 -d '' ch; do
   if [[ $ch == $'\033' ]]; then
@@ -286,8 +287,15 @@ fn 押したキー(relay: &ScreenRelay) -> Vec<String> {
 async fn 指示の直後は見回りを待たずに配り_範囲はダイアログだけで飾りが付く() {
     let mut 画面 = 起こす("open").await;
     let 始め = Instant::now();
-    let relay = 画面.開く("/model").await;
+    let 送る = tokio::spawn({
+        let session = 画面.session.clone();
+        async move { session.send_instruction("/model").await }
+    });
+    let relay = 画面
+        .待つ(|relay| !relay.fading && relay.text.contains("Select model"))
+        .await;
     let かかった = 始め.elapsed();
+    送る.await.expect("送信が落ちないこと").expect("送れる");
     eprintln!("指示から配るまで: {かかった:?}");
     assert!(かかった < Duration::from_millis(700), "★遅い: {かかった:?}");
 
