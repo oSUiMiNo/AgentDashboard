@@ -180,6 +180,7 @@ async function 承認待ちにする(page: Page, tile: Locator): Promise<void> {
   await openSession(page, tile)
   await fireHook(page, 'Notification', '{"notification_type":"permission_prompt"}')
   await page.goto('/')
+  await カードを全部出す(page, REORDER_CARDS)
 }
 
 /** 1フレーム待つ。`mouse.move` を束ねさせないため */
