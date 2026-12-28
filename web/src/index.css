@@ -1156,10 +1156,11 @@
   1つだけ**で、形も幅も角の丸みも動かさない——動かすと、読まれた瞬間に同じ文の見た目が
   変わってしまう。
 
-  **青を「灰色側へ寄せる」を、彩度だけで書く。** 別の色を持ち込まず、`--bubble-blue` から
-  **彩度（`c`）を 0.3倍に落として**作る。明度（`l`）と色相（`h`）は動かさないので、
+  **地は暗い青**（2026-12-29・利用者の指定「読み込まれる前のメッセージの背景色は暗い青に
+  変更」。前は彩度だけを 0.3倍に落とした灰色寄り）。別の色を持ち込まず、`--bubble-blue` の
+  **明るさと鮮やかさを同じ 0.78倍**にして作る（`#0a2449` になる）。
 
-  - **文字とのコントラストが変わらない**（床＝比 4.5 を割らない。§34.5 の抑制のしすぎに落ちない）
+  - **文字とのコントラストは上がる**（10.5 → 13.6）
   - **青を動かせば、待機中も同じだけ動く**（値を2箇所に書かないための形）
 
   **`--bubble-ground` そのものを差し替える。** 本体・中の囲みコード／表／引用は
@@ -1170,7 +1171,7 @@
   「あとに書いたほうが勝つ」に頼ることになり、規則を並べ替えた人が黙って壊せる。
 */
 .speech-bubble.speech-bubble-queued {
-  --bubble-ground: oklch(from var(--bubble-blue) l calc(c * 0.3) h);
+  --bubble-ground: oklch(from var(--bubble-blue) calc(l * 0.78) calc(c * 0.78) h);
 }
 
 /*
@@ -1193,7 +1194,7 @@
   2度踏んでいる）。
 */
 .speech-bubble.speech-bubble-cancelled {
-  --bubble-ground: oklch(from var(--bubble-blue) l calc(c * 0.3) h);
+  --bubble-ground: oklch(from var(--bubble-blue) calc(l * 0.78) calc(c * 0.78) h);
 }
 
 .speech-bubble-cancelled [data-testid='row-body'] {

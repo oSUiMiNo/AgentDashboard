@@ -882,7 +882,7 @@ function RowBody({
     //
     // **待ちであることは、器の地の色だけで言う**——[`MarkdownBody`] が
     // `speech-bubble-queued` を足し、`index.css` が `--bubble-ground` を青から
-    // 灰色側へ寄せた値へ差し替える。**派生元を差し替える形にしてある**ので、
+    // 作った暗い青へ差し替える。**派生元を差し替える形にしてある**ので、
     // 吹き出しの中の囲みコード・表・引用も自動で付いてくる（要件1-3）
     case 'queued_message':
     case 'assistant_text': {
@@ -1174,21 +1174,21 @@ function MarkdownBody({
   // **判断は `messageOrigin.ts` の純関数が持つ。** ここで `?? 'unmarked'` を書かない
   // ——既定への倒し込みが2箇所になる（設計§2-5）
   //
-  // **待ちより先に決める。** 待ちの灰色は機械の地を上書きしうるので、順序が要る（下記）
+  // **待ちより先に決める。** 待ちの地の色は機械の地を上書きしうるので、順序が要る（下記）
   const machine = isMachine(row.node)
   const answered = row.node.kind === 'user_message' && machineShapeOf(row.node.text) === 'local_command_stdout'
   const label = !machine ? '' : answered ? 'コマンドの結果' : originLabel(originOf(row.node))
   const reporter = row.node.kind === 'user_message' ? handbackAgentOf(row.node.text) : null
 
-  // **待ちの灰色は、人の行にだけ当てる**（設計§17-4）。
+  // **待ちの地の色は、人の行にだけ当てる**（設計§17-4）。
   //
   // あれは**青から作った色**で（`index.css` の「青を動かせば待機中も付いてくる」）、
-  // 機械の地を上書きすると**種別ごとの色が消えて灰色に戻る**。特異度でも
+  // 機械の地を上書きすると**種別ごとの色が消える**。特異度でも
   // `.speech-bubble.speech-bubble-queued` (0,2,0) が `.speech-bubble-machine` (0,1,0)
-  // に勝つので、**待ちの多数派である「差し込まれた文」が丸ごと灰色になっていた**。
+  // に勝つので、**待ちの多数派である「差し込まれた文」が丸ごと待ちの色になっていた**。
   //
   // **機械の行から失うものは無い。** 待ちであることは名乗りの行が既に言っており、
-  // 灰色は「人が送ったがまだ読まれていない」を表すために作った色である
+  // この色は「人が送ったがまだ読まれていない」を表すために作ったものである
   const queuedClass = queued && !machine ? ' speech-bubble-queued' : ''
 
   // 読まれる前に取り消された発言（設計§15）。**地は「待ち」と同じ**——どちらも

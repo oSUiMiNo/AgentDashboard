@@ -238,7 +238,7 @@ describe('読まれる前の取り消し（§15-2）', () => {
     */
     const 地 = /\.speech-bubble\.speech-bubble-cancelled \{([\s\S]*?)\n\}/.exec(INDEX)
     expect(地, '取り消しの地の規則が見つからない').not.toBeNull()
-    expect(地![1]).toContain('calc(c * 0.3)')
+    expect(地![1]).toContain('var(--bubble-blue)')
     const 待ち = /\.speech-bubble\.speech-bubble-queued \{([\s\S]*?)\n\}/.exec(INDEX)
     expect(地![1].trim(), '待ちと同じ地であること').toBe(待ち![1].trim())
   })

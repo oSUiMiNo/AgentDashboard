@@ -1715,9 +1715,9 @@ test('待っている指示が出て、読まれると消える', async ({ page 
   // **何が待っているのかが読めること**（設計§7-3 の床）
   await expect(page.getByText('あとで直して').first()).toBeVisible(届くまで)
 
-  // **地の色は、吹き出しの青を灰色側へ寄せたもの**（設計§7-2・要件1-3）。
+  // **地の色は、吹き出しの青を暗くしたもの**（2026-12-29 の利用者の指定「暗い青に変更」）。
   // `oklch(from …)` の派生は jsdom が解けないので、**実物のブラウザで測るのはここだけ**。
-  // 明度は動かさず彩度だけを落とすので、**文字とのコントラストの床は割れない**
+  // 暗くする向きなので、**文字とのコントラストの床は割れない**
   const 地 = await page.evaluate(() => {
     const 器 = document.querySelector(
       '[data-kind="queued_message"] [data-testid="user-bubble"]',
@@ -1753,10 +1753,10 @@ test('待っている指示が出て、読まれると消える', async ({ page 
     }
   })
   expect(地, '待機中の吹き出しの地が読めない').not.toBeNull()
-  // **青のままではない**（灰色側へ寄っている）
-  expect(地!.待ちの彩度).toBeLessThan(地!.青の彩度)
-  // **明度は動かしていない**（床＝文字とのコントラストを守るため）
-  expect(Math.abs(地!.待ちの明度 - 地!.青の明度)).toBeLessThan(0.06)
+  // **読まれた後の青より暗い**（見分けが付く差）
+  expect(地!.待ちの明度).toBeLessThan(地!.青の明度 * 0.85)
+  // **灰色ではなく青**（青の成分がいちばん強く、開きが残っている）
+  expect(地!.待ちの彩度).toBeGreaterThan(地!.青の彩度 * 0.6)
 
   // 読まれた（待ち行列から出た）
   await showTerminal(page)

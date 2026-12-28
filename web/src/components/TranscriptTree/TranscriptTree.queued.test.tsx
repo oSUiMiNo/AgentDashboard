@@ -184,6 +184,13 @@ describe('地の色は、青から作る（要件1-3）', () => {
     expect(規則![1]).toContain('var(--bubble-blue)')
   })
 
+  it('待機中の地は、読まれた後の青より暗い青で、灰色には寄せない', () => {
+    const 倍 = /calc\(l \* ([\d.]+)\) calc\(c \* ([\d.]+)\) h\)/.exec(規則![1])
+    expect(倍, '明るさと鮮やかさを、青からの倍率で書いていない').not.toBeNull()
+    expect(Number(倍![1])).toBeLessThanOrEqual(0.85)
+    expect(Number(倍![2])).toBeGreaterThanOrEqual(0.7)
+  })
+
   it('別の色を持ち込んでいない', () => {
     // 色の値（`#rrggbb` ／ `rgb()` ／ 色名）を書いた時点で、青を動かしても付いてこなくなる
     expect(規則![1]).not.toMatch(/#[0-9a-f]{3,8}\b/i)
@@ -279,7 +286,7 @@ describe('読まれたら消える（要件1-6）', () => {
     // そのうち1件だけが読まれる状態が普通に起きる。
     //
     // - 読まれた1件は**青い吹き出し**になって自然な位置へ出る
-    // - 残り2件は**灰色寄りのまま最下部**に居続ける
+    // - 残り2件は**暗い青のまま最下部**に居続ける
     // - 順序は入れ替わらない
     置く(待ち('A', false, 'q0'), 待ち('B', false, 'q1'), 待ち('C', false, 'q2'))
     await waitFor(() => expect(待ちの行()).toHaveLength(3))
@@ -359,9 +366,9 @@ describe('続いたときは数で言う（要件1-7）', () => {
  *
  * # なぜ画面まで通すのか
  *
- * 判定を直すだけでは足りない。**待ちの灰色は青から作った色**で、特異度でも
+ * 判定を直すだけでは足りない。**待ちの地は青から作った色**で、特異度でも
  * `.speech-bubble.speech-bubble-queued` (0,2,0) が `.speech-bubble-machine` (0,1,0)
- * に勝つので、**クラスが両方付くと種別ごとの色が灰色へ戻る**。
+ * に勝つので、**クラスが両方付くと種別ごとの色が消える**。
  * 純関数だけ見ていると、そこが緑のまま抜ける。
  */
 describe('機械が積んだ待ち（設計§16）', () => {
@@ -376,7 +383,7 @@ describe('機械が積んだ待ち（設計§16）', () => {
     expect(吹き出し.parentElement?.className).not.toContain('justify-end')
   })
 
-  it('待ちの灰色は付かない（機械の地を上書きするため）', async () => {
+  it('待ちの地の色は付かない（機械の地を上書きするため）', async () => {
     置く(待ち(通知))
     const 吹き出し = await screen.findByTestId('user-bubble')
     expect(吹き出し.classList.contains('speech-bubble-queued')).toBe(false)
@@ -394,7 +401,7 @@ describe('機械が積んだ待ち（設計§16）', () => {
     expect(待ちの行()[0].textContent).not.toContain('<task-notification>')
   })
 
-  it('【落とせない】人が積んだ待ちは、右のまま・灰色のまま', async () => {
+  it('【落とせない】人が積んだ待ちは、右のまま・待ちの色のまま', async () => {
     置く(待ち('作業中に送った追加の指示です'))
     const 吹き出し = await screen.findByTestId('user-bubble')
     expect(吹き出し.classList.contains('speech-bubble-machine')).toBe(false)
