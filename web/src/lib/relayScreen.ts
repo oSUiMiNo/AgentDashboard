@@ -86,6 +86,7 @@ const ENDING_VERBS = new Set(['confirm', 'save', 'select', 'resume', 'submit', '
 const HEADED = /^↓\s+to\s+navigate\b/iu
 const ENTRY = /^\s*>(?:\s|$)/u
 export const CHECKED = /^\[[✔x×]\]\s+/u
+export const TASK_MARK = /^[●✔✘✗×]\s+/u
 export const UNCHECKED = /^\[ \]\s+/u
 const ROW_MARK = /^(?:\p{S}|\[(?:[ ✔x×]|[^\]\s][^\]]+)\])\s/u
 

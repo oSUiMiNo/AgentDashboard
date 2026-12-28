@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import { DiffSurface, type DiffLine } from '@/components/DecisionCard/CodeSurface'
 import { RunningRing } from '@/components/ui/RunningRing'
 import type { RelaySpan } from '@/lib/protocol'
-import { CHECKED, spansOfLine, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
+import { CHECKED, spansOfLine, TASK_MARK, UNCHECKED, type ParsedRelay, type RelayBlock } from '@/lib/relayScreen'
 import { RelayNotes, RelayPairs, RelayQr, RelayScreenText, RelayTaskDetail, isPlainText, pairsOf, qrOf } from './RelayScreenText'
 import {
   isSettings,
@@ -36,7 +36,6 @@ const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
 const RUNNING = /\S\s{2,}running(?= · |$)/u
 const TASK = /\S\s{2,}(?:running|completed|done|failed|killed|stopped)(?= · |$)/u
-const TASK_MARK = /^[●✔✘✗✖]\s+/u
 const COLUMNS = /\S\s{2,}\S/u
 
 function textStartOf(line: string): number {
