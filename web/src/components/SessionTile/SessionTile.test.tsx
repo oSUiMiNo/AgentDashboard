@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { clearSelection, getSelection } from '@/stores/selection'
@@ -263,6 +264,7 @@ describe('SessionTile', () => {
     expect(screen.getByTestId('subagent-badge')).toHaveTextContent(
       'サブエージェント 2',
     )
+    expect(within(screen.getByTestId('subagent-badge')).getByTestId('running-ring')).toBeInTheDocument()
   })
 
   it('直前の応答は、常時は出さない', () => {

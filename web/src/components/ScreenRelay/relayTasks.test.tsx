@@ -21,6 +21,13 @@ it('裏で動いている作業の一覧は、端末の英語を残さず、止�
   expect(within(card).getByRole('button', { name: /止める/u })).toBeInTheDocument()
 })
 
+it('裏で動いている作業の行だけに、回る輪を付ける', () => {
+  const card = cardOf('tasks-running')
+  const moving = [...card.querySelectorAll('.relay-line')].filter((row) => row.querySelector('.running-ring'))
+  expect(moving.map((row) => row.querySelector('.relay-cell')?.textContent)).toEqual(['sleep 60', 'sleep 20 を流す係'])
+  expect(card.querySelectorAll('.running-ring')).toHaveLength(2)
+})
+
 it('作業を1つ開いた窓は、項目と値に分け、一覧へ戻るボタンを出す', () => {
   const card = cardOf('tasks-detail')
   expect([...card.querySelectorAll('dt')].map((name) => name.textContent)).toEqual(['いまの状態', '動いている時間', 'コマンド'])
