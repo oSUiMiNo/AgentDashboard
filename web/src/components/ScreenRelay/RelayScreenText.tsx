@@ -127,7 +127,7 @@ export function RelayNotes({
   return (
     <div data-testid="relay-notes" className="decision-plane relay-notes">
       {filled.map((at) => (
-        <p key={at} data-spaced={at > start && screen.lines[at - 1].trim() === ''}>
+        <p key={at} data-spaced={at > filled[0] && screen.lines[at - 1].trim() === ''}>
           {words(at) ?? (
             <Spans screen={screen} styled={styled} at={at} from={screen.lines[at].length - screen.lines[at].trimStart().length} />
           )}

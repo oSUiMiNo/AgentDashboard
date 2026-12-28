@@ -19,6 +19,7 @@ it('裏で動いている作業の一覧は、端末の英語を残さず、止�
   expect(card).toHaveTextContent('動いている作業 2件')
   expect(card.textContent).not.toMatch(/background tasks|Shells|Background agents|running|stop/u)
   expect(within(card).getByRole('button', { name: /止める/u })).toBeInTheDocument()
+  expect(card).toHaveTextContent('動いています · Haiku 5.5 xhigh')
 })
 
 it('裏で動いている作業の行だけに、回る輪を付ける', () => {
@@ -28,9 +29,12 @@ it('裏で動いている作業の行だけに、回る輪を付ける', () => {
   expect(card.querySelectorAll('.running-ring')).toHaveLength(2)
 })
 
-it('作業を1つ開いた窓は、項目と値に分け、一覧へ戻るボタンを出す', () => {
+it('作業を1つ開いた窓は、項目と値に分け、「閉じる」の下に一覧へ戻るボタンを出す', () => {
   const card = cardOf('tasks-detail')
   expect([...card.querySelectorAll('dt')].map((name) => name.textContent)).toEqual(['いまの状態', '動いている時間', 'コマンド'])
   expect(card.textContent).not.toMatch(/Output|No output yet|enter\/space/u)
-  expect(within(card).getByRole('button', { name: /戻る/u })).toBeInTheDocument()
+  expect([...card.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['動いています', '21秒', 'sleep 60'])
+  expect(card.textContent?.match(/コマンド/gu)).toHaveLength(1)
+  const buttons = within(card).getAllByRole('button').map((button) => button.querySelector('span')?.textContent ?? '')
+  expect(buttons.filter((name) => /閉じる|戻る|止める/u.test(name))).toEqual(['閉じる', '戻る', '止める'])
 })

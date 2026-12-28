@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { Glyph } from '@/components/DecisionCard/icons'
 import { useKeyboardInUse } from '@/lib/dockKeys'
 import { useCoarsePointer } from '@/lib/pointer'
 import type { RelayKeyName } from '@/lib/protocol'
@@ -139,6 +140,24 @@ export function RelayControls({
           ))}
         </div>
       )}
+      {close && (
+        <KeyFace
+          relayKey={close.key}
+          name={`${close.label}（${close.keyLabel}キー）`}
+          disabled={disabled}
+          onKey={onKey}
+          tone="plain"
+          className="decision-btn"
+        >
+          <Glyph name="no" width={2.6} />
+          <span className="decision-btn-label">{close.label}</span>
+          {keyboard && (
+            <span aria-hidden className="decision-kbds">
+              <kbd className="decision-kbd">{close.keyLabel}</kbd>
+            </span>
+          )}
+        </KeyFace>
+      )}
       {(chips.length > 0 || movement.length > 0) && (
         <div ref={row} data-testid={testId} className="relay-actions">
           {shown.map((action) => {
@@ -180,23 +199,6 @@ export function RelayControls({
             </span>
           )}
         </div>
-      )}
-      {close && (
-        <KeyFace
-          relayKey={close.key}
-          name={`${close.label}（${close.keyLabel}キー）`}
-          disabled={disabled}
-          onKey={onKey}
-          tone="plain"
-          className="decision-btn"
-        >
-          <span className="decision-btn-label">{close.label}</span>
-          {keyboard && (
-            <span aria-hidden className="decision-kbds">
-              <kbd className="decision-kbd">{close.keyLabel}</kbd>
-            </span>
-          )}
-        </KeyFace>
       )}
     </>
   )

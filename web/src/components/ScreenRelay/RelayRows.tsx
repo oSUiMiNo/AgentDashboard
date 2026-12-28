@@ -24,6 +24,7 @@ const RULE = /[─━▔▁╌]{3,}/gu
 const SEARCH_HINT = /^(type to search|Search\b.*…)$/iu
 const DIFF_ROW = /^\s*(\d+)(?:\s([ +-])(.*))?$/u
 
+const RUNNING = /\S\s{2,}running(?= · |$)/u
 const COLUMNS = /\S\s{2,}\S/u
 
 function textStartOf(line: string): number {
@@ -72,10 +73,10 @@ function cellsOf(line: string): [Label, Label] {
   const [name, ...rest] = text.split(/\s{2,}/u)
   const earlier = /^Earlier in this session \((\d+)\)$/u.exec(name)
   if (earlier) return [{ name: 'この会話の前の作業', badge: earlier[1] }, { name: '' }]
-  return [labelOf(wordsOf(name)), labelOf(rest.map(valueWordsOf).join(' '))]
+  const values = RUNNING.test(line.trimEnd()) ? rest.map((value) => value.replace(/ \((\w+)\)$/u, ' $1')) : rest
+  return [labelOf(wordsOf(name)), labelOf(values.map(valueWordsOf).join(' '))]
 }
 
-const RUNNING = /\S\s{2,}running(?= · |$)/u
 const SERVER = /^([\u2718\u2714\u25EF\u26A0])\s+(.*)$/u
 
 function serverOf(glyph: string, value: string): { state: 'up' | 'down' | 'signin' | 'own'; words: string } {
@@ -333,6 +334,10 @@ function leadOf(lines: readonly string[]): number {
   return pairsOf(lines.slice(blank + 1)) === null ? 0 : blank + 1
 }
 
+function kindOnly(lines: readonly string[]): boolean {
+  return lines.every((line) => /^(?:shell)?$/u.test(line.trim()))
+}
+
 export function RelayBlocks({
   blocks,
   screen,
@@ -371,7 +376,7 @@ export function RelayBlocks({
       const from = block.start + lead
       return (
         <Fragment key={index}>
-          {lead > 0 && <RelayNotes screen={screen} styled={styled} start={block.start} end={from} />}
+          {lead > 0 && !kindOnly(lines.slice(0, lead)) && <RelayNotes screen={screen} styled={styled} start={block.start} end={from} />}
           <RelayPairs pairs={table.pairs} screen={screen} styled={styled} start={from} />
           <RelayNotes screen={screen} styled={styled} start={from + table.rest} end={block.end} />
         </Fragment>

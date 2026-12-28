@@ -216,6 +216,9 @@ const PATTERNS: [RegExp, string][] = [
   [/^(?:completed|done)\b/u, '終わりました'],
   [/^failed\b/u, '失敗しました'],
   [/^(?:killed|stopped)\b/u, '止めました'],
+  [/^(\d+)s$/u, '$1秒'],
+  [/^(\d+)m (\d+)s$/u, '$1分$2秒'],
+  [/^(\d+)h (\d+)m(?: \d+s)?$/u, '$1時間$2分'],
 ]
 
 export function wordsOf(text: string): string {
