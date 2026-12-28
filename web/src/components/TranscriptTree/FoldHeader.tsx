@@ -6,8 +6,9 @@
  * `transcriptFold` の `foldSummaryParts` が持つ——**画面を描かずに機械で
  * 確かめられる判断**なので、部品側で組み立てない。
  *
- * 見た目は既存のまとめ行（`ActivityHeader`）にそろえる。**新しい線・枠・バッジ・
- * 常時光る面を置かない**（`DESIGN.md` §33・§8）。増えた数字は、演出が動かせるよう
+ * 見た目は既存のまとめ行（`ActivityHeader`）にそろえる。**新しい線・枠・バッジを置かない**
+ * （`DESIGN.md` §33・§8）。畳んでいる間も1行のカードに見せる地の面は、行の器の側が敷く
+ * （`index.css` の `[data-fold-card]`）。増えた数字は、演出が動かせるよう
  * `data-fold-count` を付け、写しの受け口は `data-fold-target` に置く（設計§10）。
  */
 
@@ -46,7 +47,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
       className="fold-header py-0.5 text-sm"
     >
       {placeholder ? (
-        <div data-fold-target={row.id} className="text-fold-muted px-1">
+        <div data-fold-target={row.id} className="text-fold-muted px-2">
           作業の記録
         </div>
       ) : (
@@ -55,7 +56,7 @@ export function FoldHeader({ row, onToggle }: { row: FoldRow; onToggle: () => vo
           aria-expanded={row.expanded}
           aria-label={label}
           onClick={onToggle}
-          className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
+          className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left"
         >
           <span data-fold-target={row.id} className="relative flex min-w-0 shrink items-baseline gap-1.5">
             <span className="fold-summary-full text-fold-muted min-w-0 shrink truncate">

@@ -246,6 +246,19 @@ describe('途中の報告を含む畳みを開いたとき', () => {
   ]
   const 面 = () =>
     [...document.querySelectorAll<HTMLElement>('[data-inside-fold]')].map((element) => element.dataset.insideFold)
+  const カード = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-fold-card]')].map((element) => element.dataset.foldCard)
+
+  it('畳んでいる間も1行のカードになり、開くと中の小さい畳みが1段違う色のカードになる', async () => {
+    appendNodes(CARD, 依頼())
+    render(<TranscriptTree cardId={CARD} />)
+    await waitForRows(3)
+    expect(カード()).toEqual(['outer'])
+    await userEvent.click(within(rowsOf('fold')[0]!).getByRole('button'))
+    expect(カード()).toEqual(['inner', 'inner'])
+    await userEvent.click(within(rowsOf('fold')[1]!).getByRole('button'))
+    expect(カード()).toEqual(['inner'])
+  })
 
   it('開くと中が1枚の面で包まれ、終わりのボタンで畳みへ戻る', async () => {
     appendNodes(CARD, 依頼())

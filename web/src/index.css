@@ -2182,8 +2182,50 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 [data-inside-fold] > [data-fold-motion] {
   width: 90%;
 }
+/*
+  畳んでいる間も、開いた時と同じ面に載せた1行のカードにする（2026-12-28、利用者の指定）。
+  面は動く器の側に敷く——行の器へ敷くと、しまう動きで字だけが先に動く。
+*/
+[data-fold-card] > [data-fold-motion] {
+  position: relative;
+  isolation: isolate;
+  padding-block: 0.125rem;
+}
+[data-fold-card]:not([data-inside-fold]) {
+  padding-top: 0.25rem;
+}
+[data-fold-card]:not([data-inside-fold]) > [data-fold-motion] {
+  width: 90%;
+}
+[data-fold-card] > [data-fold-motion]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 0.625rem;
+  background: var(--fold-plane);
+}
+[data-fold-card='inner'] > [data-fold-motion]::before {
+  inset: 0 -0.25rem 0 -0.375rem;
+  background: var(--fold-plane-inner);
+}
+/* 押せる範囲と、乗せたときに明るくなる範囲を、字の行ではなくカード全体にする */
+[data-fold-card] button {
+  position: relative;
+}
+[data-fold-card] button::after {
+  content: '';
+  position: absolute;
+  inset: -0.25rem 0;
+}
+[data-fold-card] button:hover {
+  background: transparent;
+}
+[data-fold-card] > [data-fold-motion]:has(button:hover)::before {
+  background: color-mix(in oklab, var(--fold-plane-inner), white 4%);
+}
 [data-inside-fold='start'] {
-  padding-top: 0.125rem;
+  padding-top: 0.375rem;
 }
 [data-inside-fold='middle'],
 [data-inside-fold='last'] {

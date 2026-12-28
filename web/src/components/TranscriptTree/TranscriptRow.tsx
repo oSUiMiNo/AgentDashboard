@@ -376,7 +376,7 @@ function RewoundHeader({
         data-testid="rewound-toggle"
         aria-expanded={row.expanded}
         onClick={onToggle}
-        className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
+        className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left"
       >
         {/* 記号は他の行と揃えて**テキストの直後**に置く（設計§5-2） */}
         <span aria-hidden className="shrink-0">
@@ -418,7 +418,7 @@ function ActivityHeader({ row, onToggle }: { row: ActivityRow; onToggle: () => v
       <button
         type="button"
         onClick={onToggle}
-        className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-1 text-left"
+        className="hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left"
       >
         <span className="text-fold-muted min-w-0 shrink truncate">
           {[row.waiting, activitySummary(row.counts)].filter(Boolean).join('・')}
@@ -465,7 +465,7 @@ function NodeRowView({
       onClick={onToggle}
       // **押せない見出しは、乗せても明るくしない**（`enabled:`）。開けない行（子の無い思考・
       // 画像など）の見出しは札にすぎず、明るくすると押せるものに見える
-      className={`enabled:hover:bg-muted/40 flex items-start gap-2 rounded px-1 text-left disabled:cursor-default ${beside ? 'shrink-0' : 'w-full'}`}
+      className={`enabled:hover:bg-muted/40 flex items-start gap-2 rounded px-2 text-left disabled:cursor-default ${beside ? 'shrink-0' : 'w-full'}`}
     >
       <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
       {/* **種別名は等幅の札で分ける**（未知のレコード）。
@@ -1301,36 +1301,24 @@ function MarkdownBody({
     // **エラーのときだけ地を持たせる**（設計§14-2）。この器は普段 `--shell-ground` が
     // 透明で、字だけが地の上に浮いている——**赤い字にするだけでは「もう少し目立たせて」に
     // 届かない**ので、器を1段だけ見えるようにする
-    // **エラーのときは、時刻とコピーを吹き出しの外へ出す**（2026-12-07 の要望60
+    // **時刻とコピーは、エラーのときも器の外へ出す**（2026-12-07 の要望60
     // 「他の吹き出しと同様に吹き出しの外に置いて」）。地を持つのはエラーだけなので、
-    // 中へ浮かせると地の上に乗って「別の部品」に見える。吹き出しは残りの幅で折り返す
-    if (error) {
-      return (
-        <div className="flex justify-start">
-          <div
-            className={`body-shell row-shell mt-1 body-shell-error min-w-0 flex-1${fadeClass}`}
-          >
-            {inner}
-          </div>
-          <div className="ml-1 mb-1.5 flex shrink-0 items-center gap-1.5 self-end">
-            <SentAt ts={row.ts} />
-            {copyText !== undefined && <CopyMessageButton text={copyText} />}
-          </div>
-        </div>
-      )
-    }
+    // 中へ浮かせると地の上に乗って「別の部品」に見える
     return (
       <>
         {/* **器は本文だけを包む。** 時刻とコピーを器の中へ入れると、畳んだ本文の帯
             （`--fade-band`）の基準が増えたぶんだけ下へずれ、押す面と「続きを読む」が
             時刻の列に重なる */}
-        <div className={`body-shell row-shell mt-1${fadeClass}`}>{inner}</div>
-        {/* **本文の右下に置く。** 本文の幅を狭めず、最後の行とも重ならない。
+        <div className={`body-shell row-shell mt-1${error ? ' body-shell-error' : ''}${fadeClass}`}>{inner}</div>
+        {/* **本文の左下に置く**（2026-12-28 の利用者の指定）。絵の左端を本文の字の左端にそろえる。
             ボタンを外しても行の高さが変わらないよう、器の高さは `h-5` で固定する */}
         {(copyText !== undefined || formatSentAt(row.ts) !== null) && (
-          <div className="mt-1 flex h-5 items-center justify-end gap-1.5 pr-2">
+          <div
+            data-testid="reply-meta"
+            className={`mt-1 mb-2 flex h-5 items-center gap-1.5 ${error ? 'pl-4' : 'pl-2'}`}
+          >
+            {copyText !== undefined && <CopyMessageButton text={copyText} className="-ml-[3px]" />}
             <SentAt ts={row.ts} />
-            {copyText !== undefined && <CopyMessageButton text={copyText} />}
           </div>
         )}
       </>

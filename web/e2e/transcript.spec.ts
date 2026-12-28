@@ -2414,7 +2414,7 @@ test('吹き出しとアシスタントの本文に送られた時刻が出て�
   }
 })
 
-test('時刻とコピーは、右の吹き出しは左下・左の吹き出しは右下・回答は右下に置かれる', async ({
+test('時刻とコピーは、右の吹き出しは左下・左の吹き出しは右下・回答は左下に置かれる', async ({
   page,
 }) => {
   await startSession(page)
@@ -2511,14 +2511,18 @@ test('時刻とコピーは、右の吹き出しは左下・左の吹き出し�
   const 本文 = await 本文の行.evaluate((row) => {
       const meta = row.querySelector('[data-testid="sent-at"]')!.parentElement!
       const body = row.querySelector('[data-testid="row-body"]')!
-      const 右端 = meta.lastElementChild!.getBoundingClientRect()
+      const 絵 = meta.querySelector('[data-testid="copy-message"] svg')!.getBoundingClientRect()
+      const 時刻 = meta.querySelector('[data-testid="sent-at"]')!.getBoundingClientRect()
+      const 字 = document.createRange()
+      字.selectNodeContents(document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!)
       const m = meta.getBoundingClientRect()
       const b = body.getBoundingClientRect()
       const r = row.getBoundingClientRect()
-      return { 上端の差: m.top - b.bottom, 右端の差: b.right - 右端.right, 下端の差: r.bottom - m.bottom }
+      return { 上端の差: m.top - b.bottom, 左端の差: 絵.left - 字.getBoundingClientRect().left, 時刻まで: 時刻.left - 絵.right, 下端の差: r.bottom - m.bottom }
     })
   expect(本文.上端の差, '回答の本文の下に置かれる').toBeGreaterThanOrEqual(-0.5)
-  expect(Math.abs(本文.右端の差), '回答の本文の右端にそろう').toBeLessThan(2)
+  expect(Math.abs(本文.左端の差), 'コピーの絵が、回答の本文の字の左端にそろう').toBeLessThan(2)
+  expect(本文.時刻まで, '時刻はコピーの右').toBeGreaterThan(0)
   expect(本文.下端の差, '行の下端にある').toBeGreaterThanOrEqual(-0.5)
   expect(本文.下端の差).toBeLessThan(16)
 })

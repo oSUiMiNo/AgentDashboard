@@ -13,7 +13,7 @@ export function FoldEnd({ row, onToggle }: { row: FoldEndRow; onToggle: () => vo
       <button
         type="button"
         onClick={onToggle}
-        className="hover:bg-muted/40 text-fold-muted flex w-full items-center gap-2 rounded px-1 text-left"
+        className="hover:bg-muted/40 text-fold-muted flex w-full items-center gap-2 rounded px-2 text-left"
       >
         途中の作業を畳む
         <ChevronGlyph direction="up" className="size-3.5" />

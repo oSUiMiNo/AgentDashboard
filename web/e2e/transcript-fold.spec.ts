@@ -746,13 +746,24 @@ async function 開いた範囲が面で包まれる(page: Page, info: TestInfo, 
   await input.send()
   await expect(page.locator(spoken)).toContainText('これが最終回答です', arrived)
   expect(await 面の並び(page)).toEqual([])
+  const 読む面 = (await page.getByTestId('transcript-tree').boundingBox())!
+  const 札 = page.locator('[data-fold-card="outer"] > [data-fold-motion]')
+  await expect(札).toHaveCount(1)
+  const 畳んだ札 = (await 札.boundingBox())!
+  expect(畳んだ札.x, '畳んだ1行のカードも左端から').toBeCloseTo(読む面.x, 0)
+  expect(畳んだ札.width / 読む面.width, '畳んだ1行のカードも読む面の9割').toBeCloseTo(0.9, 2)
+  expect(畳んだ札.height, '1行ぶんの高さ').toBeLessThan(32)
+  expect(await 札.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  const 要約 = page.locator('[data-fold-target]').first()
+  const 畳んだ要約 = (await 要約.boundingBox())!
 
-  await page.locator(fold).getByRole('button').click()
+  await page.mouse.click(畳んだ札.x + 畳んだ札.width - 8, 畳んだ札.y + 2)
   await expect(page.locator(fold)).toHaveCount(5)
+  const 開いた要約 = (await 要約.boundingBox())!
+  expect([開いた要約.x, 開いた要約.y].map(Math.round), '開いても要約の字は動かない').toEqual([畳んだ要約.x, 畳んだ要約.y].map(Math.round))
   const [外だけ, ...ほか] = await 面の並び(page)
   expect(ほか).toEqual([])
   expect(外だけ!.地との比, '地と見分けられる濃さ').toBeGreaterThan(1.15)
-  const 読む面 = (await page.getByTestId('transcript-tree').boundingBox())!
   expect(外だけ!.left).toBeCloseTo(読む面.x, 0)
   expect((外だけ!.right - 外だけ!.left) / 読む面.width, '幅は読む面の9割').toBeCloseTo(0.9, 2)
   const 中の行 = page.locator('[data-inside-fold] .transcript-scaled > *')

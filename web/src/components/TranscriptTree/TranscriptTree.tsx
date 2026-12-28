@@ -126,6 +126,14 @@ function insideFoldOf(
   return index < span.to ? 'middle' : row.kind === 'fold-end' ? 'end' : 'last'
 }
 
+function closedCardOf(spans: readonly FoldSpan[], index: number, row: FlatRow): 'outer' | 'inner' | undefined {
+  if ((row.kind !== 'fold' && row.kind !== 'rewound') || row.expanded) {
+    return undefined
+  }
+  const level = spans.filter(({ from, to }) => from < index && index <= to).length
+  return level % 2 === 0 ? 'outer' : 'inner'
+}
+
 export function TranscriptTree({
   cardId,
   jump = null,
@@ -623,6 +631,7 @@ export function TranscriptTree({
               const first = virtualizer.measurementsCache[from]
               const last = virtualizer.measurementsCache[to]
               const under = planesEndingAt(spans, to).filter((span) => span.level < level).length
+              const above = level === 0 ? 1 : 0
               return (
                 from < to &&
                 first &&
@@ -633,8 +642,8 @@ export function TranscriptTree({
                     data-fold-plane={level % 2 === 0 ? 'outer' : 'inner'}
                     style={
                       {
-                        top: first.start,
-                        height: `calc(${last.end - first.start}px - ${under * PLANE_STEP_REM}rem)`,
+                        top: `calc(${first.start}px + ${above * PLANE_STEP_REM}rem)`,
+                        height: `calc(${last.end - first.start}px - ${(under + above) * PLANE_STEP_REM}rem)`,
                         '--plane-level': Math.min(level, 2),
                       } as CSSProperties
                     }
@@ -656,6 +665,7 @@ export function TranscriptTree({
                      その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
                   data-row-id={row.id}
                   data-inside-fold={insideFoldOf(spans, item.index, row)}
+                  data-fold-card={closedCardOf(spans, item.index, row)}
                   ref={virtualizer.measureElement}
                   style={{
                     position: 'absolute',
