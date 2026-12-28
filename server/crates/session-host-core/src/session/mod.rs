@@ -1229,12 +1229,18 @@ impl KillJoint {
     }
 }
 
+struct Rendered {
+    key: (u64, u16, u16),
+    screen: String,
+}
+
 /// 一覧画面の小窓1枚に対応する、生きているセッション。
 pub struct Session {
     pub card_id: CardId,
     meta: Mutex<SessionMeta>,
     process: PtyProcess,
     ring: Mutex<RingBuffer>,
+    rendered: Mutex<Option<Rendered>>,
     output: broadcast::Sender<Bytes>,
     /// 停止を要求しているクライアント。1つでも要求していれば読み取りを止める。
     ///
@@ -1571,9 +1577,24 @@ impl Session {
     /// 呼ぶ想定で、毎秒呼ぶ見張りには使わない。
     pub fn rendered_screen(&self) -> String {
         let (cols, rows) = *self.terminal_size.lock().expect("ロックが壊れていない");
+        let mut rendered = self.rendered.lock().expect("ロックが壊れていない");
         // **`ring` のロックの中で描かない**（[`Session::terminal_shows_activity`] と同じ作法）
-        let payload = self.ring.lock().expect("ロックが壊れていない").snapshot();
-        activity::render(&payload, cols, rows)
+        let (key, payload) = {
+            let ring = self.ring.lock().expect("ロックが壊れていない");
+            let key = (ring.written(), cols, rows);
+            if let Some(kept) = rendered.as_ref()
+                && kept.key == key
+            {
+                return kept.screen.clone();
+            }
+            (key, ring.snapshot())
+        };
+        let screen = activity::render(&payload, cols, rows);
+        *rendered = Some(Rendered {
+            key,
+            screen: screen.clone(),
+        });
+        screen
     }
 
     /// 端末の**末尾だけ**を文字列として覗く。
@@ -5103,6 +5124,7 @@ impl SessionManager {
                 cost: None,
             }),
             process,
+            rendered: Mutex::new(None),
             ring: Mutex::new(RingBuffer::new(
                 self.config.pty_ring_buffer,
                 INITIAL_COLS,
