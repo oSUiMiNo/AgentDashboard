@@ -3,10 +3,7 @@ import { diffForTool } from './diff'
 import { taskNotices } from './machineMessage'
 import { isFoldHeld, isFoldedBubble, toolKindOf } from './transcriptFold'
 
-export const REVEAL_DEFAULTS = { normalMs: 4000, diffMs: 6000, maxReady: 4 }
-export function remarkMsFor(text: string): number {
-  return Math.min(15000, Math.max(6000, text.length * 80))
-}
+export const REVEAL_DEFAULTS = { showMs: 4000, maxReady: 4 }
 export type Source = 'stream' | 'snapshot' | 'legacy-first'
 export type Blocker = 'outside' | 'hidden' | 'pointer' | 'focus' | 'selection' | 'detail'
 export interface RevealEntry {
@@ -187,8 +184,7 @@ export function resolveHeld(tree: FoldTree) {
       (node.kind === 'subagent' || (node.kind === 'tool_call' && ['Agent', 'Task'].includes(node.name)))) r.finished.add(id)
     entry.diff = node.kind === 'tool_call' && diffForTool(node)?.kind === 'changes'
     entry.phase = 'showing'
-    entry.remainingMs = node.kind === 'assistant_text' || node.kind === 'user_message' ? remarkMsFor(node.text)
-      : entry.diff ? REVEAL_DEFAULTS.diffMs : REVEAL_DEFAULTS.normalMs
+    entry.remainingMs = REVEAL_DEFAULTS.showMs
     entry.readyOrder = ++r.order
   }
   return changed

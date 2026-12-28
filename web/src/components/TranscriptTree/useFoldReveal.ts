@@ -24,6 +24,14 @@ interface Anchor {
   visible: string[]
 }
 
+const place = (event: PointerEvent) => `${event.clientX},${event.clientY}`
+
+function touched(row: HTMLElement, at: Element | null) {
+  if (!at || !row.contains(at)) return false
+  const bubble = row.querySelector('.speech-bubble')
+  return !bubble || at === bubble || !at.contains(bubble)
+}
+
 function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, 'cardId' | 'virtualizer' | 'updateTail' | 'resetManual'>) {
   let quiet: MotionQuiet = 'lively'
   const { cardId, virtualizer, updateTail, resetManual } = options
@@ -54,6 +62,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   const screenVisible = new Set<Element>()
   const touches = new Map<number, Element>()
   let pointer: Element | null = null
+  let spot = ''
   const current = () => foldEpoch(cardId)
   const busy = () => navigating || suppressed
   const disabled = () => pageHidden || doc.hidden || !!box.closest('[hidden],[inert],.hidden') || box.checkVisibility?.({ visibilityProperty: true }) === false
@@ -266,7 +275,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       setBlocker(entry, 'hidden', hidden, now)
       setBlocker(entry, 'focus', own.some(row => row.box.contains(doc.activeElement)), now)
       setBlocker(entry, 'selection', own.some(row => ranges.some(range => range.intersectsNode(row.box))), now)
-      setBlocker(entry, 'pointer', own.some(row => row.box.contains(pointer) || [...touches.values()].some(el => row.box.contains(el))), now)
+      setBlocker(entry, 'pointer', own.some(row => touched(row.box, pointer) || [...touches.values()].some(el => row.box.contains(el))), now)
       if (own.length) setBlocker(entry, 'detail', own.some(({ row }) =>
         row.kind === 'activity' ? row.expanded : row.kind === 'diff-preview' ? row.expanded :
           row.kind === 'node' && (row.expanded || row.bodyOpen || row.rawOpen || row.commandOpen)), now)
@@ -352,8 +361,17 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
       else return
     } else {
       const at = event.type === 'pointerout' ? event.relatedTarget : event.target
-      pointer = at instanceof Element && box.contains(at) ? at : null
+      const slid = !navigating && (event.type === 'pointerover' || event.type === 'pointerout') && (!spot || spot === place(event))
+      pointer = !slid && at instanceof Element && box.contains(at) ? at : null
     }
+    check()
+  }
+  function pointerMove(event: PointerEvent) {
+    if (event.pointerType === 'touch' || spot === place(event)) return
+    spot = place(event)
+    const at = event.target instanceof Element && box.contains(event.target) ? event.target : null
+    if (at === pointer) return
+    pointer = at
     check()
   }
   const resize = new ResizeObserver(() => {
@@ -385,6 +403,7 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
   const events = new AbortController()
   const opts = { signal: events.signal, passive: true }
   doc.addEventListener('visibilitychange', visibility, opts)
+  doc.addEventListener('pointermove', pointerMove, opts)
   window.addEventListener('pagehide', hide, opts)
   window.addEventListener('pageshow', show, opts)
   reduce.addEventListener('change', changeMode, opts)

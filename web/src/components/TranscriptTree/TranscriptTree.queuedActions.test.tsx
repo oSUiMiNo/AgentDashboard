@@ -64,12 +64,11 @@ describe('待ちの行の操作（構造化ビュー強化 設計§4-1）', () =
     expect(screen.queryByTestId('queued-actions')).toBeNull()
   })
 
-  it('待ちが1件なら、その行の下に2つの操作と、打ち切りの断り書きが出る', async () => {
+  it('待ちが1件なら、その行の下に「取消」「今送る」だけが出て、説明の文は出ない', async () => {
     await 描く([発言, 待ち('あとで頼む', 0)], 2)
     const 操作 = screen.getByTestId('queued-actions')
-    expect(within(操作).getByTestId('queued-cancel')).toHaveTextContent('取り消して入力欄へ戻す')
-    expect(within(操作).getByTestId('queued-send-now')).toHaveTextContent('今すぐ送る')
-    expect(screen.getByTestId('queued-send-now-warning')).toHaveTextContent('途中で打ち切られます')
+    expect(within(操作).getAllByRole('button').map((button) => button.textContent)).toEqual(['取消', '今送る'])
+    expect(操作).toHaveTextContent(/^取消今送る$/)
   })
 
   it('待っているのがサブエージェントの完了の知らせだけなら、操作は出ない。人の指示が混ざれば出る', async () => {

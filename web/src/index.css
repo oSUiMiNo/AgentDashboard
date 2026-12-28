@@ -821,15 +821,19 @@
   **`:has()` は使わない**（`DESIGN.md` §40.9。広い範囲に当たる様式へ書くと、
   画面のどこかが動くたびに全部を作り直す）。余白は相殺で決まる（隣と自分の
   うち、正の最大＋負の最小）ので、**箇条書きの上の余白を負にして**、
-  前の見出し・段落の余白から差し引く。下は正で広げる
+  前の見出し・段落の余白から差し引く。下は正で広げる。
+
+  **2026-12-28 に、上も下も少し開けた**（利用者の指定「箇条書きと箇条書きの上下の要素の
+  間の空白を 1.05倍にして」）。目に見える空きは行の高さの分を足した物なので、それが
+  約 1.05 倍になる数にしてある（前は -0.35 と 1.25）。
 */
 .prose-dashboard * + ul,
 .prose-dashboard * + ol {
-  margin-top: calc(var(--prose-gap, 0.6em) * -0.35);
+  margin-top: calc(var(--prose-gap, 0.6em) * -0.28);
 }
 .prose-dashboard ul,
 .prose-dashboard ol {
-  margin-bottom: calc(var(--prose-gap, 0.6em) * 1.25);
+  margin-bottom: calc(var(--prose-gap, 0.6em) * 1.35);
 }
 /*
   **面を持つ塊（コード・表・引用）は、自分で上下の空きを持つ**（利用者の指摘・2026-12-27
@@ -847,7 +851,7 @@
 .prose-dashboard :is(h1, h2, h3, h4) + :is(pre, table, blockquote) { margin-top: 0; }
 .prose-dashboard :is(pre, table, blockquote, hr) + ul,
 .prose-dashboard :is(pre, table, blockquote, hr) + ol {
-  margin-top: calc(var(--prose-gap, 0.6em) * 1.25);
+  margin-top: calc(var(--prose-gap, 0.6em) * 1.35);
 }
 
 /*
@@ -865,9 +869,14 @@
 
   **緩い箇条書き（項目が `p` を持つ形）でも二重には開かない。** `li` に境も内側の
   余白も無いので、`p` の余白と**相殺して大きいほうだけが残る**。
+
+  **2026-12-28 に少し詰めた**（利用者の指定「箇条書きの要素間の空白（行間）を 0.95 倍
+  くらいにして」）。目に見える空きは、この余白に行の高さの分を足した物なので、余白の側を
+  0.9 倍にして、見える空きを約 0.95 倍にする。項目が `p` を持つ形も同じ割合にする。
 */
-.prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) / 2); }
-.prose-dashboard li > ul, .prose-dashboard li > ol { margin: calc(var(--prose-gap, 0.6em) / 2) 0; }
+.prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) * 0.45); }
+.prose-dashboard li > ul, .prose-dashboard li > ol { margin: calc(var(--prose-gap, 0.6em) * 0.45) 0; }
+.prose-dashboard li > p { margin: calc(var(--prose-gap, 0.6em) * 0.9) 0; }
 /*
   **点だけを 1.2 倍にする**（利用者の指定・2026-09-08）。印の字の大きさを変えるので、
   **本文の字も行の詰まりも動かない**——`list-style` は外側なので、点は字下げの余白の
@@ -1093,8 +1102,13 @@
   /*
     **青そのものは、ここ1箇所にしか書かない。** 待機中の吹き出しはこの値から派生する
     （下の `.speech-bubble-queued`）ので、**青を動かせば待機中も付いてくる**。
+
+    **2026-12-28 に、全部の吹き出しの地をわずかに暗くした**（利用者の指定「全吹き出しの
+    背景色をわずかに暗くして。ユーザーメッセージの青い吹き出しも」）。青・琥珀・橙・朱の
+    4色とも、OKLab の明るさと鮮やかさを同じ 0.92 倍にした（黒を足した見え方。色相は同じ）。
+    下のコメントに残る前の色と数は、暗くする前の記録（`DESIGN.md` §45.7）。
   */
-  --bubble-blue: #173e76;
+  --bubble-blue: #133669;
   /* 内容を少しだけ浮かせる（2026-12-06 の要望43）。区切り線（1段）より低い、0段半 */
   box-shadow: var(--lift-0);
   --bubble-ground: var(--bubble-blue);
@@ -1264,7 +1278,7 @@
     | B `#875804` | 0.500 / 0.105 | 青と同じ彩度に届くが、**青より明るく、機械が人より目立つ**。発言が主・機械が従という主従が逆転する。文字比も 5.23 と最も低い |
     | **C `#714904`（採用）** | **0.440 / 0.092** | **濁りは取れ、青と対等な存在感に収まる。** 文字比 6.75 で床（4.5）に余裕がある |
   */
-  --bubble-ground: #714904;
+  --bubble-ground: #644003;
   /* 話し手の側は左上。丸みを落とす角を左右で入れ替える */
   border-top-right-radius: var(--bubble-radius);
   border-top-left-radius: var(--bubble-square);
@@ -1392,11 +1406,11 @@
   色相が 14.1°まで近づいても混ざらない。朱とは 0.096。
 */
 .speech-bubble.speech-bubble-machine[data-origin='task_notification'] {
-  --bubble-ground: #b86508;
+  --bubble-ground: #a45a06;
 }
 
 .speech-bubble.speech-bubble-machine[data-origin='peer'] {
-  --bubble-ground: #bb3924;
+  --bubble-ground: #a7321f;
 }
 
 /*

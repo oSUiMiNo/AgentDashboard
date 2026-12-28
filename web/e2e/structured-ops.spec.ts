@@ -293,10 +293,9 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     await expect(page.getByTestId('composer-input')).toHaveValue('書きかけ\nあとで直して')
   })
 
-  test('今すぐ送る：端末へ Ctrl+X のあと Ctrl+S が行く。断り書きが見える', async ({ page }) => {
+  test('今送る：端末へ Ctrl+X のあと Ctrl+S が行く', async ({ page }) => {
     await startSession(page)
     await 待ちを作る(page)
-    await expect(page.getByTestId('queued-send-now-warning')).toContainText('途中で打ち切られます')
     await takeSentFrames(page)
 
     await page.getByTestId('queued-send-now').click()
@@ -373,6 +372,7 @@ test.describe('待っている指示の操作（設計§4-1）', () => {
     const cancel = (await page.getByTestId('queued-cancel').boundingBox())!
     const sendNow = (await page.getByTestId('queued-send-now').boundingBox())!
     expect(Math.abs(cancel.width - sendNow.width), '並列の2つは同じ幅').toBeLessThan(1)
+    expect(cancel.width, '文字より大きく空けない幅').toBeLessThan(100)
     expect(cancel.x).toBeGreaterThanOrEqual(0)
     expect(sendNow.x + sendNow.width).toBeLessThanOrEqual(390)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)

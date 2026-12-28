@@ -60,7 +60,7 @@ test.afterEach(async ({ page }) => {
   await archiveAll(page)
 })
 
-test('未完了を残し、新着の思考は4秒、編集差分は6秒見せてから一度だけしまう', async ({ page }, info) => {
+test('未完了を残し、新着の思考も編集差分も、同じ4秒だけ見せてから一度だけしまう', async ({ page }, info) => {
   await instrument(page)
   const input = await live(page, info)
   input.push([answer('数量が計算に入っているか、合計を出す関数を確認します。')])
@@ -85,7 +85,7 @@ test('未完了を残し、新着の思考は4秒、編集差分は6秒見せて
   expect(await added.evaluate(background)).not.toBe(await removed.evaluate(background))
   await page.waitForTimeout(500)
   await shot(page, '01-差分のプレビュー')
-  await page.waitForTimeout(4500)
+  await page.waitForTimeout(2000)
   await expect(page.locator(preview)).toBeVisible()
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '3', { timeout: 4000 })
   await page.waitForTimeout(550)
@@ -134,7 +134,7 @@ test('縮ませた見出しを増えた数字で受け取る。実寸で止め�
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '2', arrived)
   await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
   await page.clock.pauseAt(new Date(Date.now() + 1000))
-  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 6000 - performance.now()))
+  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 4000 - performance.now()))
   await page.clock.runFor(until + 10)
   await expect(page.locator('[data-fold-ghost]')).toHaveCount(1)
   const seek = async (t: number) => {
@@ -268,7 +268,7 @@ test('横に遠い編集の数へ着地し、その他のツールと開閉記�
   await expect(page.locator(fold)).toHaveAttribute('data-filed-count', '303', arrived)
   await expect.poll(() => page.evaluate(() => window.foldAnimations.length)).toBeGreaterThan(0)
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 400)))
-  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 6000 - performance.now()))
+  const until = await page.evaluate(() => Math.ceil(window.foldAnimations.at(-1)!.when + 4000 - performance.now()))
   await page.clock.runFor(until + 10)
   const positions = () => page.evaluate(() => ['[data-fold-count="used"]', '.fold-header .chevron-mark'].map(s => document.querySelector(s)!.getBoundingClientRect().left))
   const start = await positions()
@@ -659,9 +659,9 @@ test('ストリームで届いた途中の発言は、読める間だけ外に�
   await expect(mid).toBeVisible(arrived)
   await expect(page.locator(spoken).filter({ hasText: 'これが最終回答です' })).toBeVisible()
   await shot(page, '07-ストリーム-見せている間')
-  await page.waitForTimeout(3000)
+  await page.waitForTimeout(2000)
   await expect(mid).toBeVisible()
-  await expect(mid).toHaveCount(0, { timeout: 9000 })
+  await expect(mid).toHaveCount(0, { timeout: 6000 })
   await expect(page.locator(fold)).toContainText('発言 1')
   await expect(page.locator(spoken)).toHaveCount(1)
   await expect(page.locator(spoken)).toContainText('これが最終回答です')
@@ -820,7 +820,7 @@ test('他セッションからの吹き出しは、見せた後に畳みへし�
   })
   const outside = await look(peer)
   await shot(page, '08-吹き出し-見せている間')
-  await expect(peer).toHaveCount(0, { timeout: 12000 })
+  await expect(peer).toHaveCount(0, { timeout: 7000 })
   await expect(page.locator(fold)).toContainText('吹き出し 1')
   await shot(page, '08-吹き出し-しまった後')
   await page.locator(fold).getByRole('button').click()
@@ -828,6 +828,32 @@ test('他セッションからの吹き出しは、見せた後に畳みへし�
   expect(await look(peer)).toEqual(outside)
   await expect(peer.locator('button:not([data-testid="copy-message"])')).toHaveCount(0)
   await shot(page, '08-吹き出し-開いた畳み')
+})
+
+async function 長い吹き出しがしまわれるまで(page: Page, info: TestInfo, 右端から: number | null) {
+  const input = await live(page, info)
+  const last = (await page.locator('[data-kind="user_message"]').last().boundingBox())!
+  const pane = (await page.getByTestId('transcript-tree').boundingBox())!
+  const spot = { x: pane.x + 120, y: last.y + last.height + 70 }
+  if (右端から === null) await page.mouse.move(spot.x, spot.y)
+  input.push([answer('見本の連絡です。' + '長めの知らせを何行か書いた見本の文です。'.repeat(20))], undefined, Date.now(), true,
+    { origin: { kind: 'peer', name: 'sample-peer' }, promptSource: 'system', isMeta: true })
+  await input.send()
+  const peer = page.locator(bubble).filter({ hasText: '見本の連絡です。' })
+  await expect(peer).toBeVisible(arrived)
+  const box = (await peer.boundingBox())!
+  const at = 右端から === null ? spot : { x: box.x + box.width - 右端から, y: box.y + box.height / 2 }
+  if (右端から !== null) await page.mouse.move(at.x, at.y)
+  expect(await peer.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), at)).toBe(true)
+  await expect(peer).toHaveCount(0, { timeout: 7000 })
+}
+
+test('長い吹き出しも、止まっているマウスの下へ流れてきただけなら、思考やコマンドと同じ時間でしまう', async ({ page }, info) => {
+  await 長い吹き出しがしまわれるまで(page, info, null)
+})
+
+test('長い吹き出しも、横の余白にマウスが在るだけなら、思考やコマンドと同じ時間でしまう', async ({ page }, info) => {
+  await 長い吹き出しがしまわれるまで(page, info, 8)
 })
 
 test('横並びの外の時計は止まり、見える位置に戻った後だけ進む', async ({ page }, info) => {

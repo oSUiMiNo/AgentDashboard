@@ -3199,6 +3199,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "ほかのセッションの連絡などの長い吹き出しが届いたとき、思考やコマンドと同じ4秒だけ見せてしまう。止まっているマウスの下へ流れてきただけ・横の余白にマウスが在るだけでは、しまうのを止めない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript-fold.spec.ts", name = "長い吹き出しも、止まっているマウスの下へ流れてきただけなら、思考やコマンドと同じ時間でしまう" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "長い吹き出しも、横の余白にマウスが在るだけなら、思考やコマンドと同じ時間でしまう" },
+]
+breaks_when = "0.1.208 の形（字数×80ms を6〜15秒に収める・マウスが行の上に在れば止める）で測ると、430字ほどの吹き出しは約15秒残り、マウスを吹き出しの上や右の余白に置くと40秒たっても残った（2026-12-28 に実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "まだ何も書いていないサブエージェントを開いたとき、動いている間と終わった後で別の文を出し、「セッションが動き出すと」とは書かない"
 gate        = "unit"
 tests       = [
@@ -3447,17 +3458,18 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "ストリームで届いた途中の発言は、後からツールが付いたときは入場済みの控えに、同じ届きで付いたときは入場前の控えになり、ツールが結果待ちの間は外に残って、終わると本文の長さに応じた時間だけ見せてから畳みへしまう。履歴として読んだ発言・吹き出しは控えを作らず最初から畳む"
+behavior    = "ストリームで届いた途中の発言は、後からツールが付いたときは入場済みの控えに、同じ届きで付いたときは入場前の控えになり、ツールが結果待ちの間は外に残って、終わると思考やコマンドと同じ4秒だけ見せてから畳みへしまう。履歴として読んだ発言・吹き出しは控えを作らず最初から畳む"
 gate        = "unit"
 tests       = [
   { file = "web/src/stores/transcript.test.ts", name = "先に届いた発言に後からツールが届くと、入場済みの途中の発言の控えになり、結果待ちの間は外に残る" },
   { file = "web/src/stores/transcript.test.ts", name = "同じ届きでツールが付いた発言は、まだ入場していない" },
-  { file = "web/src/stores/transcript.test.ts", name = "ツールの結果が届くと、本文の長さに応じた時間だけ見せる状態へ移る" },
+  { file = "web/src/stores/transcript.test.ts", name = "ツールの結果が届くと、思考やコマンドと同じ時間だけ見せる状態へ移る" },
   { file = "web/src/stores/transcript.test.ts", name = "履歴として読んだ発言には控えを作らず、最初から畳んだ形のまま" },
   { file = "web/src/stores/transcript.test.ts", name = "ストリームで届いた他セッションの吹き出しは、入場する控えを作り、見せてから畳みへしまわれる" },
   { file = "web/src/stores/transcript.test.ts", name = "吹き出しの子のツールが結果待ちの間は、吹き出しも外に残る" },
   { file = "web/src/stores/transcript.test.ts", name = "人が打った吹き出しには控えを作らない" },
   { file = "web/src/stores/transcript.test.ts", name = "履歴として読んだ吹き出しは、最初から畳んだ形のまま" },
+  { file = "web/src/lib/foldReveal.test.ts", name = "機械の吹き出しは、どんなに長くても、思考やコマンドと同じ 4000 ms だけ見せる" },
   { file = "web/src/lib/foldReveal.test.ts", name = "途中の発言の控えは、溜まった分を押し出す数にも押し出される相手にも入らない" },
   { file = "web/src/lib/foldReveal.test.ts", name = "ストリームで届いた機械の吹き出しは控えを作り、直接の子のツールが結果待ちの間は保護され、人の吹き出しには作らない" },
 ]
@@ -3723,12 +3735,12 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "作業中に新着が届いたとき、思考は4秒・編集の差分は6秒見せてから畳みへ一度だけしまい、終わっていない物は残す"
+behavior    = "作業中に新着が届いたとき、思考も編集の差分も同じ4秒だけ見せてから畳みへ一度だけしまい、終わっていない物は残す"
 gate        = "e2e"
 tests       = [
-  { file = "web/e2e/transcript-fold.spec.ts", name = "未完了を残し、新着の思考は4秒、編集差分は6秒見せてから一度だけしまう" },
+  { file = "web/e2e/transcript-fold.spec.ts", name = "未完了を残し、新着の思考も編集差分も、同じ4秒だけ見せてから一度だけしまう" },
 ]
-breaks_when = "foldReveal.ts の REVEAL_DEFAULTS.normalMs を 4000 から 8000 へ変えると、名指しの「未完了を残し、新着の思考は4秒…」が「expect(page.locator(thinking)).toHaveCount(0)」で落ちる（Expected: 0・Received: 1・Timeout: 3000ms。4秒で畳むはずの思考が残る）"
+breaks_when = "（2026-12-28 に normalMs は showMs へ改名し、試験の名前も替えた。以下は前の名前で当てた記録）foldReveal.ts の REVEAL_DEFAULTS.normalMs を 4000 から 8000 へ変えると、名指しの試験が「expect(page.locator(thinking)).toHaveCount(0)」で落ちる（Expected: 0・Received: 1・Timeout: 3000ms。4秒で畳むはずの思考が残る）"
 verified    = true
 
 [[entry]]
@@ -4422,7 +4434,7 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "畳みを開いたときは、途中の発言が最終回答と同じ字の色で（思考とは別の色で）、人以外の吹き出しが外にいたときと同じ見た目で出る。ストリームで届いたこれらは、読める間だけ外に出てから畳みへしまわれ、最終回答は外に残る"
+behavior    = "畳みを開いたときは、途中の発言が最終回答と同じ字の色で（思考とは別の色で）、人以外の吹き出しが外にいたときと同じ見た目で出る。ストリームで届いたこれらは、4秒だけ外に出てから畳みへしまわれ、最終回答は外に残る"
 gate        = "e2e"
 tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "途中の発言は思考・コマンドと一緒に1つの畳みに入り、最終回答だけが外に残る。開くと最終回答と同じ字の色で出る" },
@@ -4947,7 +4959,7 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
-behavior    = "送る待ちに居るのがサブエージェントの完了の知らせだけのときは「取り消して入力欄へ戻す」「今すぐ送る」を出さず、人の指示と混ざっているときは人の指示だけを入力欄へ戻す"
+behavior    = "送る待ちに居るのがサブエージェントの完了の知らせだけのときは「取消」「今送る」を出さず、人の指示と混ざっているときは人の指示だけを入力欄へ戻す"
 gate        = "unit"
 tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.queuedActions.test.tsx", name = "待っているのがサブエージェントの完了の知らせだけなら、操作は出ない。人の指示が混ざれば出る" },

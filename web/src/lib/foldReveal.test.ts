@@ -1,5 +1,5 @@
 import type { TreeNode, Node } from './protocol'
-import { cancelFiling, dueAt, held, limitReady, newFoldEpoch, reconcileReveal, remarkMsFor, resolveHeld, setBlocker, startFiling, type RevealEntry, type Source } from './foldReveal'
+import { cancelFiling, dueAt, held, limitReady, newFoldEpoch, reconcileReveal, resolveHeld, setBlocker, startFiling, type RevealEntry, type Source } from './foldReveal'
 import { registerFoldViewport, scheduleNearestDeadline } from '@/stores/foldScheduler'
 
 function example() {
@@ -20,11 +20,12 @@ const thinking: Node = { kind: 'thinking', text: '検討' }
 const pending: Extract<Node, { kind: 'tool_call' }> = { kind: 'tool_call', name: 'Edit', status: 'pending', result: null, input: {}, subagent: null }
 const patch = { filePath: 'a.ts', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }
 
-it.each([4000, 6000])('表示された時間だけ %i ms、収納の96msとは別に数える', duration => {
+it.each(['思考', '編集の差分'])('%s は、表示された時間だけ 4000 ms、収納の96msとは別に数える', kind => {
+  const duration = 4000
   const { put, r } = example()
-  const item = duration === 4000 ? put('a', thinking)! : put('a', pending)!
+  const item = put('a', kind === '思考' ? thinking : pending)!
   expect(dueAt(item)).toBe(Infinity)
-  if (duration === 6000) {
+  if (kind === '編集の差分') {
     expect(item.phase).toBe('held')
     put('a', { ...pending, result: patch, status: 'ok' })
   }
@@ -189,14 +190,12 @@ it('親を開いていなくても中の処理の終了まで保護する', () =
   expect(r.entries.get('parent')?.phase).toBe('showing')
 })
 
-it.each([
-  [0, 6000],
-  [50, 6000],
-  [100, 8000],
-  [187, 14960],
-  [500, 15000],
-])('途中の発言を見せる時間は、%i 文字なら %i ms（6000〜15000 ms）', (length, ms) => {
-  expect(remarkMsFor('あ'.repeat(length))).toBe(ms)
+it('機械の吹き出しは、どんなに長くても、思考やコマンドと同じ 4000 ms だけ見せる', () => {
+  for (const length of [0, 50, 500]) {
+    const { put } = example()
+    const entry = put('b', { kind: 'user_message', text: 'あ'.repeat(length), origin: { kind: 'peer', name: null } })
+    expect(entry).toMatchObject({ phase: 'showing', remainingMs: 4000 })
+  }
 })
 
 it('途中の発言の控えは、溜まった分を押し出す数にも押し出される相手にも入らない', () => {
@@ -238,7 +237,7 @@ it('ストリームで届いた機械の吹き出しは控えを作り、直接�
   expect(r.entries.has('h')).toBe(false)
   const entry = put('b', { kind: 'user_message', text: 'ほかのセッション', origin: { kind: 'peer', name: null } })
   expect(entry).toMatchObject({ remark: true, eligible: true, entered: false })
-  expect(entry?.remainingMs).toBe(remarkMsFor('ほかのセッション'))
+  expect(entry?.remainingMs).toBe(4000)
   put('t', pending, 'stream', 'b')
   expect(held(tree, tree.byId.get('b')!)).toBe(true)
   expect(r.entries.get('b')?.phase).toBe('held')

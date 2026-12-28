@@ -4,9 +4,6 @@ import { requestQueueFill } from '@/lib/composerBridge'
 import { sendTerminalKey } from '@/lib/terminalBridge'
 import { onQueuedChange, queuedItems, takenQueuedIds } from '@/stores/transcript'
 
-export const SEND_NOW_WARNING =
-  '作業中の返答は、途中で打ち切られます'
-
 export const QUEUE_CONFIRM_MS = 8000
 
 export const NO_TERMINAL_MESSAGE =

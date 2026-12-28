@@ -152,10 +152,10 @@ describe("構造化ビューの文字の大きさ（細かい修正 項目11・1
     // **`:has()` を使わない**（§40.9 の実測。広い様式へ入れると重い）。
     // 上の詰めは「箇条書きの上の余白を負にする」で作る——相殺で隣の余白から引かれる
     expect(素).toContain(
-      ".prose-dashboard * + ul,\n.prose-dashboard * + ol {\n  margin-top: calc(var(--prose-gap, 0.6em) * -0.35);\n}",
+      ".prose-dashboard * + ul,\n.prose-dashboard * + ol {\n  margin-top: calc(var(--prose-gap, 0.6em) * -0.28);\n}",
     )
     expect(素).toContain(
-      ".prose-dashboard ul,\n.prose-dashboard ol {\n  margin-bottom: calc(var(--prose-gap, 0.6em) * 1.25);\n}",
+      ".prose-dashboard ul,\n.prose-dashboard ol {\n  margin-bottom: calc(var(--prose-gap, 0.6em) * 1.35);\n}",
     )
     // 新しく足した規則に `:has()` が無いこと（既存の `li:has(checkbox)` はそのまま）
     expect(素).not.toMatch(/\* \+ (ul|ol) \{?[\s\S]{0,40}:has\(/)
@@ -417,8 +417,9 @@ describe("箇条書きの項目間と点の大きさ（利用者の指摘・2026
     // 左から出る吹き出しは行間を 1.3 まで詰めているので、そこでは
     // **切れ目のほうが、折り返した行の間より狭く見える**
     expect(素).toContain(
-      ".prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) / 2); }",
+      ".prose-dashboard li + li { margin-top: calc(var(--prose-gap, 0.6em) * 0.45); }",
     );
+    expect(素).toContain(".prose-dashboard li > p { margin: calc(var(--prose-gap, 0.6em) * 0.9) 0; }");
   });
 
   it("値は段落の空きから割って出すので、行 < 項目間 < 段落間 の順が崩れない", () => {
@@ -430,10 +431,10 @@ describe("箇条書きの項目間と点の大きさ（利用者の指摘・2026
   });
 
   it("ファイルビュアにも同じ規則が波及する（整形は1つしかない）", () => {
-    // 器を持たない場所ではフォールバックの 0.6em が効いて **0.3em** になる。
+    // 器を持たない場所ではフォールバックの 0.6em が効いて **0.27em** になる。
     // 見出しの大きさと同じで、**片方だけ動かすと**
     // 「同じ字を貼れば同じ見え方になる」（`README.md`）が崩れる
-    expect(素).toContain("var(--prose-gap, 0.6em) / 2");
+    expect(素).toContain("var(--prose-gap, 0.6em) * 0.45");
     expect(素).not.toContain(".speech-bubble .prose-dashboard li + li");
   });
 

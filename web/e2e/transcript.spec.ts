@@ -563,7 +563,7 @@ test('シンプルへ寄せた5件が、実物で成り立っている', async (
   expect(parseFloat(実測.吹き出しの右上)).toBeGreaterThan(0)
   expect(parseFloat(実測.吹き出しの右上)).toBeLessThan(16)
   // 要望3：利用者の指定した青と、床を割らないコントラスト
-  expect(実測.吹き出しの地).toBe('rgb(23, 62, 118)')
+  expect(実測.吹き出しの地).toBe('rgb(19, 54, 105)')
   expect(実測.吹き出しの比).toBeGreaterThanOrEqual(4.5)
   // 要望1（活動を暗く）は、**活動の行があるフィクスチャで別に測る**（下のテスト）
   expect(実測.発言の明度).not.toBeNull()
@@ -1695,7 +1695,7 @@ test('待っている指示が出て、読まれると消える', async ({ page 
     const 彩度 = ([r, g, b]: [number, number, number]) => (Math.max(r, g, b) - Math.min(r, g, b)) / 255
     const 明度 = ([r, g, b]: [number, number, number]) => (Math.max(r, g, b) + Math.min(r, g, b)) / 2 / 255
     const 待ち = 読む(getComputedStyle(器).backgroundColor)
-    const 青: [number, number, number] = [23, 62, 118]
+    const 青: [number, number, number] = [19, 54, 105]
     return 待ち && {
       生の値: getComputedStyle(器).backgroundColor,
       待ちの彩度: 彩度(待ち),

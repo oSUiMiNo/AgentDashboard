@@ -31,7 +31,6 @@ import {
   toggleRewound,
 } from './transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
-import { remarkMsFor } from '@/lib/foldReveal'
 
 /**
  * 構造化ビューのストア（テスト計画フェーズ5「ストア」「TranscriptTree」）。
@@ -1715,13 +1714,12 @@ describe('作業の記録の畳み', () => {
       expect(foldEpoch(CARD)!.entries.get('a1')).toMatchObject({ remark: true, entered: false })
     })
 
-    it('ツールの結果が届くと、本文の長さに応じた時間だけ見せる状態へ移る', () => {
+    it('ツールの結果が届くと、思考やコマンドと同じ時間だけ見せる状態へ移る', () => {
       stream([at('a1', null, { kind: 'assistant_text', text }), at('t1', 'a1', tool('pending'))])
       stream([at('t1', 'a1', tool('ok'))])
       const entry = foldEpoch(CARD)!.entries.get('a1')
       expect(entry?.phase).toBe('showing')
-      expect(entry?.remainingMs).toBe(remarkMsFor(text))
-      expect(entry?.remainingMs).toBe(8000)
+      expect(entry?.remainingMs).toBe(4000)
     })
 
     it('履歴として読んだ発言には控えを作らず、最初から畳んだ形のまま', () => {
@@ -1744,7 +1742,7 @@ describe('作業の記録の畳み', () => {
       expect(entry).toMatchObject({ remark: true, eligible: true, entered: false })
       expect(entry?.blockers.has('outside')).toBe(true)
       expect(entry?.phase).toBe('showing')
-      expect(entry?.remainingMs).toBe(remarkMsFor(text))
+      expect(entry?.remainingMs).toBe(4000)
       expect(shape()).toEqual(['fold', 'b1'])
       commitFoldBatch(CARD, foldEpoch(CARD)!.epoch, ['b1'], 'timeout')
       expect(foldEpoch(CARD)!.entries.has('b1')).toBe(false)

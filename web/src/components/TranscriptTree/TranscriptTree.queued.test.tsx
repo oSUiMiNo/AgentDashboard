@@ -194,8 +194,8 @@ describe('地の色は、青から作る（要件1-3）', () => {
   it('青の実体は、いまも1箇所にしかない', () => {
     // 「地の色は1箇所で持つ」（本体としっぽで別々に書くと必ずずれる）。
     // 派生を足したことで2箇所になっていないことを数で見る
-    expect(INDEX.match(/#173e76/gi) ?? []).toHaveLength(1)
-    expect(INDEX).toContain('--bubble-blue: #173e76;')
+    expect(INDEX.match(/#133669/gi) ?? []).toHaveLength(1)
+    expect(INDEX).toContain('--bubble-blue: #133669;')
   })
 
   it('器の中の面も、同じ派生に乗る', () => {
