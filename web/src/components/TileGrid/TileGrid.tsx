@@ -59,7 +59,7 @@ import {
   useTomlAccounts,
 } from '@/stores/sessions'
 import { moveFocusByArrow } from '@/lib/arrowFocus'
-import { saveProjectOrder, useProjects } from '@/stores/projects'
+import { saveProjectOrder, useProjects, useProjectsSettled } from '@/stores/projects'
 import { getPjtGroups, savePjtLayout, usePjtGroups } from '@/stores/projectGroups'
 import { clearSelection, getSelection, isSelected, restoreSelection, unselect, useSelection } from '@/stores/selection'
 import { agentOf, useSettingsStore } from '@/stores/settings'
@@ -243,7 +243,14 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
             .filter((group) => 移している.has(group.projectId ?? ''))
             .map((group) => ({ ...group, groupId: moving.to ?? undefined })),
         ]
-  const sections = section === 'harness' ? [] : arrange(移した後, pjtGroups)
+  // 枠の記録が届くまでは、どの箱が登録していないフォルダかを言えない。畳んで隠さずに並べる
+  const settled = useProjectsSettled()
+  const sections =
+    section === 'harness'
+      ? []
+      : settled
+        ? arrange(移した後, pjtGroups)
+        : [{ kind: 'ungrouped' as const, items: 移した後 }]
   const grouped = pjtGroups.length > 0
 
   /*
