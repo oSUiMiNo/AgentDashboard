@@ -2878,7 +2878,6 @@ async fn グループの順と枠の順の要求を同時に流しても_番号�
 /// `common::backends` は使わず、ここで自分のファイルを開く。
 mod 読む側の接続 {
     use super::*;
-    use protocol::AnnotationTarget;
     use sea_orm::TransactionTrait as _;
     use server_core::registry::{NoticeLimits, SessionRegistry};
     use std::{path::PathBuf, time::Duration};
@@ -2932,10 +2931,6 @@ mod 読む側の接続 {
             db::notices::unread_count(reader, account)
                 .await
                 .expect("未読の数を読めること");
-            registry
-                .memo_list(account, AnnotationTarget::Global)
-                .await
-                .expect("メモの一覧を読めること");
             assert!(
                 registry
                     .transcript_page(account, card_id, None, 10)

@@ -1775,16 +1775,11 @@ impl SessionRegistry {
     /// 1件ずつ差分で配らないのは、**1件の編集でその1件が段をまたいで動く**ため
     /// （§7-1）。差分にすると受け手が並べ直すことになり、並びを決める場所が2つに割れる。
     ///
-    /// 読む接続は呼ぶ側が渡す。**書いた後に配るときは書く側**——読む側で読むと、
-    /// 重なった書き込みの古い一覧が、新しい一覧より後から配られうる。
-    async fn memo_fanout(
-        &self,
-        db: &DatabaseConnection,
-        account_id: Uuid,
-        target: AnnotationTarget,
-    ) -> Result<(), String> {
+    /// **読むのは書く側の接続。** 全部の画面へ配るので、読む側で読むと、重なった書き込みの
+    /// 古い一覧が、新しい一覧より後から配られうる。
+    async fn memo_fanout(&self, account_id: Uuid, target: AnnotationTarget) -> Result<(), String> {
         let (kind, session) = Self::memo_target(&target);
-        let rows = db::memos::list(db, account_id, kind, session)
+        let rows = db::memos::list(self.db.write(), account_id, kind, session)
             .await
             .map_err(|err| format!("メモを読めませんでした：{err}"))?;
         let memos = rows.iter().map(Self::memo_view).collect();
@@ -1808,7 +1803,7 @@ impl SessionRegistry {
         account_id: Uuid,
         target: AnnotationTarget,
     ) -> Result<(), String> {
-        self.memo_fanout(self.db.read(), account_id, target).await
+        self.memo_fanout(account_id, target).await
     }
 
     /// 1行積んで配る。**時刻は記録層が打つ**（端末から受け取らない・§7-2）。
@@ -1822,7 +1817,7 @@ impl SessionRegistry {
         db::memos::add(self.db.write(), account_id, kind, session, body)
             .await
             .map_err(|err| format!("メモを保存できませんでした：{err}"))?;
-        self.memo_fanout(self.db.write(), account_id, target).await
+        self.memo_fanout(account_id, target).await
     }
 
     /// 本文を書き換えて配る。**内容が変わったときだけ時刻が動く**（§7-3）。
@@ -1842,7 +1837,7 @@ impl SessionRegistry {
         let Some(row) = updated else {
             return Err(MEMO_NOT_FOUND.to_string());
         };
-        self.memo_fanout(self.db.write(), account_id, Self::memo_annotation(&row))
+        self.memo_fanout(account_id, Self::memo_annotation(&row))
             .await
     }
 
@@ -1859,7 +1854,7 @@ impl SessionRegistry {
         let Some(row) = updated else {
             return Err(MEMO_NOT_FOUND.to_string());
         };
-        self.memo_fanout(self.db.write(), account_id, Self::memo_annotation(&row))
+        self.memo_fanout(account_id, Self::memo_annotation(&row))
             .await
     }
 
@@ -1877,7 +1872,7 @@ impl SessionRegistry {
         db::memos::remove(self.db.write(), account_id, id.0)
             .await
             .map_err(|err| format!("メモを消せませんでした：{err}"))?;
-        self.memo_fanout(self.db.write(), account_id, target).await
+        self.memo_fanout(account_id, target).await
     }
 
     /// 記録の2列から宛先へ畳み直す。
