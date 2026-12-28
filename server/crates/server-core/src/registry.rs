@@ -68,6 +68,9 @@ const EVENT_QUEUE_MESSAGES: usize = 256;
 const REMOVAL_RETRY_FIRST: Duration = Duration::from_secs(1);
 const REMOVAL_RETRY_MAX: Duration = Duration::from_secs(60);
 
+/// 会話の書き込みがこれより掛かったら記録に残す（[`SessionRegistry::append`]）。
+const SLOW_WRITE: Duration = Duration::from_secs(1);
+
 /// 外したカードの印を覚えておく枚数（[`RemovedCards`]）。1枚 16 バイトの ID を2か所に持つだけ
 /// なので、上限まで溜まっても数十 KB に収まる。
 const REMOVED_CARDS_KEPT: usize = 1024;
@@ -4144,7 +4147,19 @@ impl SessionRegistry {
         };
         {
             let mut next = record.next_seq.lock().await;
-            db_transcript::append(self.db.write(), card_id, &nodes, &mut next).await?;
+            let started = std::time::Instant::now();
+            let written = db_transcript::append(self.db.write(), card_id, &nodes, &mut next).await;
+            let elapsed = started.elapsed();
+            if elapsed > SLOW_WRITE {
+                tracing::warn!(
+                    kind = "db_write_slow",
+                    what = "transcript_append",
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    nodes = nodes.len() as u64,
+                    "会話の書き込みに時間がかかりました"
+                );
+            }
+            written?;
         }
         // 先に配ってあるものは、手元の写しも配信も二度触らない
         if !shown {
