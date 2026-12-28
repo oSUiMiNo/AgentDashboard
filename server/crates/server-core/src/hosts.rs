@@ -1939,6 +1939,7 @@ mod tests {
                 created_at: 0,
                 position: 0,
                 kind: kind.as_str().to_string(),
+                group_id: None,
             }
         };
         let rows = vec![

@@ -36,6 +36,9 @@ pub struct Model {
     /// 守り続けるが、もう並びを決めない（設計§10）。
     pub position: i32,
     pub kind: String,
+    /// 入っているグループ（`project_groups`）。`None` はグループなし。
+    /// 設定フォルダの枠は常に `None`。
+    pub group_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

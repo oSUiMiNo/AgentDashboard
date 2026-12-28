@@ -19,7 +19,8 @@
 use super::entity::projects;
 use protocol::{AgentId, ws::ProjectKind};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -53,8 +54,8 @@ pub fn from_column(value: Uuid) -> Option<AgentId> {
 /// **セッションが居るかどうかで2群に分けることは、もうしない。** 群分けは画面の
 /// 仕事だったが、利用者の並びと正面から衝突する（起動しただけで枠が飛ぶ）ので
 /// 外した。ここは順序だけを保証する。
-pub async fn list(
-    db: &DatabaseConnection,
+pub async fn list<C: ConnectionTrait>(
+    db: &C,
     account_id: Uuid,
 ) -> Result<Vec<projects::Model>, DbErr> {
     projects::Entity::find()
@@ -135,6 +136,7 @@ pub async fn add_with_kind(
         created_at: Set(now),
         position: Set(next_position(db, account_id).await?),
         kind: Set(kind.as_str().to_string()),
+        group_id: Set(None),
     };
     projects::Entity::insert(row)
         .on_conflict_do_nothing()
@@ -158,14 +160,21 @@ async fn switch_kind(
     if ProjectKind::from_column(&found.kind) == kind {
         return Ok(found);
     }
+    // 設定フォルダはグループに入らない。移すときに外す
+    let group_id = match kind {
+        ProjectKind::Project => found.group_id,
+        ProjectKind::Harness => None,
+    };
     projects::Entity::update_many()
         .col_expr(projects::Column::Kind, kind.as_str().into())
+        .col_expr(projects::Column::GroupId, Expr::value(group_id))
         .filter(projects::Column::Id.eq(found.id))
         .filter(projects::Column::AccountId.eq(account_id))
         .exec(db)
         .await?;
     Ok(projects::Model {
         kind: kind.as_str().to_string(),
+        group_id,
         ..found
     })
 }

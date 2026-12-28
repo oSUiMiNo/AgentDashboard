@@ -23,6 +23,7 @@ pub mod memos;
 mod migration;
 pub mod notices;
 pub mod pairing;
+pub mod project_groups;
 pub mod projects;
 pub mod settings;
 pub mod transcript;
@@ -140,6 +141,15 @@ pub fn migration_names() -> Vec<String> {
         .iter()
         .map(|migration| migration.name().to_string())
         .collect()
+}
+
+/// 移行を新しいほうから `steps` 本戻す。**試験が `down` を通すためだけの口**で、
+/// 製品の道からは呼ばない。
+#[doc(hidden)]
+pub async fn rollback_migrations(db: &DatabaseConnection, steps: u32) -> anyhow::Result<()> {
+    migration::Migrator::down(db, Some(steps))
+        .await
+        .map_err(|err| anyhow::anyhow!("DB のスキーマを戻せません: {err}"))
 }
 
 /// その DB に**適用済みとして記録されている**名前を並べる（CICD設計§9）。

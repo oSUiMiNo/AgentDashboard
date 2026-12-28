@@ -1182,11 +1182,17 @@ async fn 枠の表を巻き戻す(db: &sea_orm::DatabaseConnection) {
         .find(|name| name.contains("project_kind"))
         .expect("種類のマイグレーションが一覧に居ること");
 
+    // 所属の列（`group_id`）も枠の表へ後から足している
+    let group = names
+        .iter()
+        .find(|name| name.contains("project_groups"))
+        .expect("グループのマイグレーションが一覧に居ること");
+
     db.execute_unprepared("DROP TABLE projects")
         .await
         .expect("枠の表を落とせること");
     db.execute_unprepared(&format!(
-        "DELETE FROM seaql_migrations WHERE version IN ('{projects}', '{position}', '{kind}')"
+        "DELETE FROM seaql_migrations WHERE version IN ('{projects}', '{position}', '{kind}', '{group}')"
     ))
     .await
     .expect("適用済みの記録を消せること");
@@ -2369,6 +2375,446 @@ async fn 名前は_sessions_の列になっていない() {
             "[{}] 名前の表が無い",
             backend.name
         );
+        backend.finish().await;
+    }
+}
+
+/// 枠を足して ID を返す（グループの試験の下ごしらえ）。
+async fn 枠を足す(db: &sea_orm::DatabaseConnection, path: &str) -> uuid::Uuid {
+    db::projects::add(db, db::LOCAL_ACCOUNT_ID, None, path, 1)
+        .await
+        .expect("足せること")
+        .id
+}
+
+/// グループと枠の「いまの姿」。断った操作が何も書いていないことを、丸ごとの一致で見る。
+async fn グループの姿(
+    db: &sea_orm::DatabaseConnection,
+) -> (
+    Vec<(String, i32)>,
+    Vec<(String, i32, Option<String>, String)>,
+) {
+    let groups = db::project_groups::list(db, db::LOCAL_ACCOUNT_ID)
+        .await
+        .expect("読めること");
+    let projects = db::projects::list(db, db::LOCAL_ACCOUNT_ID)
+        .await
+        .expect("読めること")
+        .into_iter()
+        .map(|row| {
+            let group = row.group_id.map(|id| {
+                groups
+                    .iter()
+                    .find(|group| group.id == id)
+                    .expect("消えたグループを指す枠が無いこと")
+                    .name
+                    .clone()
+            });
+            (row.path, row.position, group, row.kind)
+        })
+        .collect();
+    (
+        groups
+            .into_iter()
+            .map(|group| (group.name, group.position))
+            .collect(),
+        projects,
+    )
+}
+
+async fn グループを作る(
+    db: &sea_orm::DatabaseConnection,
+    name: &str,
+    projects: &[uuid::Uuid],
+) -> uuid::Uuid {
+    db::project_groups::create(db, db::LOCAL_ACCOUNT_ID, name, projects, 1)
+        .await
+        .expect("書けること")
+        .expect("断られないこと")
+        .id
+}
+
+#[tokio::test]
+async fn グループは末尾に作られ_並べ直すと枠の順が通しで振り直され_設定フォルダは動かない() {
+    for backend in common::backends("group-layout").await {
+        let db_ = &backend.db;
+        let harness = db::projects::add_with_kind(
+            db_,
+            db::LOCAL_ACCOUNT_ID,
+            None,
+            "/home/example/.claude",
+            ProjectKind::Harness,
+            1,
+        )
+        .await
+        .expect("足せること");
+        let a = 枠を足す(db_, "/dev/a").await;
+        let b = 枠を足す(db_, "/dev/b").await;
+        let c = 枠を足す(db_, "/dev/c").await;
+        let d = 枠を足す(db_, "/dev/d").await;
+        let 仕事 = グループを作る(db_, "仕事", &[a, b]).await;
+        let 遊び = グループを作る(db_, "  遊び ", &[b, c]).await;
+
+        let (groups, projects) = グループの姿(db_).await;
+        assert_eq!(
+            groups,
+            vec![("仕事".to_string(), 0), ("遊び".to_string(), 1)],
+            "[{}] 作った順に末尾へ並ぶこと",
+            backend.name
+        );
+        let group_of = |path: &str| {
+            projects
+                .iter()
+                .find(|row| row.0 == path)
+                .expect("枠があること")
+                .2
+                .clone()
+        };
+        assert_eq!(group_of("/dev/a").as_deref(), Some("仕事"));
+        assert_eq!(
+            group_of("/dev/b").as_deref(),
+            Some("遊び"),
+            "[{}] 1つの枠は1つのグループにだけ入ること",
+            backend.name
+        );
+        assert_eq!(group_of("/dev/d"), None);
+
+        db::project_groups::apply_layout(
+            db_,
+            db::LOCAL_ACCOUNT_ID,
+            &db::project_groups::Layout {
+                groups: vec![
+                    db::project_groups::LayoutGroup {
+                        id: 遊び,
+                        project_ids: vec![c, a],
+                    },
+                    db::project_groups::LayoutGroup {
+                        id: 仕事,
+                        project_ids: vec![],
+                    },
+                ],
+                ungrouped: vec![d, b],
+            },
+        )
+        .await
+        .expect("書けること")
+        .expect("断られないこと");
+
+        let (groups, projects) = グループの姿(db_).await;
+        assert_eq!(
+            groups,
+            vec![("遊び".to_string(), 0), ("仕事".to_string(), 1)],
+            "[{}]",
+            backend.name
+        );
+        let placed: Vec<(&str, i32, Option<&str>)> = projects
+            .iter()
+            .filter(|row| row.3 == "project")
+            .map(|row| (row.0.as_str(), row.1, row.2.as_deref()))
+            .collect();
+        assert_eq!(
+            placed,
+            vec![
+                ("/dev/c", 0, Some("遊び")),
+                ("/dev/a", 1, Some("遊び")),
+                ("/dev/d", 2, None),
+                ("/dev/b", 3, None),
+            ],
+            "[{}] グループの順 → 中の順 → グループなしで 0 から振ること",
+            backend.name
+        );
+        let untouched = db::projects::get(db_, db::LOCAL_ACCOUNT_ID, harness.id)
+            .await
+            .expect("読めること")
+            .expect("残っていること");
+        assert_eq!(
+            (untouched.position, untouched.group_id),
+            (harness.position, None),
+            "[{}] 設定フォルダの枠が動いた",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 欠けや重複や知らないものを含む並べ直しは_1つも書かない() {
+    use db::project_groups::{GroupRefusal, Layout, LayoutGroup};
+
+    for backend in common::backends("group-refuse").await {
+        let db_ = &backend.db;
+        let harness = db::projects::add_with_kind(
+            db_,
+            db::LOCAL_ACCOUNT_ID,
+            None,
+            "/home/example/.claude",
+            ProjectKind::Harness,
+            1,
+        )
+        .await
+        .expect("足せること")
+        .id;
+        let a = 枠を足す(db_, "/dev/a").await;
+        let b = 枠を足す(db_, "/dev/b").await;
+        let 一 = グループを作る(db_, "一", &[a]).await;
+        let 二 = グループを作る(db_, "二", &[]).await;
+        let before = グループの姿(db_).await;
+
+        let group = |id, project_ids: &[uuid::Uuid]| LayoutGroup {
+            id,
+            project_ids: project_ids.to_vec(),
+        };
+        let unknown = uuid::Uuid::new_v4();
+        // どの並びも、正しい部分は今と違う形にしてある（途中まで書けば姿が変わる）
+        let cases: Vec<(&str, Vec<LayoutGroup>, Vec<uuid::Uuid>, GroupRefusal)> = vec![
+            (
+                "グループが欠けている",
+                vec![group(二, &[b, a])],
+                vec![],
+                GroupRefusal::Incomplete,
+            ),
+            (
+                "枠が欠けている",
+                vec![group(二, &[b]), group(一, &[])],
+                vec![],
+                GroupRefusal::Incomplete,
+            ),
+            (
+                "枠が2回",
+                vec![group(二, &[b, a]), group(一, &[a])],
+                vec![],
+                GroupRefusal::Duplicate(a),
+            ),
+            (
+                "グループが2回",
+                vec![group(二, &[b, a]), group(二, &[]), group(一, &[])],
+                vec![],
+                GroupRefusal::Duplicate(二),
+            ),
+            (
+                "知らないグループ",
+                vec![group(二, &[b, a]), group(一, &[]), group(unknown, &[])],
+                vec![],
+                GroupRefusal::Unknown,
+            ),
+            (
+                "知らない枠",
+                vec![group(二, &[b, a]), group(一, &[])],
+                vec![unknown],
+                GroupRefusal::Unknown,
+            ),
+            (
+                "設定フォルダ",
+                vec![group(二, &[b, a]), group(一, &[])],
+                vec![harness],
+                GroupRefusal::Harness(harness),
+            ),
+        ];
+        for (what, groups, ungrouped, expected) in cases {
+            let refused = db::project_groups::apply_layout(
+                db_,
+                db::LOCAL_ACCOUNT_ID,
+                &Layout { groups, ungrouped },
+            )
+            .await
+            .expect("読めること");
+            assert_eq!(refused, Err(expected), "[{}] {what}", backend.name);
+            assert_eq!(
+                グループの姿(db_).await,
+                before,
+                "[{}] {what}: 断ったのに書かれた",
+                backend.name
+            );
+        }
+
+        for (what, ids, expected) in [
+            ("知らない枠", vec![b, unknown], GroupRefusal::Unknown),
+            ("同じ枠が2回", vec![b, b], GroupRefusal::Duplicate(b)),
+            (
+                "設定フォルダ",
+                vec![b, harness],
+                GroupRefusal::Harness(harness),
+            ),
+        ] {
+            let refused = db::project_groups::create(db_, db::LOCAL_ACCOUNT_ID, "三", &ids, 1)
+                .await
+                .expect("読めること");
+            assert_eq!(refused, Err(expected), "[{}] {what}", backend.name);
+            assert_eq!(
+                グループの姿(db_).await,
+                before,
+                "[{}] {what}: 断ったのにグループか所属が書かれた",
+                backend.name
+            );
+        }
+
+        let taken = db::project_groups::create(db_, db::LOCAL_ACCOUNT_ID, " 一 ", &[b], 1)
+            .await
+            .expect("読めること");
+        assert_eq!(taken, Err(GroupRefusal::NameTaken("一".to_string())));
+        let taken = db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 二, "一")
+            .await
+            .expect("読めること");
+        assert_eq!(taken, Err(GroupRefusal::NameTaken("一".to_string())));
+        assert_eq!(グループの姿(db_).await, before, "[{}]", backend.name);
+        let reserved = db::project_groups::create(db_, db::LOCAL_ACCOUNT_ID, " ハーネス ", &[b], 1)
+            .await
+            .expect("読めること");
+        assert_eq!(reserved, Err(GroupRefusal::ReservedName));
+        let reserved = db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 二, "ハーネス")
+            .await
+            .expect("読めること");
+        assert_eq!(reserved, Err(GroupRefusal::ReservedName));
+        assert_eq!(グループの姿(db_).await, before, "[{}]", backend.name);
+        db::project_groups::rename(db_, db::LOCAL_ACCOUNT_ID, 一, "一")
+            .await
+            .expect("書けること")
+            .expect("同じ名前への付け直しは通ること");
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 並べ直しが書いている途中で落ちても_半分だけは残らない() {
+    use sea_orm::ConnectionTrait as _;
+
+    for backend in common::backends("group-atomic").await {
+        // 途中で落とす仕掛けは SQLite の書き方なので、SQLite だけで見る
+        if backend.name != "sqlite" {
+            backend.finish().await;
+            continue;
+        }
+        let db_ = &backend.db;
+        let a = 枠を足す(db_, "/dev/a").await;
+        let b = 枠を足す(db_, "/dev/b").await;
+        let 一 = グループを作る(db_, "一", &[]).await;
+        let 二 = グループを作る(db_, "二", &[]).await;
+        let before = グループの姿(db_).await;
+        db_.execute_unprepared(
+            "CREATE TRIGGER boom BEFORE UPDATE OF group_id ON projects \
+             WHEN NEW.path = '/dev/b' BEGIN SELECT RAISE(ABORT, 'boom'); END",
+        )
+        .await
+        .expect("仕掛けを置けること");
+
+        // グループの順と /dev/a を書いた後、/dev/b で落ちる
+        let outcome = db::project_groups::apply_layout(
+            db_,
+            db::LOCAL_ACCOUNT_ID,
+            &db::project_groups::Layout {
+                groups: vec![
+                    db::project_groups::LayoutGroup {
+                        id: 二,
+                        project_ids: vec![a, b],
+                    },
+                    db::project_groups::LayoutGroup {
+                        id: 一,
+                        project_ids: vec![],
+                    },
+                ],
+                ungrouped: vec![],
+            },
+        )
+        .await;
+        assert!(outcome.is_err(), "仕掛けが効いていること");
+        assert_eq!(グループの姿(db_).await, before, "半分だけ書かれた");
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn グループを消しても枠は残り_設定フォルダへ移した枠はグループから外れる() {
+    for backend in common::backends("group-remove").await {
+        let db_ = &backend.db;
+        let a = 枠を足す(db_, "/dev/a").await;
+        let b = 枠を足す(db_, "/dev/b").await;
+        let 一 = グループを作る(db_, "一", &[a]).await;
+        グループを作る(db_, "二", &[b]).await;
+
+        db::project_groups::remove(db_, db::LOCAL_ACCOUNT_ID, 一)
+            .await
+            .expect("書けること")
+            .expect("断られないこと");
+        let row = db::projects::get(db_, db::LOCAL_ACCOUNT_ID, a)
+            .await
+            .expect("読めること")
+            .expect("枠が残っていること");
+        assert_eq!(row.group_id, None, "[{}]", backend.name);
+
+        let moved = db::projects::add_with_kind(
+            db_,
+            db::LOCAL_ACCOUNT_ID,
+            None,
+            "/dev/b",
+            ProjectKind::Harness,
+            2,
+        )
+        .await
+        .expect("移せること");
+        assert_eq!(
+            (moved.id, moved.group_id),
+            (b, None),
+            "[{}] 返る行がグループに残っている",
+            backend.name
+        );
+        let back = db::projects::add(db_, db::LOCAL_ACCOUNT_ID, None, "/dev/b", 3)
+            .await
+            .expect("戻せること");
+        assert_eq!(
+            back.group_id, None,
+            "[{}] 記録がグループに残っている",
+            backend.name
+        );
+        let (groups, _) = グループの姿(db_).await;
+        assert_eq!(
+            groups,
+            vec![("二".to_string(), 1)],
+            "[{}] 空になったグループは残ること",
+            backend.name
+        );
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn グループの移行は下げて上げ直せる() {
+    for backend in common::backends("group-migrate").await {
+        let version = db::migration_names()
+            .into_iter()
+            .position(|name| name.contains("project_groups"))
+            .expect("グループのマイグレーションが一覧に居ること");
+        let steps = (db::migration_names().len() - version) as u32;
+        let a = 枠を足す(&backend.db, "/dev/a").await;
+        グループを作る(&backend.db, "一", &[a]).await;
+
+        db::rollback_migrations(&backend.db, steps)
+            .await
+            .unwrap_or_else(|err| panic!("[{}] 下げられない: {err}", backend.name));
+        assert!(
+            db::projects::list(&backend.db, db::LOCAL_ACCOUNT_ID)
+                .await
+                .is_err(),
+            "[{}] 列が落ちていない",
+            backend.name
+        );
+
+        let again = db::connect(&backend.url)
+            .await
+            .unwrap_or_else(|err| panic!("[{}] 上げ直せない: {err}", backend.name));
+        let rows = db::projects::list(&again, db::LOCAL_ACCOUNT_ID)
+            .await
+            .expect("読めること");
+        assert_eq!(rows.len(), 1, "[{}] 枠が消えた", backend.name);
+        assert_eq!(rows[0].group_id, None, "[{}]", backend.name);
+        assert!(
+            db::project_groups::list(&again, db::LOCAL_ACCOUNT_ID)
+                .await
+                .expect("読めること")
+                .is_empty(),
+            "[{}]",
+            backend.name
+        );
+        again.close().await.ok();
         backend.finish().await;
     }
 }
