@@ -776,24 +776,23 @@ async function serverCardIds(page: Page): Promise<string[]> {
 /**
  * 画面の入力欄を通さずに、擬似 claude へ1行送る。表示は構造化ビューのままでよい。
  *
- * 入力欄から送ると、記録に現れない命令の吹き出しが会話の末尾に残る。
+ * 入力欄から送ると、記録に現れない命令の吹き出しが会話の末尾に残る。接続は試験の側から
+ * 張る（画面の中で張ると、画面の接続を数える試験が取り違える）。
  */
 export async function 命令を送る(page: Page, cardId: string, line: string) {
-  await page.evaluate(
-    ([card_id, text]) =>
-      new Promise<void>((resolve, reject) => {
-        const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`)
-        socket.onerror = () => reject(new Error('命令を送る接続に失敗した'))
-        socket.onopen = () => {
-          socket.send(JSON.stringify({ t: 'send_input', card_id, text }))
-          setTimeout(() => {
-            socket.close()
-            resolve()
-          }, 500)
-        }
-      }),
-    [cardId, line] as const,
-  )
+  const url = new URL('/ws', page.url())
+  url.protocol = url.protocol.replace('http', 'ws')
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(url)
+    socket.onerror = () => reject(new Error('命令を送る接続に失敗した'))
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ t: 'send_input', card_id: cardId, text: line }))
+      setTimeout(() => {
+        socket.close()
+        resolve()
+      }, 500)
+    }
+  })
 }
 
 /**

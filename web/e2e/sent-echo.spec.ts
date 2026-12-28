@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
+import { 命令を送る, archiveAll, fireHook, openDashboard, openSession, shotPath, showTerminal, showTranscript, spawnSession, writeTranscript } from './helpers'
 
 test.afterEach(async ({ page }) => {
   await archiveAll(page)
@@ -49,7 +49,7 @@ const 残り = (page: Page) =>
 const 履歴の行数 = 16
 
 /** 親子でつながった8往復と、そのあとに送る指示の記録。 */
-function 記録を作る(info: TestInfo, 次の指示: string): string {
+function 記録を作る(info: TestInfo, 次の指示: string, 前に続く返事 = 0): string {
   const lines: string[] = []
   let parent: string | null = null
   const add = (type: 'user' | 'assistant', content: unknown) => {
@@ -62,6 +62,7 @@ function 記録を作る(info: TestInfo, 次の指示: string): string {
     add('user', `前の指示 ${at}`)
     add('assistant', [{ type: 'text', text: `前の返事 ${at}` }])
   }
+  for (let at = 1; at <= 前に続く返事; at += 1) add('assistant', [{ type: 'text', text: `作業の続き ${at}` }])
   add('user', 次の指示)
   const path = info.outputPath('history.jsonl')
   writeFileSync(path, `${lines.join('\n')}\n`)
@@ -70,19 +71,22 @@ function 記録を作る(info: TestInfo, 次の指示: string): string {
 
 async function 開く(page: Page, 記録: string) {
   await openDashboard(page)
-  await openSession(page, await spawnSession(page))
+  const tile = await spawnSession(page)
+  const card = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
   await showTerminal(page)
   await fireHook(page, 'SessionStart')
   await writeTranscript(page, 記録, 履歴の行数)
   await showTranscript(page)
   await expect(page.getByTestId('user-bubble').filter({ hasText: '前の指示 8' })).toBeVisible()
   await expect.poll(() => 残り(page)).toBeLessThanOrEqual(1)
+  return card
 }
 
-test('押した瞬間に未読の吹き出しが出て、記録が届くと同じ場所で読まれた色になる', async ({ page, browser }, info) => {
+test('押した瞬間に未読の吹き出しが出て、記録が届くと同じ場所で読まれた色になる', async ({ page }, info) => {
   const 文 = 'すぐ出てほしい指示'
   const 記録 = 記録を作る(info, 文)
-  await 開く(page, 記録)
+  const card = await 開く(page, 記録)
   await page.getByTestId('composer-input').fill(文)
   await 毎コマ見る(page, 文)
   await page.getByRole('button', { name: '送信' }).click()
@@ -92,13 +96,7 @@ test('押した瞬間に未読の吹き出しが出て、記録が届くと同�
   await expect(page.locator('[data-testid="transcript-row"][data-echo="true"]')).toHaveCount(1)
   await page.screenshot({ path: shotPath('echo-1229-queued.png') })
 
-  // 記録は別の画面の端末から書かせる（こちらは構造化ビューのまま）
-  const 別 = await browser.newPage()
-  await openDashboard(別)
-  await 別.goto(page.url())
-  await showTerminal(別)
-  await writeTranscript(別, 記録)
-  await 別.close()
+  await 命令を送る(page, card, `jsonl ${記録}`)
 
   await expect(吹き出し).not.toHaveAttribute('data-queued', 'true')
   await expect(page.locator('[data-echo="true"]')).toHaveCount(0)
@@ -114,6 +112,22 @@ test('押した瞬間に未読の吹き出しが出て、記録が届くと同�
   const tops = frames.slice(3).map((frame) => frame.top[0]!)
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1)
   expect(await 残り(page)).toBeLessThanOrEqual(1)
+})
+
+test('吹き出しより上に続きが届いても、末尾を見ていれば末尾のまま', async ({ page }, info) => {
+  const 文 = '作業中に送る指示'
+  const 記録 = 記録を作る(info, 文, 3)
+  const card = await 開く(page, 記録)
+  await page.getByTestId('composer-input').fill(文)
+  await page.getByRole('button', { name: '送信' }).click()
+  const 吹き出し = page.getByTestId('user-bubble').filter({ hasText: 文 })
+  await expect(吹き出し).toBeInViewport()
+
+  await 命令を送る(page, card, `jsonl ${記録} ${履歴の行数 + 3}`)
+
+  await expect(page.getByText('作業の続き 3', { exact: true })).toBeAttached()
+  await expect.poll(() => 残り(page)).toBeLessThanOrEqual(1)
+  await expect(吹き出し).toBeInViewport()
 })
 
 test('画像つきは押した瞬間に入力欄が空になり、絵は読み込み中に戻らない', async ({ page }, info) => {

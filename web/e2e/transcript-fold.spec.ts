@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { archiveAll, fireHook, openDashboard, openSession, showTerminal, showTranscript, spawnSession, WORK_DIR, 一時の置き場, 見えている } from './helpers'
+import { 命令を送る, archiveAll, fireHook, openDashboard, openSession, showTerminal, showTranscript, spawnSession, WORK_DIR, 一時の置き場, 見えている } from './helpers'
 import { answer, arrived, edit, failure, live, records, result, thought, toolUse } from './fold-input'
 
 const changes = [' export function total(items: Item[]) {', '-  return items.reduce((sum, item) => sum + item.price, 0)', '+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0)', ' }']
@@ -1094,7 +1094,6 @@ test('横に隠れた区画では新着を受け取り続け、戻ると期限�
   }))
   await page.goto(`/p/local/${encodeURIComponent(WORK_DIR)}`)
   const target = page.getByTestId('session-view').first()
-  const input = target.getByTestId('composer-input')
   const tree = target.getByTestId('transcript-tree')
   const rail = page.getByTestId('group-rail')
   const batch = records()
@@ -1102,9 +1101,9 @@ test('横に隠れた区画では新着を受け取り続け、戻ると期限�
   const file = info.outputPath('initial.jsonl')
   const body = batch.lines.join('\n') + '\n'
   await writeFile(file, body)
+  const card = (await target.getAttribute('data-card-id'))!
   for (const command of ['hook SessionStart', 'hook UserPromptSubmit', `jsonl ${file}`]) {
-    await input.fill(command)
-    await input.press('Control+Enter')
+    await 命令を送る(page, card, command)
   }
   await expect(target.getByText('既読 31', { exact: true })).toBeInViewport(arrived)
   const id = await target.getAttribute('data-card-id')
