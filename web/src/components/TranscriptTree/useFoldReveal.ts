@@ -29,7 +29,8 @@ interface Anchor {
 }
 
 const place = (event: PointerEvent) => `${event.clientX},${event.clientY}`
-const rowAt = (at: Element | null) => at?.closest('[data-row-id]') ?? null
+// 吹き出しの上下の間は行の器が余白として持つ。そこに当たっている間は、どの行にも触れていない
+const rowAt = (at: Element | null) => at?.matches('[data-row-id], [data-fold-motion]') ? null : at?.closest('[data-row-id]') ?? null
 
 function touched(row: HTMLElement, at: Element | null) {
   if (!at || !row.contains(at)) return false
