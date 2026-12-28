@@ -99,6 +99,7 @@ import {
   pushServerNotice,
 } from '@/stores/appNotices'
 import { replaceMemos } from '@/stores/memos'
+import { dropSentEchoesOf } from '@/stores/sentEcho'
 import { appendNodes, beginTranscriptEpoch, foldEpoch, loadSubagentRoster, resetTranscript, suspendTranscript, updateFoldStatus } from '@/stores/transcript'
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
@@ -370,6 +371,8 @@ function noteTranscriptStatus(meta: Pick<SessionMeta, 'card_id' | 'status' | 'su
   if (!feed) return
   const session = meta.claude_session_id
   if (session && feed.session && session !== feed.session) {
+    // 会話が替わった（`/clear` など）。前の会話へ送った控えは残さない
+    dropSentEchoesOf(id)
     if (feed.resetAhead) {
       feed.resetAhead = false
       const r = foldEpoch(id)

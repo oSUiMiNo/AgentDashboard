@@ -3910,7 +3910,7 @@ behavior    = "人が打っていない吹き出しに題（サブエージェ�
 gate        = "unit"
 tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "サブエージェントの報告は、どの作業の報告かを名札に出す" }]
 breaks_when = "TranscriptRow.tsx の origin-label の font-bold を font-medium へ戻す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
@@ -4349,6 +4349,18 @@ tests       = [
   { file = "web/src/lib/rewound.test.ts", name = "始め直した枝の発言が全部畳まれた時に、その発言を巻き戻す先にしない" },
 ]
 breaks_when = "rewind.ts の computeRewindTargets で、最新の枝を畳んだ後の番号の最大で決めると、畳んだ発言が一覧に出て落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "実ブラウザで送信を押したときは最初の描画から吹き出しが出て、記録が届いて読まれた色に替わるまでの間、どのコマでも吹き出しは1つで上端が動かず、末尾を見ている場合は末尾のまま。画像つきでは絵が読み込み中に戻らない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/sent-echo.spec.ts", name = "押した瞬間に未読の吹き出しが出て、記録が届くと同じ場所で読まれた色になる" },
+  { file = "web/e2e/sent-echo.spec.ts", name = "画像つきは押した瞬間に入力欄が空になり、絵は読み込み中に戻らない" },
+  { file = "web/e2e/sent-echo.spec.ts", name = "吹き出しより上に続きが届いても、末尾を見ていれば末尾のまま" },
+]
+breaks_when = "stores/transcript.ts の flatten の末尾で控えの行を足す行（sentEchoesOf の for）を外すと、3本とも落ちる（吹き出しが見つからない・最初のコマが0個）"
 verified    = true
 
 [[entry]]
@@ -4792,6 +4804,18 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "画像は同じ吹き出しの中で、文の上に送った枚数ぶん並び、外には出ない" },
 ]
 breaks_when = "transcript.ts の imagesByMessage を外して画像を自分の行へ戻す、または記録の番号を見ずに直前の発言へ付ける"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を付けて送ったときは、運び終える前に入力欄が空になって吹き出しが出て、運べなかった場合は打ち始めた文を消さずに文と画像が入力欄へ戻る。待ちを取り消したときに手元の控えが無い場合は、画像を取り直して添付に戻す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "画像は運ぶ前に入力欄を空にして出し、運べなければ打ち始めた文の後ろへ戻す" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "手元の控えが無ければ取り直して添付にし、先頭の印は落として中の印は添付の印にする" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "取り直せなかった画像は、文だけ戻して断る" },
+]
+breaks_when = "Composer.tsx の submit で、画像つきの時に運ぶ前の「入力欄を空にする」を外すと欄の値で落ち、待ちの本文を入れる の取り直しの分岐を外すと添付の枚数で落ちる"
 verified    = true
 
 [[entry]]
@@ -5499,6 +5523,14 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "送った指示がまだ読まれていないとき、吹き出しの地を、読まれた後の青より暗い青にし、灰色には寄せない"
+gate        = "unit"
+tests       = [{ file = "web/src/components/TranscriptTree/TranscriptTree.queued.test.tsx", name = "待機中の地は、読まれた後の青より暗い青で、灰色には寄せない" }]
+breaks_when = "index.css の待機中の吹き出しの --bubble-ground の倍率を、前の灰色（l * 1.02・c * 0.24）へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送った直後に Esc を押したとき、入力欄が空なら送った本文が入力欄へ戻り、打ち直した字があれば上書きしない"
 gate        = "e2e"
 tests       = [
@@ -5571,6 +5603,24 @@ tests       = [
   { file = "web/e2e/transcript.spec.ts", name = "待っている指示があるままターミナルへ切り替え、その間に回答が届いても、戻ると末尾から見える" },
 ]
 breaks_when = "TranscriptTree.tsx の、箱に高さが戻った時に末尾へ寄せる見張りが無い版では、末尾から360px 上に取り残されて落ちる（04a36ff6 の版で実測）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "送信を押したとき、記録を待たずに会話の末尾へ未読の吹き出しが出て、本物の発言や待ちが届いた場合は二重にも空きにもならずに入れ替わる。つなぎ直しで前の同じ文を読み直しても消えず、断り・取り消し・終了では消え、60 秒届かない場合は入力欄へ戻す道が出る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "末尾に未読の行が出て、本物の発言が届くと同じ反映で1つになる" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "本物の待ちが届いても1つになり、行の鍵は控えのものを引き継ぐ" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "同じ文を2回送ると2つ出て、1つ届くと1つ減る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "先に待っていた同じ文が読まれても、後から送った控えは残る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "つなぎ直して前の同じ文を読み直しても消えない" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送信の断りで消える" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "送った直後の ↑ と、セッションの終了で消える" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "60秒たっても届かなければ消さずに「入力欄へ戻す」を出し、押すと文と画像が戻る" },
+  { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "組み込みの `/…` と `!` の行には出さず、スキルの `/…` には出す" },
+]
+breaks_when = "stores/transcript.ts の flatten の末尾で控えの行を足す行（sentEchoesOf の for）を外すと、行の並びを見る試験が落ちる"
 verified    = true
 
 [[entry]]
@@ -5754,7 +5804,7 @@ behavior    = "青い吹き出しの中にスラッシュコマンドがある�
 gate        = "unit"
 tests       = [{ file = "web/src/index.css.test.ts", name = "シアンそのものより暗く、色味を落とした色で描く" }]
 breaks_when = "index.css の .slash-command の color を #3dd9e6 へ戻す"
-verified    = false
+verified    = true
 
 [[entry]]
 issue       = "止まっていて入力待ちのはずのセッションがが停滞ステータスになっている"

@@ -1,6 +1,8 @@
 import { Button } from '@/components/ui/button'
 import type { CardId } from '@/lib/protocol'
+import { requestSentRestore } from '@/lib/composerBridge'
 import { cancelQueuedToComposer, sendQueuedNow, useQueueOp } from '@/lib/queueActions'
+import { useSentEchoStale } from '@/stores/sentEcho'
 import { useQueuedTail } from '@/stores/transcript'
 
 const BUTTON_CLASS =
@@ -52,6 +54,34 @@ export function QueuedActions({ cardId, rowId }: { cardId: CardId; rowId: string
           {op.error}
         </p>
       )}
+    </div>
+  )
+}
+
+/** 送った控えが、しばらくたっても記録に現れない時の行。 */
+export function SentEchoActions({ cardId, rowId }: { cardId: CardId; rowId: string }) {
+  const echo = useSentEchoStale(cardId, rowId)
+  if (echo === null) {
+    return null
+  }
+  return (
+    <div
+      data-testid="sent-echo-actions"
+      className="mt-1 mr-2 ml-auto flex w-full max-w-[24rem] flex-col items-end"
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-testid="sent-echo-restore"
+        className={BUTTON_CLASS}
+        onClick={() => requestSentRestore(cardId, echo)}
+      >
+        入力欄へ戻す
+      </Button>
+      <p role="status" className="mt-1.5 text-xs leading-snug break-words text-amber-300">
+        まだ届いていないようです
+      </p>
     </div>
   )
 }

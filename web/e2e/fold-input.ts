@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, type TestInfo } from '@playwright/test'
-import { fireHook, openDashboard, openSession, showTranscript, spawnSession, writeTranscript, WORK_DIR } from './helpers'
+import { 命令を送る, fireHook, openDashboard, openSession, showTranscript, spawnSession, writeTranscript, WORK_DIR } from './helpers'
 
 export const arrived = { timeout: 30_000 }
 export const thought = (thinking: string) => ({ type: 'thinking', thinking })
@@ -31,7 +31,9 @@ export function records() {
 
 export async function live(page: Page, info: TestInfo, project = WORK_DIR) {
   await openDashboard(page)
-  await openSession(page, await spawnSession(page, project))
+  const tile = await spawnSession(page, project)
+  const card = (await tile.getAttribute('data-card-id'))!
+  await openSession(page, tile)
   await fireHook(page, 'SessionStart')
   await fireHook(page, 'UserPromptSubmit')
   const input = records()
@@ -44,8 +46,7 @@ export async function live(page: Page, info: TestInfo, project = WORK_DIR) {
   await page.mouse.move(1, 1)
   async function send() {
     await writeFile(file, input.lines.join('\n') + '\n')
-    await page.getByTestId('composer-input').fill(`jsonl ${file}`)
-    await page.keyboard.press('Control+Enter')
+    await 命令を送る(page, card, `jsonl ${file}`)
   }
   return { ...input, send }
 }
