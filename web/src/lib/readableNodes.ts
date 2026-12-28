@@ -51,7 +51,44 @@ function saysNothing(item: TreeNode): boolean {
   )
 }
 
+const SHELL_INPUT = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/u
+const SHELL_OUTPUT = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>\s*(?:<bash-stderr>([\s\S]*?)<\/bash-stderr>\s*)?$/u
+
+function fenced(text: string): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/gu)].map((run) => run[0].length))
+  const fence = '`'.repeat(longest + 1)
+  return `${fence}\n${text}\n${fence}`
+}
+
+function shellOf(item: TreeNode): TreeNode | null {
+  const node = item.node
+  if (node.kind !== 'user_message' || node.origin?.kind === 'human') {
+    return null
+  }
+  const ran = SHELL_INPUT.exec(node.text)
+  if (ran) {
+    const typed = `!${ran[1].trim()}`
+    return { ...item, node: { ...node, text: typed, command: { typed, expansion: null } } }
+  }
+  const printed = SHELL_OUTPUT.exec(node.text)
+  if (!printed) {
+    return null
+  }
+  const lines = [printed[1], printed[2] ?? '']
+    .map((part) => part.replace(/^\n+|\s+$/gu, ''))
+    .filter((part) => part !== '' && part !== '(no content)')
+  const body = lines.length === 0 ? '出力なし' : fenced(lines.join('\n'))
+  return {
+    ...item,
+    node: { ...node, origin: { kind: 'injected' }, text: `<local-command-stdout>${body}</local-command-stdout>` },
+  }
+}
+
 function withoutMarks(item: TreeNode): TreeNode {
+  const shell = shellOf(item)
+  if (shell) {
+    return shell
+  }
   const node = item.node
   if (node.kind !== 'user_message' && node.kind !== 'queued_message') {
     return item

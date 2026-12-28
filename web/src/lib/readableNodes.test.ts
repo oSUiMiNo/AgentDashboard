@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Node, TreeNode } from '@/lib/protocol'
+import { bodyTextOf } from './messageOrigin'
 import { readableNodes } from './readableNodes'
 
 const at = (node: Node): TreeNode => ({ id: 'n1', parent: null, node, ts: 1, branch: 0 })
@@ -53,7 +54,6 @@ describe('readableNodes', () => {
     const 機械 = (text: string) => at({ kind: 'user_message', text, origin: { kind: 'injected' } })
     const 残る = [
       機械('<local-command-stdout>(no content) と出た</local-command-stdout>'),
-      機械('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>'),
     ]
     expect(
       readableNodes([
@@ -62,6 +62,30 @@ describe('readableNodes', () => {
         ...残る,
       ]),
     ).toEqual(残る)
+  })
+
+  it('「!」で流したコマンドは打った形に、その出力は包みを外してコマンドの結果にする', () => {
+    const 出力 = (text: string) => (readableNodes([at({ kind: 'user_message', text })])[0].node as { text: string }).text
+    expect(readableNodes([at({ kind: 'user_message', text: '<bash-input>ls *.ts</bash-input>' })])[0].node).toEqual({
+      kind: 'user_message',
+      text: '!ls *.ts',
+      command: { typed: '!ls *.ts', expansion: null },
+    })
+    const 結果 = readableNodes([
+      at({ kind: 'user_message', text: '<bash-stdout>  a.ts\nb.ts\n</bash-stdout><bash-stderr>警告</bash-stderr>' }),
+    ])[0].node
+    expect(結果).toMatchObject({ origin: { kind: 'injected' } })
+    expect(bodyTextOf(結果)).toBe('```\n  a.ts\nb.ts\n警告\n```')
+    expect(出力('<bash-stdout>```\nx\n```</bash-stdout><bash-stderr></bash-stderr>')).toContain('````\n```\nx\n```\n````')
+    expect(出力('<bash-stdout>(no content)</bash-stdout><bash-stderr></bash-stderr>')).toContain('出力なし')
+  })
+
+  it('人が「!」の記録の字を貼って送った文は、そのまま残す', () => {
+    const 貼った = [
+      at({ kind: 'user_message', text: '<bash-input>ls</bash-input>', origin: { kind: 'human' } }),
+      at({ kind: 'user_message', text: 'これ何？ <bash-stdout>x</bash-stdout>' }),
+    ]
+    expect(readableNodes(貼った)).toEqual(貼った)
   })
 
   it('サブエージェントの報告は、ふつうの返答として読ませる', () => {
