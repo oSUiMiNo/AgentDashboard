@@ -2,6 +2,7 @@ const SCOPE = '[data-arrows], [role="dialog"]'
 
 const FOCUSABLE =
   'a[href], button, summary, input, select, textarea, [role="button"], [role="radio"], [role="checkbox"], [role="option"], [role="tab"], [role="treeitem"], [tabindex]'
+const LEAVES_BY_UP_DOWN = '[data-arrows-out]'
 const OWN_ARROWS =
   'input:not([type="checkbox"]):not([type="button"]), textarea, select, [contenteditable="true"], [role="slider"], [role="separator"], [role="menuitem"], [role="tab"], [role="textbox"]'
 const AHEAD_PX = 2
@@ -57,7 +58,9 @@ export function moveFocusByArrow(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
   if (!/^Arrow(Up|Down|Left|Right)$/u.test(event.key)) return false
   const from = event.target
-  if (!(from instanceof HTMLElement) || from.matches(OWN_ARROWS)) return false
+  if (!(from instanceof HTMLElement)) return false
+  const leaving = from.matches(LEAVES_BY_UP_DOWN) && /Up|Down/u.test(event.key)
+  if (from.matches(OWN_ARROWS) && !leaving) return false
   const scope = from.closest<HTMLElement>(SCOPE)
   if (!scope) return false
   const key = event.key as Arrow

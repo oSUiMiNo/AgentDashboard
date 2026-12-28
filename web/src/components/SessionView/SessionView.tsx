@@ -792,6 +792,7 @@ export function SessionView({
             {isHookSilent(session) && (
               <span
                 data-testid="hook-warning"
+                title="設定の注入が効いていない可能性があります"
                 className="min-w-0 truncate text-xs text-amber-400"
               >
                 フック未受信

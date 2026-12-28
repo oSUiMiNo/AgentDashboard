@@ -76,6 +76,16 @@ describe('小窓とカードの一覧の矢印', () => {
     expect(document.activeElement).toBe(get('a'))
   })
 
+  it('一覧の上に在る探す欄からは、↓ で一覧へ抜けて ↑ で戻れる。←→ は字の中に残す', () => {
+    put('<div role="dialog"><input id="text" data-arrows-out data-at="0,0,100,40"><button id="a" data-at="0,50,100,40"></button><button data-at="120,0,40,40"></button></div>')
+    get('text').focus()
+    expect(press('ArrowRight')).toBe(false)
+    expect(press('ArrowDown')).toBe(true)
+    expect(document.activeElement).toBe(get('a'))
+    expect(press('ArrowUp')).toBe(true)
+    expect(document.activeElement).toBe(get('text'))
+  })
+
   it('動く先を絞った範囲では、中のほかのボタンに止まらない。枠から押すと、中の最初の1つへ入る', () => {
     put('<div data-arrows=".tile"><section id="frame" tabindex="0" data-at="0,0,300,100"><button data-at="250,0,20,20"></button><button class="tile" id="a" data-at="0,30,100,40"></button><button class="tile" id="b" data-at="110,30,100,40"></button></section></div>')
     get('frame').focus()

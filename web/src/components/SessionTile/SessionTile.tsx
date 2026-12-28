@@ -748,8 +748,12 @@ export function SessionTile({
 
           {/* 「不明」の理由を名指しする。原因は利用者が直せるものが多い（設計§11） */}
           {isHookSilent(session) && (
-            <span data-testid="hook-warning" className="text-xs text-amber-400">
-              フック未受信（設定の注入が効いていない可能性）
+            <span
+              data-testid="hook-warning"
+              title="設定の注入が効いていない可能性があります"
+              className="text-xs text-amber-400"
+            >
+              フック未受信
             </span>
           )}
 

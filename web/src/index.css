@@ -249,6 +249,12 @@
   * {
     @apply border-border outline-ring/50;
     }
+  :focus-visible {
+    outline-offset: -2px;
+    }
+  :focus-visible:not(input, textarea, select) {
+    --tw-ring-inset: inset;
+    }
   body {
     @apply bg-background text-foreground;
     }

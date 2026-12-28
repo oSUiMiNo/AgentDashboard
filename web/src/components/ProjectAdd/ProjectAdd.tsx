@@ -564,6 +564,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
         </span>
         <Input
           data-testid="project-add-path"
+          data-arrows-out=""
           aria-label={isHarness ? '設定フォルダを探す' : 'フォルダを探す'}
           placeholder="名前の一部やパスで探す（例：tts ／ Dev/Work）"
           title={

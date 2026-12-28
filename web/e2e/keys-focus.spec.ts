@@ -46,6 +46,10 @@ test('一覧のカードは矢印で隣へ移り、Enter で開く。PJT を足�
   await page.keyboard.type('zz')
   await page.keyboard.press('Escape')
   await expect(field).toHaveValue('')
+  await page.keyboard.press('ArrowDown')
+  await expect(field).not.toBeFocused()
+  expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="project-add-sheet"]') !== null)).toBe(true)
+  await field.focus()
   for (let i = 0; i < 40; i += 1) {
     await page.keyboard.press('Tab')
     expect(await focused(page, 'role'), `Tab ${i + 1} 回目に、焦点が窓の外へ出ないこと`).not.toBeNull()

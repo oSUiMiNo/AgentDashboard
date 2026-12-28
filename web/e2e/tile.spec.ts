@@ -169,6 +169,7 @@ async function spawnWith(
   await openSession(page, tile)
   await fireHook(page, event, extra)
   await page.goto('/')
+  await expect(page.locator(`[data-testid="tile-shell"][data-card-id="${cardId}"]`)).toBeVisible()
   return cardId
 }
 
