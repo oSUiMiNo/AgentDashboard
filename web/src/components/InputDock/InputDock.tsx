@@ -45,8 +45,10 @@ import { isEnded, type SessionStatus } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
 import { useCoarsePointer, useLandscape } from '@/lib/pointer'
 import { openKeyboard, sendTerminalKey, useSelecting } from '@/lib/terminalBridge'
+import { REWIND_BLOCK_REASON, rewindBlockOf } from '@/lib/rewind'
 import { useRewindView } from '@/stores/rewind'
-import { useSessionPrompt, useSessionRelay } from '@/stores/sessions'
+import { pushCardNotice, useSessionPrompt, useSessionRelay } from '@/stores/sessions'
+import { useWsStore } from '@/stores/ws'
 
 interface Props {
   cardId: CardId
@@ -106,6 +108,17 @@ export function InputDock({
     !ended &&
     !answering &&
     (status.kind === 'waiting_permission' || selecting)
+
+  const openRewindList = () => {
+    const block = rewindBlockOf({ status, hasPrompt: prompt !== null, hasRelay: relay !== null, rewinding: rewind.running })
+    if (block !== null) {
+      pushCardNotice(cardId, REWIND_BLOCK_REASON[block])
+      return
+    }
+    if (!useWsStore.getState().sendInput(cardId, '/rewind', [])) {
+      pushCardNotice(cardId, 'サーバへ繋がっていないので、巻き戻す発言を選べませんでした')
+    }
+  }
 
   // 消える要素にフォーカスがあるなら、消える前に常在の Esc へ移す（設計§12）
   useEffect(() => {
@@ -219,6 +232,7 @@ export function InputDock({
             sendTerminalKey(cardId, 'esc')
             requestEscRestore(cardId)
           }}
+          onDoubleTap={openRewindList}
         />
         <Composer
           cardId={cardId}

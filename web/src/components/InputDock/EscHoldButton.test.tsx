@@ -1,13 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
-import { ESC_HAPTIC_MS, ESC_HOLD_MS, EscHoldButton } from './EscHoldButton'
+import { ESC_DOUBLE_MS, ESC_HAPTIC_MS, ESC_HOLD_MS, EscHoldButton } from './EscHoldButton'
 
 let fire: Mock<() => void>
+let double: Mock<() => void>
 let vibrate: Mock<(ms: number) => boolean>
 
 function 置く(disabled = false, touch = true) {
-  render(<EscHoldButton disabled={disabled} touch={touch} onFire={fire} />)
+  render(<EscHoldButton disabled={disabled} touch={touch} onFire={fire} onDoubleTap={double} />)
   return {
     包み: screen.getByTestId('esc-hold'),
     押す: screen.getByTestId('esc-key'),
@@ -17,6 +18,7 @@ function 置く(disabled = false, touch = true) {
 beforeEach(() => {
   vi.useFakeTimers()
   fire = vi.fn<() => void>()
+  double = vi.fn<() => void>()
   vibrate = vi.fn<(ms: number) => boolean>(() => true)
   Object.defineProperty(navigator, 'vibrate', { value: vibrate, configurable: true })
 })
@@ -141,10 +143,10 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
   })
 
   it('押している途中でセッションが終わったら、1.5 秒に届いても送らない', () => {
-    const { rerender } = render(<EscHoldButton disabled={false} touch onFire={fire} />)
+    const { rerender } = render(<EscHoldButton disabled={false} touch onFire={fire} onDoubleTap={double} />)
     fireEvent.pointerDown(screen.getByTestId('esc-hold'), { pointerType: 'touch' })
     vi.advanceTimersByTime(ESC_HOLD_MS / 2)
-    rerender(<EscHoldButton disabled touch onFire={fire} />)
+    rerender(<EscHoldButton disabled touch onFire={fire} onDoubleTap={double} />)
     vi.advanceTimersByTime(ESC_HOLD_MS)
     expect(fire).not.toHaveBeenCalled()
     expect(vibrate).not.toHaveBeenCalled()
@@ -165,5 +167,56 @@ describe('Esc ボタンは 1.5 秒押し続けたときだけ効く（要望27�
     expect(押す).not.toHaveAttribute('data-holding')
     vi.advanceTimersByTime(ESC_HOLD_MS)
     expect(fire).not.toHaveBeenCalled()
+  })
+})
+
+describe('Esc ボタンを短く2回続けて押すと、巻き戻しを開く（利用者の指定 2026-12-28）', () => {
+  const 短く押す = (包み: HTMLElement, ms = 80) => {
+    fireEvent.pointerDown(包み, { pointerType: 'touch' })
+    vi.advanceTimersByTime(ms)
+    fireEvent.pointerUp(包み, { pointerType: 'touch' })
+  }
+
+  it('2回目を離した時に1回だけ開き、短く鳴らす。Esc は送らない', () => {
+    const { 包み } = 置く()
+    短く押す(包み)
+    expect(double).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(200)
+    短く押す(包み)
+    expect(double).toHaveBeenCalledTimes(1)
+    expect(vibrate).toHaveBeenCalledWith(ESC_HAPTIC_MS)
+    vi.advanceTimersByTime(ESC_HOLD_MS * 2)
+    expect(fire).not.toHaveBeenCalled()
+    短く押す(包み)
+    expect(double, '3回目は新しい1回目に数える').toHaveBeenCalledTimes(1)
+  })
+
+  it('間が空いた2回・ずらしてやめた1回・長押しの直後の1回では、開かない', () => {
+    const { 包み } = 置く()
+    短く押す(包み)
+    vi.advanceTimersByTime(ESC_DOUBLE_MS + 1)
+    短く押す(包み)
+    expect(double).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(ESC_DOUBLE_MS + 1)
+    fireEvent.pointerDown(包み, { pointerType: 'touch' })
+    fireEvent.pointerLeave(包み, { pointerType: 'touch' })
+    fireEvent.pointerUp(包み, { pointerType: 'touch' })
+    短く押す(包み)
+    expect(double).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(ESC_DOUBLE_MS + 1)
+    短く押す(包み, ESC_HOLD_MS)
+    短く押す(包み)
+    expect(fire).toHaveBeenCalledTimes(1)
+    expect(double).not.toHaveBeenCalled()
+  })
+
+  it('2回目を押し続けたら、巻き戻しではなく Esc になる', () => {
+    const { 包み } = 置く()
+    短く押す(包み)
+    短く押す(包み, ESC_HOLD_MS)
+    expect(fire).toHaveBeenCalledTimes(1)
+    expect(double).not.toHaveBeenCalled()
   })
 })

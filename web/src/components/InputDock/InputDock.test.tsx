@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { InputDock } from './InputDock'
 import type { PendingPrompt, ScreenRelay, SessionMeta, SessionStatus } from '@/lib/protocol'
-import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
+import { REWIND_BLOCK_REASON } from '@/lib/rewind'
+import { applySessionSnapshot, clearSessions, getCardNotices } from '@/stores/sessions'
 import {
   hasWatcher,
   HIDE_SETTLE_MS,
@@ -198,6 +199,26 @@ describe('十字ボタンを出す条件', () => {
     expect(screen.getByTestId('composer-box')).not.toContainElement(esc)
     expect(esc.nextElementSibling).toContainElement(screen.getByTestId('composer-box'))
     expect(esc).toContainElement(screen.getByTestId('esc-key'))
+  })
+
+  it('Esc を短く2回続けて押すと、戻す発言の一覧を開く。作業中は送らずに理由を出す', () => {
+    const 二回押す = () => {
+      for (let n = 0; n < 2; n += 1) {
+        fireEvent.pointerDown(screen.getByTestId('esc-hold'), { pointerType: 'touch' })
+        fireEvent.pointerUp(screen.getByTestId('esc-hold'), { pointerType: 'touch' })
+      }
+    }
+    const { unmount } = dock({ kind: 'waiting_input' }, false, false)
+    fireEvent.change(composer(), { target: { value: '書きかけ' } })
+    二回押す()
+    expect(sent).toHaveBeenCalledExactlyOnceWith(CARD, '/rewind', [])
+    expect(composer()).toHaveValue('書きかけ')
+    unmount()
+
+    dock({ kind: 'working' }, false, false)
+    act(二回押す)
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(getCardNotices(CARD).map((notice) => notice.message)).toContain(REWIND_BLOCK_REASON.running)
   })
 
   it('構造化ビューを見ていても Esc は出る', () => {

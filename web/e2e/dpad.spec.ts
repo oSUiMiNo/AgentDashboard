@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import {
   archiveAll,
   expectTerminalToContain,
+  fireHook,
   holdTouch,
   keyPayload,
   openDashboard,
@@ -333,6 +334,23 @@ test('Esc ボタンは、押してすぐ離すと送らず、1.5秒押し続け�
   const sent = await takeSentFrames(page)
   expect(sent.keys.length, '押し続けると1発だけ送る').toBe(1)
   expect(keyPayload(sent.keys[0])).toEqual([0x1b])
+})
+
+test('Esc ボタンを短く2回続けて押すと、Esc は送らず、書きかけを残したまま /rewind が端末へ届く', async ({ page }) => {
+  await watchSentFrames(page)
+  await openDashboard(page)
+  const tile = await spawnSession(page)
+  await openSession(page, tile)
+  await fireHook(page, 'SessionStart')
+  await fireHook(page, 'Stop')
+  await page.getByTestId('composer-input').fill('書きかけの指示')
+
+  await takeSentFrames(page)
+  await page.getByTestId('esc-key').dblclick()
+  await expectTerminalToContain(page, '/rewind')
+  await page.waitForTimeout(ESC_HOLD_MS + 300)
+  expect((await takeSentFrames(page)).keys.length).toBe(0)
+  await expect(page.getByTestId('composer-input')).toHaveValue('書きかけの指示')
 })
 
 test('書きかけはリロードしても残る', async ({ page }) => {
