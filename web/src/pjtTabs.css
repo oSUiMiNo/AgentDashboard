@@ -112,6 +112,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 番号や PC 名が付く行は名前が余白を埋めないので、印を自分で右端へ寄せる */
+.pjt-tab .state-mark {
+  margin-inline-start: auto;
+}
 /* ✕ の場所は常に空けておく（出し入れで名前の幅が動かない） */
 .pjt-close {
   display: grid;

@@ -138,20 +138,24 @@ function TabPage({
     return () => scope.portal.remove()
   }, [scope])
 
-  // ブラウザによっては、隠すと送った位置が先頭へ戻る。戻っていたら入れ直す
-  const offsets = useRef(new Map<Element, Offset>())
+  // ブラウザによっては、隠すと送った位置が先頭へ戻る。戻っていたら入れ直す。
+  // 要素は弱く持つ。画面の外の区画は中身を外すので、強く持つと外した履歴が丸ごと残る
+  const [offsets] = useState(() => ({ at: new WeakMap<Element, Offset>(), seen: new Set<WeakRef<Element>>() }))
   useLayoutEffect(() => {
     scope.portal.style.display = visible ? 'contents' : 'none'
     if (!visible) return
-    for (const [element, at] of offsets.current) {
-      if (!element.isConnected) {
-        offsets.current.delete(element)
+    for (const ref of offsets.seen) {
+      const element = ref.deref()
+      const at = element?.isConnected ? offsets.at.get(element) : undefined
+      if (!element || !at) {
+        offsets.seen.delete(ref)
+        if (element) offsets.at.delete(element)
       } else if (element.scrollTop === 0 && element.scrollLeft === 0) {
         element.scrollTop = at.top
         element.scrollLeft = at.left
       }
     }
-  }, [scope, visible])
+  }, [scope, visible, offsets])
 
   // ブラウザのタブと同じく、戻ったらすぐ続きを打てる。指の画面ではキーボードが出るのでしない
   const focused = useRef<HTMLElement | null>(null)
@@ -175,7 +179,8 @@ function TabPage({
           }}
           onScrollCapture={(event) => {
             const element = event.target as Element
-            offsets.current.set(element, { top: element.scrollTop, left: element.scrollLeft })
+            if (!offsets.at.has(element)) offsets.seen.add(new WeakRef(element))
+            offsets.at.set(element, { top: element.scrollTop, left: element.scrollLeft })
           }}
         >
           <Routes location={location}>{children}</Routes>

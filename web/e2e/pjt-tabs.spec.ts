@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
@@ -391,6 +392,26 @@ test('裏のタブのセッションが返事を終えると「新着」、開�
   } finally {
     await 別.close()
   }
+})
+
+test('同じ名前の PJT に番号が付いても、状態の印は右端の1列にそろう', async ({ page }) => {
+  test.slow()
+  await openDashboard(page)
+  const 置き場 = 一時の置き場('pjt-tab-same-')
+  const dirs = ['a/onaji', 'b/onaji', 'c/betsu'].map((dir) => path.join(置き場, dir))
+  for (const dir of dirs) {
+    mkdirSync(dir, { recursive: true })
+    await openSession(page, await spawnSession(page, dir))
+    await showTerminal(page)
+    await expectTerminalToContain(page, '[fake-claude] ready')
+    await fireHook(page, 'UserPromptSubmit')
+    await page.getByTestId('pjt-tabs-home').click()
+  }
+  const 印 = page.getByTestId('pjt-tab').locator('.state-mark')
+  await expect(印).toHaveCount(3)
+  await expect(page.locator('.pjt-tab .pjt-number')).not.toHaveCount(0)
+  const 右端 = await 印.evaluateAll((marks) => marks.map((mark) => Math.round(mark.getBoundingClientRect().right)))
+  expect(new Set(右端).size, `右端：${右端.join('・')}`).toBe(1)
 })
 
 test('選んでいるタブには、画面に出ていないセッションの「確認待ち」だけが出る', async ({
