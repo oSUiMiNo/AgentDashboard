@@ -10,7 +10,8 @@ import { applyProjectGroups, clearProjectGroups } from '@/stores/projectGroups'
 import { applyProjectSnapshot, clearProjects, upsertProjects } from '@/stores/projects'
 import { resetSeenSessions } from '@/stores/seenSessions'
 import { forgetSectionCollapse } from '@/stores/sectionCollapse'
-import { clearSelection, toggleSelect } from '@/stores/selection'
+import { clearSelection, getSelection, toggleSelect } from '@/stores/selection'
+import { useSettingsStore } from '@/stores/settings'
 import { applySessionSnapshot, clearSessions, setAccountFilter } from '@/stores/sessions'
 import { sessionMeta } from '@/test/sessionMeta'
 
@@ -125,6 +126,48 @@ describe('区切りの出し方', () => {
     forgetSectionCollapse()
     show()
     expect(sections()[0].boxes).toEqual([])
+  })
+
+  it('グループを畳むと、中の枠とカードは選択から外れ、外の物は残る', async () => {
+    二つのグループ()
+    applySessionSnapshot([
+      card('c1', '/dev/work/a', { kind: 'working' }),
+      card('c2', '/dev/work/b', { kind: 'working' }),
+    ])
+    show()
+    const toggle = () => userEvent.click(screen.getAllByTestId('pjt-group-toggle')[0])
+
+    act(() => toggleSelect('card', 'c1'))
+    act(() => toggleSelect('card', 'c2'))
+    await toggle()
+    expect(getSelection().ids).toEqual(['c2'])
+
+    await toggle()
+    act(() => clearSelection())
+    act(() => toggleSelect('project', 'a'))
+    act(() => toggleSelect('project', 'b'))
+    await toggle()
+    expect(getSelection().ids).toEqual(['b'])
+  })
+
+  it('選んだ枠を畳んだグループへ移すと、選択から外れる', async () => {
+    二つのグループ()
+    show()
+    await userEvent.click(screen.getAllByTestId('pjt-group-toggle')[0])
+    act(() => toggleSelect('project', 'b'))
+    act(() => upsertProjects([project('b', 1, { group_id: 'g1' })]))
+    expect(getSelection().ids).toEqual([])
+  })
+
+  it('動きの設定は、見出しを運ぶ時に動く区切りの要素に付く', () => {
+    const before = useSettingsStore.getState().settings
+    useSettingsStore.setState({ settings: { ...before, motion_quiet: 'still' } })
+    二つのグループ()
+    show()
+    const [first] = screen.getAllByTestId('pjt-section')
+    expect(first).toHaveAttribute('data-reorder-item')
+    expect(first).toHaveAttribute('data-quiet', 'still')
+    act(() => useSettingsStore.setState({ settings: before }))
   })
 
   it('畳んだ見出しに、中でいちばん強い状態の印を出す', async () => {

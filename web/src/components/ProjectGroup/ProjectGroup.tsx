@@ -22,7 +22,7 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useRef, useState, type FocusEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react'
 
 import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useGrip } from '@/lib/useGrip'
@@ -30,6 +30,7 @@ import { useOffscreenMark } from '@/lib/useOffscreenMark'
 import { useShownCards, type FocusedCard } from '@/components/PjtGroups/usePjtStates'
 import { 重ねる } from '@/lib/handlers'
 import { usePress } from '@/lib/usePress'
+import { unselect, useSelection } from '@/stores/selection'
 import { useSettingsStore } from '@/stores/settings'
 import { saveCardOrder } from '@/stores/sessions'
 import { SessionAdd } from '@/components/SessionAdd/SessionAdd'
@@ -188,8 +189,15 @@ export function ProjectGroup({
   */
   const [focused, setFocused] = useState<FocusedCard | null>(null)
   const lastFocused = useRef<CardId | null>(null)
-  const picked = useShownCards(order, BOX_CARD_LIMIT, focused)
+  const selection = useSelection()
+  const selected =
+    selection.kind === 'card' ? order.filter((id) => selection.ids.includes(id)) : []
+  const picked = useShownCards(order, BOX_CARD_LIMIT, focused, selected)
   const shown = 開いた ? order : picked
+  // 見えないカードを選んだままにすると、まとめて操作が道連れにする。依存を書かず、描くたびに守る
+  useEffect(() => {
+    if (selected.length > 0) unselect('card', selected.filter((id) => !shown.includes(id)))
+  })
   const cardOf = (box: Element, node: EventTarget | null) =>
     node instanceof Element && box.contains(node)
       ? (node.closest('[data-card-id]')?.getAttribute('data-card-id') ?? null)

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { arrange } from '@/lib/projectGroups'
 import { clearReorderingStore, isReordering } from '@/stores/reordering'
 import { forgetSectionCollapse } from '@/stores/sectionCollapse'
+import { useSettingsStore } from '@/stores/settings'
 
 import type { ColumnItem } from './columnRows'
 import { PjtColumnSections } from './PjtColumnSections'
@@ -81,5 +82,17 @@ describe('左の列で見出しを掴んでいる間', () => {
 
     expect(rows()).toBe(0)
     expect(isReordering()).toBe(true)
+  })
+})
+
+describe('左の列の区切りの動き', () => {
+  it('動きの設定は、見出しを運ぶ時に動く区切りの要素に付く', () => {
+    const before = useSettingsStore.getState().settings
+    useSettingsStore.setState({ settings: { ...before, motion_quiet: 'still' } })
+    render(column(['g1', 'g2']))
+    const [first] = screen.getAllByTestId('pjt-col-section')
+    expect(first).toHaveAttribute('data-reorder-item')
+    expect(first).toHaveAttribute('data-quiet', 'still')
+    act(() => useSettingsStore.setState({ settings: before }))
   })
 })
