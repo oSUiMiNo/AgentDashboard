@@ -22,10 +22,11 @@
  */
 
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { useReorder, type Bound, type Scroller } from '@/lib/useReorder'
 import { useGrip } from '@/lib/useGrip'
+import { useOffscreenMark } from '@/lib/useOffscreenMark'
 import { 重ねる } from '@/lib/handlers'
 import { usePress } from '@/lib/usePress'
 import { useSettingsStore } from '@/stores/settings'
@@ -186,9 +187,15 @@ export function ProjectGroup({
     }
   }
 
+  const own = useRef<HTMLElement | null>(null)
+  useOffscreenMark(own)
+
   return (
     <section
-      ref={rootRef}
+      ref={(element) => {
+        own.current = element
+        rootRef?.(element)
+      }}
       data-testid="project-group"
       data-project={project}
       data-host={host}

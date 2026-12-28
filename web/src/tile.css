@@ -1622,3 +1622,13 @@
     display: none;
   }
 }
+
+/*
+  画面の外にある PJT の箱（`lib/useOffscreenMark.ts` が印を付ける）は、中の動きを止める。
+  止めるだけなので、戻ってきたら続きから動く。
+*/
+[data-offscreen='true'] *,
+[data-offscreen='true'] *::before,
+[data-offscreen='true'] *::after {
+  animation-play-state: paused !important;
+}
