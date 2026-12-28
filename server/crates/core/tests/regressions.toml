@@ -3357,7 +3357,7 @@ tests       = [
   { file = "web/src/components/Composer/Composer.test.tsx", name = "読まれた命令の見張りは、次に送った文の控えを捨てない" },
   { file = "web/src/components/Composer/Composer.test.tsx", name = "`/` で始まるパスの文は命令と数えず、中継が出ても断りで戻る" },
 ]
-breaks_when = "Composer.tsx の読まれたことにするで見張りを止めないと、入力欄に文が戻らずに落ちる"
+breaks_when = "Composer.tsx の読まれたことにするの `held.見張りを外す()` を消し、窓の見張りを `控え中.current === held` を見ずに控えを捨てる形にすると、↑ で戻らずに落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -3449,6 +3449,17 @@ tests       = [
   { file = "web/e2e/transcript-fold.spec.ts", name = "横に遠い編集の数へ着地し、その他のツールと開閉記号は飛ばずに場所を空ける" },
 ]
 breaks_when = "foldMotion.ts の playReceipt で、既存の語を横へ滑らせる slides の組み立て（positions.size ? [...slots(target)].flatMap(...) : []）を、中の flatMap が必ず空を返す形にすると、名指しの「横に遠い編集の数へ着地し…」が「expect(Math.abs(from[i] - start[i])).toBeLessThan(1)」で落ちる（Expected: < 1・Received: 50。語が滑らず、収納の瞬間に新しい位置へ跳ぶ）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "つながりが切れて送れなかったときや、番号の無い断り・知らない番号の断りが届いたときは、前に送った文を入力欄へ戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "つながりが切れて送れないときは、前に送った文を入力欄へ足さない" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "番号の無い断りや知らない番号の断りでは、何も戻さない" },
+]
+breaks_when = "直す前の版では2本とも落ちる（直す前の版の写しで見た）。stores/outbox.ts の refuseOutgoing で、番号の1件でなく最後に送った1件を戻す形にすると2本目が落ちる"
 verified    = true
 
 [[entry]]
@@ -4395,6 +4406,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "吹き出しを出さない組み込みの命令が起動待ちで断られたときも、打った文が入力欄へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "吹き出しを出さない組み込みの命令も、起動待ちで断られたら戻る" },
+]
+breaks_when = "stores/outbox.ts の refuseOutgoing で、吹き出しの無い1件（`item.echo === null`）を飛ばすと落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "命令の候補を集めている途中で Enter・Tab を押したとき、打った語と違う命令を入力欄へ入れない"
 gate        = "unit"
 tests       = [
@@ -4958,6 +4979,27 @@ tests       = [
   { file = "web/src/components/TranscriptTree/TranscriptTree.image.test.tsx", name = "読み込み中も期限切れも、絵と同じ大きさの札で出し、吹き出しの高さを変えない" },
 ]
 breaks_when = "TranscriptRow.tsx の ImageBlank を、大きさを持たない1行の文へ戻す"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を運んでいる途中や取り直している途中で画面を移ったときも、送れなかった文と画像は、次に出た入力欄へ戻る"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "画像を運んでいる間に画面を移って失敗したら、次に出た入力欄へ画像ごと戻る" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "待ちの画像を取り直している間に画面を移ったら、次に出た入力欄へ画像ごと戻る" },
+]
+breaks_when = "stores/outbox.ts の giveBack の `keepWaiting` を呼ぶ行を消すと2本とも落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "画像を運んでからサーバーへ渡したときは、「まだ届いていないようです」を渡した時から 100 秒で出す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "「まだ届いていないようです」は、画像を運び終えて渡した時から数え直す" },
+]
+breaks_when = "stores/outbox.ts の handedOver の `restartSentEchoClock` の行を消すと落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
@@ -5697,6 +5739,17 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "送った文を ↑ や「入力欄へ戻す」で戻したとき、画像を運んでいる途中なら送らず、サーバーへ渡した後なら端末へ ↑ を送る前に送信の取り消しを頼む"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "画像を運んでいる間に「入力欄へ戻す」を押したら、運び終えても送らない" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "送った直後の ↑ で戻すときは、端末の ↑ より先に送信の取り消しを出す" },
+]
+breaks_when = "Composer.tsx の運びの後の `if (outgoingOf(op) === undefined) return` を消すと1本目が、取り消すの `cancelInput` を呼ぶ形を `dropOutgoing(item.op)` だけにすると2本目が落ちる（写しで見た）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "送った直後に Esc を押したとき、入力欄が空なら送った本文が入力欄へ戻り、打ち直した字があれば上書きしない"
 gate        = "e2e"
 tests       = [
@@ -5781,8 +5834,10 @@ tests       = [
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "入力欄が2つある画面でも、断られた文は1回だけ戻る" },
   { file = "web/src/components/Composer/Composer.echo.test.tsx", name = "別の操作の断り（モデルの切り替えなど）では、送った文を戻さない" },
   { file = "web/src/components/Composer/Composer.test.tsx", name = "押したあとに打ち直していたら、打った文を残して、その後ろへつなぐ" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "続けて送って1通目が断られたら、直後でも1通目だけが戻る" },
+  { file = "web/src/components/Composer/Composer.outbox.test.tsx", name = "入力欄が2つあるとき、1件の断りで戻るのは1通だけ" },
 ]
-breaks_when = "Composer.tsx の「断りで戻す」で、いちばん古い控えを見ず、断りの種類も見ずに、最後に送った文だけを戻す"
+breaks_when = "stores/outbox.ts の refuseOutgoing で、番号の1件でなく最後に送った1件を戻す形にすると落ちる（写しで見た）"
 verified    = true
 
 [[entry]]
