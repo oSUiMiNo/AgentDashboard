@@ -264,7 +264,7 @@ export function GroupView({ host, project }: Props) {
       >
         <FilesToggle open={filesOpen} onToggle={toggleFiles} />
 
-        {/* **画面の主題**なので見出しのまま。フルパスは `title` に残す（設計§16-2）。
+        {/* **画面の主題**なので見出しのまま。フルパスは `data-tip` に残す（設計§16-2）。
             **大きさは §13.2 の Section Title**——セッション専用画面と揃える（§39.2）。
             構造化ビューの「履歴」の帯を外したぶん、§8 の床の見出しはここが引き受ける */}
         <h2

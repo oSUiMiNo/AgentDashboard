@@ -75,6 +75,21 @@ describe('共通の吹き出し', () => {
     expect(button.getAttribute('aria-describedby')).toBe('app-tip')
   })
 
+  it('キーの案内は、キーで移った時だけ添える', () => {
+    const button = put('<button data-tip="/w/app" data-tip-focus="閉じる：Delete">app</button>').firstElementChild as HTMLElement
+    pointer('pointerover', button)
+    vi.advanceTimersByTime(350)
+    expect(face().textContent).toBe('/w/app')
+    pointer('pointerout', button)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    button.focus()
+    vi.advanceTimersByTime(50)
+    expect(face().querySelector('p')?.textContent).toBe('閉じる：Delete')
+    expect(button.getAttribute('aria-describedby')).toBe('app-tip')
+    button.blur()
+    expect(shown()).toBe(false)
+  })
+
   it('名前と同じ文は、読み上げに2回言わせない。前から在る説明は残す', () => {
     const button = put('<button data-tip="閉じる" aria-label="閉じる" aria-describedby="前の説明"></button>').firstElementChild!
     pointer('pointerover', button)

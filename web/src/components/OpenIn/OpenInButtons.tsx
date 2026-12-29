@@ -10,7 +10,7 @@ interface Props {
   busy: boolean
 }
 
-/** パスの最後の段。`title` で「何を開くのか」を言うのに使う */
+/** パスの最後の段。`data-tip` で「何を開くのか」を言うのに使う */
 function 名前(path: string): string {
   return path.split('/').filter(Boolean).at(-1) ?? path
 }
@@ -25,7 +25,7 @@ function 名前(path: string): string {
  * （`DESIGN.md` §15.1）。細い枠の器1つに `ghost` のボタンを2つ入れる。
  *
  * **押せないボタンにも理由を出す。** `Button` は押せないとき `pointer-events-none` に
- * なり、ボタンの `title` は乗せても出ない。外側の `span` にも同じ文を置く。
+ * なり、ボタンの `data-tip` は乗せても出ない。外側の `span` にも同じ文を置く。
  * **押せないときもボタンの名前を先に残す**（6-B の判定）——理由だけにすると2つの
  * ボタンが同じ名前になり、読み上げでも乗せたときの説明でも区別できない。
  *

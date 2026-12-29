@@ -1201,7 +1201,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                   className="max-h-full max-w-full object-contain"
                 />
               </button>
-              {/* 名前は1行で切る。**全体は `title` に残す**ので、乗せれば読める */}
+              {/* 名前は1行で切る。**全体は `data-tip` に残す**ので、乗せれば読める */}
               <span
                 data-testid="composer-attachment-name"
                 data-tip-cut={one.name}
@@ -1565,7 +1565,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           （`index.css` の `--accent-face` / `--accent-edge` と同じ値を、
           `color-mix` を通さずそのまま塗っているだけ）。
 
-          **文字を絵に替えたので、言葉は `aria-label` と `title` に残す。**
+          **文字を絵に替えたので、言葉は `aria-label` と `data-tip` に残す。**
         */}
         <Button
           type="submit"

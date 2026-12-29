@@ -11,7 +11,7 @@ import { useSettingsStore } from '@/stores/settings'
 
 import { CLOSE_KEYS, MOVE_KEYS } from './columnRows'
 import { StateMark } from './StateMark'
-import { STATE_WORD, usePjtTabState } from './tabState'
+import { usePjtTabState } from './tabState'
 
 interface Props {
   tabKey: string
@@ -117,8 +117,8 @@ export const PjtTabRow = memo(function PjtTabRow({
         className="pjt-tab-main"
         data-pjt-row=""
         tabIndex={tabIndex}
-        data-tip={[project, pc, state && STATE_WORD[state]].filter(Boolean).join('\n')}
-        data-tip-keys={keys.map(([, word]) => word).join('　') || undefined}
+        data-tip={[project, pc].filter(Boolean).join('\n')}
+        data-tip-focus={keys.map(([, word]) => word).join('　') || undefined}
         aria-current={selected ? 'page' : undefined}
         aria-keyshortcuts={keys.map(([shortcut]) => shortcut).join(' ') || undefined}
         onFocus={() => onFocus(tabKey)}

@@ -2442,7 +2442,7 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 /*
   開かずに見せる差分（設計§7）。色は上の `.diff` と同じ変数を読む。
   **差分の中に別の縦スクロールを作らない**——高さは行数（16行）で切る。
-  長い1行は末尾を省略し、全文は `title` で読める。
+  長い1行は末尾を省略し、全文は `data-tip` で読める。
 */
 .diff-preview-lines {
   border-collapse: initial;

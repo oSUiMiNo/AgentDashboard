@@ -26,7 +26,7 @@ import { useId } from 'react'
  * 持っており、**中身が違うものを1つにまとめない**。共有しているのは `PowerGlyph` だけである。
  */
 
-/** 電源の印（設計§15-1）。**言葉は `aria-label` と `title` に残す。** */
+/** 電源の印（設計§15-1）。**言葉は `aria-label` と `data-tip` に残す。** */
 export function PowerGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -45,7 +45,7 @@ export function PowerGlyph({ className }: { className?: string }) {
   )
 }
 
-/** 「終了」の印（設計§15-2）。**言葉は `aria-label` と `title` に残す。** */
+/** 「終了」の印（設計§15-2）。**言葉は `aria-label` と `data-tip` に残す。** */
 export function TrashGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -126,7 +126,7 @@ export function NoteGlyph({ className }: { className?: string }) {
 }
 
 /**
- * 「前へ／後ろへ」「上へ／下へ」の印（並べ替え設計§15-6）。**言葉は `aria-label` と `title` に残す。**
+ * 「前へ／後ろへ」「上へ／下へ」の印（並べ替え設計§15-6）。**言葉は `aria-label` と `data-tip` に残す。**
  *
  * 帯（まとめて操作）に置き、1つ選んでいるときだけ出す——ドラッグ以外の道
  * （WCAG 2.2 SC 2.5.7）。向きは4つで、同じ山形を回して使う。
@@ -156,7 +156,7 @@ export function ChevronGlyph({
 }
 
 /**
- * 「閉じる」の印（細かい修正 設計§2-2・§9-1）。**言葉は `aria-label` と `title` に残す。**
+ * 「閉じる」の印（細かい修正 設計§2-2・§9-1）。**言葉は `aria-label` と `data-tip` に残す。**
  *
  * **同じ絵が `GroupView` と `SessionView` に1文字違わず写されていた。** 片方だけ直されて
  * 同じ意味の印が2つの形になる前に、ここへ寄せた。
@@ -183,7 +183,7 @@ export function CloseGlyph({ className }: { className?: string }) {
 }
 
 /**
- * 「別の窓で開く」の印（細かい修正 設計・項目3）。**言葉は `aria-label` と `title` に残す。**
+ * 「別の窓で開く」の印（細かい修正 設計・項目3）。**言葉は `aria-label` と `data-tip` に残す。**
  *
  * # `Expand` と書き分ける
  *
@@ -554,7 +554,7 @@ export function CodeGlyph({ className }: { className?: string }) {
 }
 
 /**
- * キーボードの印（設計§12）。**言葉は `aria-label` と `title` に残す。**
+ * キーボードの印（設計§12）。**言葉は `aria-label` と `data-tip` に残す。**
  *
  * 端末へ文字を打つ唯一の入口に付ける。**絵文字（⌨）は使わない**——`DESIGN.md` §35.1 の
  * 台帳が増えるうえ、字形が機械ごとに変わるので線の太さを揃えられない。
@@ -646,7 +646,7 @@ export function SaveGlyph({ className }: { className?: string }) {
 const 外へ出る矢印 = 'M17 2.5h4.5V7M21.5 2.5 17.5 6.5'
 
 /**
- * 「エクスプローラで開く」の印。**言葉は呼ぶ側の `aria-label` と `title` に残す。**
+ * 「エクスプローラで開く」の印。**言葉は呼ぶ側の `aria-label` と `data-tip` に残す。**
  *
  * 塗ったフォルダが主役（幅は升目の 70% 以上＝`DESIGN.md` §18.2）で、矢印は右上に小さく
  * 添える。矢印はフォルダの面から 2 以上離す（§18.2 の隙間）——面に重ねると同じ色で

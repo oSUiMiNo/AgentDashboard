@@ -79,7 +79,7 @@ import type { CardId } from '@/lib/protocol'
 import { sessionPath } from '@/lib/routes'
 import { measureField } from '@/lib/roam'
 import { useNow } from '@/lib/sessions'
-import { tipExcerpt } from '@/lib/tips'
+import { tipExcerpt, tipFormal } from '@/lib/tips'
 import { ROAM_ACCENT, ROAM_INK, scheduleRoam } from '@/stores/roam'
 import { useCardError, useCardNotices, useReviving, useSessionCard } from '@/stores/sessions'
 import { agentName, agentOf, modelTableFor, useSettingsStore } from '@/stores/settings'
@@ -695,7 +695,7 @@ export function SessionTile({
                   data-testid="model"
                   data-model={session.model}
                   className={`${CHIP} border-border ${CHIP_GROUND} text-foreground/80 max-w-28 truncate`}
-                  data-tip={session.model}
+                  data-tip={tipFormal(session.model, runningModelName(session.model, session.model_label, models))}
                 >
                   {runningModelName(session.model, session.model_label, models)}
                 </span>

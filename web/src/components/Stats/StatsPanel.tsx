@@ -1,4 +1,5 @@
 import type { Stats } from '@/lib/stats'
+import { tipFormal } from '@/lib/tips'
 
 /**
  * モデル名を短くする。**訳さない。**
@@ -114,7 +115,7 @@ export function StatsPanel({ stats }: { stats: Stats | null }) {
               */
               className="flex flex-wrap items-center gap-2 text-xs"
             >
-              <span className="w-40 shrink-0 truncate" data-tip={model}>
+              <span className="w-40 shrink-0 truncate" data-tip={tipFormal(model, modelLabel(model))}>
                 {modelLabel(model)}
               </span>
               <span className="text-muted-foreground tabular-nums">

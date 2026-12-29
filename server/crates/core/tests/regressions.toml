@@ -2169,6 +2169,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "画面に部品を足しても、マウスを載せたときの説明はブラウザ任せの title に戻らない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/tips.guard.test.ts", name = "画面の JSX に、ブラウザ任せの title が無い（data-tip を使う）" },
+]
+breaks_when = "JSX の部品に title を書く（中身を広げて渡す形も）と、場所の一覧つきで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "畳む・たたむ・絞り込むなどで画面から消えたときも、消えた物が選択に残らず、まとめて外す操作の道連れにならない"
 gate        = "unit"
 tests       = [
@@ -2190,6 +2200,16 @@ tests       = [
   { file = "web/src/components/ProjectGroup/ProjectGroup.test.tsx", name = "焦点を持つカードは、位置も変えない" },
 ]
 breaks_when = "useShownCards へ渡す focused を外すと、入力欄が無くなって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "窓の中のボタンにマウスを載せたときも、説明の吹き出しが窓の手前に出て、窓を閉じると残らない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/tips.spec.ts", name = "窓の中のボタンでも、窓の手前に出る。Escape で窓ごと消えて残らない" },
+]
+breaks_when = "tips.ts で最前面の層（popover）に出すのをやめると、手前に出ているかの確かめで落ちる"
 verified    = true
 
 [[entry]]

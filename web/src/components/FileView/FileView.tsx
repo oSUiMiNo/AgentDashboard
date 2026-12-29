@@ -1109,7 +1109,7 @@ export function FileView({
       <header className="band-face flex items-center gap-1.5 has-[[data-dragging=true]]:relative has-[[data-dragging=true]]:z-10 has-[[data-landing=true]]:relative has-[[data-landing=true]]:z-10">
         {/*
           **タブ帯が、もとの相対パスの chip を置き換える**（`FileTabs`）。
-          役目が同じ（いま何を見ているか）で、`title` も引き継いでいるので、
+          役目が同じ（いま何を見ているか）で、`data-tip` も引き継いでいるので、
           置き換えても失われる情報が無い。
         */}
         <FileTabs
@@ -1286,7 +1286,7 @@ export function FileView({
               className="ml-1.5"
               onClick={toggleMode}
             >
-              {/* **印だけにする**（§39.6）。言葉は `aria-label` と `title` に残る */}
+              {/* **印だけにする**（§39.6）。言葉は `aria-label` と `data-tip` に残る */}
               {切替の印}
             </Button>
           )}

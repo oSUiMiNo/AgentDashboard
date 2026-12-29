@@ -164,7 +164,7 @@ describe('App', () => {
       どれも同じ長さで流し見では見分けが付かず、しかも**正常なときにいちばん多く出る**ので、
       画面の面積をいちばん要らない情報が取っていた。
 
-      **色は読み上げられない**ので、意味は `sr-only` の文字と `title` に残す。
+      **色は読み上げられない**ので、意味は `sr-only` の文字と `data-tip` に残す。
     */
     useAuthStore.setState({
       auth: { ...useAuthStore.getState().auth, authenticated: true },

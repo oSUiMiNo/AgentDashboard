@@ -395,7 +395,7 @@ describe('ファイルの中身の列', () => {
     expect(行).toHaveAttribute('aria-current', 'page')
     expect(行.className).toContain('folder-entry-current')
     // 基準は枠のパス。パネルの起点と同じものであることが要る
-    // **基準は画面から `title` へ移り**（要件26・設計§8-6）、**その `title` は
+    // **基準は画面から `data-tip` へ移り**（要件26・設計§8-6）、**その `data-tip` は
     // 相対パスの chip からタブ帯へ引き継がれた**（タブの要件）
     expect(screen.queryByTestId('file-relative-base')).toBeNull()
     expect(screen.queryByTestId('file-relative-path')).toBeNull()

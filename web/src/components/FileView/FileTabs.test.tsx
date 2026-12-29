@@ -102,7 +102,7 @@ describe('タブ帯', () => {
       道が要る**。道が在るだけでは足りず、**見つけられる**必要がある。
     */
     置く([`${ROOT}/a.md`])
-    expect(screen.getByTestId('file-tab').getAttribute('data-tip-keys')).toContain(
+    expect(screen.getByTestId('file-tab').getAttribute('data-tip-focus')).toContain(
       'Ctrl+Shift+← →',
     )
   })
@@ -591,7 +591,7 @@ describe('帯の手触り', () => {
     screen.getAllByTestId('file-tab')[1]!.focus()
     await userEvent.keyboard('{Delete}')
     expect(onClose).toHaveBeenCalledWith(三枚[1])
-    expect(screen.getAllByTestId('file-tab')[1]!.dataset.tipKeys).toContain('閉じる：Delete')
+    expect(screen.getAllByTestId('file-tab')[1]!.dataset.tipFocus).toContain('閉じる：Delete')
   })
 
   it('Backspace でも閉じ、✕ に焦点があっても閉じる', async () => {

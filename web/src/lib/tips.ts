@@ -7,6 +7,7 @@ import { isReordering } from '@/stores/reordering'
  * |---|---|
  * | `data-tip="文"` | その文 |
  * | `data-tip-keys="Ctrl+F"` | 名前の右に、キーの組を薄く添える（`data-tip` と一緒に使う） |
+ * | `data-tip-focus="並べ替え：…"` | **キーで移った時だけ**、下の段に添えるキーの案内。マウスでは出さない（読む物を増やさない） |
  * | `data-tip-cut="全文"` | 名前が切れている時だけ、全文。値を空にすると、その箱の字を使う |
  *
  * **ブラウザ任せの `title` は使わない**（2026-12-28 の利用者の指定）。画面の JSX に `title` を足すと
@@ -16,9 +17,7 @@ const GAP = 8
 const EDGE = 8
 const WAIT = 300
 const CHECK = 150
-/** これより長いキーの説明は、名前の横ではなく下の段に置く */
-const KEYS_BESIDE = 14
-const TIP = '[data-tip], [data-tip-cut]'
+const TIP = '[data-tip], [data-tip-cut], [data-tip-focus]'
 const TYPES = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const ID = 'app-tip'
 
@@ -37,10 +36,22 @@ export function tipTextOf(element: Element): string {
   return element.getAttribute('data-tip') ?? ''
 }
 
+/** 正式な名前。画面に出ている字と同じなら、言い直さない */
+export const tipFormal = (formal: string, seen: string) => (formal === seen ? undefined : formal)
+
 /** 長い文の頭だけ。吹き出しは短い物を読む所なので、全文は元の画面で読む */
 export function tipExcerpt(text: string, limit = 120): string {
   const line = text.replace(/\s+/g, ' ').trim()
   return line.length > limit ? `${line.slice(0, limit)}…` : line
+}
+
+const wanted = (element: Element, text: string, how: By) =>
+  text !== '' || (how === 'focus' && element.hasAttribute('data-tip-focus'))
+
+function small(tag: 'kbd' | 'p', text: string): HTMLElement {
+  const shown = document.createElement(tag)
+  shown.textContent = text
+  return shown
 }
 
 function gone(element: Element): boolean {
@@ -98,19 +109,15 @@ export function installTips(): () => void {
 
   const write = (element: Element, text: string) => {
     const keys = element.getAttribute('data-tip-keys')
-    const same = face.dataset.text === text && (face.dataset.keys ?? '') === (keys ?? '') && face.childNodes.length > 0
-    if (same) return
-    face.dataset.text = text
-    face.dataset.keys = keys ?? ''
-    face.dataset.stack = String(Boolean(keys) && (text.includes('\n') || keys!.length > KEYS_BESIDE))
+    const guide = by === 'focus' ? element.getAttribute('data-tip-focus') : null
+    const whole = JSON.stringify([text, keys, guide])
+    if (face.dataset.whole === whole && face.childNodes.length > 0) return
+    face.dataset.whole = whole
     face.replaceChildren(text)
-    if (keys) {
-      const shown = document.createElement('kbd')
-      shown.textContent = keys
-      face.append(shown)
-    }
+    if (keys) face.append(small('kbd', keys))
+    if (guide) face.append(small('p', guide))
     const name = element.getAttribute('aria-label') ?? (element.textContent ?? '').trim()
-    describe(element, Boolean(keys) || text !== name)
+    describe(element, Boolean(keys ?? guide) || text !== name)
   }
 
   const place = (element: Element) => {
@@ -139,7 +146,7 @@ export function installTips(): () => void {
   const show = (element: Element, how: By) => {
     forget()
     const text = tipTextOf(element)
-    if (!text || !allowed(element) || (how === 'pointer' && !under(element))) return hide()
+    if (!wanted(element, text, how) || !allowed(element) || (how === 'pointer' && !under(element))) return hide()
     if (at && at !== element) describe(at, false)
     if (at !== element) face.replaceChildren()
     at = element
@@ -158,7 +165,7 @@ export function installTips(): () => void {
   function check() {
     if (!at) return
     const text = tipTextOf(at)
-    if (!text || !allowed(at) || (by === 'pointer' && !under(at))) return hide()
+    if (!wanted(at, text, by) || !allowed(at) || (by === 'pointer' && !under(at))) return hide()
     write(at, text)
     place(at)
   }

@@ -100,7 +100,7 @@ describe('印の作法', () => {
     // 大きさは外から当てる。ここで固定すると器の中で泳ぐ
     expect(svg?.getAttribute('width')).toBeNull()
     expect(svg?.getAttribute('height')).toBeNull()
-    // 言葉は呼ぶ側の `aria-label` と `title` に残す
+    // 言葉は呼ぶ側の `aria-label` と `data-tip` に残す
     expect(svg?.getAttribute('aria-hidden')).not.toBeNull()
   })
 

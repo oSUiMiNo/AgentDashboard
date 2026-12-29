@@ -1386,7 +1386,7 @@ export function permissionModeFace(mode: PermissionMode | null): string {
  *
  * # 色は読み上げられない
  *
- * **呼ぶ側は必ず `sr-only` の文字と `title` を添えること。** 点だけにすると、
+ * **呼ぶ側は必ず `sr-only` の文字と `data-tip` を添えること。** 点だけにすると、
  * 読み上げ環境からは何も無いのと同じになる。
  */
 export function connectionDot(state: 'connecting' | 'open' | 'closed'): string {
@@ -1463,7 +1463,7 @@ export function 送る名前(draft: string): string | null {
  * という一点に乗っていたが、**スリープは意図してカードを残す**ので理屈ごと
  * 成り立たなくなった（利用者の訂正・2026-09-01）。
  *
- * `ok` の別は捨てていない——[`statusDetail`] が `title` に出す。記号も分かれる
+ * `ok` の別は捨てていない——[`statusDetail`] が `data-tip` に出す。記号も分かれる
  * （[`statusGlyph`] が `✓` と `✕`）ので、**色を伏せても2つは見分けられる**。
  *
  * **`unknown`（不明）とは別物。** あちらは「状態を判断できない。セッションは
@@ -1502,13 +1502,13 @@ export function statusLabel(status: SessionStatus): string {
 }
 
 /**
- * ラベルだけでは落ちるぶんを、`title` へ回す（設計§6）。
+ * ラベルだけでは落ちるぶんを、`data-tip` へ回す（設計§6）。
  *
  * [`statusLabel`] が `ended` を「消息不明」1本へ畳んだので、**正常に終わったのか
  * 落ちたのかがラベルから読めなくなった**。捨てたのではなく、置き場所を移しただけ
  * であることを、この関数が受け持つ。
  *
- * 出すものが無い状態では `undefined` を返す（`title` を空文字で付けると、
+ * 出すものが無い状態では `undefined` を返す（`data-tip` を空文字で付けると、
  * 何も書いていない吹き出しが出る環境がある）。
  */
 export function statusDetail(status: SessionStatus): string | undefined {

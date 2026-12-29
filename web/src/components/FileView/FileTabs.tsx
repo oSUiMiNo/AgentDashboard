@@ -7,7 +7,7 @@
  * 中にある。ここへ段を足すと、**外→内で余白を半分以下にする規則が通しで成立しなくなる。**
  *
  * 置き換えられるのは、**もとの chip と役目が同じ**だからである。あれは「いま何を見て
- * いるか」を示すもので、タブ帯は同じ役目を開いている枚数ぶん果たす。**`title` は
+ * いるか」を示すもので、タブ帯は同じ役目を開いている枚数ぶん果たす。**`data-tip` は
  * 引き継ぐ**——「基準の分からない相対パスは貼られた側で解釈できない」という要求
  * （要件26・設計§8-6）は消えていない。
  *
@@ -678,10 +678,11 @@ export function FileTabs({
               aria-keyshortcuts="Delete Backspace"
               data-testid="file-tab"
               data-path={path}
-              // **基準は画面に出さず `title` へ**（もとの chip から引き継ぐ）
+              // **場所は画面に出さず `data-tip` へ**（もとの chip から引き継ぐ）
               /* **ポインタ以外の道を、押す本人が見つけられるようにする**（WCAG 2.5.7）。
                  並べ替えは掴んで運べるが、それだけだとキーボードの人に道が無い */
-              data-tip={path} data-tip-keys="並べ替え：Ctrl+Shift+← →　閉じる：Delete"
+              data-tip={path}
+              data-tip-focus="並べ替え：Ctrl+Shift+← →　閉じる：Delete"
               onPointerDown={(event) => {
                 ポインタで入った.current = true
                 押した(event, path)

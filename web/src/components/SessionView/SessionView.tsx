@@ -346,7 +346,7 @@ export function SessionView({
     branching && (session.status.kind === 'working' || session.status.kind === 'stalled')
   const 幕 = branching && !(待つ間は幕を外す && ターンを待っている)
   // **名前だけを出す**（設計§14-5）。同じ名前が複数あるときだけ番号が付く。
-  // フルパスは `title` に残すので、確かめたいときは乗せれば読める
+  // フルパスは `data-tip` に残すので、確かめたいときは乗せれば読める
   const 名前 = projectDisplayName(session.project, projects)
 
   const 情報の群 = (
@@ -502,7 +502,7 @@ export function SessionView({
             **押せない見出しに戻した**（設計§17-3）。移る手段は切替ボタンへ出て行った
             ので、ここは PJT 専用画面の見出しと**同じ役割**になる——§16-2 が
             「同じ文字列を違う役割のまま出す」と但し書きしていたが、**その但し書きごと
-            要らなくなった**。**出すのは名前だけ**（設計§14-5）。フルパスは `title` に残す。
+            要らなくなった**。**出すのは名前だけ**（設計§14-5）。フルパスは `data-tip` に残す。
           */}
           {/*
             **画面の主題を示す見出し**（`DESIGN.md` §8 の床・§13.2 の Section Title）。
@@ -703,7 +703,7 @@ export function SessionView({
             />
             {/*
               `ended` は「消息不明」1本（設計§6）。**正常に終わったのか落ちたのかは
-              `title` に回してある**——捨てたのではなく、置き場所を移しただけ
+              `data-tip` に回してある**——捨てたのではなく、置き場所を移しただけ
             */}
             <span
               className="text-muted-foreground min-w-0 truncate"
@@ -1596,7 +1596,7 @@ function TerminalToggle({
       data-tip="ターミナルで見る"
       /*
         **文字を落とした**（設計§17-4）。何のトグルかは**レールの絵**が言う。
-        言葉は `aria-label` と `title` に残す——色も絵も読み上げられない。
+        言葉は `aria-label` と `data-tip` に残す——色も絵も読み上げられない。
       */
       className="termswitch flex shrink-0 items-center rounded-md"
     >

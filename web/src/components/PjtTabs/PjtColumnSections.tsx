@@ -275,7 +275,7 @@ const ColumnHeading = memo(function ColumnHeading({
         data-pjt-row=""
         tabIndex={tabStop ? 0 : -1}
         aria-expanded={!collapsed}
-        data-tip={grab === undefined ? undefined : MOVE_KEYS[1]}
+        data-tip-focus={grab === undefined ? undefined : MOVE_KEYS[1]}
         aria-keyshortcuts={grab === undefined ? undefined : MOVE_KEYS[0]}
         onClick={toggle}
         onKeyDown={onKeyDown}

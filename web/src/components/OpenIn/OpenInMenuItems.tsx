@@ -13,7 +13,7 @@ interface Props {
  * 設計§7-5）。文字で出す（要件）。
  *
  * **押せない項目にも理由を出す。** radix は押せない項目を `pointer-events-none` にする
- * ので、項目の `title` は乗せても出ない。中の `span` を `pointer-events-auto` にして、
+ * ので、項目の `data-tip` は乗せても出ない。中の `span` を `pointer-events-auto` にして、
  * そこにも同じ文を置く。
  *
  * 区切り線は呼ぶ側（`FolderBrowser` の行）で置く——この部品は前後に何が並ぶかを知らない。

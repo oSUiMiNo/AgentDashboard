@@ -43,7 +43,7 @@ export function CopyMessageButton({
 }: {
   text: string
   className?: string
-  /** 押すと何が写るか。`aria-label` と `title` に出す（コードブロックの右上でも使う） */
+  /** 押すと何が写るか。`aria-label` と `data-tip` に出す（コードブロックの右上でも使う） */
   label?: string
   testId?: string
 }) {

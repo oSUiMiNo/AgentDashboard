@@ -315,7 +315,7 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   const clipped = await deepLink.evaluate((el) => el.scrollWidth > el.clientWidth)
   expect(clipped).toBe(true)
 
-  // **フルパスは `title` に残る。** 名前だけでは、どの機械のどこかが分からなくなる
+  // **フルパスは `data-tip` に残る。** 名前だけでは、どの機械のどこかが分からなくなる
   await expect(deepLink).toHaveAttribute('data-tip', deep)
 })
 

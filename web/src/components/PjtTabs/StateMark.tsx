@@ -85,7 +85,7 @@ const ART: Record<PjtTabState, ReactNode> = {
 
 export function StateMark({ state }: { state: PjtTabState }) {
   return (
-    <span className="state-mark" data-mark={state}>
+    <span className="state-mark" data-mark={state} data-tip={STATE_WORD[state]}>
       <span aria-hidden className="mark-art">
         {ART[state]}
       </span>
