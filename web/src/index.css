@@ -1993,6 +1993,11 @@
     padding-inline: 0;
   }
 }
+@media (max-height: 30rem) {
+  .session-dock-float {
+    padding-top: 10px;
+  }
+}
 .session-dock-float > * {
   pointer-events: auto;
 }

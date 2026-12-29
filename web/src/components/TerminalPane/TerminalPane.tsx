@@ -26,6 +26,7 @@ import {
   fontSizeFor,
   measureCharWidth,
   rowsFor,
+  steadyRows,
 } from './fit'
 import { KIND_PTY_SNAPSHOT } from '@/lib/frame'
 import {
@@ -765,7 +766,7 @@ export function TerminalPane({ cardId, shown = true }: Props) {
       if (height <= 0) return
       const cell = cellHeightForRows()
       if (cell <= 0) return
-      const next = rowsFor(height, cell)
+      const next = steadyRows(rowsFor(height, cell), term.rows)
       // **変わったときだけ書く**（初回は必ず書く）。同じ値で `term.resize` を呼ぶと
       // `onResize` が鳴り、送信の門が無駄に動く
       if (next === lastRows) return

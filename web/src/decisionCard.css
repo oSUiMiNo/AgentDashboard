@@ -2,7 +2,9 @@
   --tone: var(--accent-solid);
   --amber: #f5b041;
   --ink: #111318;
-  --decision-height: min(64dvh, 34rem);
+  --decision-room: var(--dock-room, 100dvh);
+  --decision-floor: 12rem;
+  --decision-height: max(min(64dvh, 34rem, var(--decision-room)), var(--decision-floor));
   position: relative;
   container: decision / inline-size;
   display: flex;
@@ -48,12 +50,12 @@
 
 @media (max-width: 479px) {
   .decision-card {
-    --decision-height: min(74dvh, 40rem);
+    --decision-height: max(min(74dvh, 40rem, var(--decision-room)), var(--decision-floor));
   }
 }
 
 [data-view='terminal'] .decision-card {
-  --decision-height: max(min(40dvh, 22rem), min(15rem, 64dvh));
+  --decision-height: max(min(max(min(40dvh, 22rem), min(15rem, 64dvh)), var(--decision-room)), var(--decision-floor));
 }
 
 .decision-card:focus-visible {
@@ -553,7 +555,7 @@ button.decision-path:hover {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(to right, var(--fill-yes) 50%, var(--fill-no) 50%);
+  background: linear-gradient(to right, var(--fill-yes) var(--fill-split, 50%), var(--fill-no) var(--fill-split, 50%));
   pointer-events: none;
   transition: --fill-yes 120ms linear, --fill-no 120ms linear;
 }
@@ -1268,6 +1270,90 @@ button.decision-path:hover {
     max-height: 160px !important;
   }
 
+}
+
+@media (max-height: 30rem) {
+  .decision-card {
+    --decision-floor: 9.5rem;
+    gap: 0.5rem;
+    padding: 0.625rem;
+  }
+
+  .decision-head {
+    gap: 0.625rem;
+  }
+
+  .decision-tile {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.5rem;
+  }
+
+  .decision-tile svg {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .decision-titles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.625rem;
+  }
+
+  .decision-title,
+  .decision-title[data-cut='true'] {
+    flex: 1 1 14rem;
+    min-width: 0;
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+    -webkit-line-clamp: 1;
+  }
+
+  .decision-path {
+    flex-basis: 100%;
+  }
+
+  .decision-body {
+    gap: 0.5rem;
+  }
+
+  .decision-btn {
+    min-height: 2.75rem;
+  }
+
+  .decision-foot {
+    max-height: calc(var(--decision-height) - 6.75rem);
+  }
+
+  .decision-card:has(.decision-more[aria-expanded='true']) .decision-body {
+    flex: 0 0 0;
+    height: 0;
+    min-height: 0;
+    margin-top: -0.5rem;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  .decision-card:has(.decision-more[aria-expanded='true']) .decision-foot {
+    max-height: calc(var(--decision-height) - 4rem);
+  }
+
+  @container decision (width >= 36rem) {
+    .decision-pair:has(> .decision-more) {
+      --more-width: 9.5rem;
+      --fill-split: calc(50% - (var(--more-width) + 0.5rem) / 2);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--more-width);
+      column-gap: 0.5rem;
+    }
+
+    .decision-more {
+      grid-row: 1;
+      grid-column: 3;
+      align-self: start;
+      min-height: 2.75rem;
+    }
+  }
 }
 
 @media (pointer: coarse) {

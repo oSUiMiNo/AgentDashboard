@@ -10,7 +10,9 @@ import {
   measureCharWidth,
   MIN_FONT_SIZE,
   ROWS_DEBOUNCE_MS,
+  MIN_ROWS,
   rowsFor,
+  steadyRows,
   WIDTH_SLACK,
 } from './fit'
 
@@ -82,6 +84,22 @@ describe('fontSizeFor', () => {
 
   it('使える幅が壊れていても縮めない', () => {
     expect(fontSizeFor(Number.NaN, 6.0)).toBe(MAX_FONT_SIZE)
+  })
+})
+
+describe('steadyRows', () => {
+  it('10行以上入るなら、入る行数にする', () => {
+    expect(steadyRows(32, 40)).toBe(32)
+    expect(steadyRows(MIN_ROWS, 40)).toBe(MIN_ROWS)
+  })
+
+  it('10行も入らない高さに押し縮められたら、いまの行数を変えない', () => {
+    expect(steadyRows(9, 21)).toBe(21)
+    expect(steadyRows(1, 21)).toBe(21)
+  })
+
+  it('いまの行数が下限より少なくても、下限までは戻す', () => {
+    expect(steadyRows(1, 1)).toBe(MIN_ROWS)
   })
 })
 

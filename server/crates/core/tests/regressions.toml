@@ -2224,6 +2224,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "端末が10行も入らない高さに押し縮められても、端末の行数を変えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TerminalPane/fit.test.ts", name = "10行も入らない高さに押し縮められたら、いまの行数を変えない" },
+]
+breaks_when = "steadyRows を外して入る行数をそのまま使うと、1行まで縮んで落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "続けて2つ移しても、別の端末と同時に触っても、先の変更を後の変更が元へ戻さない。移した物は知らせが届くまで移した先に出たまま"
 gate        = "unit"
 tests       = [
@@ -2243,6 +2253,17 @@ tests       = [
   { file = "server/crates/server-core/src/ws.rs", name = "履歴は先に積まれた一覧の便が捌けるまで始まらない" },
 ]
 breaks_when = "ws.rs の feed_transcript から until_queued_is_written を外すと「一覧が残っているのに履歴が始まった」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "背の低い横向きの画面で選択の札が出ても、操作の行と入力欄に重ならず、札が出たまま残る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/low-card.spec.ts", name = "横向きの低い画面でも、選択の札が操作の行と入力欄に重ならず、出たまま残る" },
+  { file = "web/e2e/prompt-dock.spec.ts", name = "844×390 の横向きのターミナル表示でも、許可・拒否・ほかの答え方が切れずに全部見える" },
+]
+breaks_when = "札の高さの上限から --dock-room（操作の行と入力欄を除いた残り）を外すと、札が操作の行に被さって落ちる"
 verified    = true
 
 [[entry]]

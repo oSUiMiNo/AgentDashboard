@@ -26,6 +26,8 @@ export const GRID_COLS = 120
 /** 行数の既定。高さを測れないとき・送る前の名乗りに使う。 */
 export const DEFAULT_ROWS = 40
 
+export const MIN_ROWS = 10
+
 /** 文字の大きさの下限（px）。エージェントの仮置き（利用者未承認。方針 §10-1-1）。 */
 export const MIN_FONT_SIZE = 4
 
@@ -72,6 +74,10 @@ export function rowsFor(containerClientHeight: number, cellHeight: number): numb
     1,
     Math.floor((containerClientHeight - CONTAINER_PADDING * 2) / cellHeight),
   )
+}
+
+export function steadyRows(fits: number, now: number): number {
+  return fits >= MIN_ROWS ? fits : Math.max(MIN_ROWS, now)
 }
 
 /**

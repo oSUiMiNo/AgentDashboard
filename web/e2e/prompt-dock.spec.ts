@@ -388,6 +388,17 @@ test('844×390 の横向きのターミナル表示でも、許可・拒否・�
     const box = (await button.boundingBox())!
     expect(box.y + box.height).toBeLessThanOrEqual(card.y + card.height)
   }
+  const ops = (await page.getByTestId('session-ops').boundingBox())!
+  expect(card.y, '台が操作の行に重ならない').toBeGreaterThanOrEqual(ops.y + ops.height)
+  await page.screenshot({ path: 'test-results/prompt-dock-844x390.png' })
+  await dock.getByTestId('decision-more').click()
+  await page.waitForTimeout(400)
+  for (const name of ['prompt-allow', 'prompt-deny', 'prompt-allow-suggestion']) {
+    await expect(dock.getByTestId(name), name).toBeInViewport({ ratio: 1 })
+  }
+  await page.screenshot({ path: 'test-results/prompt-dock-844x390-open.png' })
+  await dock.getByTestId('decision-more').click()
+  await expect(dock.getByTestId('prompt-command')).toBeVisible()
 })
 
 test('390px：端末の長い計画は台の内側で送り、差分のパスは左にそろえる', async ({ page }, testInfo) => {

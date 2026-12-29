@@ -136,6 +136,10 @@ interface Props {
   reordering?: boolean
 }
 
+const DOCK_GAP_PX = 8
+const FLOAT_ROOM_GAP_PX = 6
+const STACK_ROOM_GAP_PX = 20
+
 export function SessionView({
   cardId,
   compact = false,
@@ -302,6 +306,29 @@ export function SessionView({
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(写す)
     observer.observe(dock)
+    return () => observer.disconnect()
+  }, [浮かせる, body])
+
+  useLayoutEffect(() => {
+    const dock = dockLayerRef.current
+    const 列 = dock?.parentElement
+    if (!dock || !列) return
+    const 測る = () => {
+      const 札 = dock.querySelector<HTMLElement>('.decision-card')
+      const 操作 = 列.querySelector<HTMLElement>(':scope > [data-testid="session-ops"]')
+      const メモ = 列.querySelector<HTMLElement>(':scope > [data-dock-beside]')
+      const 上 = 操作 ? 操作.offsetTop + 操作.offsetHeight : 0
+      const 空き = 浮かせる ? FLOAT_ROOM_GAP_PX : STACK_ROOM_GAP_PX
+      const 札のほか = 札 ? dock.offsetHeight - 札.offsetHeight : dock.offsetHeight + DOCK_GAP_PX
+      列.style.setProperty('--dock-room', `${Math.max(0, 列.clientHeight - 上 - 空き - (メモ?.offsetHeight ?? 0) - 札のほか)}px`)
+    }
+    測る()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(測る)
+    observer.observe(dock)
+    observer.observe(列)
+    const 操作の行 = 列.querySelector(':scope > [data-testid="session-ops"]')
+    if (操作の行) observer.observe(操作の行)
     return () => observer.disconnect()
   }, [浮かせる, body])
 
@@ -1119,7 +1146,7 @@ export function SessionView({
             ので、**窓が低いときに 48rem を押し通すと他が潰れる。**
             スクロールは中の一覧だけが持つ（`MemoPane` の根に理由がある）。
           */
-          <div inert={幕} className="flex max-h-[min(48rem,60vh)] shrink-0 flex-col overflow-y-hidden rounded border p-2">
+          <div inert={幕} data-dock-beside="" className="flex max-h-[min(48rem,60vh)] shrink-0 flex-col overflow-y-hidden rounded border p-2">
             <MemoPane
               target={sessionTarget(session.claude_session_id)}
               readOnly={isEnded(session.status)}
