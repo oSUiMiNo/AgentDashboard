@@ -2094,6 +2094,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "報告を記録へ書いている間に付けた名前・枝の印・並べ替えは、書き終わった時に古い値で消えない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/tests/offsets.rs", name = "報告を書いている間に付けた名前と枝の印と並べ替えは_遅れた報告で戻らない" },
+]
+breaks_when = "registry.rs の upsert で、名前と枝の印を DB へ書く前に取る形へ戻すと「★配られた姿：付けたばかりの名前が、遅れた報告で消えた」で落ちる。並びの取り直しだけを外すと「★配られた姿：並べ替えた順が、遅れた報告で戻った」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "履歴の配信を取りこぼした中に作り直しがあったときも、巻き戻しで消えた行が画面に残らない"
 gate        = "unit"
 tests       = [

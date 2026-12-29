@@ -940,9 +940,7 @@ impl SessionHostHub {
             .collect();
         for agent_id in mine {
             for card_id in self.registry.cards_of(agent_id) {
-                if let Some(record) = self.registry.get(card_id) {
-                    self.registry.announce_card(account_id, record.meta());
-                }
+                self.registry.announce_card(account_id, card_id, |_| {});
             }
         }
     }

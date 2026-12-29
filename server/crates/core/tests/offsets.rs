@@ -302,6 +302,84 @@ async fn 閉じた画面の中継の知らせは_前の報告の書き込みを�
 }
 
 #[tokio::test]
+async fn 報告を書いている間に付けた名前と枝の印と並べ替えは_遅れた報告で戻らない() {
+    let h = harness("user-values-ahead").await;
+    let account = server_core::db::LOCAL_ACCOUNT_ID;
+    let (カード, 隣) = (CardId::new(), CardId::new());
+    let 会話 = protocol::ClaudeSessionId(uuid::Uuid::new_v4());
+    let 元の会話 = protocol::ClaudeSessionId(uuid::Uuid::new_v4());
+    let mut events = h.registry.subscribe_events();
+    let 報告 = |card_id: CardId, status: SessionStatus| {
+        let mut meta = meta(card_id);
+        meta.status = status;
+        meta.claude_session_id = (card_id == カード).then_some(会話);
+        ServerMessage::SessionUpsert {
+            session: Box::new(meta),
+        }
+    };
+    let 済んだ報告 = |message: &ServerMessage| match message {
+        ServerMessage::SessionUpsert { session }
+            if session.card_id == カード && session.status == SessionStatus::WaitingInput =>
+        {
+            Some((**session).clone())
+        }
+        _ => None,
+    };
+    for card_id in [隣, カード] {
+        h.sink.emit(報告(card_id, SessionStatus::Working));
+        届くまで(&mut events, |message| match message {
+            ServerMessage::SessionUpsert { session } if session.card_id == card_id => Some(()),
+            _ => None,
+        })
+        .await
+        .expect("記録に入る");
+    }
+    let 前 = h.registry.get(カード).expect("記録が在る").meta().position;
+
+    let mut 止めた = h.registry.更新を止める(更新の止め所::記録を取る前);
+    h.sink.emit(報告(カード, SessionStatus::WaitingInput));
+    止めた.止まるまで待つ().await;
+    h.registry
+        .set_nickname(account, カード, Some("あとで直す"))
+        .await
+        .expect("名前を付けられる");
+    h.registry
+        .mark_branch(account, 会話, 元の会話)
+        .await
+        .expect("枝の印を付けられる");
+    h.registry
+        .reorder_cards(account, None, "/tmp/project", &[隣, カード])
+        .await
+        .expect("DB へ書ける")
+        .expect("並べ替えられる");
+    let 後 = h.registry.get(カード).expect("記録が在る").meta().position;
+    assert_ne!(前, 後, "並べ替えで位置が変わる場面になっていない");
+
+    止めた.進める();
+    let 届いた = 届くまで(&mut events, 済んだ報告)
+        .await
+        .expect("遅れた報告が配られる");
+    let 残った = h.registry.get(カード).expect("記録が在る").meta();
+    for (どこ, meta) in [("配られた姿", &届いた), ("手元の記録", &残った)] {
+        assert_eq!(
+            meta.nickname.as_deref(),
+            Some("あとで直す"),
+            "★{どこ}：付けたばかりの名前が、遅れた報告で消えた"
+        );
+        assert_eq!(
+            meta.branched_from,
+            Some(元の会話),
+            "★{どこ}：枝の印が、遅れた報告で消えた"
+        );
+        assert_eq!(
+            meta.position, 後,
+            "★{どこ}：並べ替えた順が、遅れた報告で戻った"
+        );
+    }
+    std::fs::remove_dir_all(&h.dir).ok();
+}
+
+#[tokio::test]
 async fn カードが記録に入る前に出た画面の中継も_入った時の姿に乗る() {
     let h = harness("relay-before-card").await;
     let card_id = CardId::new();

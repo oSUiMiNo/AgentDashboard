@@ -1232,11 +1232,7 @@ impl SessionRegistry {
 
             // **手元の写しも直して配る。** 直さないと、次の報告が来るまで一覧が古い並びの
             // ままになり、そのあいだに別のタブが並べ替えると古い値を土台に上書きされる
-            if let Some(record) = self.get(*card_id) {
-                let mut meta = record.meta();
-                meta.position = position;
-                self.announce_card(account_id, meta);
-            }
+            self.announce_card(account_id, *card_id, |meta| meta.position = position);
         }
         Ok(Ok(()))
     }
@@ -1430,16 +1426,9 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in 対象 {
-            let _order = self.ahead.lock().expect("ロックが壊れていない");
-            let mut meta = record.meta();
-            meta.branched_from = Some(branched_from);
-            record.store_meta(meta);
-            self.publish(
-                account_id,
-                ServerMessage::SessionUpsert {
-                    session: Box::new(record.meta()),
-                },
-            );
+            self.announce_card(account_id, record.card_id, |meta| {
+                meta.branched_from = Some(branched_from);
+            });
         }
         Ok(())
     }
@@ -1980,16 +1969,9 @@ impl SessionRegistry {
             .cloned()
             .collect();
         for record in affected {
-            let _order = self.ahead.lock().expect("ロックが壊れていない");
-            let mut meta = record.meta();
-            meta.nickname = nickname.clone();
-            record.store_meta(meta);
-            self.publish(
-                account_id,
-                ServerMessage::SessionUpsert {
-                    session: Box::new(record.meta()),
-                },
-            );
+            self.announce_card(account_id, record.card_id, |meta| {
+                meta.nickname = nickname.clone();
+            });
         }
         Ok(())
     }
@@ -2402,11 +2384,22 @@ impl SessionRegistry {
         );
     }
 
-    /// そのカードの記録へ、外から「いまの姿」を入れ直す（名乗り直しの受け口）。
-    pub fn announce_card(&self, account_id: Uuid, meta: SessionMeta) {
-        let Some(record) = self.owned(account_id, meta.card_id) else {
+    /// そのカードの「いまの姿」を配り直す。`change` で手元の記録を直してから配る。
+    ///
+    /// **読んで直して入れるまでを、1つの鍵の中で行う。** 分けると、間に取り込まれた報告を、
+    /// 読んだ時の古い姿で上書きする。
+    pub fn announce_card(
+        &self,
+        account_id: Uuid,
+        card_id: CardId,
+        change: impl FnOnce(&mut SessionMeta),
+    ) {
+        let Some(record) = self.owned(account_id, card_id) else {
             return;
         };
+        let _order = self.ahead.lock().expect("ロックが壊れていない");
+        let mut meta = record.meta();
+        change(&mut meta);
         record.store_meta(meta);
         self.publish(
             account_id,
@@ -2994,11 +2987,13 @@ impl SessionRegistry {
         }
         let unwritten = lane.as_ref().and_then(|lane| lane.unwritten());
         let mut read =
-            db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes).await;
+            db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes)
+                .await;
         if let (Ok(None), Some(lane), Some(seq)) = (&read, &lane, unwritten) {
             wait_written(lane, card_id, seq, deadline).await?;
             read =
-                db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes).await;
+                db_transcript::subagent_tree(self.db.read(), card_id, &node_id, self.window_nodes)
+                    .await;
         }
         match read {
             Ok(Some((nodes, truncated))) => Ok(SubagentTree { nodes, truncated }),
@@ -3287,7 +3282,8 @@ impl SessionRegistry {
         let mut 記録の名前 = None;
         let mut 記録の並び = None;
         let mut 記録の頼んだ会話 = None;
-        match self.get(meta.card_id) {
+        let 前からの記録 = self.get(meta.card_id);
+        match &前からの記録 {
             Some(record) => {
                 if self.refuse_crossing(&origin.account_id, record.account_id, meta.card_id) {
                     return Ok(());
@@ -3397,21 +3393,6 @@ impl SessionRegistry {
                 .await?
             }
         };
-        // **利用者が付けた名前も記録の側が正**（設計§4-2）。セッションホストは名前を
-        // 知らないので `None` を名乗ってくるが、**素直に取り込むと報告が届くたびに
-        // 名前が消える**——生まれた時刻・題・並びとまったく同じ性質である。
-        //
-        // 引く鍵はカードではなく **CLI セッション**なので、`--resume` で乗り換えた
-        // カードには乗り換え先の名前が出る（要件4）。呼び戻し先を持たないカード
-        // （起こした直後など）は空のまま。
-        meta.nickname = meta
-            .claude_session_id
-            .and_then(|id| self.nickname_of(origin.account_id, id));
-        // **枝の印も記録の側が正**（ブランチ設計§5-1）。セッションホストは印を知らないので
-        // `None` を名乗ってくる。名前とまったく同じ扱いで、ここでかぶせる
-        meta.branched_from = meta
-            .claude_session_id
-            .and_then(|id| self.branch_of(origin.account_id, id));
         // 申告が持ち主と食い違ったら**記録には残すが帰属は動かさない**。警告を出すのは、
         // 利用者から見ると「toml に書いたのに効かない」だけに見えるため
         if let (Some(claimed), Some(actual)) = (&meta.toml_account, &origin.account)
@@ -3445,6 +3426,18 @@ impl SessionRegistry {
             let mut ahead = self.ahead.lock().expect("ロックが壊れていない");
             if let Some(held) = ahead.get_mut(&meta.card_id) {
                 held.lay_over(&mut meta);
+            }
+            // **利用者が付けた名前と枝の印は、記録の側が正**（名前付け設計§4-2・ブランチ設計§5-1）。
+            // セッションホストは知らないので `None` を名乗ってくる。引く鍵はカードではなく
+            // **CLI セッション**なので、`--resume` で乗り換えたカードには乗り換え先の名前が出る（要件4）。
+            //
+            // **入れる直前に取る。** DB へ書き終えるのを待つ前に取ると、待つ間に付いた名前が
+            // 古い値で消え、並べ替えた順が戻る（並びも同じ理由で取り直す）
+            let session = meta.claude_session_id;
+            meta.nickname = session.and_then(|id| self.nickname_of(origin.account_id, id));
+            meta.branched_from = session.and_then(|id| self.branch_of(origin.account_id, id));
+            if let Some(前) = &前からの記録 {
+                meta.position = 前.meta().position;
             }
             record.store_meta(meta);
         }
