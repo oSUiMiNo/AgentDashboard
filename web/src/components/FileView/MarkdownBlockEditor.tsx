@@ -301,9 +301,9 @@ export default function MarkdownBlockEditor(props: Props) {
       </div>}
       {readOnly && <div className="md-editor-history" data-file-find-skip="true"><span className="md-editor-readonly">読み取り専用</span></div>}
       {!readOnly && historyDepth.undo + historyDepth.redo > 0 && <div className="md-editor-history" data-file-find-skip="true"><div className="md-editor-actions">
-          <Button variant="ghost" size="icon-sm" aria-label="元に戻す" title="元に戻す（Ctrl+Z）" disabled={!ready || composing || historyDepth.undo === 0}
+          <Button variant="ghost" size="icon-sm" aria-label="元に戻す" data-tip="元に戻す" data-tip-keys="Ctrl+Z" disabled={!ready || composing || historyDepth.undo === 0}
             onClick={() => command((view) => { undo(view.state, view.dispatch); view.focus() })}><Undo2 size={15} /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label="やり直す" title="やり直す（Ctrl+Shift+Z）" disabled={!ready || composing || historyDepth.redo === 0}
+          <Button variant="ghost" size="icon-sm" aria-label="やり直す" data-tip="やり直す" data-tip-keys="Ctrl+Shift+Z" disabled={!ready || composing || historyDepth.redo === 0}
             onClick={() => command((view) => { redo(view.state, view.dispatch); view.focus() })}><Redo2 size={15} /></Button>
         </div></div>}
     </div>

@@ -400,7 +400,7 @@ describe("1つ上へ", () => {
     expect(上).toBeDisabled();
     expect(上).toHaveAttribute("aria-label", "1つ上のフォルダへ");
     // 押せない理由を、押す前に読める形で出す
-    expect(上.getAttribute("title")).toContain("起点");
+    expect(上).toHaveAttribute("data-tip", "これより上へは出られません");
   });
 
   it("中へ入ると押せるようになり、押すと1つ上へ戻る", async () => {
@@ -435,7 +435,7 @@ describe("1つ上へ", () => {
     const 上 = screen.getByTestId("folder-up");
     expect(上).not.toBeDisabled();
     // 行き先が押す前に読める（パンくずの末尾から2番目）
-    expect(上.getAttribute("title")).toContain(ROOT);
+    expect(上).toHaveAttribute("data-tip", "1つ上のフォルダへ");
 
     await userEvent.click(上);
     await waitFor(() =>
@@ -576,18 +576,18 @@ describe("名前の全体を読む道", () => {
     const 行たち = await screen.findAllByTestId("folder-entry");
 
     // フォルダもファイルも。**見切れるのは種別を問わない**
-    expect(行たち[0].querySelector('[title="MyDocs"]')).not.toBeNull();
-    expect(行たち[1].querySelector('[title="計画.md"]')).not.toBeNull();
+    expect(行たち[0].querySelector('[data-tip-cut="MyDocs"]')).not.toBeNull();
+    expect(行たち[1].querySelector('[data-tip-cut="計画.md"]')).not.toBeNull();
   });
 
   it("出すのは名前だけで、パスではない", async () => {
     // フルパスは同じ行のコピーが担っているので、役割を重ねない
     置く();
     const 行 = (await screen.findAllByTestId("folder-entry"))[0];
-    const 名前 = 行.querySelector('[title="MyDocs"]');
+    const 名前 = 行.querySelector('[data-tip-cut="MyDocs"]');
 
     expect(名前).toHaveTextContent("MyDocs");
-    expect(名前?.getAttribute("title")).not.toContain(ROOT);
+    expect(名前?.getAttribute("data-tip-cut")).not.toContain(ROOT);
   });
 
   it("長押し（右クリック）のメニューに、名前の全体が見出しとして出る", async () => {
@@ -1174,7 +1174,7 @@ describe("パンくずの右クリック（追加の要望 2026-11-23）", () =>
     expect(点).toHaveTextContent("…");
     expect(点).toBeDisabled();
     const 的 = 点.parentElement as HTMLElement;
-    expect(的).toHaveAttribute("title", "起点より上：/home/me/dev");
+    expect(的).toHaveAttribute("data-tip", "/home/me/dev");
 
     await userEvent.click(的);
     await new Promise((done) => setTimeout(done, 30));
@@ -2127,7 +2127,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       await userEvent.click(await 行の名("docs"));
       await 行の名("a.md");
 
-      await 運んで落とす(await 行の名("a.md"), screen.getByTitle(ROOT));
+      await 運んで落とす(await 行の名("a.md"), document.querySelector<HTMLElement>(`[data-tip="${ROOT}"]`)!);
 
       await waitFor(() => {
         const 動き = 問い.find(
@@ -2150,7 +2150,7 @@ describe("フォルダとファイルを作る・名前を変える（設計§8-
       await userEvent.click(screen.getByTestId("folder-menu-move"));
       await screen.findByTestId("folder-move-hint");
 
-      await userEvent.click(screen.getByTitle(ROOT));
+      await userEvent.click(document.querySelector<HTMLElement>(`[data-tip="${ROOT}"]`)!);
 
       await waitFor(() => {
         const 動き = 問い.find(

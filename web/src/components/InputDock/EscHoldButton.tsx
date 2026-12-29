@@ -131,7 +131,7 @@ export function EscHoldButton({ ref, disabled, touch, onFire, onDoubleTap }: Pro
         data-testid="esc-key"
         data-holding={holding ? 'true' : undefined}
         aria-label="中断"
-        title={`${ESC_HOLD_MS / 1000}秒押し続けると、走っている作業を止めます。2回続けて押すと、巻き戻す発言を選べます`}
+        data-tip="長押しで中断"
         disabled={disabled}
         onClick={(event) => {
           if (event.detail === 0) {

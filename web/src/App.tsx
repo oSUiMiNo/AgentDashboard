@@ -194,7 +194,6 @@ function Shell() {
         {auth.version && (
           <span
             data-testid="app-version"
-            title="いま動いているダッシュボードの版"
             className="text-muted-foreground text-xs"
           >
             v{auth.version}
@@ -211,7 +210,7 @@ function Shell() {
             <span
               data-testid="connection-status"
               data-status={status}
-              title={CONNECTION_LABEL[status]}
+              data-tip={CONNECTION_LABEL[status]}
               className="flex shrink-0 items-center"
             >
               <span
@@ -294,7 +293,7 @@ function Shell() {
                     size="icon-xs"
                     data-testid="global-memo-toggle"
                     aria-label="全体のメモ"
-                    title="全体のメモ"
+                    data-tip="全体のメモ"
                   >
                     <NoteGlyph />
                   </Button>
@@ -348,7 +347,7 @@ function Shell() {
                   to={SETTINGS}
                   data-testid="settings-link"
                   aria-label="設定"
-                  title="設定"
+                  data-tip="設定"
                 >
                   <GearGlyph />
                 </Link>

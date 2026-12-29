@@ -76,7 +76,7 @@ export function SessionInfo({
           ref={triggerRef}
           data-testid="session-info"
           aria-label="このセッションの情報"
-          title="このセッションの情報"
+          data-tip="セッションの情報"
           className="ops-raised shrink-0"
         >
           <InfoGlyph />

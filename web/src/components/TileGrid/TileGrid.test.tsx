@@ -1956,7 +1956,7 @@ describe('まとめて操作の帯', () => {
       const button = screen.getByTestId(id)
       expect(button.textContent).toBe('')
       expect(button.getAttribute('aria-label')).toBeTruthy()
-      expect(button.getAttribute('title')).toBeTruthy()
+      expect(button.getAttribute('data-tip')).toBeTruthy()
     }
   })
 })
@@ -2049,11 +2049,8 @@ describe('ハーネスの一覧', () => {
       toggleSelect('project', 'h')
     })
 
-    expect(screen.getByTestId('bulk-remove')).toHaveAttribute(
-      'title',
-      expect.stringContaining('設定フォルダの枠'),
-    )
-    expect(screen.getByTestId('bulk-remove').getAttribute('title')).not.toContain('PJT')
+    expect(screen.getByTestId('bulk-remove')).toHaveAttribute('data-tip', '一覧から外す')
+    expect(screen.getByTestId('bulk-remove').getAttribute('aria-label')).not.toContain('PJT')
   })
 
   it('セッションの居る枠を選んでも、まとめて外すは押せて、その場で中のセッション数を言って確かめる（修正ラッシュ_2026-1206-0342 要望10）', async () => {

@@ -228,7 +228,7 @@ export function Sidebar({
             size="icon-sm"
             data-testid="project-files-close"
             aria-label="閉じる"
-            title="閉じる"
+            data-tip="閉じる"
             className="ml-auto"
             onClick={onClose}
           >

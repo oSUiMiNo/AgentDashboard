@@ -35,7 +35,6 @@ function 置く(
     <FileTabs
       tabs={tabs}
       current={current}
-      root={ROOT}
       onSelect={onSelect}
       onClose={onClose}
       onReorder={onReorder}
@@ -91,12 +90,10 @@ describe('タブ帯', () => {
     expect(閉じる.className).not.toContain('opacity-0')
   })
 
-  it('タブに絶対パスと基準が title で残る', () => {
+  it('タブの説明に、絶対パスが残る', () => {
     // もとの相対パスの chip から引き継いだもの（要件26・設計§8-6）
     置く([`${ROOT}/MyDocs/計画.md`])
-    const title = screen.getByTestId('file-tab').getAttribute('title') ?? ''
-    expect(title).toContain(`${ROOT}/MyDocs/計画.md`)
-    expect(title).toContain(`${ROOT} からの相対パス`)
+    expect(screen.getByTestId('file-tab')).toHaveAttribute('data-tip', `${ROOT}/MyDocs/計画.md`)
   })
 
   it('ポインタ以外の道が、押す本人から見える', () => {
@@ -105,7 +102,7 @@ describe('タブ帯', () => {
       道が要る**。道が在るだけでは足りず、**見つけられる**必要がある。
     */
     置く([`${ROOT}/a.md`])
-    expect(screen.getByTestId('file-tab').getAttribute('title')).toContain(
+    expect(screen.getByTestId('file-tab').getAttribute('data-tip-keys')).toContain(
       'Ctrl+Shift+← →',
     )
   })
@@ -379,7 +376,6 @@ describe('タブの並べ替え', () => {
             <FileTabs
               tabs={tabs}
               current={三枚[2]!}
-              root={ROOT}
               onSelect={() => {}}
               onClose={() => {}}
               onReorder={(path, to) => {
@@ -595,7 +591,7 @@ describe('帯の手触り', () => {
     screen.getAllByTestId('file-tab')[1]!.focus()
     await userEvent.keyboard('{Delete}')
     expect(onClose).toHaveBeenCalledWith(三枚[1])
-    expect(screen.getAllByTestId('file-tab')[1]!.title).toContain('閉じる：Delete')
+    expect(screen.getAllByTestId('file-tab')[1]!.dataset.tipKeys).toContain('閉じる：Delete')
   })
 
   it('Backspace でも閉じ、✕ に焦点があっても閉じる', async () => {
@@ -718,7 +714,7 @@ describe('未保存の印', () => {
   it('書きかけのあるタブにだけ点を出し、読み上げ名にも「未保存」と入れる', () => {
     let 書きかけ = new Set([三枚[2]!])
     render(
-      <FileTabs tabs={三枚} current={三枚[0]!} root={ROOT} onSelect={vi.fn()} onClose={vi.fn()} onReorder={vi.fn()} onReorderCommit={vi.fn()} unsaved={(p) => 書きかけ.has(p)} />,
+      <FileTabs tabs={三枚} current={三枚[0]!} onSelect={vi.fn()} onClose={vi.fn()} onReorder={vi.fn()} onReorderCommit={vi.fn()} unsaved={(p) => 書きかけ.has(p)} />,
     )
     const タブ = screen.getAllByTestId('file-tab')
     expect(タブ.map((t) => t.hasAttribute('data-unsaved'))).toEqual([false, false, true])

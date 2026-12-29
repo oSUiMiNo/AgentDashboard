@@ -90,7 +90,7 @@ export function AppNoticeBell() {
           size="icon-xs"
           data-testid="app-notice-bell"
           aria-label={`アプリ全体の知らせ ${notices.length}件`}
-          title={`アプリ全体の知らせ ${notices.length}件`}
+          data-tip={`アプリ全体の知らせ ${notices.length}件`}
           className="relative"
         >
           {/* **帯のボタンは 24px の段**（レイアウト修正_2026-1202・要望6「更に0.9倍」）。
@@ -153,7 +153,7 @@ export function AppNoticeBell() {
                 size="icon-sm"
                 data-testid="app-notice-item-remove"
                 aria-label="この知らせを消す"
-                title="この知らせを消す"
+                data-tip="この知らせを消す"
                 onClick={() => 一件消す(notice.id, notice.origin)}
               >
                 <CloseGlyph />

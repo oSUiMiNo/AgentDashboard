@@ -203,7 +203,7 @@ export function VersionsCard() {
               : ''}
           </option>
           {stored.map((entry) => (
-            <option key={entry.path} value={entry.version} title={entry.path}>
+            <option key={entry.path} value={entry.version}>
               {optionLabel(entry)}
             </option>
           ))}

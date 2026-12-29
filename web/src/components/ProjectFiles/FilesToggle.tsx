@@ -50,7 +50,7 @@ export function FilesToggle({ open, onToggle }: Props) {
       data-testid="project-files-toggle"
       aria-expanded={open}
       aria-label="サイドバー"
-      title="サイドバー"
+      data-tip="サイドバー"
       className="shrink-0"
       onClick={onToggle}
     >

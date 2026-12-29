@@ -523,12 +523,12 @@ test('状態は右下のタグに出て、①行は最終活動と接続断が�
     const 印 = shell?.querySelector('[data-testid="elapsed"]')
     return {
       行のテキスト: 印?.parentElement?.textContent ?? '',
-      説明: 印?.getAttribute('title') ?? '',
+      説明: 印?.getAttribute('data-tip') ?? '',
     }
   }, cardId)
   const 行のテキスト = 読み.行のテキスト
   /*
-    **「最終活動」は説明（`title`）にある。** 画面から語を消したのは場所を空けるため
+    **「最終活動」は説明（`data-tip`）にある。** 画面から語を消したのは場所を空けるため
     だが、**語ごと消すと何の時刻なのか読めなくなる**ので説明には残してある
     （要件22・設計§4-4）。**ここを表示テキストで見ていたため、語が移った時点で
     落ちたまま残っていた。**

@@ -1071,7 +1071,7 @@ function Tree({
             <span
               ref={根の的}
               data-testid="folder-crumb"
-              title={root}
+              data-tip={root}
               data-drop-target={落とし先 === root ? 'true' : undefined}
               className="rounded px-1 py-0.5"
               // **押し下げも外へ渡さない。** 指の長押しは `pointerdown` から数えるので、

@@ -22,7 +22,7 @@ export function PjtTabsToggle() {
       data-testid="pjt-tabs-toggle"
       aria-label="PJT タブの列"
       aria-pressed={shown}
-      title={label}
+      data-tip={label}
       onClick={() => {
         const tabs = usePjtTabs.getState()
         if (docked) tabs.setHidden(shown)

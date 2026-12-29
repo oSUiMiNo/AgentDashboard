@@ -137,7 +137,7 @@ describe('ProjectGroup', () => {
     const 見出し = screen.getByRole('heading', { level: 2 })
     expect(見出し).toHaveTextContent('app')
     expect(見出し.textContent).not.toContain('/home/example')
-    expect(見出し).toHaveAttribute('title', PROJECT)
+    expect(見出し).toHaveAttribute('data-tip', PROJECT)
     expect(screen.getByText('2セッション')).toBeInTheDocument()
     expect(screen.getAllByTestId('session-tile')).toHaveLength(2)
   })
@@ -185,7 +185,7 @@ describe('ProjectGroup', () => {
     expect(remove).toBeEnabled()
     expect(remove.querySelector('svg')).not.toBeNull()
     expect(remove.textContent).toBe('')
-    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
+    expect(remove).toHaveAttribute('data-tip', '一覧から外す')
 
     await userEvent.click(remove)
     expect(screen.getByTestId('project-remove-ask')).toHaveTextContent('中の 1セッションも止めて')
@@ -195,7 +195,7 @@ describe('ProjectGroup', () => {
     expect(screen.queryByTestId('project-remove-ask')).toBeNull()
   })
 
-  it('アカウントで絞って見えていないセッションも、ボタンの説明と確かめで数え、増えたら数え直す', async () => {
+  it('アカウントで絞って見えていないセッションも、確かめで数え、増えたら数え直す', async () => {
     applySessionSnapshot([meta('a'), meta('b')])
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -203,7 +203,7 @@ describe('ProjectGroup', () => {
       </MemoryRouter>,
     )
     const remove = screen.getByTestId('project-remove')
-    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
+    expect(remove).toHaveAttribute('data-tip', '一覧から外す')
 
     act(() => applySessionSnapshot([meta('a'), meta('b'), meta('c')]))
     await userEvent.click(remove)
@@ -215,7 +215,7 @@ describe('ProjectGroup', () => {
 
     const remove = screen.getByTestId('project-remove')
     expect(remove).toHaveAttribute('aria-label', 'この設定フォルダを一覧から外す')
-    expect(remove).toHaveAttribute('title', expect.stringContaining('中のセッションも止めて'))
+    expect(remove).toHaveAttribute('data-tip', '一覧から外す')
     expect(screen.getByTestId('project-group')).toHaveAttribute(
       'aria-label',
       `設定フォルダの枠 ${PROJECT}`,

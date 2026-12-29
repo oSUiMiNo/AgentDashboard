@@ -338,11 +338,7 @@ export function FolderBrowser({
         size="icon-xs"
         data-testid="folder-up"
         aria-label="1つ上のフォルダへ"
-        title={
-          上へ行ける
-            ? `1つ上のフォルダへ：${ひとつ上?.path ?? ""}`
-            : "ここが起点なので、これより上へは出られません"
-        }
+        data-tip={上へ行ける ? '1つ上のフォルダへ' : 'これより上へは出られません'}
         disabled={!上へ行ける}
         className="shrink-0"
         onClick={() => {

@@ -136,11 +136,7 @@ describe("ファイルの見せ方", () => {
     expect(タブ).toHaveTextContent("計画.md");
     expect(screen.queryByTestId("file-relative-path")).toBeNull();
     expect(screen.queryByTestId("file-relative-base")).toBeNull();
-    // **丸ごと一致では見ない。** 並べ替えの道（WCAG 2.5.7）も同じ `title` に
-    // 書いてあるので、**足すたびに落ちる検査**になってしまう
-    const title = タブ.getAttribute("title") ?? "";
-    expect(title).toContain(`${ROOT}/MyDocs/計画.md`);
-    expect(title).toContain(`${ROOT} からの相対パス`);
+    expect(タブ).toHaveAttribute("data-tip", `${ROOT}/MyDocs/計画.md`);
   });
 
   it("「パスをコピー」は無くなり、写す道はサイドバーだけになった", async () => {
@@ -383,7 +379,7 @@ describe("ブラウザで開く", () => {
     expect(開く.tagName).toBe("A");
     // 言葉は両方に残す（読み上げと、マウスを乗せたとき）
     expect(開く).toHaveAttribute("aria-label", "ブラウザで開く");
-    expect(開く).toHaveAttribute("title", "ブラウザで開く");
+    expect(開く).toHaveAttribute("data-tip", "ブラウザで開く");
     // **見える字は消えている。** 記号の `svg` は `aria-hidden` なので字を持たない
     expect(開く.textContent?.trim()).toBe("");
     expect(開く.querySelector("svg")).not.toBeNull();
@@ -1398,7 +1394,7 @@ describe("ヘッダは1行", () => {
     show();
     const 切替 = await screen.findByTestId("file-toggle-mode");
     expect(切替).toHaveAttribute("aria-label", "Markdownソースに切り替える");
-    expect(切替).toHaveAttribute("title", "Markdownソースに切り替える");
+    expect(切替).toHaveAttribute("data-tip", "Markdownソースに切り替える");
     // **見える文字は持たない**
     expect(切替.textContent).toBe("");
     expect(切替.querySelector("svg")).not.toBeNull();

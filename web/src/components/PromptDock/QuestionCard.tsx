@@ -250,7 +250,7 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                     data-on={active === index}
                     aria-selected={active === index}
                     aria-label={`${touched[index] ? '答え済み' : '未回答'}：${tabLabel(entry, index)}`}
-                    title={tabLabel(entry, index)}
+                    data-tip={tabLabel(entry, index)}
                     onClick={() => goTo(index)}
                   />
                 ))}
@@ -261,7 +261,7 @@ export function QuestionCard({ prompt, restore, refusal, gate, onAnswer }: CardP
                   data-on={onSummary}
                   aria-selected={onSummary}
                   aria-label="まとめて送る"
-                  title="まとめて送る"
+                  data-tip="まとめて送る"
                   onClick={() => goTo(summaryIndex)}
                 />
               </div>

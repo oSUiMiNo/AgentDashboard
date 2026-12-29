@@ -117,9 +117,8 @@ export const PjtTabRow = memo(function PjtTabRow({
         className="pjt-tab-main"
         data-pjt-row=""
         tabIndex={tabIndex}
-        title={[name, project, pc, state && STATE_WORD[state], keys.map(([, word]) => word).join('　')]
-          .filter(Boolean)
-          .join('\n')}
+        data-tip={[project, pc, state && STATE_WORD[state]].filter(Boolean).join('\n')}
+        data-tip-keys={keys.map(([, word]) => word).join('　') || undefined}
         aria-current={selected ? 'page' : undefined}
         aria-keyshortcuts={keys.map(([shortcut]) => shortcut).join(' ') || undefined}
         onFocus={() => onFocus(tabKey)}
@@ -159,7 +158,7 @@ export const PjtTabRow = memo(function PjtTabRow({
             data-testid="pjt-tab-close"
             tabIndex={tabIndex}
             aria-label={`${name} のタブを閉じる`}
-            title={`${name} のタブを閉じる`}
+            data-tip="タブを閉じる"
             onClick={(event) => {
               if (composerBusyIn(tabKey) === 0) {
                 // 失う物が無ければ、確かめを開かせない

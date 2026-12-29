@@ -291,7 +291,7 @@ test.describe("サイドバーのツリー（マウス）", () => {
     await MyDocsを展開する(panel);
     const 名の左 = async (p: string) =>
       await 行(panel, p)
-        .locator(`span[title="${path.basename(p)}"]`)
+        .locator(`span[data-tip-cut="${path.basename(p)}"]`)
         .evaluate((e) => e.getBoundingClientRect().left);
     const 深さ0 = await 名の左(MYDOCS);
     const 深さ1 = await 名の左(段たち[0]);

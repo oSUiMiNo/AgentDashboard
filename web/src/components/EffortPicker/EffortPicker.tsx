@@ -101,7 +101,7 @@ export function EffortPicker({ cardId }: Props) {
         data-effort={current ?? ''}
         data-requested={pending?.level ?? ''}
         aria-label="エフォート"
-        title="エフォート（モデルがどれだけ考えるか）"
+        data-tip="エフォート"
         className={`w-20 ${
           switching
             ? 'border-amber-500/15 bg-amber-500/20 text-amber-300'

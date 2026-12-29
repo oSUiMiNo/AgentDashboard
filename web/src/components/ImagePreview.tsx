@@ -90,7 +90,7 @@ export function ImagePreview({
                 size="xs"
                 data-testid={`${testId}-copy`}
                 aria-label="画像をコピー"
-                title="画像をコピー"
+                data-tip="画像をコピー"
                 onClick={() => void コピー()}
               >
                 コピー
@@ -101,7 +101,7 @@ export function ImagePreview({
               download={name}
               data-testid={`${testId}-download`}
               aria-label="画像をダウンロード"
-              title="画像をダウンロード"
+              data-tip="画像をダウンロード"
               className="hover:bg-muted flex h-6 items-center rounded px-2 text-xs"
             >
               保存
@@ -112,7 +112,7 @@ export function ImagePreview({
               size="icon-sm"
               data-testid={`${testId}-close`}
               aria-label="閉じる"
-              title="閉じる"
+              data-tip="閉じる"
               onClick={onClose}
             >
               <CloseGlyph />

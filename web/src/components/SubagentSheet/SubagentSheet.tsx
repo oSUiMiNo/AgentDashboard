@@ -106,7 +106,6 @@ function Facts({
         <span
           data-testid="subagent-model"
           data-model={entry.model}
-          title={entry.effort === null ? 'モデル' : 'モデルとエフォート'}
           className="text-foreground shrink-0"
         >
           {entry.effort === null ? model : `${model} ${entry.effort}`}
@@ -140,13 +139,12 @@ function SubagentList({
     key: entry.id,
     search: [entryTitle(entry), entry.agentType, modelOf(entry), entry.effort].filter(Boolean).join(' '),
     testId: 'subagent-entry',
-    title: entryTitle(entry),
     attrs: { 'data-running': entry.running ? 'true' : 'false', 'data-outcome': entry.outcome },
     body: (
       <>
         <span className="flex w-full min-w-0 items-start gap-2">
           <StateBadge outcome={entry.outcome} />
-          <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere">{entryTitle(entry)}</span>
+          <span data-tip-cut={entryTitle(entry)} className="line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere">{entryTitle(entry)}</span>
         </span>
         <span className="text-muted-foreground flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
           <Facts
@@ -456,7 +454,7 @@ export function SubagentViewer({
               size="icon-sm"
               data-testid="viewer-list"
               aria-label="サブエージェントの一覧"
-              title="一覧を開く"
+              data-tip="一覧を開く"
               className="shrink-0"
             >
               <SubagentGlyph className="size-3.5" />

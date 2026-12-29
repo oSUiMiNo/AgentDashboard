@@ -9,7 +9,7 @@ export interface PickItem {
   search: string
   testId: string
   attrs?: Record<`data-${string}`, string>
-  title?: string
+  tip?: string
   body: ReactNode
 }
 
@@ -214,7 +214,7 @@ export function PickList({
               {...item.attrs}
               data-on={current === item.key ? 'true' : undefined}
               aria-current={current === item.key ? 'true' : undefined}
-              title={item.title}
+              data-tip={item.tip}
               onFocus={() => {
                 lastKey.current = item.key
               }}

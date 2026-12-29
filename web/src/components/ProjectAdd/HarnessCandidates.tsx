@@ -57,7 +57,7 @@ export function HarnessCandidates({ host, busy, onPick }: Props) {
                 >
                   <span className="flex min-w-0 flex-col">
                     <span className="text-sm font-medium">{entry.label}</span>
-                    <span className="text-muted-foreground truncate text-xs" title={entry.path}>
+                    <span className="text-muted-foreground truncate text-xs" data-tip-cut={entry.path}>
                       {entry.shown}
                     </span>
                   </span>

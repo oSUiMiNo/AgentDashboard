@@ -54,7 +54,7 @@ export function NoticeBell({ notices }: { notices: readonly Notice[] }) {
         data-no-grab=""
         onClick={(event) => event.stopPropagation()}
         aria-label={`溜まっている知らせ ${notices.length}件`}
-        title={`溜まっている知らせ ${notices.length}件`}
+        data-tip={`溜まっている知らせ ${notices.length}件`}
         className="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <BellGlyph className="size-3.5" />

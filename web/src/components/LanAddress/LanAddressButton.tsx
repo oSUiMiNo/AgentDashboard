@@ -163,7 +163,7 @@ export function LanAddressButton() {
         disabled={候補たち.length === 0}
         aria-label="LAN のアドレスをコピー"
         // **何が入るかを、押す前に読めるようにする。** 複数あるなら全部並べる
-        title={
+        data-tip={
           候補たち.length === 0
             ? '開けるアドレスがまだ分かりません'
             : 候補たち.map((候補) => `${候補.url}（${候補.label}）`).join('\n')

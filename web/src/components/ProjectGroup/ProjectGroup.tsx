@@ -353,7 +353,7 @@ export function ProjectGroup({
           縮んでよいのは名前だけ。`min-w-0` が無いと `truncate` が効かず、
           隣のセッション数が縦に割れる
         */}
-        <h2 className="min-w-0 truncate text-sm font-semibold" title={project}>
+        <h2 className="min-w-0 truncate text-sm font-semibold" data-tip={project}>
           {名前}
         </h2>
         {/*
@@ -394,7 +394,7 @@ export function ProjectGroup({
               data-no-grab=""
               disabled={外している}
               aria-label={text.removeLabel}
-              title={text.removeTitle(中のセッション数 > 0)}
+              data-tip="一覧から外す"
               className="text-muted-foreground hover:text-foreground -my-1.5 shrink-0 self-center"
               onClick={(event) => {
                 event.stopPropagation()

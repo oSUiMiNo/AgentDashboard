@@ -81,8 +81,8 @@ export function PowerButton({
   const 説明 = busy
     ? '起こしています…'
     : on
-      ? 'セッションを止めます（カードは残り、復旧で起こせます）'
-      : (why ?? '元の CLI セッションで起こし直します')
+      ? 'スリープ'
+      : (why ?? '復旧')
 
   return (
     <button
@@ -95,7 +95,7 @@ export function PowerButton({
       data-busy={busy ? 'true' : undefined}
       disabled={(!on && state !== 'ready') || busy}
       aria-label={言葉}
-      title={説明}
+      data-tip={説明}
       onClick={() => {
         if (待つ) {
           return

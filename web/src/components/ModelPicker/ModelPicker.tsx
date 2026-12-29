@@ -112,7 +112,7 @@ export function ModelPicker({ cardId }: Props) {
         data-model={model ?? ''}
         data-requested={requested ?? ''}
         aria-label="モデル"
-        title={label ?? model ?? undefined}
+        data-tip="モデル"
         // **幅は名前に合わせる**（狭くする依頼は 2026-12-18）。長い表示は省略し、矢印は残す。
         // **「モデル」の文字は出さない**——値そのものが名前として読めるので判別はでき、読み上げには `aria-label` が効く
         className={`w-fit max-w-36 min-w-24 ${

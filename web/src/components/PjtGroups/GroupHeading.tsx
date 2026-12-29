@@ -136,7 +136,7 @@ export function GroupHeading({
                 size="icon"
                 data-testid="pjt-group-rename"
                 aria-label={`グループ「${name}」の名前を変える`}
-                title="名前を変える"
+                data-tip="名前を変える"
                 className="text-muted-foreground hover:text-foreground size-8 pointer-coarse:size-11"
                 onClick={() => {
                   setError(null)
@@ -162,7 +162,7 @@ export function GroupHeading({
                   size="icon"
                   data-testid="pjt-group-remove"
                   aria-label={`グループ「${name}」を消す`}
-                  title="グループを消す"
+                  data-tip="グループを消す"
                   className="text-muted-foreground hover:text-foreground size-8 pointer-coarse:size-11"
                 >
                   <TrashGlyph className="size-4" />

@@ -1,0 +1,73 @@
+/*
+  マウスを載せた時の説明（共通の吹き出し）。出す側は `lib/tips.ts`。
+  形の手本は GitLab（2026-12-28 の利用者の指定）：部品の真上に、角の丸い濃い灰の面・白い短い名前・下向きの三角。
+*/
+.app-tip {
+  --tip-face: oklch(0.345 0.012 286);
+  --tip-arrow: 6px;
+  position: fixed;
+  inset: auto;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  height: auto;
+  margin: 0;
+  padding: 7px 12px;
+  overflow: visible;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tip-face);
+  color: #fff;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.5));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: app-tip-in 120ms ease-out;
+}
+.app-tip[hidden] {
+  display: none;
+}
+.app-tip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: var(--tip-arrow-x, 50%);
+  border: var(--tip-arrow) solid transparent;
+  border-top-color: var(--tip-face);
+  border-bottom: 0;
+  transform: translateX(-50%);
+}
+.app-tip[data-side='bottom']::after {
+  top: auto;
+  bottom: 100%;
+  border-top: 0;
+  border-bottom: var(--tip-arrow) solid var(--tip-face);
+}
+.app-tip kbd {
+  margin-left: 0.75em;
+  color: oklch(0.78 0.006 286);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* キーの説明が長い時・名前が何行もある時は、下の段に置く */
+.app-tip[data-stack='true'] kbd {
+  display: block;
+  margin: 2px 0 0;
+  white-space: normal;
+}
+@keyframes app-tip-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-tip {
+    animation: none;
+  }
+}

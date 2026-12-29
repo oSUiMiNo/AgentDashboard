@@ -128,7 +128,8 @@ export function ViewerFrame({
           size="sm"
           data-testid={`${kind}-back`}
           aria-label={`${backTo}へ戻る`}
-          title={`${backTo}へ戻る（Esc）`}
+          data-tip={`${backTo}へ戻る`}
+          data-tip-keys="Esc"
           onClick={onBack}
           className="shrink-0 gap-1 px-1.5"
         >
@@ -141,7 +142,7 @@ export function ViewerFrame({
             </span>
           )}
         </Button>
-        <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold wrap-anywhere @3xl:line-clamp-1" title={nameTitle ?? name}>
+        <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold wrap-anywhere @3xl:line-clamp-1" data-tip-cut={nameTitle ?? name}>
           {name}
         </h3>
         <div
@@ -157,7 +158,8 @@ export function ViewerFrame({
             size="icon-sm"
             data-testid="viewer-prev"
             aria-label={`前の${unit}`}
-            title={`前の${unit}（Alt+↑）`}
+            data-tip={`前の${unit}`}
+            data-tip-keys="Alt+↑"
             disabled={total === 0 || index === 0}
             onClick={() => onStep(-1)}
           >
@@ -172,7 +174,8 @@ export function ViewerFrame({
             size="icon-sm"
             data-testid="viewer-next"
             aria-label={`次の${unit}`}
-            title={`次の${unit}（Alt+↓）`}
+            data-tip={`次の${unit}`}
+            data-tip-keys="Alt+↓"
             disabled={total === 0 || index === total - 1}
             onClick={() => onStep(1)}
           >

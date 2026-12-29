@@ -48,14 +48,13 @@ export function OpenInButtons({ root, view, open, busy }: Props) {
       data-testid="open-in-buttons"
       className="border-border flex shrink-0 items-center gap-0.5 rounded-md border p-0.5"
     >
-      <span title={エクスプローラの説明} className="inline-flex">
+      <span data-tip={view.explorer.available ? 'エクスプローラで開く' : エクスプローラの説明} className="inline-flex">
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           data-testid="open-in-explorer"
           aria-label={エクスプローラの説明}
-          title={エクスプローラの説明}
           disabled={!view.explorer.available}
           aria-busy={busy || undefined}
           className="text-muted-foreground hover:text-foreground"
@@ -68,7 +67,7 @@ export function OpenInButtons({ root, view, open, busy }: Props) {
           <FolderOutGlyph className="size-[18px]" />
         </Button>
       </span>
-      <span title={VSCodeの説明} className="inline-flex">
+      <span data-tip={!view.vscode.available ? VSCodeの説明 : 開いている ? 'VSCode で開いています' : 'VSCode で開く'} className="inline-flex">
         <Button
           type="button"
           variant="ghost"
@@ -76,7 +75,6 @@ export function OpenInButtons({ root, view, open, busy }: Props) {
           data-testid="open-in-vscode"
           data-open={開いている ? 'true' : undefined}
           aria-label={VSCodeの説明}
-          title={VSCodeの説明}
           disabled={!view.vscode.available}
           aria-busy={busy || undefined}
           className={

@@ -83,7 +83,7 @@ function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
           {dir}
         </span>
       )}
-      <span data-testid="changed-file-last" className="shrink-0" title={formatDateTime(file.lastAt) ?? undefined}>
+      <span data-testid="changed-file-last" className="shrink-0" data-tip={formatDateTime(file.lastAt) ?? undefined}>
         最後 {formatSentAt(file.lastAt) ?? '—'}
       </span>
       {spread && delta}
@@ -105,7 +105,7 @@ function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls
     search: file.path,
     testId: 'changed-file-entry',
     attrs: { 'data-path': file.path },
-    title: file.path,
+    tip: file.path,
     body: (
       <>
         <span className="flex w-full min-w-0 items-start gap-2">
@@ -262,7 +262,7 @@ function ChangeView({
   return (
     <section data-testid="file-change" data-tool={change.tool} className="flex min-w-0 flex-col gap-1.5">
       <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span data-testid="file-change-time" title={formatDateTime(change.ts) ?? undefined}>
+        <span data-testid="file-change-time" data-tip={formatDateTime(change.ts) ?? undefined}>
           {formatSentAt(change.ts) ?? '—'}
         </span>
         <span data-testid="file-change-tool">{TOOL_WORD[change.tool] ?? change.tool}</span>
@@ -359,7 +359,7 @@ export function ChangedFilesViewer({
               size="icon-sm"
               data-testid="viewer-list"
               aria-label="変更したファイルの一覧"
-              title="一覧を開く"
+              data-tip="一覧を開く"
               className="shrink-0"
             >
               <ChangedFilesGlyph className="size-3.5" />

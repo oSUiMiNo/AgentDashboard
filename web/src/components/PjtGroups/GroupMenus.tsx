@@ -72,7 +72,7 @@ export function GroupCreateButton() {
           data-testid="pjt-group-add-open"
           className="size-11 pointer-fine:size-8"
           aria-label="グループを作る"
-          title="グループを作る"
+          data-tip="グループを作る"
         >
           <GroupGlyph className="size-[18px]" />
         </Button>

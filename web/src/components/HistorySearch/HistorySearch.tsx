@@ -464,7 +464,6 @@ function HistorySearchBar({
         data-testid="history-search-count"
         data-state={notFound ? 'none' : searched ? 'found' : 'idle'}
         role="status"
-        title="1件は、1つの発言か1回のツール呼び出し"
         className={`shrink-0 px-1 text-[11px] tabular-nums ${notFound ? 'text-amber-300' : 'text-muted-foreground'}`}
       >
         {notFound ? '見つかりません' : searched ? `${index >= 0 ? index + 1 : '–'} / ${hits.length}` : ''}
@@ -475,7 +474,8 @@ function HistorySearchBar({
         size="icon-xs"
         data-testid="history-search-prev"
         aria-label="前の当たりへ（古いほう）"
-        title="前の当たりへ（Shift+Enter）"
+        data-tip="前の当たりへ"
+        data-tip-keys="Shift+Enter"
         disabled={hits.length === 0}
         onClick={() => move(-1)}
       >
@@ -487,7 +487,8 @@ function HistorySearchBar({
         size="icon-xs"
         data-testid="history-search-next"
         aria-label="次の当たりへ（新しいほう）"
-        title="次の当たりへ（Enter）"
+        data-tip="次の当たりへ"
+        data-tip-keys="Enter"
         disabled={hits.length === 0}
         onClick={() => move(1)}
       >
@@ -499,7 +500,8 @@ function HistorySearchBar({
         size="icon-xs"
         data-testid="history-search-close"
         aria-label="探すのをやめる"
-        title="探すのをやめる（Esc）"
+        data-tip="探すのをやめる"
+        data-tip-keys="Esc"
         onClick={onClose}
       >
         <CloseGlyph />

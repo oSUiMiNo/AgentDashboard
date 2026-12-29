@@ -275,14 +275,14 @@ const ColumnHeading = memo(function ColumnHeading({
         data-pjt-row=""
         tabIndex={tabStop ? 0 : -1}
         aria-expanded={!collapsed}
-        title={grab === undefined ? name : `${name}\n${MOVE_KEYS[1]}`}
+        data-tip={grab === undefined ? undefined : MOVE_KEYS[1]}
         aria-keyshortcuts={grab === undefined ? undefined : MOVE_KEYS[0]}
         onClick={toggle}
         onKeyDown={onKeyDown}
         onFocus={() => onFocus(headKey(section))}
       >
         <ChevronGlyph direction={collapsed ? 'right' : 'down'} className="size-3 shrink-0" />
-        <span className="pjt-head-name" data-testid="pjt-col-group-name" data-edge-fade="">
+        <span className="pjt-head-name" data-testid="pjt-col-group-name" data-edge-fade="" data-tip-cut={name}>
           {name}
         </span>
         {state !== null && <StateMark state={state} />}

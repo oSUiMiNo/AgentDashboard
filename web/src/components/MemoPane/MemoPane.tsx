@@ -932,7 +932,7 @@ function MemoBubble({
           <button
             type="button"
             data-testid="memo-copy"
-            title="この吹き出しをコピー"
+            data-tip="コピー"
             aria-label="この吹き出しをコピー"
             {...pressable(() => {
               void 写す(body.markdown)
@@ -946,7 +946,7 @@ function MemoBubble({
               <button
                 type="button"
                 data-testid="memo-edit"
-                title="この吹き出しを直す"
+                data-tip="直す"
                 aria-label="この吹き出しを直す"
                 {...pressable(() => {
                   // **前に見送った印を持ち越さない。** 持ち越すと、開き直した
@@ -961,7 +961,7 @@ function MemoBubble({
               <button
                 type="button"
                 data-testid="memo-check"
-                title={チェック済み ? '戻す' : '片付ける'}
+                data-tip={チェック済み ? '戻す' : '片付ける'}
                 aria-label={チェック済み ? '戻す' : '片付ける'}
                 {...pressable(() => {
                   if (!memoCheck(memo.id, !チェック済み)) {

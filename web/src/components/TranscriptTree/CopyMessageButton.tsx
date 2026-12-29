@@ -91,7 +91,7 @@ export function CopyMessageButton({
       data-testid={testId}
       data-state={state}
       aria-label={label}
-      title={label}
+      data-tip={label}
       onClick={(event) => {
         event.stopPropagation()
         if (state === 'failed') {

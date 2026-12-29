@@ -337,7 +337,7 @@ describe('SessionView の復旧', () => {
 
     const button = screen.getByTestId('power-card')
     expect(button).toBeDisabled()
-    expect(button).toHaveAttribute('title', 'この PC が繋がっていません')
+    expect(button).toHaveAttribute('data-tip', 'この PC が繋がっていません')
     // **理由は目印にも載せる。** 押せない3通りを見分ける道を消さない（設計§15-1）
     expect(button).toHaveAttribute('data-state', 'pc-offline')
   })
@@ -371,7 +371,7 @@ describe('SessionView の復旧', () => {
     const button = screen.getByTestId('power-card')
     expect(button).toHaveAttribute('data-busy', 'true')
     expect(button).toBeDisabled()
-    expect(button).toHaveAttribute('title', '起こしています…')
+    expect(button).toHaveAttribute('data-tip', '起こしています…')
   })
 
   it('断りはこの画面に出る', () => {
@@ -649,7 +649,7 @@ describe('SessionView の操作列は、区画の真上', () => {
       show(meta({ status, last_assistant_message: 'はい' }), true)
       const ボタン = screen.getByTestId('branch-card')
       expect(ボタン, `${status.kind} で押せてしまう`).toBeDisabled()
-      expect(ボタン.getAttribute('title') ?? '').toContain(一部)
+      expect(ボタン.getAttribute('data-tip') ?? '').toContain(一部)
       cleanup()
     }
   })

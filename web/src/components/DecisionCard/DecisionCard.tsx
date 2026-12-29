@@ -113,7 +113,6 @@ export function DecisionCard({
               <button
                 type="button"
                 data-testid="diff-open-file"
-                title="ファイルの列で開く"
                 onClick={(event) => {
                   refocusCard(event)
                   onOpenPath()

@@ -414,7 +414,7 @@ test('PC が繋がっていないカードでは押せず、理由が出る', as
     // 「なぜこのカードにだけ無いのか」を利用者が推測することになる
     await expect(button).toBeDisabled({ timeout: 60_000 })
     await expect(button).toHaveAttribute('data-state', 'pc-offline')
-    await expect(button).toHaveAttribute('title', 'この PC が繋がっていません')
+    await expect(button).toHaveAttribute('data-tip', 'この PC が繋がっていません')
 
     // **戻ったら、読み込み直さなくても押せるようになる**（戻る側だけでなく、切れる側も追随する）
     startAgent(3)

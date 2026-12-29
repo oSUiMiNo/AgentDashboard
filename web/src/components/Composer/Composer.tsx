@@ -1179,7 +1179,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                 type="button"
                 data-testid="composer-attachment-open"
                 aria-label={`${one.name} を大きく見る`}
-                title="大きく見る"
+                data-tip="大きく見る"
                 aria-keyshortcuts="Alt+Enter"
                 onClick={() => 拡大する(one)}
                 onKeyDown={(event) => {
@@ -1204,7 +1204,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               {/* 名前は1行で切る。**全体は `title` に残す**ので、乗せれば読める */}
               <span
                 data-testid="composer-attachment-name"
-                title={one.name}
+                data-tip-cut={one.name}
                 className="text-muted-foreground truncate text-[0.7rem] leading-tight"
               >
                 {one.name}
@@ -1213,7 +1213,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
                 type="button"
                 data-testid="composer-attachment-remove"
                 aria-label={`${one.name} を外す`}
-                title="外す"
+                data-tip="外す"
                 onClick={() => 外す(one.id)}
                 // **当たり判定を 48px 取る**（DESIGN.md §24.3）。見た目は小さくてよいが、
                 // 指で外せないと「付けたら取れない」になる
@@ -1278,7 +1278,7 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
               size="icon-sm"
               data-testid="composer-attach"
               aria-label="画像を添付"
-              title="画像を添付"
+              data-tip="画像を添付"
               disabled={sending}
               onClick={() => fileRef.current?.click()}
             >
@@ -1573,7 +1573,8 @@ export function Composer({ cardId, status, host, className = '', leading }: Prop
           size="icon-sm"
           data-testid="composer-send"
           aria-label={sending ? '送信中' : '送信'}
-          title={sending ? '送信中' : '送信（Ctrl+Enter）'}
+          data-tip={sending ? '送信中' : '送信'}
+          data-tip-keys={sending ? undefined : 'Ctrl+Enter'}
           disabled={ended || sending}
           className="rounded-full bg-[#3dd9e6] text-neutral-900 hover:bg-[#3dd9e6]/85 disabled:opacity-50"
         >

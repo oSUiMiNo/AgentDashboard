@@ -421,7 +421,7 @@ describe('文の中の [Image #N] は、1文字ぶんの絵になる', () => {
     appendNodes(CARD, [発言('ここの[Image #4]'), { ...画像ノード(), id: 'a.1' }])
     render(<TranscriptTree cardId={CARD} />)
     await waitFor(() =>
-      expect(screen.getByTestId('inline-image-blank').title).toBe('この画像は保管期間を過ぎました'),
+      expect(screen.getByTestId('inline-image-blank').dataset.tip).toBe('この画像は保管期間を過ぎました'),
     )
     expect(screen.getByTestId('inline-image-blank').className).toContain('size-[1em]')
   })

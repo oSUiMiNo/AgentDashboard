@@ -105,9 +105,7 @@ export function RateLimitWindows({
             <span
               data-testid="rate-limit-reset"
               className="text-muted-foreground/70 truncate"
-              {...(absolute === null
-                ? {}
-                : { title: `${absolute} に戻ります` })}
+              data-tip={absolute === null ? undefined : `${absolute} に戻ります`}
             >
               {passed
                 ? "リセット済み"

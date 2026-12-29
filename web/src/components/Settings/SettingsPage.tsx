@@ -162,7 +162,7 @@ export function SettingsPage() {
           size="icon"
           data-testid="close-settings"
           aria-label="閉じる"
-          title="閉じる"
+          data-tip="閉じる"
           className="ml-auto shrink-0"
           onClick={close}
         >

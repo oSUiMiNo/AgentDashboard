@@ -175,7 +175,7 @@ describe('App', () => {
     const 印 = await screen.findByTestId('connection-status')
     // 画面に読める文字は出ていない（点だけ）
     expect(印.querySelector('.sr-only')).not.toBeNull()
-    expect(印).toHaveAttribute('title')
+    expect(印).toHaveAttribute('data-tip')
     // 丸い点が1つ。**新しい色は増やさず、役割色から借りる**
     const 点 = 印.querySelector('[aria-hidden]')
     expect(点?.className).toMatch(/rounded-full/)

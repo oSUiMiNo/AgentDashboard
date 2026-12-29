@@ -168,7 +168,7 @@ test('PJT 専用画面のサイドバーで、パンくずの行に2つのボタ
   await expect(器.getByTestId('open-in-vscode')).toBeEnabled()
   // 何を開くのかを言っていること
   await expect(器.getByTestId('open-in-explorer')).toHaveAttribute(
-    'title',
+    'aria-label',
     /エクスプローラで開く：adash-e2e-open-in/,
   )
 })

@@ -280,7 +280,7 @@ export function GroupView({ host, project }: Props) {
           }}
           data-edge-fade=""
           className="min-w-0 overflow-hidden text-[15px] font-semibold tracking-wide whitespace-nowrap"
-          title={project}
+          data-tip={project}
         >
           {名前}
         </h2>

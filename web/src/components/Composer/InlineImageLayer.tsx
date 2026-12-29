@@ -287,7 +287,7 @@ export function InlineImageLayer({
               data-selected={
                 (selection !== null && selection.start <= at.index && at.index < selection.end) || undefined
               }
-              title={one.name}
+              data-tip-cut={one.name}
               className="composer-inline-thumb"
               style={{ left: at.left, top: at.top }}
               onPointerDown={(event) => {

@@ -252,7 +252,7 @@ describe('SessionTile', () => {
     const 経過 = screen.getByTestId('elapsed')
     expect(経過).toHaveTextContent('3分前')
     expect(経過.textContent).not.toContain('最終活動')
-    expect(経過).toHaveAttribute('title', '最終活動 3分前')
+    expect(経過).toHaveAttribute('data-tip', '最終活動 3分前')
   })
 
   it('サブエージェントが動いている間だけバッジが出る', () => {
@@ -652,7 +652,7 @@ describe('SessionTile のセッション名', () => {
 
     const title = screen.getByTestId('session-title')
     expect(title).toHaveClass('truncate')
-    expect(title).toHaveAttribute('title', 長い名前)
+    expect(title).toHaveAttribute('data-tip-cut', 長い名前)
   })
 })
 
@@ -1033,7 +1033,7 @@ describe('SessionTile の復旧', () => {
     const button = screen.getByTestId('power-tile')
     expect(button).toBeDisabled()
     expect(button.dataset.state).toBe('no-target')
-    expect(button).toHaveAttribute('title', '呼び戻す先が記録されていません')
+    expect(button).toHaveAttribute('data-tip', '呼び戻す先が記録されていません')
   })
 
   it('PC が繋がっていなければ、そう言って押させない', () => {
@@ -1055,7 +1055,7 @@ describe('SessionTile の復旧', () => {
 
     const button = screen.getByTestId('power-tile')
     expect(button).toBeDisabled()
-    expect(button).toHaveAttribute('title', 'この PC が繋がっていません')
+    expect(button).toHaveAttribute('data-tip', 'この PC が繋がっていません')
   })
 
   it('名乗らない PC では、版が古いと言う', () => {
@@ -1070,7 +1070,7 @@ describe('SessionTile の復旧', () => {
     renderTile(stale({ agent_id: PC2 }))
 
     expect(screen.getByTestId('power-tile')).toHaveAttribute(
-      'title',
+      'data-tip',
       'この PC の版が古くて対応していません',
     )
   })
@@ -1086,7 +1086,7 @@ describe('SessionTile の復旧', () => {
     const button = screen.getByTestId('power-tile')
     // 文字を出す場所が無いので、進んでいることは data 属性と説明が伝える
     expect(button).toHaveAttribute('data-busy', 'true')
-    expect(button).toHaveAttribute('title', '起こしています…')
+    expect(button).toHaveAttribute('data-tip', '起こしています…')
     expect(button).toBeDisabled()
   })
 

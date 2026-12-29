@@ -29,13 +29,12 @@ export function OpenInMenuItems({ path, view, open }: Props) {
       <ContextMenuItem
         data-testid="folder-menu-open-explorer"
         disabled={!view.explorer.available}
-        title={view.explorer.available ? undefined : エクスプローラの理由}
         onSelect={() => open('explorer', path)}
       >
         {view.explorer.available ? (
           'エクスプローラで開く'
         ) : (
-          <span className="pointer-events-auto" title={エクスプローラの理由}>
+          <span className="pointer-events-auto" data-tip={エクスプローラの理由}>
             エクスプローラで開く
           </span>
         )}
@@ -43,13 +42,12 @@ export function OpenInMenuItems({ path, view, open }: Props) {
       <ContextMenuItem
         data-testid="folder-menu-open-vscode"
         disabled={!view.vscode.available}
-        title={view.vscode.available ? undefined : VSCodeの理由}
         onSelect={() => open('vscode', path)}
       >
         {view.vscode.available ? (
           VSCodeの文字
         ) : (
-          <span className="pointer-events-auto" title={VSCodeの理由}>
+          <span className="pointer-events-auto" data-tip={VSCodeの理由}>
             {VSCodeの文字}
           </span>
         )}

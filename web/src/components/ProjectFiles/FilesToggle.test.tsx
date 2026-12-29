@@ -40,7 +40,7 @@ it("読み上げ名は「サイドバー」", () => {
   const { button } = 置く();
 
   expect(button).toHaveAttribute("aria-label", "サイドバー");
-  expect(button).toHaveAttribute("title", "サイドバー");
+  expect(button).toHaveAttribute("data-tip", "サイドバー");
 });
 
 it("開いていても閉じていても、印は同じ", () => {

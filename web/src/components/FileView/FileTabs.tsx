@@ -117,8 +117,6 @@ interface Props {
   tabs: string[]
   /** いま見ている1枚の絶対パス */
   current: string
-  /** 相対パスの基準（その枠のパス）。`title` に出す */
-  root: string
   onSelect: (path: string) => void
   onClose: (path: string) => void
   /**
@@ -144,7 +142,6 @@ interface Props {
 export function FileTabs({
   tabs,
   current,
-  root,
   onSelect,
   onClose,
   onReorder,
@@ -684,7 +681,7 @@ export function FileTabs({
               // **基準は画面に出さず `title` へ**（もとの chip から引き継ぐ）
               /* **ポインタ以外の道を、押す本人が見つけられるようにする**（WCAG 2.5.7）。
                  並べ替えは掴んで運べるが、それだけだとキーボードの人に道が無い */
-              title={`${path}（${root} からの相対パス）\n並べ替え：Ctrl+Shift+← →　閉じる：Delete`}
+              data-tip={path} data-tip-keys="並べ替え：Ctrl+Shift+← →　閉じる：Delete"
               onPointerDown={(event) => {
                 ポインタで入った.current = true
                 押した(event, path)
@@ -712,7 +709,7 @@ export function FileTabs({
               data-path={path}
               tabIndex={-1}
               aria-label={`${label} を閉じる`}
-              title={`${label} を閉じる`}
+              data-tip="閉じる"
               /*
                 **親へ伝わらせない。** 伝わると、閉じたのに同じタブを選び直したことに
                 なり、`useFilesParts` 側の並びと選択が食い違う。

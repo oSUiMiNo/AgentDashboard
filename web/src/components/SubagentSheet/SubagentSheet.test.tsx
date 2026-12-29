@@ -277,13 +277,13 @@ describe('サブエージェントの一覧（閲覧の作り直し §4.1）', (
     expect(document.activeElement).toBe(行()[0])
   })
 
-  it('行の名前は2行まで見せ、全文を title で見られる', async () => {
+  it('行の名前は2行まで見せ、切れたら全文を吹き出しで見られる', async () => {
     const u = user()
     render(<Harness />)
     appendNodes(CARD, 会話())
     await 一覧を開く(u)
     const [走っている] = 行()
-    expect(走っている).toHaveAttribute('title', '調査')
+    expect(within(走っている).getByText('調査')).toHaveAttribute('data-tip-cut', '調査')
     expect(within(走っている).getByText('調査').className).toContain('line-clamp-2')
   })
 

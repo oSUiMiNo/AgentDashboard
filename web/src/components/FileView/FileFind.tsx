@@ -409,7 +409,8 @@ export function FileFind({
         size="icon-xs"
         data-testid="file-find-prev"
         aria-label="前の当たりへ"
-        title="前の当たりへ（Shift+Enter）"
+        data-tip="前の当たりへ"
+        data-tip-keys="Shift+Enter"
         disabled={総数 === 0}
         onClick={() => 送る(-1)}
       >
@@ -421,7 +422,8 @@ export function FileFind({
         size="icon-xs"
         data-testid="file-find-next"
         aria-label="次の当たりへ"
-        title="次の当たりへ（Enter）"
+        data-tip="次の当たりへ"
+        data-tip-keys="Enter"
         disabled={総数 === 0}
         onClick={() => 送る(1)}
       >
@@ -433,7 +435,8 @@ export function FileFind({
         size="icon-xs"
         data-testid="file-find-close"
         aria-label="探すのをやめる"
-        title="探すのをやめる（Esc）"
+        data-tip="探すのをやめる"
+        data-tip-keys="Esc"
         onClick={onClose}
       >
         <CloseGlyph />

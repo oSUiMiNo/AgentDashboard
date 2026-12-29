@@ -235,7 +235,7 @@ function ListBlock({
           data-on={on}
           data-pending={line === rows.pending || line === rows.sending}
           data-scroll-target={on ? '' : undefined}
-          title={marked === 'settings' ? originalOf(raw) : undefined}
+          data-tip={marked === 'settings' ? originalOf(raw) : undefined}
           disabled={rows.disabled}
           onClick={(event) => rows.onPress(line, event.detail)}
           className={`relay-line${spaced}`}

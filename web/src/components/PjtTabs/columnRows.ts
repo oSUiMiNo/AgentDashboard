@@ -85,7 +85,7 @@ export function shownRows(
 /** 見出しに焦点がある時の、列の中の鍵（行の鍵とぶつからない） */
 export const headKey = (key: string) => `head\n\n${key}`
 
-/** `aria-keyshortcuts` の綴りと、`title` に添える字。その行で効く物だけを出す */
+/** `aria-keyshortcuts` の綴りと、吹き出しに添える字。その行で効く物だけを出す */
 export const MOVE_KEYS = [
   'Control+Shift+ArrowUp Control+Shift+ArrowDown',
   '並べ替え：Ctrl+Shift+↑ ↓',

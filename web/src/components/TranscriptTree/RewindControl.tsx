@@ -58,7 +58,7 @@ function RestoredFiles({
           {shown.map((path) => {
             const { name, dir } = splitPath(path)
             return (
-              <li key={path} title={path} className="flex min-w-0 items-baseline gap-2 text-xs">
+              <li key={path} data-tip-cut={path} className="flex min-w-0 items-baseline gap-2 text-xs">
                 <span className="shrink-0 font-mono">{name}</span>
                 <span className="text-muted-foreground min-w-0 truncate">{dir}</span>
               </li>
@@ -200,7 +200,7 @@ export function RewindControl({ cardId, nodeId }: { cardId: CardId; nodeId: Node
           type="button"
           data-testid="rewind-open"
           aria-label="ここへ巻き戻す…"
-          title="ここへ巻き戻す…"
+          data-tip="ここへ巻き戻す"
           onClick={(event) => event.stopPropagation()}
           className="rewind-trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring relative inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none after:absolute after:top-0 after:-right-2 after:-bottom-2 after:-left-0.5 after:content-[''] focus-visible:ring-2"
         >

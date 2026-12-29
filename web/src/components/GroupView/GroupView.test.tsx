@@ -193,7 +193,7 @@ describe('GroupView のヘッダは、セッション専用画面と揃ってい
     const 見出し = screen.getByRole('heading', { level: 2 })
     expect(見出し).toHaveTextContent('app')
     expect(見出し).not.toHaveTextContent(PROJECT)
-    expect(見出し).toHaveAttribute('title', PROJECT)
+    expect(見出し).toHaveAttribute('data-tip', PROJECT)
   })
 
   it('「+」は名前のすぐ右で、記号になっている', () => {

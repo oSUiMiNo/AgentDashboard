@@ -71,7 +71,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
               <span
                 role="img"
                 aria-label={STATUS_WORD[item.status]}
-                title={STATUS_WORD[item.status]}
+                data-tip={STATUS_WORD[item.status]}
                 className={`todo-state mt-1 size-3 shrink-0 rounded-full ${moving && item.status === 'in_progress' ? 'text-amber-300' : STATUS_DOT[item.status]}`}
               >
                 {item.status === 'completed' && <span aria-hidden className="operation-done" />}
@@ -101,7 +101,6 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
         type="button"
         data-testid="todo-toggle"
         aria-expanded={open}
-        title={open ? 'やることの一覧を閉じる' : 'やることの一覧を開く'}
         onClick={() => setOpen((前) => !前)}
         className="todo-toggle prompt-face focus-visible:ring-ring flex max-w-full min-w-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs outline-none focus-visible:ring-2"
       >
@@ -114,7 +113,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
           {complete && <span className="operation-done" />}
           {moving && !complete && todos.current && <RunningRing className="ring-inherit" />}
         </span>
-        <span key={label} data-testid="todo-current" className="todo-current min-w-0 truncate">
+        <span key={label} data-testid="todo-current" data-tip-cut={label} className="todo-current min-w-0 truncate">
           {label}
         </span>
         <span

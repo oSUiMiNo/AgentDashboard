@@ -37,7 +37,6 @@ export function DiffView({ diff }: { diff: DiffSource }) {
         <button
           type="button"
           data-testid="diff-open-file"
-          title="ファイルの列で開く"
           onClick={() => requestOpenFile(diff.filePath)}
           className="hover:text-foreground cursor-pointer font-mono underline decoration-dotted underline-offset-2"
         >

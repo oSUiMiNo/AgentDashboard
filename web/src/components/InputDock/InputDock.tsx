@@ -266,7 +266,7 @@ export function InputDock({
                 size="icon-sm"
                 data-testid="keyboard-key"
                 aria-label="キーボードを出す"
-                title="端末へ文字を打つ（キーボードを出します）"
+                data-tip="キーボードを出す"
                 onClick={() => openKeyboard(cardId)}
               >
                 <KeyboardGlyph className="size-4" />

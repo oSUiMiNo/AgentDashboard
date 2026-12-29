@@ -196,7 +196,7 @@ describe('開かずに見せる差分', () => {
     expect(within(preview).getByTestId('diff-preview-count').textContent).toContain('+3')
     // 見出しは末尾の名前。パス全体は `title` に持つ（設計§7）
     expect(within(preview).getByTestId('diff-preview-file').textContent).toBe('a.ts')
-    expect(within(preview).getByTestId('diff-preview-file').getAttribute('title')).toBe(
+    expect(within(preview).getByTestId('diff-preview-file').getAttribute('data-tip')).toBe(
       'src/a.ts',
     )
 

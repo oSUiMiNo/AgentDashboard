@@ -906,7 +906,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                     size="icon-sm"
                     data-testid="bulk-group"
                     aria-label={`選んだ ${消せる.length}枠をグループに入れる`}
-                    title="グループに入れる"
+                    data-tip="グループに入れる"
                   >
                     <GroupGlyph className="size-3.5" />
                   </Button>
@@ -923,11 +923,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                   data-testid="bulk-move-back"
                   disabled={一つの居場所.at === 0}
                   aria-label={選択.kind === 'card' ? '選んだカードを1つ前へ' : '選んだ枠を1つ上へ'}
-                  title={
-                    選択.kind === 'card'
-                      ? '選んだカードを1つ前へ動かします。掴んで運ぶのと同じ結果になります'
-                      : text.moveUpTitle
-                  }
+                  data-tip={選択.kind === 'card' ? '1つ前へ' : '1つ上へ'}
                   onClick={() => {
                     void 隣へ(-1)
                   }}
@@ -942,11 +938,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                   data-testid="bulk-move-forward"
                   disabled={一つの居場所.at === 一つの居場所.並び.length - 1}
                   aria-label={選択.kind === 'card' ? '選んだカードを1つ後ろへ' : '選んだ枠を1つ下へ'}
-                  title={
-                    選択.kind === 'card'
-                      ? '選んだカードを1つ後ろへ動かします。掴んで運ぶのと同じ結果になります'
-                      : text.moveDownTitle
-                  }
+                  data-tip={選択.kind === 'card' ? '1つ後ろへ' : '1つ下へ'}
                   onClick={() => {
                     void 隣へ(1)
                   }}
@@ -963,7 +955,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                 data-testid="bulk-revive"
                 disabled={起こせる.length === 0 || asking}
                 aria-label={`選んだうち、止まっている ${起こせる.length}枚を起こす`}
-                title={`選んだうち、止まっている ${起こせる.length}枚を起こします。走っているセッションには触りません`}
+                data-tip={`止まっている ${起こせる.length}枚を起こす`}
                 onClick={() => {
                   void 押した(起こせる)
                 }}
@@ -998,11 +990,7 @@ export function TileGrid({ section = 'project' }: { section?: ProjectKind }) {
                     ? `選んだ ${消せる.length}枚を一覧から外す`
                     : `選んだ ${消せる.length}枠を一覧から外す`
                 }
-                title={
-                  選択.kind === 'card'
-                    ? '選んだカードを一覧から外します。動いているものは止めます。履歴は残ります'
-                    : text.bulkRemoveTitle
-                }
+                data-tip="一覧から外す"
               >
                 <TrashGlyph className="size-3.5" />
               </Button>

@@ -677,10 +677,9 @@ function ImageBlank({ text }: { text: string }) {
   return (
     <div
       data-testid="transcript-image-blank"
-      title={text}
       className={`${IMAGE_TILE} bg-foreground/10 text-foreground/75 flex items-center justify-center p-1.5 text-center text-[11px] leading-snug`}
     >
-      <span className="line-clamp-5 min-w-0 [overflow-wrap:anywhere] [text-wrap:balance]">{text}</span>
+      <span data-tip-cut={text} className="line-clamp-5 min-w-0 [overflow-wrap:anywhere] [text-wrap:balance]">{text}</span>
     </div>
   )
 }
@@ -716,7 +715,7 @@ function ImageTile({ id, node, cardId }: { id: string; node: ImageNode; cardId: 
         data-testid="transcript-image"
         data-image-id={id}
         aria-label={`${名前} を大きく見る`}
-        title={名前}
+        data-tip={名前}
         onClick={() => set拡大(true)}
         className={`${IMAGE_TILE} border-foreground/10 border`}
       >
@@ -786,7 +785,7 @@ function InlineImage({ node, cardId }: { node: ImageNode; cardId: CardId }) {
         data-testid="inline-image-blank"
         role="img"
         aria-label={reason ?? undefined}
-        title={reason ?? undefined}
+        data-tip={reason ?? undefined}
         className={`${INLINE_SHAPE} bg-foreground/10`}
       />
     )
@@ -798,7 +797,7 @@ function InlineImage({ node, cardId }: { node: ImageNode; cardId: CardId }) {
         type="button"
         data-testid="inline-image"
         aria-label={`${name} を大きく見る`}
-        title={name}
+        data-tip={name}
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
@@ -826,7 +825,7 @@ function PendingImageMark() {
       data-testid="inline-image-pending"
       role="img"
       aria-label="画像"
-      title="画像"
+      data-tip="画像"
       className={`${INLINE_SHAPE} bg-foreground/10`}
     >
       <svg
@@ -1101,7 +1100,7 @@ function SentAt({ ts, className = '' }: { ts: number; className?: string }) {
     <time
       data-testid="sent-at"
       dateTime={new Date(ts).toISOString()}
-      title={formatDateTime(ts) ?? undefined}
+      data-tip={formatDateTime(ts) ?? undefined}
       className={`text-muted-foreground/80 text-[11px] leading-none whitespace-nowrap tabular-nums ${className}`}
     >
       {字}

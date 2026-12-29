@@ -14,7 +14,7 @@ export function OpenedMark() {
       data-testid="folder-opened-mark"
       role="img"
       aria-label="VSCode で開いています"
-      title="VSCode で開いています"
+      data-tip="VSCode で開いています"
       className="grid shrink-0 place-items-center text-[color:var(--accent-solid)]"
     >
       <EditorOutGlyph className="size-3.5" />

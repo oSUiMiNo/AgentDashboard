@@ -77,7 +77,7 @@ describe('送られた時刻', () => {
 
   it('マウスを載せると、日付つきの時刻が出る', async () => {
     await 置く(行({ kind: 'user_message', text: '指示です' }, 'u1'))
-    expect(時刻('user_message')?.getAttribute('title')).toMatch(/\d{4}\/\d{2}\/\d{2}/)
+    expect(時刻('user_message')?.getAttribute('data-tip')).toMatch(/\d{4}\/\d{2}\/\d{2}/)
   })
 
   it('開いたまま日付が変わったら、前の日の発言に日付を付け直す', async () => {

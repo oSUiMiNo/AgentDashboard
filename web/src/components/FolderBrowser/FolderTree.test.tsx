@@ -173,7 +173,7 @@ function 行の答え(path: string): string | null {
 function PJT名の段(): HTMLElement {
   const 段 = screen
     .getAllByTestId("folder-crumb")
-    .find((each) => each.getAttribute("title") === ROOT);
+    .find((each) => each.getAttribute("data-tip") === ROOT);
   if (段 === undefined) {
     throw new Error("PJT 名の段が無い");
   }
@@ -1676,7 +1676,7 @@ describe("印と名前", () => {
     const 深い = await 出るまで(`${ROOT}/MyDocs/${長い}`);
 
     const 名前 = Array.from(深い.querySelectorAll("span")).find((each) => each.textContent === 長い);
-    expect(名前?.getAttribute("title")).toBe(長い);
+    expect(名前?.getAttribute("data-tip-cut")).toBe(長い);
 
     await 右クリック(深い);
     expect(screen.getByTestId("folder-name-full")).toHaveTextContent(長い);
@@ -1759,7 +1759,6 @@ describe("コピー（深い枝）", () => {
 
     const sub = コピーの的(`${ROOT}/MyDocs/sub`);
     expect(sub.getAttribute("data-value")).toBe("MyDocs/sub/");
-    expect(sub.getAttribute("title")).toContain(`（${ROOT} からの相対パス）`);
     expect(sub.getAttribute("aria-label")).toContain(`（${ROOT} からの相対パス）`);
     expect(コピーの的(`${ROOT}/MyDocs/sub/深い`).getAttribute("data-value")).toBe("MyDocs/sub/深い/");
     const ファイル = コピーの的(`${ROOT}/MyDocs/sub/a.md`);
@@ -2427,23 +2426,20 @@ describe("サイドバーの出し分けと押した先", () => {
     const エクスプローラの説明 = `エクスプローラで開く（使えません：${エクスプローラの理由}）`;
     const VSCodeの説明 = `VSCode で開く（使えません：${VSCodeの理由}）`;
     expect(エクスプローラ).toBeDisabled();
-    expect(エクスプローラ).toHaveAttribute("title", エクスプローラの説明);
     expect(エクスプローラ).toHaveAttribute("aria-label", エクスプローラの説明);
-    expect(エクスプローラ.parentElement).toHaveAttribute("title", エクスプローラの説明);
+    expect(エクスプローラ.parentElement).toHaveAttribute("data-tip", エクスプローラの説明);
     expect(VSCode).toBeDisabled();
-    expect(VSCode).toHaveAttribute("title", VSCodeの説明);
     expect(VSCode).toHaveAttribute("aria-label", VSCodeの説明);
-    expect(VSCode.parentElement).toHaveAttribute("title", VSCodeの説明);
+    expect(VSCode.parentElement).toHaveAttribute("data-tip", VSCodeの説明);
     expect(エクスプローラ.getAttribute("aria-label")).not.toBe(VSCode.getAttribute("aria-label"));
 
     const メニュー = await 行を右クリック(FILE);
     const 項目1 = within(メニュー).getByTestId("folder-menu-open-explorer");
     const 項目2 = within(メニュー).getByTestId("folder-menu-open-vscode");
     expect(項目1).toHaveAttribute("data-disabled");
-    expect(項目1).toHaveAttribute("title", エクスプローラの理由);
     expect(項目2).toHaveAttribute("data-disabled");
-    expect(項目2).toHaveAttribute("title", VSCodeの理由);
-    expect(項目1.querySelector("span[title]")).toHaveAttribute("title", エクスプローラの理由);
+    expect(項目1.querySelector("span[data-tip]")).toHaveAttribute("data-tip", エクスプローラの理由);
+    expect(項目2.querySelector("span[data-tip]")).toHaveAttribute("data-tip", VSCodeの理由);
   });
 
   it("ボタンは PJT のルートを、項目はその行のパスを開く", async () => {
@@ -2482,7 +2478,7 @@ describe("サイドバーの出し分けと押した先", () => {
     const ファイル = await 出るまで(FILE);
     const VSCode = screen.getByTestId("open-in-vscode");
     expect(VSCode).toHaveAttribute("data-open", "true");
-    expect(VSCode).toHaveAttribute("title", "VSCode で開いています：app（押すと窓を前に出します）");
+    expect(VSCode.parentElement).toHaveAttribute("data-tip", "VSCode で開いています");
     expect(screen.getByTestId("open-in-explorer")).not.toHaveAttribute("data-open");
 
     const 印たち = screen.getAllByTestId("folder-opened-mark");

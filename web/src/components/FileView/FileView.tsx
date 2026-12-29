@@ -1115,7 +1115,6 @@ export function FileView({
         <FileTabs
           tabs={tabs}
           current={path}
-          root={root}
           onSelect={onSelectTab}
           onClose={onCloseTab}
           onReorder={onReorderTab}
@@ -1132,7 +1131,7 @@ export function FileView({
                 size="sm"
                 data-testid="file-tab-list-open"
                 aria-label={`開いているファイルの一覧（${tabs.length}件）`}
-                title={`開いているファイルの一覧（${tabs.length}件）`}
+                data-tip={`開いているファイルの一覧（${tabs.length}件）`}
                 className="h-7 shrink-0 gap-0.5 px-1.5 text-xs tabular-nums"
               >
                 {tabs.length}
@@ -1147,7 +1146,7 @@ export function FileView({
                       type="button"
                       data-testid="file-tab-list-item"
                       data-current={タブ === path || undefined}
-                      title={タブ}
+                      data-tip={タブ}
                       onClick={() => onSelectTab(タブ)}
                       className={`hover:bg-secondary flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs ${タブ === path ? 'file-tab-selected text-foreground' : 'text-muted-foreground'}`}
                     >
@@ -1159,7 +1158,7 @@ export function FileView({
                     <button
                       type="button"
                       aria-label={`${タブの名前[i]} を閉じる`}
-                      title={`${タブの名前[i]} を閉じる`}
+                      data-tip="閉じる"
                       onClick={() => onCloseTab(タブ)}
                       className="hover:bg-secondary text-muted-foreground grid size-7 shrink-0 cursor-pointer place-items-center rounded"
                     >
@@ -1203,11 +1202,8 @@ export function FileView({
               size="icon-sm"
               data-testid="file-find-open"
               aria-label="このファイルの中を探す"
-              title={
-                箱で描いている
-                  ? 'このファイルの中を探す（Ctrl+F ／ Ctrl+G）。生テキストに切り替わります'
-                  : 'このファイルの中を探す（Ctrl+F ／ Ctrl+G）'
-              }
+              data-tip="このファイルの中を探す"
+              data-tip-keys="Ctrl+F"
               aria-pressed={find}
               onClick={探し始める}
             >
@@ -1238,7 +1234,7 @@ export function FileView({
               size="icon-sm"
               data-testid="file-zoom-out"
               aria-label="文字を小さく"
-              title="文字を小さく"
+              data-tip="文字を小さく"
               disabled={zoom <= ZOOM_STEPS[0]}
               onClick={大きさ.小さく}
             >
@@ -1250,7 +1246,7 @@ export function FileView({
               size="sm"
               data-testid="file-zoom-reset"
               aria-label={`文字の大きさ ${zoom}%。押すと既定へ戻す`}
-              title="押すと既定の大きさへ戻す"
+              data-tip="既定の大きさへ戻す"
               className="min-w-9 px-1 text-[11px] tabular-nums"
               onClick={大きさ.戻す}
             >
@@ -1262,7 +1258,7 @@ export function FileView({
               size="icon-sm"
               data-testid="file-zoom-in"
               aria-label="文字を大きく"
-              title="文字を大きく"
+              data-tip="文字を大きく"
               disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
               onClick={大きさ.大きく}
             >
@@ -1286,7 +1282,7 @@ export function FileView({
               data-testid="file-toggle-mode"
               aria-pressed={markdown ? mode === 'viewer' : mode === 'editor'}
               aria-label={切替の言葉}
-              title={切替の言葉}
+              data-tip={切替の言葉}
               className="ml-1.5"
               onClick={toggleMode}
             >
@@ -1307,7 +1303,8 @@ export function FileView({
               data-unsaved={保存できる || undefined}
               aria-label={保存中 ? '保存中' : '保存する'}
               aria-busy={保存中 || undefined}
-              title={保存中 ? '保存中…' : 保存できる ? '保存する（未保存の変更があります）' : '保存する（変更はありません）'}
+              data-tip={保存中 ? '保存中' : '保存する'}
+              data-tip-keys={保存中 ? undefined : 'Ctrl+S'}
               disabled={!保存できる || markdownComposing}
               className={`${モードを切り替えられる ? '' : 'ml-1.5 '}file-save`}
               onClick={requestSave}
@@ -1337,7 +1334,7 @@ export function FileView({
                 target="_blank"
                 rel="noopener"
                 aria-label="ブラウザで開く"
-                title="ブラウザで開く"
+                data-tip="ブラウザで開く"
               >
                 <ExternalLinkGlyph />
               </a>
@@ -1353,7 +1350,7 @@ export function FileView({
               /* **タブの ✕ は1枚だけ、こちらは列ごと。** 2つの「閉じる」が同じ帯に
                  並ぶので、ラベルで書き分ける（要件の完了条件5） */
               aria-label="ファイルの列を閉じる"
-              title="ファイルの列を閉じる"
+              data-tip="ファイルの列を閉じる"
               onClick={onClose}
             >
               <CloseGlyph />
@@ -1610,11 +1607,6 @@ export function FileView({
                 そこへ押下状態を重ねると、読み上げでは**逆の意味**になる
                 （原寸のときに「収めて見る、がオン」と読まれる）。
               */
-              title={
-                原寸
-                  ? '入れ物の幅に収めて見る'
-                  : '原寸を基準にする（倍率 100% がそのままの大きさ）'
-              }
               onClick={() => set原寸((now) => !now)}
             >
               {原寸 ? '収めて見る' : '原寸で見る'}

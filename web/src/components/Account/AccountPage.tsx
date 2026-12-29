@@ -170,7 +170,7 @@ export function AccountPage() {
           size="icon"
           data-testid="close-account"
           aria-label="閉じる"
-          title="閉じる"
+          data-tip="閉じる"
           className="shrink-0"
           onClick={close}
         >
@@ -307,11 +307,7 @@ export function AccountPage() {
                   // **サーバのほうが古い組み合わせだけを目立たせる**（CICD設計§16）。
                   // 逆は知らない指示が読み飛ばされるだけで済むが、こちらは報告全体が
                   // 解けなくなり、カードが1枚も出なくなる
-                  title={
-                    isNewer(agent.version, serverVersion)
-                      ? `この PC（${agent.version}）よりサーバ（${serverVersion}）が古いので、カードが出ないことがあります`
-                      : undefined
-                  }
+                  data-tip={ isNewer(agent.version, serverVersion) ? 'サーバより新しい版です。カードが出ないことがあります' : undefined }
                 >
                   版 {agent.version}
                 </span>

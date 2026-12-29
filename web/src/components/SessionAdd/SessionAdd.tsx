@@ -191,7 +191,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
         variant={compact ? 'ghost' : 'default'}
         disabled={status !== 'open'}
         aria-label="この PJT でセッションを起こす"
-        title="この PJT でセッションを起こす"
+        data-tip="この PJT でセッションを起こす"
         size={compact ? 'icon-sm' : undefined}
         className={compact ? 'shrink-0' : undefined}
         onClick={(event) => {
@@ -231,7 +231,7 @@ export function SessionAdd({ host, project, compact = false }: Props) {
           data-testid="spawn-mode"
           data-mode={mode ?? ''}
           aria-label="権限モード"
-          title={selected.hint}
+          data-tip={selected.hint}
           value={value}
           onChange={(event) => setPicked(event.target.value)}
           // 危険なモードほど目立たせる（設計§8）。バッジと同じ色づかいを使う
@@ -279,13 +279,6 @@ export function SessionAdd({ host, project, compact = false }: Props) {
                 disabled={row.exists === false}
                 // **確かめていないものは選べる**（設計§8-5）。PC が寝ているだけで
                 // 無いとは限らないので、印を添えて残す
-                title={
-                  row.exists === false
-                    ? '履歴が消えているため呼び戻せません'
-                    : row.exists === null
-                      ? 'この PC が繋がっていないので、まだ実在を確かめていません'
-                      : undefined
-                }
               >
                 {pastLabel(row)}
               </option>
@@ -298,7 +291,6 @@ export function SessionAdd({ host, project, compact = false }: Props) {
         type="button"
         data-testid="spawn-button"
         disabled={status !== 'open'}
-        title={`${selected.label}：${selected.hint}`}
         className="px-2 py-0.5 text-xs"
         onClick={launch}
       >

@@ -224,7 +224,7 @@ describe('サイドバー', () => {
     // 根の段のメニューは、画面の帯の PJT 名を右クリックすると出る
     expect(screen.getByTestId('folder-crumbs').className).toContain('hidden')
     const 根の段 = screen.getByTestId('folder-crumb')
-    expect(根の段).toHaveAttribute('title', ROOT)
+    expect(根の段).toHaveAttribute('data-tip', ROOT)
     expect(screen.queryByTestId('folder-up')).toBeNull()
     expect(
       screen.getAllByTestId('folder-entry').map((row) => row.getAttribute('data-path')),
@@ -400,7 +400,7 @@ describe('ファイルの中身の列', () => {
     expect(screen.queryByTestId('file-relative-base')).toBeNull()
     expect(screen.queryByTestId('file-relative-path')).toBeNull()
     expect(screen.getByTestId('file-tab')).toHaveAttribute(
-      'title',
+      'data-tip',
       expect.stringContaining(ROOT),
     )
   })

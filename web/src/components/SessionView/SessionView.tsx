@@ -357,7 +357,8 @@ export function SessionView({
         size="icon-sm"
         ref={検索の入口}
         data-testid="history-search-toggle"
-        title="履歴を探す（Ctrl+F）"
+        data-tip="履歴を探す"
+        data-tip-keys="Ctrl+F"
         aria-label="履歴を探す"
         aria-expanded={中身の中を探している || (検索を開いている && 履歴を見せている && !中身が覆っている)}
         onClick={() => {
@@ -396,7 +397,7 @@ export function SessionView({
             size="icon-sm"
             ref={サブエージェントの入口}
             data-testid="subagent-toggle"
-            title="このセッションのサブエージェント"
+            data-tip="サブエージェント"
             aria-label={
               実行中のサブエージェント > 0
                 ? `このセッションのサブエージェント（${実行中のサブエージェント}体が実行中）`
@@ -460,7 +461,7 @@ export function SessionView({
                 data-testid="session-name"
                 data-nickname={セッション名.kind}
                 className={`min-w-0 truncate text-xs ${セッション名.tone}`}
-                title={セッション名.text}
+                data-tip-cut={セッション名.text}
               >
                 {セッション名.text}
               </span>
@@ -517,7 +518,7 @@ export function SessionView({
             data-testid="project-name"
             data-edge-fade=""
             className="min-w-0 overflow-hidden text-[15px] font-semibold tracking-wide whitespace-nowrap"
-            title={session.project}
+            data-tip={session.project}
           >
             {名前}
           </h2>
@@ -532,7 +533,7 @@ export function SessionView({
             size="icon"
             data-testid="close-session"
             aria-label="閉じる"
-            title="閉じる"
+            data-tip="閉じる"
             className="ml-auto shrink-0"
             onClick={() => {
               // **三項演算子で1回にまとめない。** `navigate` の2つのオーバーロードに
@@ -706,7 +707,7 @@ export function SessionView({
             */}
             <span
               className="text-muted-foreground min-w-0 truncate"
-              title={statusDetail(session.status)}
+              data-tip={statusDetail(session.status)}
             >
               {statusLabelOf(session)}
             </span>
@@ -733,7 +734,7 @@ export function SessionView({
                 role="img"
                 aria-label="枝"
                 className="flex size-4 shrink-0 items-center justify-center text-cyan-300"
-                title="この会話は、別の会話から枝分かれしたものです"
+                data-tip="枝分かれした会話"
               >
                 <BranchGlyph className="size-4" />
               </span>
@@ -744,7 +745,7 @@ export function SessionView({
                   data-testid="session-name"
                   data-nickname={セッション名.kind}
                   className={`min-w-0 shrink-[1000000000] truncate text-xs ${セッション名.tone}`}
-                  title={セッション名.text}
+                  data-tip-cut={セッション名.text}
                 >
                   {セッション名.text}
                 </span>
@@ -777,7 +778,7 @@ export function SessionView({
               <button
                 type="button"
                 data-testid="nickname-edit"
-                title="このセッションに名前を付ける"
+                data-tip="名前を付ける"
                 aria-label="このセッションに名前を付ける"
                 // 下書きの初期値は**利用者の名前だけ**。CLI の名前を入れると、
                 // 触っていないのに「自分で付けた」ことになってしまう
@@ -795,7 +796,7 @@ export function SessionView({
             {isHookSilent(session) && (
               <span
                 data-testid="hook-warning"
-                title="設定の注入が効いていない可能性があります"
+                data-tip="設定が効いていないかもしれません"
                 className="min-w-0 truncate text-xs text-amber-400"
               >
                 フック未受信
@@ -847,7 +848,7 @@ export function SessionView({
                       size="icon-sm"
                       ref={メモの入口}
                       data-testid="memo-toggle"
-                      title="このセッションのメモ"
+                      data-tip="メモ"
                       aria-label="このセッションのメモ"
                       aria-expanded={メモを開いている}
                       onClick={() => setメモを開いている((前) => !前)}
@@ -887,7 +888,7 @@ export function SessionView({
                   className="ops-raised"
                   data-testid="close-card"
                   aria-label="終了"
-                  title="カードを一覧から外します（履歴は残ります）"
+                  data-tip="終了"
                   onClick={() => {
                     // **カードを外したら書きかけも忘れる。** 残すと、二度と開かない
                     // 相手の下書きが積み上がる（十字ボタン設計§11）
@@ -944,7 +945,7 @@ export function SessionView({
                   data-testid="revive-mode"
                   data-mode={session.permission_mode}
                   className={`shrink-0 rounded border px-1.5 py-0.5 text-[0.7rem] ${permissionModeFace(session.permission_mode)}`}
-                  title="このモードで起こし直します"
+                  data-tip="起こし直す時のモード"
                 >
                   {permissionModeLabel(session.permission_mode)}
                 </span>
@@ -1194,7 +1195,7 @@ function Elapsed({ at }: { at: number }) {
         data-testid="elapsed"
         className="text-muted-foreground shrink-0 text-xs"
         // 語は説明にだけ残す（細かい修正 要件22）。カード側と同じ扱い
-        title={`最終活動 ${字}`}
+        data-tip={`最終活動 ${字}`}
       >
         {字}
       </span>
@@ -1291,7 +1292,6 @@ function ScreenInterval({ remote, shown }: { remote: boolean; shown: boolean }) 
     <span
       data-testid="screen-interval"
       className="text-muted-foreground text-xs"
-      title="別の PC の画面は、何もしていない間はこの間隔で届きます（入力した直後は細かく届きます）"
     >
       更新間隔 {formatScreenInterval(intervalMs)}
     </span>
@@ -1326,11 +1326,7 @@ function ContextGauge({ cardId, usage }: { cardId: CardId; usage: ContextUsage |
       data-testid="ctx-gauge"
       data-known={usage !== null ? 'true' : 'false'}
       className="grid shrink-0 grid-cols-[auto] items-center gap-y-[3px] text-xs"
-      title={
-        usage === null
-          ? 'コンテキストの使い具合。まだ届いていません（起こした直後と /compact の直後は空になります）'
-          : 'コンテキストの使い具合。割合は /context と同じ数字です。右の窓はその割合の分母（自動圧縮の窓）で、CLI が割合を整数へ丸めているぶん /context の表示とわずかに違うことがあります'
-      }
+      data-tip="コンテキスト"
     >
       <span className="col-start-1 row-start-1 flex items-baseline justify-between gap-1.5">
         <span
@@ -1490,7 +1486,7 @@ function BranchButton({
   // 枝がその1つ右隣へ入る
   const 説明 = busy
     ? '枝分かれしています…'
-    : (why ?? '会話を枝分かれさせ、枝をこの右隣へ置きます')
+    : (why ?? '枝分かれ')
   return (
     <Button
       type="button"
@@ -1500,7 +1496,7 @@ function BranchButton({
       data-busy={busy ? 'true' : undefined}
       disabled={busy || why !== null}
       aria-label="枝分かれ"
-      title={説明}
+      data-tip={説明}
       className="ops-raised shrink-0"
       onClick={onPress}
     >
@@ -1526,7 +1522,7 @@ function ZoomToggle({
       data-testid="zoom-toggle"
       data-zoom={compact ? 'in' : 'out'}
       aria-label={言葉}
-      title={言葉}
+      data-tip={言葉}
       className="ops-raised shrink-0"
       onClick={onPress}
     >
@@ -1597,7 +1593,7 @@ function TerminalToggle({
       data-testid="terminal-toggle"
       onClick={onToggle}
       aria-label="ターミナルで見る"
-      title="ターミナルで見る"
+      data-tip="ターミナルで見る"
       /*
         **文字を落とした**（設計§17-4）。何のトグルかは**レールの絵**が言う。
         言葉は `aria-label` と `title` に残す——色も絵も読み上げられない。

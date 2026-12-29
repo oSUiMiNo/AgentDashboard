@@ -102,7 +102,7 @@ export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: Di
                 <span className="diff-preview-sign" aria-hidden>
                   {line.kind === 'insert' ? '+' : line.kind === 'delete' ? '−' : ' '}
                 </span>
-                <span className="diff-preview-code" title={line.content}>
+                <span className="diff-preview-code" data-tip-cut={line.content}>
                   {line.content}
                 </span>
               </div>
@@ -139,7 +139,7 @@ export function DiffPreview({ cardId, row, onToggle }: { cardId: CardId; row: Di
           <button
             type="button"
             data-testid="diff-preview-file"
-            title={file}
+            data-tip={file}
             onClick={open}
             className="hover:text-foreground min-w-0 shrink truncate cursor-pointer font-mono underline decoration-dotted underline-offset-2"
           >

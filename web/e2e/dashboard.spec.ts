@@ -71,7 +71,7 @@ test('フックの受信にあわせて小窓の状態が変わる', async ({ pa
   await expect(back.getByTestId('session-echo')).toHaveCount(0)
   // 画面からは語を落とし、説明にだけ残した（細かい修正 要件22）
   await expect(back.getByTestId('elapsed')).not.toContainText('最終活動')
-  await expect(back.getByTestId('elapsed')).toHaveAttribute('title', /最終活動/)
+  await expect(back.getByTestId('elapsed')).toHaveAttribute('data-tip', /最終活動/)
 })
 
 test('カードの操作は、マウスを乗せたときに4つ出る', async ({ page }) => {
@@ -316,7 +316,7 @@ test('狭い窓でも、PJT の名前が自分で行を増やさない', async (
   expect(clipped).toBe(true)
 
   // **フルパスは `title` に残る。** 名前だけでは、どの機械のどこかが分からなくなる
-  await expect(deepLink).toHaveAttribute('title', deep)
+  await expect(deepLink).toHaveAttribute('data-tip', deep)
 })
 
 test('一覧のカードのダブルクリックは、アプリの中のタブで開き、ブラウザのタブは増えない', async ({

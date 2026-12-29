@@ -178,7 +178,7 @@ function ToastItem({ entry }: { entry: ToastEntry }) {
         size="icon-sm"
         data-testid="toast-close"
         aria-label="閉じる"
-        title="閉じる"
+        data-tip="閉じる"
         onClick={() => dismissToast(entry.notice.id)}
       >
         <CloseGlyph />

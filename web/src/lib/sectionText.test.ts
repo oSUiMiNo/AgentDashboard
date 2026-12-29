@@ -8,11 +8,6 @@ function allStrings(text: SectionText): string[] {
     text.emptyFiltered('しごと'),
     text.groupLabel('/home/me/.claude'),
     text.removeLabel,
-    text.removeTitle(true),
-    text.removeTitle(false),
-    text.bulkRemoveTitle,
-    text.moveUpTitle,
-    text.moveDownTitle,
     text.addLabel,
     text.addTitle,
   ]
@@ -23,7 +18,6 @@ describe('枠の種類ごとの文言', () => {
     const text = sectionText('project')
     expect(text.addLabel).toBe('PJT を追加')
     expect(text.removeLabel).toBe('この PJT を一覧から外す')
-    expect(text.removeTitle(false)).toBe('この PJT を一覧から外す（履歴は残ります）')
     expect(text.groupLabel('/a')).toBe('PJT 枠 /a')
     expect(text.emptyList).toBe('セッションはまだありません')
     expect(text.emptyFiltered('しごと')).toBe('「しごと」のセッションはありません')

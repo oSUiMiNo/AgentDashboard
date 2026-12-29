@@ -59,7 +59,7 @@ describe('電源ボタン', () => {
     const b = screen.getByTestId('power-card')
     expect(b).toBeDisabled()
     expect(b).toHaveAttribute('data-state', 'no-target')
-    expect(b).toHaveAttribute('title', '元のセッションが見つかりません')
+    expect(b).toHaveAttribute('data-tip', '元のセッションが見つかりません')
   })
 
   it('起こしている最中は押せず、動きで分かる', () => {
@@ -67,6 +67,6 @@ describe('電源ボタン', () => {
     const b = screen.getByTestId('power-card')
     expect(b).toBeDisabled()
     expect(b).toHaveAttribute('data-busy', 'true')
-    expect(b).toHaveAttribute('title', '起こしています…')
+    expect(b).toHaveAttribute('data-tip', '起こしています…')
   })
 })

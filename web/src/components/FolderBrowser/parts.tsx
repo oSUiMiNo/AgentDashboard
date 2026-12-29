@@ -148,7 +148,7 @@ export function CopyFallback({
         size="icon-sm"
         data-testid="folder-copy-failed-dismiss"
         aria-label="閉じる"
-        title="閉じる"
+        data-tip="閉じる"
         className="shrink-0"
         onClick={onDismiss}
       >
@@ -302,7 +302,7 @@ export function FolderRow({
   const 札 = (寄せ方: string) => (
     <span
       data-testid="folder-project-mark"
-      title="このフォルダは .git を持っています"
+      data-tip="Git のフォルダ"
       className={`border-primary/40 text-primary shrink-0 rounded border px-1 text-[10px]${寄せ方 === "" ? "" : ` ${寄せ方}`}`}
     >
       PJT
@@ -344,7 +344,7 @@ export function FolderRow({
           右クリック（長押し）のメニューにも見出しとして出している**（下記）。
           幅が狭くていちばん見切れるのがスマホなので、片方だけでは主戦場が救われない。
       */}
-      <span title={entry.name} data-edge-fade="" className="min-w-0 overflow-hidden whitespace-nowrap">
+      <span data-tip-cut={entry.name} data-edge-fade="" className="min-w-0 overflow-hidden whitespace-nowrap">
         {entry.name}
       </span>
       {ツリー
@@ -719,7 +719,7 @@ export function AboveRootCrumb({
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <span
-          title={`起点より上：${crumb.path}`}
+          data-tip={crumb.path}
           className="relative flex items-center gap-1"
           // **自分の右クリック・押し下げは、外側のツリーのメニューへ渡さない**（2つ開く）
           onPointerDown={(event) => event.stopPropagation()}
@@ -729,7 +729,6 @@ export function AboveRootCrumb({
             type="button"
             data-testid="folder-crumb"
             disabled
-            title={`起点より上：${crumb.path}`}
             aria-label={`起点より上：${crumb.path}`}
             className="text-muted-foreground pointer-events-none rounded px-1 py-0.5"
           >
@@ -794,11 +793,7 @@ function CopyPath({
       size="sm"
       data-testid="folder-copy"
       data-value={value}
-      title={
-        root === undefined
-          ? `コピーする値：${value}`
-          : `コピーする値：${value}（${root} からの相対パス）`
-      }
+      data-tip="パスをコピー"
       aria-label={
         root === undefined
           ? `パスをコピー：${value}`

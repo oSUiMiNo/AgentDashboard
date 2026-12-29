@@ -23,7 +23,7 @@ export function PjtTabFinder({ onPick }: { onPick: (host: string, project: strin
           className="pjt-add"
           data-testid="pjt-tabs-add"
           aria-label="PJT を開く"
-          title="PJT を開く"
+          data-tip="PJT を開く"
         >
           <PlusGlyph className="size-4" />
         </button>
@@ -127,7 +127,7 @@ function FinderBody({ onPick }: { onPick: (project: ProjectView) => void }) {
             tabIndex={-1}
             aria-selected={index === current}
             data-testid="pjt-tabs-finder-item"
-            title={hit.project.path}
+            data-tip={hit.project.path}
             onPointerMove={() => setAt(index)}
             onClick={() => onPick(hit.project)}
             className="aria-selected:bg-secondary flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-[13px] pointer-coarse:h-11"

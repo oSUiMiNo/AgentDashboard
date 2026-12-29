@@ -127,7 +127,7 @@ describe('変更したファイルの一覧（閲覧の作り直し §4.1）', (
     appendNodes(CARD, 会話())
     await 一覧を開く(u)
     const [先頭] = 行()
-    expect(先頭).toHaveAttribute('title', '/w/src/new.txt')
+    expect(先頭).toHaveAttribute('data-tip', '/w/src/new.txt')
     expect(within(先頭).getByTestId('changed-file-name').className).toContain('line-clamp-2')
   })
 

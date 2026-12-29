@@ -79,6 +79,7 @@ import type { CardId } from '@/lib/protocol'
 import { sessionPath } from '@/lib/routes'
 import { measureField } from '@/lib/roam'
 import { useNow } from '@/lib/sessions'
+import { tipExcerpt } from '@/lib/tips'
 import { ROAM_ACCENT, ROAM_INK, scheduleRoam } from '@/stores/roam'
 import { useCardError, useCardNotices, useReviving, useSessionCard } from '@/stores/sessions'
 import { agentName, agentOf, modelTableFor, useSettingsStore } from '@/stores/settings'
@@ -623,7 +624,7 @@ export function SessionTile({
                 「最終活動」を消すのは場所を空けるためだが、**語ごと消すと何の時刻なのかが
                 読めなくなる**ので、マウスを乗せたときには出す
               */
-              title={`最終活動 ${formatElapsed(now - session.last_activity_at)}`}
+              data-tip={`最終活動 ${formatElapsed(now - session.last_activity_at)}`}
             >
               {formatElapsed(now - session.last_activity_at)}
             </span>
@@ -642,7 +643,7 @@ export function SessionTile({
               <span
                 data-testid="disconnected-badge"
                 className={`${CHIP} border-border ${CHIP_GROUND} text-muted-foreground`}
-                title="この PC からの報告が届いていません。表示は最後に分かっていた状態です"
+                data-tip="この PC からの報告が届いていません"
               >
                 接続断
               </span>
@@ -694,7 +695,7 @@ export function SessionTile({
                   data-testid="model"
                   data-model={session.model}
                   className={`${CHIP} border-border ${CHIP_GROUND} text-foreground/80 max-w-28 truncate`}
-                  title={session.model}
+                  data-tip={session.model}
                 >
                   {runningModelName(session.model, session.model_label, models)}
                 </span>
@@ -708,7 +709,7 @@ export function SessionTile({
                   data-testid="permission-mode"
                   data-mode={session.permission_mode}
                   className={`${CHIP} max-w-28 truncate ${chipGround(permissionModeTone(session.permission_mode))}`}
-                  title={permissionModeLabel(session.permission_mode)}
+                  data-tip-cut={permissionModeLabel(session.permission_mode)}
                 >
                   {permissionModeLabel(session.permission_mode)}
                 </span>
@@ -717,7 +718,7 @@ export function SessionTile({
                 <span
                   data-testid="agent-badge"
                   className="text-muted-foreground min-w-0 truncate text-xs"
-                  title={`この セッションは「${pc}」で動いています`}
+                  data-tip-cut={pc}
                 >
                   {pc}
                 </span>
@@ -726,7 +727,6 @@ export function SessionTile({
                 <span
                   data-testid="toml-account-badge"
                   className="text-muted-foreground min-w-0 truncate text-xs"
-                  title=".agent-dashboard.toml がこのプロジェクトについて名乗った名前です"
                 >
                   @{session.toml_account}
                 </span>
@@ -753,7 +753,7 @@ export function SessionTile({
             <span
               data-testid="hook-warning"
               className="text-xs text-amber-400"
-              title="設定が効いていないかもしれません"
+              data-tip="設定が効いていないかもしれません"
             >
               フック未受信
               <span className="sr-only">設定が効いていないかもしれません</span>
@@ -789,7 +789,7 @@ export function SessionTile({
             <p
               data-testid="session-echo"
               className="text-muted-foreground truncate text-xs"
-              title={session.last_assistant_message}
+              data-tip-cut={tipExcerpt(session.last_assistant_message)}
             >
               {session.last_assistant_message.replace(/\s+/g, ' ')}
             </p>
@@ -825,7 +825,7 @@ export function SessionTile({
             data-named={名前.text !== null}
             data-nickname={名前.kind}
             className={`truncate text-xs ${名前.tone}`}
-            title={名前.text ?? undefined}
+            data-tip-cut={名前.text ?? ''}
           >
             {名前.text ?? '\u00a0'}
           </p>
@@ -1036,7 +1036,7 @@ export function SessionTile({
                   type="button"
                   data-testid="memo-tile"
                   data-no-grab=""
-                  title="このセッションのメモ"
+                  data-tip="メモ"
                   aria-label="このセッションのメモ"
                   onClick={(event) => {
                     // カードを開く動きへ伝えない（隣の3つと同じ作法）
@@ -1080,7 +1080,7 @@ export function SessionTile({
             type="button"
             data-testid="nickname-edit"
             data-no-grab=""
-            title="このセッションに名前を付ける"
+            data-tip="名前を付ける"
             aria-label="このセッションに名前を付ける"
             onClick={(event) => {
               event.stopPropagation()
@@ -1096,7 +1096,7 @@ export function SessionTile({
             type="button"
             data-testid="archive-card"
             data-no-grab=""
-            title="カードを一覧から外します。履歴は残ります"
+            data-tip="終了"
             aria-label="終了"
             onClick={(event) => {
               event.stopPropagation()

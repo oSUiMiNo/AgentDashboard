@@ -72,7 +72,7 @@ export function ProjectAdd({ disabled, kind = 'project' }: Props) {
         size="icon"
         className="size-11 pointer-fine:size-8"
         aria-label={text.addLabel}
-        title={text.addLabel}
+        data-tip={text.addLabel}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
@@ -519,7 +519,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
           size="icon"
           data-testid="project-add-close"
           aria-label="閉じる"
-          title="閉じる"
+          data-tip="閉じる"
           className="ml-auto"
           onClick={onClose}
         >
@@ -567,11 +567,6 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
           data-arrows-out=""
           aria-label={isHarness ? '設定フォルダを探す' : 'フォルダを探す'}
           placeholder="名前の一部やパスで探す（例：tts ／ Dev/Work）"
-          title={
-            'フォルダ名の一部だけで探せます（順番が合っていれば、飛び飛びでも当たります）。' +
-            'パスを打ち込めば、その場所をそのまま開きます' +
-            '（\\ 区切り／先頭の区切り抜け／\\\\wsl.localhost\\... ／ C:\\...）'
-          }
           value={typed}
           onChange={(event) => {
             setTyped(event.target.value)
@@ -726,7 +721,7 @@ function AddSheet({ kind, onClose }: { kind: ProjectKind; onClose: () => void })
         <span
           data-testid="project-add-target"
           className="text-muted-foreground min-w-0 flex-1 truncate text-xs"
-          title={target_path}
+          data-tip-cut={target_path}
         >
           {target_path === '' ? '場所を選ぶか、名前で探してください' : target_path}
         </span>

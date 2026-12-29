@@ -78,8 +78,8 @@ describe("使用上限の窓", () => {
     );
     const reset = screen.getByTestId("rate-limit-reset");
     expect(reset).toHaveTextContent("あと3時間で戻ります");
-    // 絶対時刻は `title` に添える（正確さが要るときのため）
-    expect(reset.getAttribute("title")).toMatch(/に戻ります$/);
+    // 絶対時刻は吹き出しに添える（正確さが要るときのため）
+    expect(reset.getAttribute("data-tip")).toMatch(/に戻ります$/);
   });
 
   it("「無い」と「0%」を別に描く", () => {
