@@ -39,7 +39,11 @@ targets = [
 # ワンライナーの2種類だけ。homebrew・npm・msi は利用者の前提を増やすので作らない
 installers = ["shell", "powershell"]
 
-github-custom-runners = { aarch64-apple-darwin = "macos-15" }
+# Apple シリコン向けも、Intel の組み立て機で組む。`macos-15`（Apple シリコンの機械）は
+# 割り当てられずに落ちることが続いた（0.1.213 と 0.1.214 で計5回。同じ回の `macos-15-intel` は
+# 毎回5秒以内に取れた）。Mac どうしの組み分けは dist がそのまま受け、要る部品は
+# `build-setup.yml` が足す。2026-12-29 に実際に組み、arm64・署名つきで出ることを確かめた
+github-custom-runners = { aarch64-apple-darwin = { runner = "macos-15-intel", host = "x86_64-apple-darwin" } }
 
 # 入れる場所。**~/.cargo/bin にしない**——利用者に Rust が入っている前提を持ち込まない。
 # PATH への追加はインストーラが面倒を見る

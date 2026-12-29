@@ -30,3 +30,12 @@
     cd web
     npm ci
     npm run build
+
+# Apple シリコン向けも Intel の組み立て機で組む（dist-workspace.toml の
+# `github-custom-runners`）。Rust の版は `server/rust-toolchain.toml` が決めるので、
+# **その版に** Apple シリコン向けの部品を足す（リポジトリの根で足すと別の版へ入る）。
+- name: Apple シリコン向けの部品を足す
+  if: runner.os == 'macOS'
+  run: |
+    cd server
+    rustup target add aarch64-apple-darwin

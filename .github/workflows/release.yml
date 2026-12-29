@@ -138,6 +138,11 @@ jobs:
           cd web
           npm ci
           npm run build
+      - name: "Apple シリコン向けの部品を足す"
+        if: "runner.os == 'macOS'"
+        run: |
+          cd server
+          rustup target add aarch64-apple-darwin
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
