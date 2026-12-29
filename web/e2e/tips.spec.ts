@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { archiveAll, enterTerminalMode, fireHook, leaveTerminalMode, openDashboard, openSession, reply, spawnSession } from './helpers'
+import { archiveAll, fireHook, openDashboard, openSession, reply, showTranscript, spawnSession } from './helpers'
 
 /**
  * マウスを載せた時の説明（共通の吹き出し。`lib/tips.ts`）。
@@ -82,10 +82,11 @@ test('左の列のタブは、マウスでは場所だけ、キーではキー�
 test('押せないボタンでも、押せない理由が出る', async ({ page }) => {
   await openDashboard(page)
   await openSession(page, await spawnSession(page))
-  await enterTerminalMode(page)
   await fireHook(page, 'SessionStart')
-  await fireHook(page, 'PermissionRequest', '{"tool_name":"Bash","tool_input":{"command":"ls"}}')
-  await leaveTerminalMode(page)
+  await fireHook(page, 'Stop', '{"last_assistant_message":"はい"}')
+  await fireHook(page, 'Notification', '{"notification_type":"permission_prompt"}')
+  // 枝分かれのボタンは、セッションが横に並ぶ PJT の画面にだけ出る
+  await page.getByTestId('zoom-toggle').click()
   const branch = page.getByTestId('branch-card')
   await expect(branch).toBeDisabled()
   const box = (await branch.boundingBox())!
@@ -96,10 +97,9 @@ test('押せないボタンでも、押せない理由が出る', async ({ page 
 test('本文のリンクの説明も、共通の吹き出しで出る', async ({ page }) => {
   await openDashboard(page)
   await openSession(page, await spawnSession(page))
-  await enterTerminalMode(page)
   await fireHook(page, 'SessionStart')
   await reply(page, '[資料](https://example.com "補足の説明") を見てください')
-  await leaveTerminalMode(page)
+  await showTranscript(page)
   const link = page.getByTestId('transcript-tree').getByRole('link', { name: '資料' })
   await link.hover()
   await expect(吹き出し(page)).toHaveText('補足の説明')

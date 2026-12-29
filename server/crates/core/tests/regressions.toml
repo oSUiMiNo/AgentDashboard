@@ -2052,6 +2052,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "ボタンが押せないときも、マウスを載せると押せない理由が吹き出しで出る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/tips.spec.ts", name = "押せないボタンでも、押せない理由が出る" },
+]
+breaks_when = "理由の data-tip を、外側の span から押せない Button 自身へ移すと、何も出ずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "一覧の PJT の枠は同じ大きさの箱で並び、カードが1枚だけでも窓の横幅いっぱいに伸びない"
 gate        = "e2e"
 tests       = [

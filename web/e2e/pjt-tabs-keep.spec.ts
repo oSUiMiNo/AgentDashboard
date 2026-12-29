@@ -405,7 +405,10 @@ test('5. 端末を上へ送った位置が残り、裏で出た出力も欠け�
   const tile = await spawnSession(page, a)
   const cardId = (await tile.getAttribute('data-card-id'))!
   await openSession(page, tile)
-  // 1行ごとに違う字で、遡れるだけ流す（打った行と出た行で2行ずつ増える）
+  // 1行ごとに違う字で、遡れるだけ流す（打った行と出た行で2行ずつ増える）。
+  // 先に `tree Esc to` で選ぶ画面と見なさせ、擬似 claude に入力欄を描かせない。描かせると、画面の上端の
+  // 3行を毎回消して描き直すので、上へ流れた行が全部罫線になり、遡っても字が残らない
+  await typeLine(page, 'tree Esc to')
   for (let i = 0; i < 40; i += 1) {
     await typeLine(page, `paint 目印${i}`)
   }

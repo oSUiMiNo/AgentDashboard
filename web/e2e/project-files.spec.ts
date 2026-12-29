@@ -291,7 +291,7 @@ test("左パネルを開き、ファイルを読み、相対パスをコピー�
   await expect(view.getByTestId("file-relative-base")).toHaveCount(0);
   await expect(view.getByTestId("file-tab")).toHaveAttribute(
     "data-tip",
-    `${PROJECT_DIR}/${PLAN}`,
+    `${PROJECT_DIR}/MyDocs/${PLAN}`,
   );
 
   // **写す道はサイドバーだけになった**（要件24）。値がそのまま貼れる形で入ること
