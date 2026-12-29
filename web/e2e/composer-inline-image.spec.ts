@@ -205,6 +205,9 @@ test.describe('指', () => {
     await 運ぶ(はじめ)
     await expect(input).toHaveValue('ここのを直してください。')
 
+    // 素早くなぞった直後は、画面が慣性で流れている。その間に触ると、ブラウザは止められない操作として扱い、
+    // 運んでいる途中で打ち切る（間が 0.13 秒を切ると落ちた）。流れが止まってから触る
+    await page.waitForTimeout(500)
     const もう一度 = await 札の場所()
     await 触る('touchStart', もう一度)
     await expect(page.getByTestId('composer-inline-ghost')).toBeVisible()
