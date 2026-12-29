@@ -170,10 +170,15 @@ test.describe('指で触る端末', () => {
     // **フェーズ2はここが 43px だった**（説明の無い候補は 28px）。機械のテストは
     // 全部緑のままで、焼いて測って初めて出た。**数で床を見張る**
     const 行 = page.locator(候補の行)
-    for (let i = 0; i < (await 行.count()); i += 1) {
-      const box = (await 行.nth(i).boundingBox())!
-      expect(box.height).toBeGreaterThanOrEqual(48)
-    }
+    const 低い行 = () =>
+      行.evaluateAll((rows) =>
+        rows.length === 0
+          ? ['行が無い']
+          : rows.filter((row) => row.getBoundingClientRect().height < 48).map((row) => row.textContent ?? ''),
+      )
+    expect(await 低い行()).toEqual([])
+    await expect(page.getByTestId('slash-menu')).not.toContainText('読み込んでいます')
+    expect(await 低い行()).toEqual([])
   })
 
   test('指で押して選べる', async ({ page }) => {
