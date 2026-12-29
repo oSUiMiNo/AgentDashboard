@@ -279,19 +279,19 @@ test("左パネルを開き、ファイルを読み、相対パスをコピー�
   await expect(boxes.last()).not.toBeChecked();
 
   /*
-    **タブに名前が出て、基準は `data-tip` に残る。**
+    **タブに名前が出て、場所の全体は `data-tip` に残る。**
 
     相対パスの chip は**タブ帯が置き換えた**（`サイドバーで開いたファイルを、タブで
     並べて切り替える`）。役目が同じ（いま何を見ているか）なので置き換えられるが、
-    **`data-tip` は引き継ぐ**——要件26 の「基準の分からない相対パスは貼られた側で
-    解釈できない」は消えていない要求である。
+    要件26 の「基準の分からない相対パスは貼られた側で解釈できない」は消えていない
+    要求なので、どこのファイルかは **`data-tip` が全体のパスで答える**。
   */
   await expect(view.getByTestId("file-tab")).toHaveText(PLAN);
   await expect(view.getByTestId("file-relative-path")).toHaveCount(0);
   await expect(view.getByTestId("file-relative-base")).toHaveCount(0);
   await expect(view.getByTestId("file-tab")).toHaveAttribute(
-    "title",
-    new RegExp(`${PROJECT_DIR} からの相対パス`),
+    "data-tip",
+    `${PROJECT_DIR}/${PLAN}`,
   );
 
   // **写す道はサイドバーだけになった**（要件24）。値がそのまま貼れる形で入ること
