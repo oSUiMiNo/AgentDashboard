@@ -46,6 +46,7 @@ import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 
 const 記録 = vi.hoisted(() => ({
   寄せた: [] as unknown[],
+  寄せたら: null as (() => void) | null,
   仮想化: null as { resizeItem: (index: number, size: number) => void } | null,
   // `useVirtualizer` は同じインスタンスを返し続けるので、包みが二重に積まれないよう見張る
   包んだ: new WeakSet<object>(),
@@ -66,6 +67,7 @@ vi.mock('@tanstack/react-virtual', async () => {
         記録.包んだ.add(instance)
         instance.scrollToEnd = (...args: unknown[]) => {
           記録.寄せた.push(args)
+          記録.寄せたら?.()
         }
       }
       return instance
@@ -271,6 +273,39 @@ describe('「最新へ」のボタン', () => {
     await コマ()
     await コマ()
     expect(記録.寄せた).toHaveLength(0)
+  })
+
+  it('開いた直後に上へ送ったら、末尾へ引き戻さない', async () => {
+    const 値: 寸法 = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }
+    const 元 = (['scrollHeight', 'clientHeight', 'scrollTop'] as const).map(
+      (名) => [名, Object.getOwnPropertyDescriptor(名 === 'clientHeight' ? HTMLElement.prototype : Element.prototype, 名)] as const,
+    )
+    寸法を偽る(HTMLElement.prototype, 値)
+    try {
+      appendNodes(CARD, 会話('a1', 'a2', 'a3'))
+      await new Promise((解決) => requestAnimationFrame(() => 解決(null)))
+      let 伸びる = 100
+      記録.寄せたら = () => {
+        値.scrollHeight += 伸びる
+        値.scrollTop = 値.scrollHeight - 値.clientHeight
+      }
+      const { rerender } = render(<TranscriptTree cardId={CARD} />)
+      伸びる = 0
+      記録.寄せた.length = 0
+      rerender(<TranscriptTree cardId={CARD} running={false} />)
+      expect(記録.寄せた).toHaveLength(1)
+
+      記録.寄せた.length = 0
+      値.scrollTop = 200
+      rerender(<TranscriptTree cardId={CARD} running />)
+      expect(記録.寄せた).toHaveLength(0)
+    } finally {
+      記録.寄せたら = null
+      for (const [名, 前] of 元) {
+        Reflect.deleteProperty(HTMLElement.prototype, 名)
+        if (名 === 'clientHeight' && 前) Object.defineProperty(HTMLElement.prototype, 名, 前)
+      }
+    }
   })
 
   async function 最後の行が伸びたら寄せるか(最後の行: TreeNode) {

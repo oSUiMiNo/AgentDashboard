@@ -4367,6 +4367,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "会話を開いた直後、末尾へ寄せ終わる前に上へ送ったときは、次の描き直しでも末尾へ引き戻さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.scroll.test.tsx", name = "開いた直後に上へ送ったら、末尾へ引き戻さない" },
+]
+breaks_when = "TranscriptTree.tsx の「上へ送った」の条件を外すと、名指しの試験が落ちる（壊して確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "低い画面のターミナル表示で確認が出たとき、中身が入り切らない時だけ「ほかの答え方」をたたみ、幅が少し揺れてもたたむ・開くを繰り返さない"
 gate        = "unit"
 tests       = [
@@ -4796,6 +4806,16 @@ tests       = [
   { file = "web/src/lib/rewound.test.ts", name = "始め直した枝の発言が全部畳まれた時に、その発言を巻き戻す先にしない" },
 ]
 breaks_when = "rewind.ts の computeRewindTargets で、最新の枝を畳んだ後の番号の最大で決めると、畳んだ発言が一覧に出て落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "実ブラウザで、会話を開いて0.1秒後に上へ送ったときも、送った所に留まる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/transcript.spec.ts", name = "開いた直後に上へ送っても、末尾へ引き戻されない" },
+]
+breaks_when = "TranscriptTree.tsx の「上へ送った」の条件が無い版で流すと、名指しの試験が落ちる（直す前の版で4回とも落ちるのを見た）"
 verified    = true
 
 [[entry]]

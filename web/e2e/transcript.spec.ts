@@ -1456,6 +1456,29 @@ test('遡っている最中に履歴が増えても、引き戻されない', as
   expect(await tree.evaluate((el) => el.scrollTop)).toBe(0)
 })
 
+test('開いた直後に上へ送っても、末尾へ引き戻されない', async ({ page }) => {
+  await page.addInitScript(() => {
+    const 待つ = () => {
+      const 箱 = document.querySelector<HTMLElement>('[data-testid="transcript-tree"]')
+      if (!箱 || 箱.scrollHeight < 5000 || 箱.clientHeight === 0) {
+        requestAnimationFrame(待つ)
+        return
+      }
+      setTimeout(() => {
+        箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }))
+        箱.scrollTop = 3000
+        箱.dataset.sent = 'true'
+      }, 100)
+    }
+    requestAnimationFrame(待つ)
+  })
+  await loadFoldLines(page)
+  const 箱 = page.getByTestId('transcript-tree')
+  await expect(箱).toHaveAttribute('data-sent', 'true', { timeout: 20_000 })
+  await page.waitForTimeout(500)
+  expect(await 箱.evaluate((el) => el.scrollTop)).toBeLessThan(4000)
+})
+
 test('タブを往復してもターミナルの内容が残る', async ({ page }) => {
   // 切り替えのたびに端末を作り直すと、スクロールバックが消えて操作の続きができなくなる
   await startSession(page)

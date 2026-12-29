@@ -406,12 +406,16 @@ export function TranscriptTree({
     ただの読み取りなので、この輪を作らない。
 
     **暴走しない。** 背が伸びなくなれば必ず止まり、そこから先は末尾追従に任せる。
-    落ち着くまでの数フレームは利用者が触る前なので、**上を読んでいる人を引き戻さない**
-    という約束はここでは破れない（破れないことは E2E が見張っている）。
+
+    **背が同じなのに、寄せた所より上に居るなら、利用者が送ったと読んで手を引く。**
+    落ち着いた後に描き直しが無いと印が立たないまま残り、次の描き直しを起こすのは
+    利用者のスクロールになる。末尾に居ることだけを条件にすると、開いた直後の
+    最初のスクロールが末尾へ引き戻される。
   */
   // **1件の不具合でログを埋めないための印**（下の覗き口で使う）
   const toldTail = useRef(false)
   const lastHeight = useRef(-1)
+  const 寄せた位置 = useRef(0)
   useLayoutEffect(() => {
     if (alignedToEnd.current || rows.length === 0) {
       return
@@ -422,13 +426,17 @@ export function TranscriptTree({
     }
     const height = container.scrollHeight
     const atEnd = container.scrollTop + container.clientHeight >= height - END_THRESHOLD
-    if (height === lastHeight.current && atEnd) {
+    const 上へ送った = container.scrollTop < 寄せた位置.current - 1
+    if (height === lastHeight.current && (atEnd || 上へ送った)) {
       alignedToEnd.current = true
-      末尾に留める(container)
+      if (atEnd) {
+        末尾に留める(container)
+      }
       return
     }
     lastHeight.current = height
     virtualizer.scrollToEnd({ behavior: 'auto' })
+    寄せた位置.current = container.scrollTop
   })
 
   // E2E から中身を確かめるための覗き口。仮想化していると DOM に全行が無いので、
