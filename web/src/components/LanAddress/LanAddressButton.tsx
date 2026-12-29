@@ -155,27 +155,31 @@ export function LanAddressButton() {
     // この部品が帯のどこに置かれるかは親が決めたまま（設計§8-1）
     <span className="relative flex items-center gap-1">
       {/* **帯のボタンは 24px の段**（レイアウト修正_2026-1202・要望6「更に0.9倍」） */}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        data-testid="lan-address-copy"
-        // **押せるのに何も起きない、を作らない**（設計§8-2）
-        disabled={候補たち.length === 0}
-        aria-label="LAN のアドレスをコピー"
+      <span
         // **何が入るかを、押す前に読めるようにする。** 複数あるなら全部並べる
         data-tip={
           候補たち.length === 0
             ? '開けるアドレスがまだ分かりません'
             : 候補たち.map((候補) => `${候補.url}（${候補.label}）`).join('\n')
         }
-        onClick={() => {
-          if (候補たち.length > 0) {
-            写す(候補たち)
-          }
-        }}
+        className="inline-flex"
       >
-        <LanAddressGlyph />
-      </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          data-testid="lan-address-copy"
+          // **押せるのに何も起きない、を作らない**（設計§8-2）
+          disabled={候補たち.length === 0}
+          aria-label="LAN のアドレスをコピー"
+          onClick={() => {
+            if (候補たち.length > 0) {
+              写す(候補たち)
+            }
+          }}
+        >
+          <LanAddressGlyph />
+        </Button>
+      </span>
 
       {/*
         **「他の候補」は無くした**（2026-09-05・利用者の指定）。

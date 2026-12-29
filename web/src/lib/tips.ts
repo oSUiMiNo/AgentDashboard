@@ -17,15 +17,18 @@ const GAP = 8
 const EDGE = 8
 const WAIT = 300
 const CHECK = 150
+/** 1行が何千字もある差分などで、吹き出しが窓より大きくならないように */
+const LONGEST = 400
 const TIP = '[data-tip], [data-tip-cut], [data-tip-focus]'
 const TYPES = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const ID = 'app-tip'
+/** 押すとメニューや一覧が開くボタン。開いている間は、説明が中身に重なるので出さない（折り畳みの見出しは別） */
+const MENU = '[aria-haspopup], [role="combobox"]'
 
 type By = 'pointer' | 'focus'
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high))
 const elementOf = (target: EventTarget | null) => (target instanceof Element ? target : null)
-const tipOf = (target: EventTarget | null) => elementOf(target)?.closest(TIP) ?? null
 
 const isCut = (element: Element) =>
   element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight + 1
@@ -45,8 +48,26 @@ export function tipExcerpt(text: string, limit = 120): string {
   return line.length > limit ? `${line.slice(0, limit)}…` : line
 }
 
+const cutInside = (element: Element) =>
+  [...element.querySelectorAll('[data-tip-cut]')].find((inner) => tipTextOf(inner) !== '') ?? null
+
+/** キーで移った時は、中の切れた名前も読めるようにする（キーでは、字の箱に載せられない） */
+function textOf(element: Element, how: By): string {
+  const text = tipTextOf(element)
+  if (text !== '' || how === 'pointer') return text
+  const inner = cutInside(element)
+  return inner ? tipTextOf(inner) : ''
+}
+
 const wanted = (element: Element, text: string, how: By) =>
   text !== '' || (how === 'focus' && element.hasAttribute('data-tip-focus'))
+
+/** 内側から外へたどって、いま出す物のある部品を選ぶ。切れていない名前の上では、外側の部品の説明を出す */
+function pick(from: Element | null, how: By): Element | null {
+  let element = from?.closest(TIP) ?? null
+  while (element && !wanted(element, textOf(element, how), how)) element = element.parentElement?.closest(TIP) ?? null
+  return element
+}
 
 function small(tag: 'kbd' | 'p', text: string): HTMLElement {
   const shown = document.createElement(tag)
@@ -72,6 +93,8 @@ export function installTips(): () => void {
   if (layered) face.popover = 'manual'
 
   let at: Element | null = null
+  /** 読み上げの相手。キーで移った時は、説明の付いた箱ではなく、焦点を受けた本人 */
+  let owner: Element | null = null
   let by: By = 'pointer'
   let pending: Element | null = null
   let pressed: Element | null = null
@@ -98,8 +121,9 @@ export function installTips(): () => void {
   const hide = (warm = false) => {
     forget()
     if (!at) return
-    describe(at, false)
+    if (owner) describe(owner, false)
     at = null
+    owner = null
     window.clearInterval(checking)
     if (layered && face.matches(':popover-open')) face.hidePopover()
     face.hidden = true
@@ -111,25 +135,28 @@ export function installTips(): () => void {
     const keys = element.getAttribute('data-tip-keys')
     const guide = by === 'focus' ? element.getAttribute('data-tip-focus') : null
     const whole = JSON.stringify([text, keys, guide])
+    const said = owner ?? element
     if (face.dataset.whole === whole && face.childNodes.length > 0) return
     face.dataset.whole = whole
-    face.replaceChildren(text)
+    face.replaceChildren(text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text)
     if (keys) face.append(small('kbd', keys))
     if (guide) face.append(small('p', guide))
-    const name = element.getAttribute('aria-label') ?? (element.textContent ?? '').trim()
-    describe(element, Boolean(keys ?? guide) || text !== name)
+    const name = said.getAttribute('aria-label') ?? (said.textContent ?? '').trim()
+    describe(said, Boolean(keys ?? guide) || text !== name)
   }
 
   const place = (element: Element) => {
     const box = element.getBoundingClientRect()
     const { offsetWidth: width, offsetHeight: height } = face
-    const view = document.documentElement.clientWidth
+    const { clientWidth: view, clientHeight: tall } = document.documentElement
     const middle = box.left + box.width / 2
     const left = clamp(middle - width / 2, EDGE, Math.max(EDGE, view - EDGE - width))
-    const below = box.top - GAP - height < 0
+    const above = box.top - GAP - height
+    const lower = box.bottom + GAP
+    const below = above < 0 && (lower + height <= tall || tall - box.bottom > box.top)
     face.dataset.side = below ? 'bottom' : 'top'
     face.style.left = `${left}px`
-    face.style.top = `${below ? box.bottom + GAP : box.top - GAP - height}px`
+    face.style.top = `${clamp(below ? lower : above, 0, Math.max(0, tall - height))}px`
     face.style.setProperty('--tip-arrow-x', `${clamp(middle - left, 12, Math.max(12, width - 12))}px`)
   }
 
@@ -141,15 +168,20 @@ export function installTips(): () => void {
   }
 
   const allowed = (element: Element) =>
-    !gone(element) && element.getAttribute('aria-expanded') !== 'true' && !isReordering()
+    !gone(element) &&
+    !(element.getAttribute('aria-expanded') === 'true' && element.matches(MENU)) &&
+    !isReordering()
 
-  const show = (element: Element, how: By) => {
+  const show = (from: Element, how: By, said?: Element) => {
     forget()
-    const text = tipTextOf(element)
-    if (!wanted(element, text, how) || !allowed(element) || (how === 'pointer' && !under(element))) return hide()
-    if (at && at !== element) describe(at, false)
-    if (at !== element) face.replaceChildren()
+    const element = pick(from, how)
+    if (!element || !allowed(element) || (how === 'pointer' && !under(element))) return hide()
+    const text = textOf(element, how)
+    const next = said ?? element
+    if (owner && owner !== next) describe(owner, false)
+    if (at !== element || owner !== next) face.replaceChildren()
     at = element
+    owner = next
     by = how
     write(element, text)
     face.hidden = false
@@ -164,7 +196,7 @@ export function installTips(): () => void {
   /** 出している間だけ、相手が消えた・動いた・文が変わったのを追う */
   function check() {
     if (!at) return
-    const text = tipTextOf(at)
+    const text = textOf(at, by)
     if (!wanted(at, text, by) || !allowed(at) || (by === 'pointer' && !under(at))) return hide()
     write(at, text)
     place(at)
@@ -173,7 +205,7 @@ export function installTips(): () => void {
   const onOver = (event: PointerEvent) => {
     x = event.clientX
     y = event.clientY
-    const element = tipOf(event.target)
+    const element = elementOf(event.target)?.closest(TIP)
     if (event.pointerType === 'touch' || !element) return
     if (element === pressed || element === at || element === pending) return
     forget()
@@ -188,16 +220,16 @@ export function installTips(): () => void {
   }
 
   const onOut = (event: PointerEvent) => {
-    const element = tipOf(event.target)
-    if (!element || (event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) return
-    if (element === pressed) pressed = null
-    if (element === pending) forget()
-    if (element === at) hide(true)
+    const to = event.relatedTarget instanceof Node ? event.relatedTarget : null
+    const left = (element: Element | null) => element !== null && !element.contains(to)
+    if (left(pressed)) pressed = null
+    if (left(pending)) forget()
+    if (by === 'pointer' && left(at)) hide(true)
   }
 
   const onDown = (event: PointerEvent) => {
     quiet = true
-    pressed = tipOf(event.target)
+    pressed = elementOf(event.target)?.closest(TIP) ?? null
     hide()
   }
 
@@ -209,15 +241,14 @@ export function installTips(): () => void {
   const onFocus = (event: FocusEvent) => {
     const target = elementOf(event.target)
     if (!target || quiet || target.matches(TYPES) || !target.matches(':focus-visible')) return
-    const element = target.closest(TIP) ?? target.querySelector('[data-tip-cut]')
-    if (!element) return
     window.requestAnimationFrame(() => {
-      if (document.activeElement === target) show(element, 'focus')
+      const element = pick(target, 'focus') ?? cutInside(target)
+      if (element && document.activeElement === target) show(element, 'focus', target)
     })
   }
 
   const onBlur = (event: FocusEvent) => {
-    if (at && by === 'focus' && event.target instanceof Node && event.target.contains(at)) hide()
+    if (at && by === 'focus' && event.target === owner) hide()
   }
 
   const onScroll = (event: Event) => {

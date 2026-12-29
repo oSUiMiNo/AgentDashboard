@@ -53,6 +53,7 @@ import {
 import { NEUTRAL_FACE, type CardId } from '@/lib/protocol'
 import { useSessionCard } from '@/stores/sessions'
 import { modelTableFor, useSettingsStore } from '@/stores/settings'
+import { tipFormal } from '@/lib/tips'
 import { useWsStore } from '@/stores/ws'
 
 interface Props {
@@ -92,6 +93,9 @@ export function ModelPicker({ cardId }: Props) {
   // CLI に拒否されると確定は届かないので、これを確定と混ぜると画面が嘘をつき続ける
   const switching = requested !== null
   const alias = aliasForCurrent(model, seen, choices)
+  const 表示名 = switching
+    ? `${pickerDisplayName(requested, null, seen, choices)} へ切替中…`
+    : runningModelName(model, label, table)
 
   return (
     <Select
@@ -112,7 +116,7 @@ export function ModelPicker({ cardId }: Props) {
         data-model={model ?? ''}
         data-requested={requested ?? ''}
         aria-label="モデル"
-        data-tip="モデル"
+        data-tip={(model && tipFormal(model, 表示名)) || 'モデル'}
         // **幅は名前に合わせる**（狭くする依頼は 2026-12-18）。長い表示は省略し、矢印は残す。
         // **「モデル」の文字は出さない**——値そのものが名前として読めるので判別はでき、読み上げには `aria-label` が効く
         className={`w-fit max-w-36 min-w-24 ${
@@ -121,9 +125,7 @@ export function ModelPicker({ cardId }: Props) {
             : NEUTRAL_FACE
         }`}
       >
-        {switching
-          ? `${pickerDisplayName(requested, null, seen, choices)} へ切替中…`
-          : runningModelName(model, label, table)}
+        {表示名}
       </SelectTrigger>
       <SelectContent>
         {choices.map((entry) => (

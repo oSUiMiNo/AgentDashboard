@@ -327,29 +327,30 @@ export function FolderBrowser({
         パンくずの中だと、深い階層では横に流れて見つからない**——位置が固定の的を1つ
         置くことで、どこに居ても同じ場所を押せば1つ上へ行ける。
       */}
-      <Button
-        type="button"
-        /*
-          **枠と地を持たせて、押せるものだと分かるようにする**（2026-09-05 の指定）。
-          `ghost` の細い山形は**パスの区切りや文字に紛れて、UI だと読めなかった**——
-          ここはパンくずという**文字が並ぶ場所**なので、他所より器の助けが要る。
-        */
-        variant="outline"
-        size="icon-xs"
-        data-testid="folder-up"
-        aria-label="1つ上のフォルダへ"
-        data-tip={上へ行ける ? '1つ上のフォルダへ' : 'これより上へは出られません'}
-        disabled={!上へ行ける}
-        className="shrink-0"
-        onClick={() => {
-          if (ひとつ上 !== undefined) {
-            人から移る(ひとつ上.path)
-          }
-        }}
-      >
-        {/* 器（24px）に対して 14px。`icon-xs` の既定（12px）だと器の中で泳ぐ */}
-        <ArrowUpGlyph className="size-3.5" />
-      </Button>
+      <span data-tip={上へ行ける ? '1つ上のフォルダへ' : 'これより上へは出られません'} className="inline-flex shrink-0">
+        <Button
+          type="button"
+          /*
+            **枠と地を持たせて、押せるものだと分かるようにする**（2026-09-05 の指定）。
+            `ghost` の細い山形は**パスの区切りや文字に紛れて、UI だと読めなかった**——
+            ここはパンくずという**文字が並ぶ場所**なので、他所より器の助けが要る。
+          */
+          variant="outline"
+          size="icon-xs"
+          data-testid="folder-up"
+          aria-label="1つ上のフォルダへ"
+          disabled={!上へ行ける}
+          className="shrink-0"
+          onClick={() => {
+            if (ひとつ上 !== undefined) {
+              人から移る(ひとつ上.path)
+            }
+          }}
+        >
+          {/* 器（24px）に対して 14px。`icon-xs` の既定（12px）だと器の中で泳ぐ */}
+          <ArrowUpGlyph className="size-3.5" />
+        </Button>
+      </span>
 
       {外側 !== undefined && (
         <AboveRootCrumb

@@ -79,7 +79,11 @@ function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
     <>
       {!spread && delta}
       {dir !== '' && (
-        <span data-testid="changed-file-dir" className={`min-w-0 max-w-full truncate ${spread ? 'mr-auto' : ''}`}>
+        <span
+          data-testid="changed-file-dir"
+          data-tip-cut={file.path}
+          className={`min-w-0 max-w-full truncate ${spread ? 'mr-auto' : ''}`}
+        >
           {dir}
         </span>
       )}

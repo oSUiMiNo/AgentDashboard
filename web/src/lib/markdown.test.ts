@@ -22,6 +22,7 @@ import {
   foldMarkdownByLines,
   rehypeImageMarks,
   rehypeLineBreaks,
+  rehypeTips,
   remarkSoftBreaks,
   shouldFoldBody,
   splitLineBreaks,
@@ -370,7 +371,7 @@ describe('プラグインの並び', () => {
   })
 
   it('`<br/>` の段は rehype 側に居る', () => {
-    expect(REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeLeadBrackets])
+    expect(REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeTips, rehypeLeadBrackets])
   })
 })
 
@@ -954,6 +955,21 @@ describe('[Image #N] の字を、画像の要素に替える', () => {
   })
 
   it('`<br/>` の段は残したまま足す', () => {
-    expect(IMAGE_REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeImageMarks, rehypeLeadBrackets])
+    expect(IMAGE_REHYPE_PLUGINS).toEqual([rehypeLineBreaks, rehypeTips, rehypeImageMarks, rehypeLeadBrackets])
+  })
+})
+
+describe('本文のリンクと画像の説明', () => {
+  it('ブラウザ任せの title ではなく、共通の吹き出しへ渡す', () => {
+    const link: Element = {
+      type: 'element',
+      tagName: 'a',
+      properties: { href: 'https://example.com', title: '補足' },
+      children: [{ type: 'element', tagName: 'img', properties: { src: 'a.png', title: '図' }, children: [] }],
+    }
+    const root: Root = { type: 'root', children: [{ type: 'element', tagName: 'p', properties: {}, children: [link] }] }
+    rehypeTips()(root)
+    expect(link.properties).toEqual({ href: 'https://example.com', dataTip: '補足' })
+    expect((link.children[0] as Element).properties).toEqual({ src: 'a.png', dataTip: '図' })
   })
 })

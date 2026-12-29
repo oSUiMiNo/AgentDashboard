@@ -962,8 +962,27 @@ function dropTrailingBreakMark(node: MdastRoot | MdastContent): void {
  */
 export const MEMO_REMARK_PLUGINS = [remarkGfm, remarkDropTrailingBreakMark, remarkSoftBreaks]
 
+/**
+ * リンクと画像に書かれた説明（`[資料](https://… "補足")` の「補足」）を、アプリ共通の吹き出しへ渡す
+ * （`lib/tips.ts`）。`title` のまま描くと、そこだけブラウザ任せの説明になる。
+ */
+export function rehypeTips() {
+  return (tree: Root): void => {
+    moveTitles(tree)
+  }
+}
+
+function moveTitles(node: Root | Element): void {
+  for (const child of node.children) {
+    if (child.type !== 'element') continue
+    const { title, ...rest } = child.properties
+    if (title !== undefined) child.properties = { ...rest, dataTip: title }
+    moveTitles(child)
+  }
+}
+
 /** 上と対。生の HTML の `<br/>` を `br` 要素へ変える段。 */
-export const REHYPE_PLUGINS = [rehypeLineBreaks, rehypeLeadBrackets]
+export const REHYPE_PLUGINS = [rehypeLineBreaks, rehypeTips, rehypeLeadBrackets]
 
 const IMAGE_MARK = /(\[Image #\d+\] ?)/u
 
@@ -999,7 +1018,7 @@ function markImages(node: Root | Element): void {
   ;(node as { children: RootContent[] }).children = next
 }
 
-export const IMAGE_REHYPE_PLUGINS = [rehypeLineBreaks, rehypeImageMarks, rehypeLeadBrackets]
+export const IMAGE_REHYPE_PLUGINS = [rehypeLineBreaks, rehypeTips, rehypeImageMarks, rehypeLeadBrackets]
 
 /**
  * 行そのものから畳み方を決める、**製品コードの入口**

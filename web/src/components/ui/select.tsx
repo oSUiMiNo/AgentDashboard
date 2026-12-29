@@ -68,7 +68,7 @@ export function SelectTrigger({
       {...props}
     >
       {/* **選んだ値は縮ませる。** 印は最後まで残す——押せることが分からなくなるため */}
-      <span className="min-w-0 truncate">{children}</span>
+      <span data-tip-cut="" className="min-w-0 truncate">{children}</span>
       <Primitive.Icon asChild>
         <svg
           aria-hidden

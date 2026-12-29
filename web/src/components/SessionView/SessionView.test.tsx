@@ -602,7 +602,7 @@ describe('SessionView の操作列は、区画の真上', () => {
   it('メモのボタンは右のボタンの並びの、枝分かれのすぐ左に居て、同じ見た目を使う（修正ラッシュ_2026-1206-0342 要望6）', () => {
     show(meta({ status: { kind: 'waiting_input' }, last_assistant_message: 'はい', claude_session_id: 'sess-1' }), true)
     const メモ = screen.getByTestId('memo-toggle')
-    expect(メモ.nextElementSibling).toBe(screen.getByTestId('branch-card'))
+    expect(メモ.nextElementSibling).toBe(screen.getByTestId('branch-card').parentElement)
     expect(メモ.className).toContain('ops-raised')
     expect(screen.getByTestId('nickname-edit').nextElementSibling).not.toBe(メモ)
     cleanup()
@@ -649,7 +649,8 @@ describe('SessionView の操作列は、区画の真上', () => {
       show(meta({ status, last_assistant_message: 'はい' }), true)
       const ボタン = screen.getByTestId('branch-card')
       expect(ボタン, `${status.kind} で押せてしまう`).toBeDisabled()
-      expect(ボタン.getAttribute('data-tip') ?? '').toContain(一部)
+      // 押せないボタンはマウスの出来事を受けないので、理由は外側の箱が持つ
+      expect(ボタン.parentElement?.getAttribute('data-tip') ?? '').toContain(一部)
       cleanup()
     }
   })

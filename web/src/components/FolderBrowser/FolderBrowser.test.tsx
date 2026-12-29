@@ -400,7 +400,8 @@ describe("1つ上へ", () => {
     expect(上).toBeDisabled();
     expect(上).toHaveAttribute("aria-label", "1つ上のフォルダへ");
     // 押せない理由を、押す前に読める形で出す
-    expect(上).toHaveAttribute("data-tip", "これより上へは出られません");
+    // 押せないボタンはマウスの出来事を受けないので、理由は外側の箱が持つ
+    expect(上.parentElement).toHaveAttribute("data-tip", "これより上へは出られません");
   });
 
   it("中へ入ると押せるようになり、押すと1つ上へ戻る", async () => {
@@ -435,7 +436,7 @@ describe("1つ上へ", () => {
     const 上 = screen.getByTestId("folder-up");
     expect(上).not.toBeDisabled();
     // 行き先が押す前に読める（パンくずの末尾から2番目）
-    expect(上).toHaveAttribute("data-tip", "1つ上のフォルダへ");
+    expect(上.parentElement).toHaveAttribute("data-tip", "1つ上のフォルダへ");
 
     await userEvent.click(上);
     await waitFor(() =>

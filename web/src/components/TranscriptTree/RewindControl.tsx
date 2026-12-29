@@ -58,7 +58,7 @@ function RestoredFiles({
           {shown.map((path) => {
             const { name, dir } = splitPath(path)
             return (
-              <li key={path} data-tip-cut={path} className="flex min-w-0 items-baseline gap-2 text-xs">
+              <li key={path} data-tip={path} className="flex min-w-0 items-baseline gap-2 text-xs">
                 <span className="shrink-0 font-mono">{name}</span>
                 <span className="text-muted-foreground min-w-0 truncate">{dir}</span>
               </li>

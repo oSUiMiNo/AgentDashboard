@@ -888,7 +888,7 @@ export function SessionView({
                   className="ops-raised"
                   data-testid="close-card"
                   aria-label="終了"
-                  data-tip="終了"
+                  data-tip="終了して一覧から外す"
                   onClick={() => {
                     // **カードを外したら書きかけも忘れる。** 残すと、二度と開かない
                     // 相手の下書きが積み上がる（十字ボタン設計§11）
@@ -1488,20 +1488,22 @@ function BranchButton({
     ? '枝分かれしています…'
     : (why ?? '枝分かれ')
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      data-testid="branch-card"
-      data-busy={busy ? 'true' : undefined}
-      disabled={busy || why !== null}
-      aria-label="枝分かれ"
-      data-tip={説明}
-      className="ops-raised shrink-0"
-      onClick={onPress}
-    >
-      <BranchGlyph />
-    </Button>
+    // 押せない `Button` はマウスの出来事を受けない。押せない理由も読めるように、説明は外側に置く
+    <span data-tip={説明} className="inline-flex shrink-0">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid="branch-card"
+        data-busy={busy ? 'true' : undefined}
+        disabled={busy || why !== null}
+        aria-label="枝分かれ"
+        className="ops-raised shrink-0"
+        onClick={onPress}
+      >
+        <BranchGlyph />
+      </Button>
+    </span>
   )
 }
 

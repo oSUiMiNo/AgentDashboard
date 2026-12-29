@@ -90,6 +90,54 @@ describe('共通の吹き出し', () => {
     expect(shown()).toBe(false)
   })
 
+  it('切れていない名前の上では、外側の部品の説明を出し、部品から出たら消える', () => {
+    const box = put('<button data-tip="claude-opus-9"><span data-tip-cut="">Opus 9</span><i></i></button><p></p>')
+    const [button, name, mark] = [box.querySelector('button')!, box.querySelector('span')!, box.querySelector('i')!]
+    pointer('pointerover', name)
+    vi.advanceTimersByTime(350)
+    expect(face().textContent).toBe('claude-opus-9')
+    pointer('pointerout', name, { relatedTarget: mark })
+    expect(shown()).toBe(true)
+    pointer('pointerout', mark, { relatedTarget: box.querySelector('p')! })
+    expect(shown()).toBe(false)
+    expect(button.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('説明が外側の箱に付いたボタンでも、キーで次へ移ったら消え、読み上げは本人に付く', () => {
+    const box = put('<span data-tip="VSCode で開く"><button aria-label="VSCode で開く：app"></button></span><button id="next"></button>')
+    const button = box.querySelector('button')!
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    button.focus()
+    vi.advanceTimersByTime(50)
+    expect(face().textContent).toBe('VSCode で開く')
+    expect(button.getAttribute('aria-describedby')).toBe('app-tip')
+    box.querySelector<HTMLElement>('#next')!.focus()
+    vi.advanceTimersByTime(50)
+    expect(shown()).toBe(false)
+    expect(button.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('開いている折り畳みの見出しでも、キーの案内と、切れた名前の全文を出す', () => {
+    const box = put('<button aria-expanded="true" data-tip-focus="移動：Alt+↑↓"><span data-tip-cut="長いグループの名前">長い…</span></button>')
+    widths(box.querySelector('span')!, 200, 80)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    box.querySelector('button')!.focus()
+    vi.advanceTimersByTime(50)
+    expect(face().firstChild?.textContent).toBe('長いグループの名前')
+    expect(face().querySelector('p')?.textContent).toBe('移動：Alt+↑↓')
+  })
+
+  it('長すぎる文は頭だけにし、窓の外へ出さない', () => {
+    const line = put(`<span data-tip="${'x'.repeat(3000)}">x</span>`).firstElementChild!
+    vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 300, 100, 20))
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+    vi.spyOn(face(), 'offsetHeight', 'get').mockReturnValue(400)
+    pointer('pointerover', line)
+    vi.advanceTimersByTime(350)
+    expect(face().textContent).toHaveLength(401)
+    expect(face().style.top).toBe('0px')
+  })
+
   it('名前と同じ文は、読み上げに2回言わせない。前から在る説明は残す', () => {
     const button = put('<button data-tip="閉じる" aria-label="閉じる" aria-describedby="前の説明"></button>').firstElementChild!
     pointer('pointerover', button)
@@ -123,7 +171,7 @@ describe('共通の吹き出し', () => {
   })
 
   it('指で触った時・開いているメニューの上・並べ替えている間は出ない', () => {
-    const box = put('<button data-tip="指"></button><button data-tip="開いている" aria-expanded="true"></button><button data-tip="運んでいる"></button>')
+    const box = put('<button data-tip="指"></button><button data-tip="開いている" aria-haspopup="menu" aria-expanded="true"></button><button data-tip="運んでいる"></button>')
     const [finger, open, moving] = [...box.children] as [Element, Element, Element]
     pointer('pointerover', finger, { pointerType: 'touch' })
     vi.advanceTimersByTime(350)

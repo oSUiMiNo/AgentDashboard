@@ -1096,7 +1096,7 @@ export function SessionTile({
             type="button"
             data-testid="archive-card"
             data-no-grab=""
-            data-tip="終了"
+            data-tip="終了して一覧から外す"
             aria-label="終了"
             onClick={(event) => {
               event.stopPropagation()

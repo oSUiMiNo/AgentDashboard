@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { archiveAll, openDashboard, openSession, spawnSession } from './helpers'
+import { archiveAll, enterTerminalMode, fireHook, leaveTerminalMode, openDashboard, openSession, reply, spawnSession } from './helpers'
 
 /**
  * マウスを載せた時の説明（共通の吹き出し。`lib/tips.ts`）。
@@ -77,6 +77,33 @@ test('左の列のタブは、マウスでは場所だけ、キーではキー�
   await page.keyboard.press('Shift')
   await tab.focus()
   await expect(吹き出し(page).locator('p')).toContainText('閉じる：Delete')
+})
+
+test('押せないボタンでも、押せない理由が出る', async ({ page }) => {
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  await enterTerminalMode(page)
+  await fireHook(page, 'SessionStart')
+  await fireHook(page, 'PermissionRequest', '{"tool_name":"Bash","tool_input":{"command":"ls"}}')
+  await leaveTerminalMode(page)
+  const branch = page.getByTestId('branch-card')
+  await expect(branch).toBeDisabled()
+  const box = (await branch.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(吹き出し(page)).toHaveText('権限確認に答えてから枝分かれしてください')
+})
+
+test('本文のリンクの説明も、共通の吹き出しで出る', async ({ page }) => {
+  await openDashboard(page)
+  await openSession(page, await spawnSession(page))
+  await enterTerminalMode(page)
+  await fireHook(page, 'SessionStart')
+  await reply(page, '[資料](https://example.com "補足の説明") を見てください')
+  await leaveTerminalMode(page)
+  const link = page.getByTestId('transcript-tree').getByRole('link', { name: '資料' })
+  await link.hover()
+  await expect(吹き出し(page)).toHaveText('補足の説明')
+  await expect(link).not.toHaveAttribute('title')
 })
 
 test.describe('指の画面', () => {

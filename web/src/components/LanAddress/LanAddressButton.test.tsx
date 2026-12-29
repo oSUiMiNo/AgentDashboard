@@ -220,7 +220,7 @@ describe('候補が複数のとき', () => {
     render(<LanAddressButton />)
 
     // 選ばせる面を無くしたぶん、**中身はボタンの説明で読めるようにしてある**
-    const 説明 = screen.getByTestId('lan-address-copy').getAttribute('data-tip')
+    const 説明 = screen.getByTestId('lan-address-copy').parentElement!.getAttribute('data-tip')
     expect(説明).toContain('http://192.168.0.12:8787/')
     expect(説明).toContain('http://10.106.135.80:8787/')
   })
