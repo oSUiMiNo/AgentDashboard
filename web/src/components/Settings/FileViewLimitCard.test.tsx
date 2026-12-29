@@ -64,16 +64,13 @@ afterEach(() => {
 })
 
 describe('カードの中身', () => {
-  it('16個が並び、既定の1つにだけ印が付き、いまの値が選ばれている', () => {
+  it('16個が大きさだけで並び、いまの値が選ばれている', () => {
     描く()
     const options = within(選ぶ欄()).getAllByRole('option')
     expect(options).toHaveLength(16)
     for (const option of options) {
-      expect(option.textContent).toMatch(/^\d+ (MB|GB)（[\d,]+ バイト）(・既定)?$/)
+      expect(option.textContent).toMatch(/^\d+ (MB|GB)$/)
     }
-    const 既定 = options.filter((option) => option.textContent?.endsWith('・既定'))
-    expect(既定).toHaveLength(1)
-    expect(既定[0].textContent).toBe('5 GB（5,368,709,120 バイト）・既定')
     expect(選ぶ欄().value).toBe(String(5 * GIB))
   })
 
@@ -82,7 +79,7 @@ describe('カードの中身', () => {
     描く()
     const options = within(選ぶ欄()).getAllByRole('option')
     expect(options).toHaveLength(17)
-    expect(options[0].textContent).toBe('2 MB（2,097,152 バイト）')
+    expect(options[0].textContent).toBe('2 MB')
     expect(選ぶ欄().value).toBe(String(2 * MIB))
   })
 

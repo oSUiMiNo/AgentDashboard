@@ -7,7 +7,6 @@
  */
 
 import { formatBytes } from '@/lib/format'
-import type { FileViewChoice } from '@/stores/settings'
 
 /**
  * 設定画面の「ファイル閲覧の上限」のカードへ送るハッシュ（カードの外枠の `id` と同じ綴り）。
@@ -59,15 +58,4 @@ export function warningsFor(
  */
 export function formatLimit(bytes: number): string {
   return formatBytes(bytes).replace(/\.0 /, ' ')
-}
-
-/**
- * 選ぶ欄の1行の文字（設計§9-1）：`{label}（{3桁区切り} バイト）`、既定には末尾に「・既定」。
- *
- * **3桁区切りは `en-US` で固定する**——実行環境の言語で区切りの字が変わると、
- * 試験と画面の見え方が機械ごとに割れる。
- */
-export function optionText(choice: FileViewChoice, defaultBytes: number): string {
-  const text = `${choice.label}（${choice.bytes.toLocaleString('en-US')} バイト）`
-  return choice.bytes === defaultBytes ? `${text}・既定` : text
 }

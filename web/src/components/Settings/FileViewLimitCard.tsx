@@ -16,7 +16,6 @@ import { useDialog } from '@/lib/useDialog'
 import {
   FILE_VIEW_LIMIT_HASH,
   formatLimit,
-  optionText,
   warningsFor,
   type FileViewWarning,
 } from '@/lib/fileView'
@@ -211,7 +210,7 @@ function 本体({
       >
         {options.map((choice) => (
           <option key={choice.bytes} value={choice.bytes}>
-            {optionText(choice, default_bytes)}
+            {choice.label}
           </option>
         ))}
       </select>
@@ -245,7 +244,7 @@ function 本体({
           disabled={保存中 !== null || 候補 !== null}
           onClick={戻す}
         >
-          既定（{formatLimit(default_bytes)}）に戻す
+          既定の {formatLimit(default_bytes)} に戻す
         </Button>
       )}
       {!editable && (

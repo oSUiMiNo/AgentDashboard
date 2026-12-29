@@ -32,9 +32,7 @@ test.describe('設定：ファイル閲覧の上限', () => {
 
     const select = page.getByTestId('file-view-limit-select')
     await expect(select).toHaveValue(String(5 * GIB))
-    const 既定 = select.locator('option', { hasText: '・既定' })
-    await expect(既定).toHaveCount(1)
-    await expect(既定).toHaveText('5 GB（5,368,709,120 バイト）・既定')
+    await expect(select.locator('option:checked')).toHaveText('5 GB')
 
     const values = await select
       .locator('option')

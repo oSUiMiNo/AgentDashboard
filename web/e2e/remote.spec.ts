@@ -636,9 +636,7 @@ test('サーバモードでは既定が 3 MB で、5 MB 以上に上げると警
   await page.getByTestId('settings-link').click()
   const select = page.getByTestId('file-view-limit-select')
   await expect(select).toHaveValue(String(3 * MIB))
-  await expect(select.locator('option', { hasText: '・既定' })).toHaveText(
-    '3 MB（3,145,728 バイト）・既定',
-  )
+  await expect(select.locator('option:checked')).toHaveText('3 MB')
   await expect(page.getByTestId('file-view-limit-via-server')).toContainText(
     '既定は 3 MB です',
   )

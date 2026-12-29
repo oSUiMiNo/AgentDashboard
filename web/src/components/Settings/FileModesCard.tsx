@@ -47,7 +47,7 @@ export function FileModesCard() {
       <h3 className="text-sm font-medium">開いたときの見せ方</h3>
       <p className="text-muted-foreground text-xs">
         ファイルビュアで開いた直後、見る側と編集する側のどちらで始めるかです。
-        開いたあとはいつでも切り替えられます。
+        変えなければ「見る」で始まり、開いたあとはいつでも切り替えられます。
         <strong>
           {' '}
           ここに出るのは、見る側を持つ拡張子だけです。
@@ -81,7 +81,6 @@ export function FileModesCard() {
                 {(['viewer', 'editor'] as FileMode[]).map((選択肢) => (
                   <option key={選択肢} value={選択肢}>
                     {見せ方のラベル[選択肢]}
-                    {選択肢 === 既定の値 ? '（既定）' : ''}
                   </option>
                 ))}
               </select>

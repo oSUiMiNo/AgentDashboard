@@ -1,4 +1,4 @@
-import { formatLimit, optionText, warningsFor, type FileViewWarning } from './fileView'
+import { formatLimit, warningsFor, type FileViewWarning } from './fileView'
 
 const MIB = 1024 * 1024
 const GIB = 1024 * MIB
@@ -44,16 +44,5 @@ describe('formatLimit', () => {
     [0, '0 B'],
   ])('%d バイトは %s（「.0」だけを落とす）', (bytes, want) => {
     expect(formatLimit(bytes)).toBe(want)
-  })
-})
-
-describe('optionText', () => {
-  it('既定の選択肢にだけ「・既定」が付き、バイト数は3桁区切り', () => {
-    const three = { bytes: 3 * MIB, label: '3 MB' }
-    expect(optionText(three, 3 * MIB)).toBe('3 MB（3,145,728 バイト）・既定')
-    expect(optionText(three, 5 * GIB)).toBe('3 MB（3,145,728 バイト）')
-    expect(optionText({ bytes: 20 * GIB, label: '20 GB' }, 3 * MIB)).toBe(
-      '20 GB（21,474,836,480 バイト）',
-    )
   })
 })

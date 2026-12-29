@@ -97,17 +97,14 @@ describe('開いたときの見せ方', () => {
     expect(update).toHaveBeenCalledWith({ file_modes: { html: 'editor' } })
   })
 
-  it('どちらが既定かが、選択肢に出る', () => {
+  it('どちらで始まるかを、説明の文で言う。選択肢には印を付けない', () => {
     置く({})
     render(<FileModesCard />)
 
     const 選択肢 = screen
       .getByTestId('file-modes-select-md')
       .querySelectorAll('option')
-    const 既定の印が付いたもの = [...選択肢].filter((one) =>
-      one.textContent?.includes('（既定）'),
-    )
-    expect(既定の印が付いたもの).toHaveLength(1)
-    expect(既定の印が付いたもの[0]).toHaveValue('viewer')
+    expect([...選択肢].map((one) => one.textContent)).toEqual(['見る', '編集する'])
+    expect(screen.getByTestId('file-modes').textContent).toContain('変えなければ「見る」で始まり')
   })
 })

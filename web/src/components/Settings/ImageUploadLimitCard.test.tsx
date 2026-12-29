@@ -47,16 +47,16 @@ afterEach(() => {
 })
 
 describe('カードの中身', () => {
-  it('選択肢5つが並び、既定の1つにだけ印が付き、いまの値が選ばれている', () => {
+  it('選択肢5つが大きさだけで並び、いまの値が選ばれている', () => {
     描く()
     const options = within(選ぶ欄()).getAllByRole('option')
     expect(options).toHaveLength(5)
     expect(options.map((option) => option.textContent)).toEqual([
-      '10 MB（10,485,760 バイト）・既定',
-      '20 MB（20,971,520 バイト）',
-      '30 MB（31,457,280 バイト）',
-      '50 MB（52,428,800 バイト）',
-      '100 MB（104,857,600 バイト）',
+      '10 MB',
+      '20 MB',
+      '30 MB',
+      '50 MB',
+      '100 MB',
     ])
     expect(選ぶ欄().value).toBe(String(10 * MIB))
     expect(screen.getByRole('heading').textContent).toBe(
@@ -113,7 +113,7 @@ describe('選ぶ・戻す', () => {
     置く({ configured: true, max_bytes: 20 * MIB })
     描く()
     const 戻す = screen.getByTestId('image-upload-limit-reset')
-    expect(戻す.textContent).toBe('既定（10 MB）に戻す')
+    expect(戻す.textContent).toBe('既定の 10 MB に戻す')
     await userEvent.click(戻す)
     expect(update).toHaveBeenCalledWith({ image_upload_max_bytes: 'default' })
   })
@@ -123,7 +123,7 @@ describe('選ぶ・戻す', () => {
     描く()
     const options = within(選ぶ欄()).getAllByRole('option')
     expect(options).toHaveLength(6)
-    expect(options[0].textContent).toBe('15 MB（15,728,640 バイト）')
+    expect(options[0].textContent).toBe('15 MB')
     expect(選ぶ欄().value).toBe(String(15 * MIB))
   })
 })

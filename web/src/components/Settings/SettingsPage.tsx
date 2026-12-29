@@ -110,7 +110,7 @@ function formatMemoBytes(bytes: number): string {
  * 持っている。ここだけを止めると**動いているカード＝見に行くカード**になる。
  */
 const MOTION_QUIET_LABELS: Record<MotionQuiet, string> = {
-  lively: '賑やか（既定）',
+  lively: '賑やか',
   calm: '控えめ',
   still: '静止',
 }

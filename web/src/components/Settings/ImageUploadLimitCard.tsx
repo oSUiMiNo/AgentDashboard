@@ -10,7 +10,7 @@
 
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { formatLimit, optionText } from '@/lib/fileView'
+import { formatLimit } from '@/lib/fileView'
 import { useSettingsStore, type ImageUploadSettings } from '@/stores/settings'
 
 export function ImageUploadLimitCard() {
@@ -101,7 +101,7 @@ function 本体({
       >
         {options.map((choice) => (
           <option key={choice.bytes} value={choice.bytes}>
-            {optionText(choice, default_bytes)}
+            {choice.label}
           </option>
         ))}
       </select>
@@ -129,7 +129,7 @@ function 本体({
           disabled={保存中 !== null}
           onClick={戻す}
         >
-          既定（{formatLimit(default_bytes)}）に戻す
+          既定の {formatLimit(default_bytes)} に戻す
         </Button>
       )}
       {!editable && (
