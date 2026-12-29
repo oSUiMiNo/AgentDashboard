@@ -484,6 +484,8 @@ test.describe('左の列', () => {
     await expect(行(ハーネス, dir)).toHaveCount(1)
     await expect(組.getByTestId('pjt-tab')).toHaveCount(1)
 
+    // 離した行は、元の場所へ戻る途中で次に掴む行の上を通る。通り過ぎる前に押すと、そちらを掴む
+    await expect(page.locator('[data-reorder-settling]')).toHaveCount(0)
     // 落とせる区切りの上では面が出て、ハーネスの上では出ない
     const 相手 = 行(組, 'col-harness-a')
     const from = await 中心(相手)
