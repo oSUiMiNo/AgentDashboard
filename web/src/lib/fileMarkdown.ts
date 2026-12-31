@@ -294,10 +294,22 @@ export class AdjacentMarkdownCheck {
     return this.reads.set(key, { meanings: meaningsOf(tree.children), definitions: ownDefinitions(tree), metadata, whole })
   }
 
-  private walk(pieces: MarkdownPieces): 'same' | 'different' | 'whole' {
+  /** 空き時間に少しずつ読んで覚える。`until`（`performance.now()` の時刻）までに済めば true */
+  warm(pieces: MarkdownPieces, until: number): boolean {
+    return this.walk(pieces, until) !== 'pending'
+  }
+
+  private walk(pieces: MarkdownPieces): 'same' | 'different' | 'whole'
+  private walk(pieces: MarkdownPieces, until: number): 'same' | 'different' | 'whole' | 'pending'
+  private walk(pieces: MarkdownPieces, until = Infinity): 'same' | 'different' | 'whole' | 'pending' {
     const { chunks } = pieces
     if (chunks.length === 0) return 'whole'
-    const reads = chunks.map((chunk, index) => this.readChunk(chunk, index === 0))
+    const late = () => until !== Infinity && performance.now() > until
+    const reads: ChunkRead[] = []
+    for (const [index, chunk] of chunks.entries()) {
+      if (late()) return 'pending'
+      reads.push(this.readChunk(chunk, index === 0))
+    }
     if (reads.some((one) => one.whole)) return 'whole'
     const known = [...new Set(reads.flatMap((one) => one.definitions))].sort()
     const names = known.join('\0')
@@ -324,6 +336,7 @@ export class AdjacentMarkdownCheck {
       // 同じ字の並びでも、ブロックの区切りが違えば比べる相手が違う
       const key = `${from === 0 ? 1 : 0}:${chunks[index]!.length}:${chunks[next]!.length}:${names}\0\0${window}`
       if (this.passed.get(key)) continue
+      if (late()) return 'pending'
       const children = read(window, from === 0, known).children
       if (reachesFar(children as MarkdownNode[], true)) return 'whole'
       const actual = meaningsOf(children)
@@ -385,13 +398,33 @@ export class MarkdownSource {
     return `${this.tag}-${++this.sequence}`
   }
 
-  createDoc(parse: Parse, serialize: MarkdownSerializer, schema: Schema): ProseNode {
+  /**
+   * `before` は、いま出している文書。原文が同じブロックはその節をそのまま使い、画面の部品も
+   * 作り直させない（原文の面で1か所だけ直して戻った時に、全部を描き直すと数秒かかる）。
+   */
+  createDoc(
+    parse: Parse,
+    serialize: MarkdownSerializer,
+    schema: Schema,
+    before?: { book: MarkdownSource, doc: ProseNode },
+  ): ProseNode {
+    const kept = before?.book.keptNodes(before.doc, serialize, this.references) ?? new Map<string, ProseNode[]>()
     this.originals = new Map()
     this.chunks = new WeakMap()
     this.compared = new WeakMap()
-    this.adjacent = new AdjacentMarkdownCheck()
+    this.adjacent = before?.book.adjacent ?? new AdjacentMarkdownCheck()
     this.latest = null
     const nodes = this.slices.map((slice, index) => {
+      const same = kept.get(slice.raw)
+      const at = same?.findIndex((one) => one.type.name === 'markdown_source'
+        ? one.attrs.kind === slice.type && one.attrs.pinned === slice.pinned && one.attrs.spacer === slice.spacer
+        : !slice.protected) ?? -1
+      if (at >= 0) {
+        const node = same!.splice(at, 1)[0]!
+        slice.id = node.attrs.sourceId as string
+        this.originals.set(slice.id, { slice, node, index })
+        return node
+      }
       let node: ProseNode | null = null
       if (!slice.protected) {
         try {
@@ -399,8 +432,8 @@ export class MarkdownSource {
           if (parsed.childCount === 1) {
             const candidate = parsed.firstChild!
             const output = serialize(schema.topNodeType.create(null, candidate))
-            const inputTree = parseFileMarkdown(slice.raw)
-            if (sameMeaning(inputTree.children, parseFileMarkdown(output).children, this.refs)) node = candidate
+            if (output.replace(/\r?\n$/, '') === slice.raw ||
+              sameMeaning(parseFileMarkdown(slice.raw).children, parseFileMarkdown(output).children, this.refs)) node = candidate
           }
         } catch {
           node = null
@@ -420,6 +453,34 @@ export class MarkdownSource {
     this.initialNodes = nodes
     this.initialDoc = schema.topNodeType.create(null, nodes.length ? nodes : schema.nodes.paragraph!.create())
     return this.initialDoc
+  }
+
+  /** 原文ごとに、使い回せる節。参照の定義が変わると同じ原文でも読み方が変わるので、その時は使わない */
+  private keptNodes(doc: ProseNode, serializer: MarkdownSerializer, references: string): Map<string, ProseNode[]> {
+    const kept = new Map<string, ProseNode[]>()
+    if (this.initialDoc === null || references !== this.references) return kept
+    const ids = new Set<string>()
+    for (const node of this.documentNodes(doc)) {
+      const id = node.attrs.sourceId as string | null
+      if (!id || ids.has(id)) continue
+      ids.add(id)
+      const raw = this.chunk(node, doc, serializer)
+      const list = kept.get(raw)
+      if (list) list.push(node)
+      else kept.set(raw, [node])
+    }
+    return kept
+  }
+
+  /** 開いた文書の確かめを、空き時間に先に済ませる。済めば true。しないと最初の1打だけ全部を読む */
+  warm(until: number): boolean {
+    if (this.initialDoc === null || this.slices.length === 0) return true
+    return this.adjacent.warm({
+      prefix: this.prefix,
+      chunks: this.slices.map((slice) => slice.raw),
+      gaps: this.slices.slice(0, -1).map((slice) => slice.gap),
+      suffix: this.suffix,
+    }, until)
   }
 
   isPinned(id: string): boolean {

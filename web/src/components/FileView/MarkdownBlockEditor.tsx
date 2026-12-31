@@ -26,11 +26,13 @@ import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 import '@milkdown/crepe/theme/frame-dark.css'
 import { enhanceEditorControls } from './markdown/accessibility'
+import { hideFromReactSelection } from './markdown/reactSelection'
 import './markdown/editor.css'
 import { useKeptEffect } from '@/lib/pjtTabScope'
 
 export type MarkdownEditorHandle = {
-  flush: () => boolean
+  /** `whole` は保存の前に渡す。全体を読み直して確かめる */
+  flush: (whole?: boolean) => boolean
   isComposing: () => boolean
   focus: () => void
 }
@@ -76,15 +78,20 @@ export default function MarkdownBlockEditor(props: Props) {
   const deferred = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function refreshControls(view: EditorView) {
-    setHistoryDepth({ undo: undoDepth(view.state), redo: redoDepth(view.state) })
+    const undo = undoDepth(view.state)
+    const redo = redoDepth(view.state)
+    setHistoryDepth((now) => now.undo === undo && now.redo === redo ? now : { undo, redo })
   }
 
-  function flush() {
+  /** `whole` は保存の前だけ。全体を読み直して確かめるので、文書が長いと0.2秒ほどかかる */
+  function flush(whole = false) {
     const current = controller.current
     if (!current || !current.canFlush) return true
-    if (current.session.composing || current.view.composing || !current.session.book || !current.session.serialize) return false
+    const { book, serialize } = current.session
+    if (current.session.composing || current.view.composing || !book || !serialize) return false
     try {
-      const text = current.session.book.serialize(current.view.state.doc, current.session.serialize)
+      const doc = current.view.state.doc
+      const text = whole ? book.verify(doc, serialize) : book.serialize(doc, serialize)
       if (text !== current.session.lastValue) {
         current.session.lastValue = text
         current.session.echoes.push(text)
@@ -120,6 +127,14 @@ export default function MarkdownBlockEditor(props: Props) {
       },
       onError: (message) => { if (alive) setError(message) },
     }
+    let warming: ReturnType<typeof setTimeout> | undefined
+    const warm = (book: MarkdownSource) => {
+      clearTimeout(warming)
+      const step = () => {
+        if (alive && session.book === book && !book.warm(performance.now() + 6)) warming = setTimeout(step, 12)
+      }
+      warming = setTimeout(step, 100)
+    }
     const search = markdownSearch()
     const searchApiRef = latest.current.searchApiRef
     const searchDomRef = latest.current.searchRef
@@ -149,7 +164,8 @@ export default function MarkdownBlockEditor(props: Props) {
           root.inert = true
           try {
             const book = new MarkdownSource(source)
-            const doc = book.createDoc(parse, serialize, view.state.schema)
+            const doc = book.createDoc(parse, serialize, view.state.schema,
+              session.book ? { book: session.book, doc: view.state.doc } : undefined)
             session.book = book
             session.lastValue = source
             session.echoes = []
@@ -164,6 +180,7 @@ export default function MarkdownBlockEditor(props: Props) {
             root.inert = false
             setError(null)
             setReady(true)
+            warm(book)
             return true
           } catch (failure) {
             setReady(false)
@@ -171,6 +188,7 @@ export default function MarkdownBlockEditor(props: Props) {
             return false
           }
         }
+        hideFromReactSelection(view.dom)
         controller.current = { crepe, view, session, load, canFlush: false }
         load(latest.current.value)
         view.dom.setAttribute('role', 'textbox')
@@ -187,6 +205,7 @@ export default function MarkdownBlockEditor(props: Props) {
     })
     return () => {
       alive = false
+      clearTimeout(warming)
       if (searchApiRef?.current === search.adapter) searchApiRef.current = null
       removeAccessibility()
       if (deferred.current !== null) clearTimeout(deferred.current)
@@ -229,7 +248,7 @@ export default function MarkdownBlockEditor(props: Props) {
     deferred.current = setTimeout(() => {
       deferred.current = null
       pendingSave.current = false
-      if (flush()) latest.current.onSave()
+      if (flush(true)) latest.current.onSave()
     }, 0)
   }
 
@@ -245,7 +264,7 @@ export default function MarkdownBlockEditor(props: Props) {
           event.stopPropagation()
           if (readOnly) return
           if (event.nativeEvent.isComposing || controller.current?.session.composing) pendingSave.current = true
-          else if (flush()) latest.current.onSave()
+          else if (flush(true)) latest.current.onSave()
         } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
           event.preventDefault()
           command((view) => moveSelectedBlock(view, event.key === 'ArrowUp' ? -1 : 1))

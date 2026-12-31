@@ -1006,7 +1006,7 @@ export function FileView({
         pendingMarkdownSave.current = true
         return
       }
-      if (markdownEditorRef.current && !markdownEditorRef.current.flush()) return
+      if (markdownEditorRef.current && !markdownEditorRef.current.flush(true)) return
     }
     void 保存する()
   }
