@@ -546,4 +546,13 @@ describe('開いた後の先読み', () => {
     expect(turns).toBeLessThan(2000)
     expect(longest).toBeLessThan(200)
   })
+
+  it('持ち時間が無くても、1回で必ず1つは進む', () => {
+    const chunks = Array.from({ length: 20 }, (_, n) => `[例${n}] の段落`)
+    const pieces = { prefix: '', chunks: [...chunks, '[例1]: https://example.com'], gaps: chunks.map(() => '\n\n'), suffix: '\n' }
+    const check = new AdjacentMarkdownCheck()
+    let turns = 0
+    while (turns < 200 && !check.warm(pieces, 0)) turns += 1
+    expect(turns).toBeLessThan(200)
+  })
 })

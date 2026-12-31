@@ -2328,8 +2328,9 @@ tests       = [
   { file = "web/src/lib/fileMarkdown.test.ts", name = "長い文書に1字足しても、読むのは文書の長さの1割に満たない" },
   { file = "web/src/lib/fileMarkdown.test.ts", name = "済ませておくと、最初の1打で読むのは変わった所だけになる" },
   { file = "web/src/lib/fileMarkdown.test.ts", name = "参照の定義が多い文書でも、1回の先読みは決めた時間で手を止め、いつかは終わる" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "持ち時間が無くても、1回で必ず1つは進む" },
 ]
-breaks_when = "fileMarkdown.ts の確かめを文書の全体へ戻すと読んだ字数で落ち、先読みの「1つ読むまでは手を止めない」を外すと、定義600件の文書で終わらずに落ちる"
+breaks_when = "fileMarkdown.ts の確かめを文書の全体へ戻すと読んだ字数で落ち、先読みの「1つ読むまでは手を止めない」を外すと、持ち時間なしの試験が200回で終わらずに落ちる"
 verified    = true
 
 [[entry]]
