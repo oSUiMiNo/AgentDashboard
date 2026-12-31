@@ -3,9 +3,40 @@ import type { Root, RootContent } from 'mdast'
 import remarkFrontmatter from 'remark-frontmatter'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
-import { unified } from 'unified'
+import { unified, type Data, type Processor } from 'unified'
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ['yaml', 'toml'])
+/** 読んでいる文の外に定義がある参照の名前。`read` の間だけ入る */
+let knownIdentifiers: readonly string[] = []
+
+/*
+  参照のリンクは、定義が同じ文の中に無いと普通の字に読まれる。定義の行を足して読むと
+  閉じていない囲みの中身まで変わるので、読み取り器が持つ「定義済みの名前」へ直に渡す
+*/
+function remarkKnownDefinitions(this: Processor) {
+  const data: Data = this.data()
+  const extension: NonNullable<Data['micromarkExtensions']>[number] = {
+    text: {
+      // `]` でリンクかどうかが決まる直前に割り込み、自分は何も読まずに次へ回す
+      93: {
+        name: 'knownDefinitions',
+        tokenize(_effects, _ok, nok) {
+          for (const identifier of knownIdentifiers) {
+            if (!this.parser.defined.includes(identifier)) this.parser.defined.push(identifier)
+          }
+          return nok
+        },
+      },
+    },
+  }
+  data.micromarkExtensions = [...data.micromarkExtensions ?? [], extension]
+}
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ['yaml', 'toml']).use(remarkKnownDefinitions)
+// 文書の途中を読む時の読み取り器。前付け情報は先頭にしか無いので、`---` で始まる途中の部分を前付けと読ませない
+const bodyParser = unified().use(remarkParse).use(remarkGfm).use(remarkKnownDefinitions)
+
+/** 読み取り器に渡した字数。1打の読み直しが文書の長さに比例していないことを、試験がここで見る */
+export const markdownReadMeter = { characters: 0 }
 const supportedNodes = new Set([
   'root', 'paragraph', 'heading', 'blockquote', 'list', 'listItem', 'thematicBreak',
   'code', 'text', 'emphasis', 'strong', 'delete', 'inlineCode', 'break', 'link',
@@ -48,8 +79,18 @@ export class MarkdownIntegrityError extends Error {
   }
 }
 
+function read(source: string, head: boolean, known: readonly string[] = []): Root {
+  markdownReadMeter.characters += source.length
+  knownIdentifiers = known
+  try {
+    return (head ? markdownParser : bodyParser).parse(source)
+  } finally {
+    knownIdentifiers = []
+  }
+}
+
 export function parseFileMarkdown(source: string): Root {
-  return markdownParser.parse(source)
+  return read(source, true)
 }
 
 export function safeMarkdownUrl(value: string): boolean {
@@ -122,6 +163,178 @@ function sameSourceNode(left: ProseNode, right: ProseNode): boolean {
   return true
 }
 
+/** ブロックごとの原文と、その間の空き。`gaps` は `chunks` より1つ少ない */
+export type MarkdownPieces = {
+  prefix: string
+  chunks: string[]
+  gaps: string[]
+  suffix: string
+}
+
+export function joinMarkdownPieces({ prefix, chunks, gaps, suffix }: MarkdownPieces) {
+  let output = prefix
+  const starts: number[] = []
+  const ends: number[] = []
+  chunks.forEach((chunk, index) => {
+    if (index > 0) output += gaps[index - 1]
+    starts.push(output.length)
+    output += chunk
+    ends.push(output.length)
+  })
+  return { output: output + suffix, starts, ends }
+}
+
+/** 一番上の階層の定義の名前を、読み取り器が照らし合わせる形（大文字）で返す */
+function ownDefinitions(tree: Root): string[] {
+  return tree.children.flatMap((node) => (node.type === 'definition' ? [node.identifier.toUpperCase()] : []))
+}
+
+/** 書き出した全文を読んだ構造が、ブロックごとに読んだ構造を並べた物と同じか。全部を読むので遅い */
+export function verifyMarkdownPieces(pieces: MarkdownPieces): boolean {
+  const { chunks } = pieces
+  const result = parseFileMarkdown(joinMarkdownPieces(pieces).output)
+  const alone = chunks.map((chunk) => parseFileMarkdown(chunk))
+  const known = alone.flatMap(ownDefinitions)
+  const expected = chunks.flatMap((chunk, index) =>
+    (known.length === 0 ? alone[index]! : read(chunk, true, known)).children)
+  return sameMeaning(expected, result.children, definitions(result))
+}
+
+/** 離れた所どうしで効く記法。隣どうしだけを見ても分からないので、全体を読む側へ回す */
+function reachesFar(nodes: MarkdownNode[], top: boolean): boolean {
+  return nodes.some((node) => node.type === 'footnoteDefinition' || node.type === 'footnoteReference' ||
+    (!top && node.type === 'definition') || reachesFar(node.children ?? [], false))
+}
+
+/** 直近の3回で使った物だけを覚える。元に戻す・やり直すで行き来する分は残り、古い物は溜まらない */
+class Recent<V> {
+  private past: Map<string, V>[] = []
+  private current = new Map<string, V>()
+
+  get(key: string): V | undefined {
+    let value = this.current.get(key)
+    if (value !== undefined) return value
+    for (const map of this.past) {
+      value = map.get(key)
+      if (value !== undefined) {
+        this.current.set(key, value)
+        return value
+      }
+    }
+    return undefined
+  }
+
+  set(key: string, value: V): V {
+    this.current.set(key, value)
+    return value
+  }
+
+  turn(keep: boolean): void {
+    if (keep) this.past = [this.current, ...this.past].slice(0, 2)
+    this.current = new Map()
+  }
+}
+
+// 窓の後ろに足す段落。読み取り器は、後ろに何も無い時と在る時で、箇条書きの直後の HTML の入る先を変える
+const FOLLOWER = 'z'
+const followerMeaning = meaningsOf(bodyParser.parse(FOLLOWER).children)[0]!
+
+function meaningsOf(nodes: RootContent[]): string[] {
+  // 通す・断るの比べでは参照を解かない。両側とも同じ参照のままなら、同じかどうかは変わらない
+  return nodes.map((node) => JSON.stringify(semantic(node as MarkdownNode, new Map())))
+}
+
+type ChunkRead = {
+  meanings: string[]
+  definitions: string[]
+  metadata: boolean
+  whole: boolean
+}
+
+/**
+ * `verifyMarkdownPieces` と同じ答えを、変わったブロックとその隣だけを読んで出す。
+ * 一番上の階層のブロックは次のブロックが始まると閉じるので、隣どうしをつないで読んだ結果が
+ * 1つずつ読んだ結果を並べた物と同じなら、全体でも同じになる。
+ */
+export class AdjacentMarkdownCheck {
+  private readonly reads = new Recent<ChunkRead>()
+  private readonly structures = new Recent<string[]>()
+  private readonly passed = new Recent<true>()
+
+  /** `whole` は、隣どうしでは決められず全体を読む必要がある形 */
+  compare(pieces: MarkdownPieces): 'same' | 'different' | 'whole' {
+    let done = false
+    try {
+      const answer = this.walk(pieces)
+      done = answer === 'same'
+      return answer
+    } finally {
+      this.reads.turn(done)
+      this.structures.turn(done)
+      this.passed.turn(done)
+    }
+  }
+
+  /** 通すのは隣どうしの答えで足りる。断る前は全体を読んで確かめる（通る編集を断らない） */
+  check(pieces: MarkdownPieces): boolean {
+    return this.compare(pieces) === 'same' || verifyMarkdownPieces(pieces)
+  }
+
+  private readChunk(chunk: string, head: boolean): ChunkRead {
+    const key = `${head ? 1 : 0}${chunk}`
+    const known = this.reads.get(key)
+    if (known) return known
+    const tree = read(chunk, head)
+    const metadata = tree.children[0]?.type === 'yaml' || (tree.children[0]?.type as string) === 'toml'
+    let whole = tree.children.length === 0 || reachesFar(tree.children as MarkdownNode[], true)
+    // 全体を読む側は途中のブロックも前付けありで読むので、2つの読み方が割れる形はそちらに合わせる
+    if (!whole && !head && /^\s*(?:---|\+\+\+)/.test(chunk)) {
+      whole = !sameMeaning(tree.children, read(chunk, true).children, new Map())
+    }
+    return this.reads.set(key, { meanings: meaningsOf(tree.children), definitions: ownDefinitions(tree), metadata, whole })
+  }
+
+  private walk(pieces: MarkdownPieces): 'same' | 'different' | 'whole' {
+    const { chunks } = pieces
+    if (chunks.length === 0) return 'whole'
+    const reads = chunks.map((chunk, index) => this.readChunk(chunk, index === 0))
+    if (reads.some((one) => one.whole)) return 'whole'
+    const known = [...new Set(reads.flatMap((one) => one.definitions))].sort()
+    const names = known.join('\0')
+    const { output, starts, ends } = joinMarkdownPieces(pieces)
+    // 前付け情報でない `---` で始まる文書は、全体で読むと後ろの箇条書きや引用まで段落になる
+    if (!reads[0]!.metadata && /^\uFEFF?(?:---|\+\+\+)/.test(output)) return 'whole'
+    const expected = chunks.map((chunk, index) => {
+      // 参照の名前が効くのは `]` を持つ塊だけ。ほかは1回目に読んだ構造がそのまま使える
+      if (known.length === 0 || !chunk.includes(']')) return reads[index]!.meanings
+      const head = index === 0
+      const key = `${head ? 1 : 0}${names}\0\0${chunk}`
+      return this.structures.get(key) ?? this.structures.set(key, meaningsOf(read(chunk, head, known).children))
+    })
+    const last = chunks.length - 1
+    for (let index = 0; index === 0 || index < last; index++) {
+      const next = Math.min(index + 1, last)
+      let from = 0
+      if (index > 0) {
+        const gap = output.slice(ends[index - 1], starts[index])
+        from = ends[index - 1]! + Math.max(gap.lastIndexOf('\n'), gap.lastIndexOf('\r')) + 1
+      }
+      const followed = next !== last
+      const window = followed ? `${output.slice(from, ends[next])}\n\n${FOLLOWER}` : output.slice(from)
+      // 同じ字の並びでも、ブロックの区切りが違えば比べる相手が違う
+      const key = `${from === 0 ? 1 : 0}:${chunks[index]!.length}:${chunks[next]!.length}:${names}\0\0${window}`
+      if (this.passed.get(key)) continue
+      const children = read(window, from === 0, known).children
+      if (reachesFar(children as MarkdownNode[], true)) return 'whole'
+      const actual = meaningsOf(children)
+      const wanted = [...expected[index]!, ...(next === index ? [] : expected[next]!), ...(followed ? [followerMeaning] : [])]
+      if (actual.length !== wanted.length || actual.some((value, at) => value !== wanted[at])) return 'different'
+      this.passed.set(key, true)
+    }
+    return 'same'
+  }
+}
+
 let bookSequence = 0
 
 export class MarkdownSource {
@@ -137,7 +350,10 @@ export class MarkdownSource {
   private originals = new Map<string, Original>()
   private initialNodes: ProseNode[] = []
   private initialDoc: ProseNode | null = null
-  private serialized = new WeakMap<ProseNode, string>()
+  private chunks = new WeakMap<ProseNode, string>()
+  private compared = new WeakMap<ProseNode, { against: ProseNode, same: boolean }>()
+  private adjacent = new AdjacentMarkdownCheck()
+  private latest: { doc: ProseNode, output: string } | { doc: ProseNode, failure: unknown } | null = null
 
   constructor(source: string) {
     this.source = source
@@ -171,7 +387,10 @@ export class MarkdownSource {
 
   createDoc(parse: Parse, serialize: MarkdownSerializer, schema: Schema): ProseNode {
     this.originals = new Map()
-    this.serialized = new WeakMap()
+    this.chunks = new WeakMap()
+    this.compared = new WeakMap()
+    this.adjacent = new AdjacentMarkdownCheck()
+    this.latest = null
     const nodes = this.slices.map((slice, index) => {
       let node: ProseNode | null = null
       if (!slice.protected) {
@@ -218,42 +437,79 @@ export class MarkdownSource {
   }
 
   serialize(doc: ProseNode, serializer: MarkdownSerializer): string {
+    // 1打ごとに、通すかの判定と親への知らせで2回呼ばれる
+    const latest = this.latest
+    if (latest?.doc === doc) {
+      if ('failure' in latest) throw latest.failure
+      return latest.output
+    }
+    try {
+      const output = this.write(doc, serializer, (pieces) => this.adjacent.check(pieces))
+      this.latest = { doc, output }
+      return output
+    } catch (failure) {
+      this.latest = { doc, failure }
+      throw failure
+    }
+  }
+
+  /** `serialize` と同じ答えを、全体を読み直して確かめて出す。保存や原文への切り替えの前の守り */
+  verify(doc: ProseNode, serializer: MarkdownSerializer): string {
+    return this.write(doc, serializer, verifyMarkdownPieces)
+  }
+
+  private unchangedAt(node: ProseNode, index: number): boolean {
+    const against = this.initialNodes[index]!
+    if (node === against) return true
+    const known = this.compared.get(node)
+    if (known?.against === against) return known.same
+    const same = sameSourceNode(node, against)
+    this.compared.set(node, { against, same })
+    return same
+  }
+
+  private chunk(node: ProseNode, doc: ProseNode, serializer: MarkdownSerializer): string {
+    const known = this.chunks.get(node)
+    if (known !== undefined) return known
+    const original = this.originals.get(node.attrs.sourceId as string)
+    let chunk: string
+    if (original && sameSourceNode(node, original.node)) chunk = original.slice.raw
+    else if (node.type.name === 'markdown_source') chunk = node.attrs.raw as string
+    else {
+      const output = node.type.name === 'paragraph' && node.content.size === 0
+        ? '<br />'
+        : serializer(doc.type.create(null, node)).replace(/\r?\n$/, '')
+      chunk = output.replace(/\r\n?/g, '\n').replace(/\n/g, this.newline)
+    }
+    this.chunks.set(node, chunk)
+    return chunk
+  }
+
+  private write(doc: ProseNode, serializer: MarkdownSerializer, check: (pieces: MarkdownPieces) => boolean): string {
     if (this.initialDoc === null) throw new MarkdownIntegrityError('エディタを準備しています。')
     const nodes = this.documentNodes(doc)
-    if (nodes.length === this.initialNodes.length && nodes.every((node, index) => sameSourceNode(node, this.initialNodes[index]!))) {
+    if (nodes.length === this.initialNodes.length && nodes.every((node, index) => this.unchangedAt(node, index))) {
       return this.source
     }
     if (nodes.length === 0) return ''
     const chunks = nodes.map((node, index) => {
-      const original = this.originals.get(node.attrs.sourceId as string)
-      if (original?.slice.pinned && index !== 0) throw new MarkdownIntegrityError('前付け情報は文書の先頭に置いてください。')
-      if (original && sameSourceNode(node, original.node)) return original.slice.raw
-      if (node.type.name === 'markdown_source') return node.attrs.raw as string
-      const cached = this.serialized.get(node)
-      if (cached !== undefined) return cached
-      const output = node.type.name === 'paragraph' && node.content.size === 0
-        ? '<br />'
-        : serializer(doc.type.create(null, node)).replace(/\r?\n$/, '')
-      const normalized = output.replace(/\r\n?/g, '\n').replace(/\n/g, this.newline)
-      this.serialized.set(node, normalized)
-      return normalized
-    })
-    let output = this.prefix
-    if (this.initialNodes.length === 0 && /[\t ]$/.test(output)) output += this.newline
-    for (let index = 0; index < nodes.length; index++) {
-      if (index > 0) {
-        const previous = this.originals.get(nodes[index - 1]!.attrs.sourceId as string)
-        const current = this.originals.get(nodes[index]!.attrs.sourceId as string)
-        output += previous && current && current.index === previous.index + 1
-          ? previous.slice.gap
-          : `${this.newline}${this.newline}`
+      if (index !== 0 && this.originals.get(node.attrs.sourceId as string)?.slice.pinned) {
+        throw new MarkdownIntegrityError('前付け情報は文書の先頭に置いてください。')
       }
-      output += chunks[index]
+      return this.chunk(node, doc, serializer)
+    })
+    let prefix = this.prefix
+    if (this.initialNodes.length === 0 && /[\t ]$/.test(prefix)) prefix += this.newline
+    const gaps: string[] = []
+    for (let index = 1; index < nodes.length; index++) {
+      const previous = this.originals.get(nodes[index - 1]!.attrs.sourceId as string)
+      const current = this.originals.get(nodes[index]!.attrs.sourceId as string)
+      gaps.push(previous && current && current.index === previous.index + 1
+        ? previous.slice.gap
+        : `${this.newline}${this.newline}`)
     }
-    output += this.suffix
-    const resultTree = parseFileMarkdown(output)
-    const expected = chunks.flatMap((chunk) => parseFileMarkdown(chunk).children)
-    if (!sameMeaning(expected, resultTree.children, definitions(resultTree))) throw new MarkdownIntegrityError()
-    return output
+    const pieces = { prefix, chunks, gaps, suffix: this.suffix }
+    if (!check(pieces)) throw new MarkdownIntegrityError()
+    return joinMarkdownPieces(pieces).output
   }
 }

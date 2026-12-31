@@ -140,17 +140,43 @@ function topNodes(doc: ProseNode): ProseNode[] {
   return nodes
 }
 
+/*
+  位置が何番目のブロックの所かを返す。`doc.resolve` は呼ぶたびに先頭から探すので、
+  全部のブロックに使うと、長い文書でブロック数の2乗の手間になる
+*/
+function blockIndexOf(doc: ProseNode): (position: number) => number {
+  const ends: number[] = []
+  doc.forEach((node, offset) => ends.push(offset + node.nodeSize))
+  return (position) => {
+    let low = 0
+    let high = ends.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ends[middle]! <= position) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+}
+
+function unsafeUrl(node: ProseNode): boolean {
+  if (typeof node.attrs.src === 'string' && !safeMarkdownUrl(node.attrs.src)) return true
+  if (node.marks.some((mark) => mark.type.name === 'link' && !safeMarkdownUrl(String(mark.attrs.href ?? '')))) return true
+  return node.content.content.some(unsafeUrl)
+}
+
 export function sourceIdentityPlugin(session: SourceSession) {
+  // 確かめ済みの塊は中身が変わらないので、打鍵のたびに全体を見直さない
+  const safeBlocks = new WeakSet<ProseNode>()
   return $prose((ctx) => new Plugin({
     key: new PluginKey('markdown-source-identity'),
     filterTransaction: (transaction) => {
       if (!transaction.docChanged || session.book === null) return true
-      let safe = true
-      transaction.doc.descendants((node) => {
-        if (typeof node.attrs.src === 'string' && !safeMarkdownUrl(node.attrs.src)) safe = false
-        for (const mark of node.marks) {
-          if (mark.type.name === 'link' && !safeMarkdownUrl(String(mark.attrs.href ?? ''))) safe = false
-        }
+      const safe = transaction.doc.content.content.every((node) => {
+        if (safeBlocks.has(node)) return true
+        if (unsafeUrl(node)) return false
+        safeBlocks.add(node)
+        return true
       })
       if (!safe) {
         session.onError('この種類のURLは使えません。httpsのURLや相対パスを指定してください。')
@@ -172,11 +198,12 @@ export function sourceIdentityPlugin(session: SourceSession) {
       const mapping = new Mapping()
       for (const transaction of transactions) mapping.appendMapping(transaction.mapping)
       const origins = new Map<number, string>()
+      const indexOf = blockIndexOf(next.doc)
       old.doc.forEach((node, offset) => {
         const mapped = mapping.mapResult(offset, 1)
         const id = node.attrs.sourceId as string | null
         if (!id || mapped.deletedAcross) return
-        const index = next.doc.resolve(Math.min(mapped.pos, next.doc.content.size)).index(0)
+        const index = indexOf(mapped.pos)
         if (!origins.has(index)) origins.set(index, id)
       })
       const seen = new Set<string>()
