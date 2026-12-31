@@ -20,7 +20,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { CardId, Node, NodeId, QueuedImage, SessionStatus, TreeNode } from '@/lib/protocol'
+import { isMoving, type CardId, type Node, type NodeId, type QueuedImage, type SessionStatus, type TreeNode } from '@/lib/protocol'
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
@@ -1837,7 +1837,6 @@ export function useSubagentNeedsDetail(cardId: CardId, nodeId: NodeId | null): b
   )
 }
 
-const MOVING: ReadonlySet<SessionStatus['kind']> = new Set(['working', 'waiting_subagents'])
 const ASKING: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode'])
 
 function subagentAround(cardId: CardId, item: TreeNode): NodeId | null {
@@ -1859,10 +1858,10 @@ function isRunningNow(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'
   const item = cards.get(cardId)?.byId.get(nodeId)
   if (!item || kind === undefined || kind === 'waiting_permission' || kind === 'ended') return false
   const running = (id: NodeId) => subagentsOf(ownerCardOf(cardId)).some((entry) => entry.id === id && entry.running)
-  if (item.node.kind === 'subagent') return MOVING.has(kind) && running(item.id)
+  if (item.node.kind === 'subagent') return isMoving(kind) && running(item.id)
   if (item.node.kind !== 'tool_call' || item.node.status !== 'pending' || ASKING.has(item.node.name)) return false
   const around = subagentAround(cardId, item)
-  return around === null ? MOVING.has(kind) : running(around)
+  return around === null ? isMoving(kind) : running(around)
 }
 
 function runsWithin(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] | undefined): boolean {

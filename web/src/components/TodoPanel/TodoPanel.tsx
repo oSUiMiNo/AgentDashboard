@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RunningRing } from '@/components/ui/RunningRing'
-import type { CardId } from '@/lib/protocol'
+import { isMoving, type CardId } from '@/lib/protocol'
 import { currentLabel, type TodoStatus } from '@/lib/todos'
 import { useSessionCard } from '@/stores/sessions'
 import { useTodos } from '@/stores/transcript'
@@ -19,8 +19,7 @@ const STATUS_DOT: Record<TodoStatus, string> = {
 
 export function TodoPanel({ cardId }: { cardId: CardId }) {
   const todos = useTodos(cardId)
-  const status = useSessionCard(cardId)?.status.kind
-  const moving = status === 'working' || status === 'waiting_subagents'
+  const moving = isMoving(useSessionCard(cardId)?.status.kind)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 

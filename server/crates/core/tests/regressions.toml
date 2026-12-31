@@ -3478,6 +3478,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "2分を超える長いコマンドでセッションが停滞に変わったときも、「実行中」の行・「やること」の作業中・実行中の編集の行の回る輪が消えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.working.test.tsx", name = "長いコマンドの途中で停滞に変わっても、輪は消えない" },
+  { file = "web/src/components/TodoPanel/TodoPanel.test.tsx", name = "作業中の項目の輪は、停滞の間も付き、入力待ちでは付かない" },
+  { file = "web/src/components/ChangedFilesSheet/ChangedFilesSheet.test.tsx", name = "実行中の編集の行の輪は、停滞の間も付き、入力待ちでは付かない" },
+  { file = "web/src/lib/protocol.test.ts", name = "回る輪を出すのは、作業中・停滞・サブ待ちのときだけ" },
+]
+breaks_when = "lib/protocol.ts の isMoving から stalled を外すと4本とも落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "3区画が同時に動いているとき、または遅いフレームが続いたときは、新しく始める収納を 100ms の薄れへ落とす"
 gate        = "unit"
 tests       = [

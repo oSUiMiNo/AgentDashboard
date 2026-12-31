@@ -23,7 +23,7 @@ import {
   type FileChange,
 } from '@/lib/changedFiles'
 import { RunningRing } from '@/components/ui/RunningRing'
-import type { CardId, NodeId } from '@/lib/protocol'
+import { isMoving, type CardId, type NodeId } from '@/lib/protocol'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { useSessionCard } from '@/stores/sessions'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
@@ -102,8 +102,7 @@ function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
 
 function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls }) {
   const summary = useChangedFiles(cardId)
-  const status = useSessionCard(cardId)?.status.kind
-  const moving = status === 'working' || status === 'waiting_subagents'
+  const moving = isMoving(useSessionCard(cardId)?.status.kind)
   const items: PickItem[] = summary.files.map((file) => ({
     key: file.path,
     search: file.path,

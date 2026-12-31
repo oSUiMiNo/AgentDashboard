@@ -2005,6 +2005,28 @@ export function needsAttention(status: SessionStatus): boolean {
   )
 }
 
+/**
+ * 頼んだ仕事が、いま動いているか（回る輪を出してよいか）。
+ *
+ * 停滞も入れる。長いコマンドは2分で停滞に変わるが、端末に走っている印が無ければサーバが
+ * 入力待ちへ戻すので、停滞のまま残っているのは本当に走っている物だけ。
+ */
+export function isMoving(kind: SessionStatus['kind'] | undefined): boolean {
+  switch (kind) {
+    case 'working':
+    case 'waiting_subagents':
+    case 'stalled':
+      return true
+    case 'starting':
+    case 'waiting_permission':
+    case 'waiting_input':
+    case 'ended':
+    case 'unknown':
+    case undefined:
+      return false
+  }
+}
+
 /** 終了しているか（archive してよいか）の判定。 */
 export function isEnded(status: SessionStatus): boolean {
   return status.kind === 'ended'

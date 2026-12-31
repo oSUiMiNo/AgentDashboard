@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Node, NodeId, TreeNode } from '@/lib/protocol'
+import type { Node, NodeId, SessionMeta, TreeNode } from '@/lib/protocol'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { ChangedFilesPicker, ChangedFilesViewer } from './ChangedFilesSheet'
@@ -83,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearAllTranscripts()
+  clearSessions()
   vi.restoreAllMocks()
 })
 
@@ -119,6 +121,18 @@ describe('変更したファイルの一覧（閲覧の作り直し §4.1）', (
     expect(within(a).getByTestId('changed-file-delta')).toHaveTextContent('+2')
     expect(within(a).getByTestId('changed-file-delta')).toHaveTextContent('−1')
     expect(screen.getByTestId('changed-files-failed')).toHaveTextContent('1 件')
+  })
+
+  it('実行中の編集の行の輪は、停滞の間も付き、入力待ちでは付かない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' } } as SessionMeta])
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, [node('p1', null, { ...edit('/w/src/a.ts', []), status: 'pending', result: null } as Node, 1_000)])
+    await 一覧を開く(u)
+    const 行 = await screen.findByTestId('changed-files-pending')
+    expect(within(行).getAllByTestId('running-ring')).toHaveLength(1)
+    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' } } as SessionMeta]))
+    await waitFor(() => expect(within(行).queryByTestId('running-ring')).toBeNull())
   })
 
   it('行の名前は2行まで見せ、全文の道を title で見られる', async () => {

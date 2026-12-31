@@ -2,6 +2,7 @@ import {
   EFFORT_LEVELS,
   isEnded,
   isHookSilent,
+  isMoving,
   PERMISSION_MODES,
   permissionModeInfo,
   permissionModeLabel,
@@ -1159,6 +1160,15 @@ describe('状態から見た目を決める', () => {
     (statusAccent(status) as Record<string, string>)['--tile-dim']
   const floorOf = (status: SessionStatus) =>
     (statusAccent(status) as Record<string, string>)['--tile-floor']
+
+  it('回る輪を出すのは、作業中・停滞・サブ待ちのときだけ', () => {
+    expect(ALL.filter((status) => isMoving(status.kind)).map((status) => status.kind)).toEqual([
+      'working',
+      'stalled',
+      'waiting_subagents',
+    ])
+    expect(isMoving(undefined)).toBe(false)
+  })
 
   it('9つの姿それぞれに動きの種類が対応づいている', () => {
     // 作業中＝速く回る／停滞＝遅く回る／入力待ち＝呼吸／承認待ち＝揺れ／残りは動かさない

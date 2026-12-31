@@ -152,6 +152,18 @@ describe('実行中の物に付く、回る輪', () => {
     )
   })
 
+  it('長いコマンドの途中で停滞に変わっても、輪は消えない', async () => {
+    const 要約 = await 道具を置く({ kind: 'working' }, 'pending')
+    act(() => {
+      upsertSession(meta({ kind: 'stalled' }))
+      updateFoldStatus(CARD, { kind: 'stalled' }, 0)
+    })
+    await waitFor(() => expect(走る人()).toHaveAttribute('data-slow', 'true'))
+    expect(要約).toHaveTextContent('実行中 1件')
+    expect(要約.querySelector('.running-ring')).not.toBeNull()
+    expect(await 開いて輪を数える()).toBe(2)
+  })
+
   it('許可を待っている間と、終わった後は輪を出さない', async () => {
     const 要約 = await 道具を置く({ kind: 'waiting_permission' }, 'pending')
     expect(要約).toHaveTextContent('承認待ち 1件')

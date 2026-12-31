@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Node, TreeNode } from '@/lib/protocol'
+import type { Node, SessionMeta, TreeNode } from '@/lib/protocol'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { TodoPanel } from './TodoPanel'
 
@@ -28,6 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearAllTranscripts()
+  clearSessions()
 })
 
 describe('固定の「やること」（構造化ビュー強化 設計§4-3）', () => {
@@ -48,6 +50,16 @@ describe('固定の「やること」（構造化ビュー強化 設計§4-3）'
     await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('書いています'))
     expect(screen.getByTestId('todo-count')).toHaveTextContent('1/3 完了')
     expect(screen.queryByTestId('todo-list')).toBeNull()
+  })
+
+  it('作業中の項目の輪は、停滞の間も付き、入力待ちでは付かない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' } } as SessionMeta])
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [作る('c1', '調べる', '調べています'), call('s1', null, 'TaskUpdate', { taskId: '1', status: 'in_progress' })])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('調べています'))
+    expect(screen.getAllByTestId('running-ring')).toHaveLength(1)
+    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' } } as SessionMeta]))
+    await waitFor(() => expect(screen.queryByTestId('running-ring')).toBeNull())
   })
 
   it('完了数が変わると同じ札の進み具合が伸び、全部終わったときだけ札にもチェックが入る', async () => {
