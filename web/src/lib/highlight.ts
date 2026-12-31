@@ -68,6 +68,10 @@ type Highlighter = {
     code: string,
     options: { lang: string; theme: string; tokenizeMaxLineLength?: number; grammarState?: unknown },
   ) => unknown
+  codeToTokensBase: (
+    code: string,
+    options: { lang: string; theme: string; tokenizeMaxLineLength?: number; grammarState?: unknown },
+  ) => LineToken[][]
   getLastGrammarState: (hast: unknown) => unknown
 }
 
@@ -215,25 +219,57 @@ function placeLines(target: TokenNode[][], numbers: readonly number[], lines: re
   })
 }
 
+/** 1行の中の、同じ色で続く一片。`fontStyle` は 1=斜体 2=太字 4=下線 8=取り消し線 のビット。 */
+export interface LineToken {
+  content: string
+  color?: string
+  fontStyle?: number
+}
+
+export interface LinePainter {
+  /** 新しい全文を渡す。変わった行の色だけを捨て、ほかの行の色は残す。同じ全文なら何もしない。 */
+  update(text: string): void
+  /** 残っている行を、最大 `budget` ミリ秒だけ色付けする（1行は必ず進む）。残りが在れば `true`。 */
+  run(budget: number): boolean
+  /** その行の色。`null` はまだ。付け直していない行には、同じ配列を返す。 */
+  tokens(line: number): readonly LineToken[] | null
+  readonly lines: readonly string[]
+}
+
+interface LineState {
+  getInternalStack: (theme: string) => { equals: (other: never) => boolean } | undefined
+}
+
+interface PaintedLine {
+  tokens: LineToken[] | null
+  /** この色を付けた時の、前の行の終わりの状態 */
+  from?: LineState
+  out?: LineState
+  /** 色を付け直すか、前の行の状態が変わっていないかを確かめる必要がある */
+  check: boolean
+}
+
+function sameState(a: LineState | undefined, b: LineState | undefined): boolean {
+  if (a === b) {
+    return true
+  }
+  const left = a?.getInternalStack(THEME)
+  const right = b?.getInternalStack(THEME)
+  return left !== undefined && right !== undefined && left.equals(right as never)
+}
+
 /**
- * ファイル1枚を、行ごとのトークン列へ色付けする（`ファイルビュアにエディタ機能を追加`
- * 設計§6-3）。**エディタの色付き層が使う。**
+ * ファイル1枚を、行ごとに色付けする（`ファイルビュアにエディタ機能を追加` 設計§6-3）。
+ * **エディタの色付き層が使う。**
  *
- * # ハイライタは作り直さない
+ * 行ごとに「その行の終わりの文法の状態」を覚えておき、打たれた行から付け直す。終わりの
+ * 状態が前と同じになった所で止まるので、1打の付け直しはふつう1行で済む。全部を
+ * 付け直すと、長いファイルでは打鍵の間に終わらない。
  *
- * [`ensureHighlighter`] を通すので、**差分の色付けと同じ1つを使い回す**。ここで
- * `createHighlighterCore` を呼ぶと**2つ目が立ち**、「1度だけ作って使い回す」という
- * このモジュールの意図が黙って壊れる。
- *
- * # 末尾に1行足して返す理由
- *
- * 色付き層は打つ層（`textarea`）に重ねる。`textarea` は**末尾の改行のぶんも1行と
- * して数える**が、色付けした側は数えない——**足さないと最終行だけ縦にずれる**。
- *
- * 言語が分からない・ハイライタが用意できない・色付けに失敗した、のいずれでも
- * `null` を返す。**色が付かないだけで中身は読めるので、ここで画面を壊さない。**
+ * ハイライタは[`ensureHighlighter`]の1つを差分の色付けと使い回す。
+ * 言語が分からない・用意できない時は `null`。
  */
-export async function tokenizeFile(text: string, filePath: string): Promise<TokenNode[][] | null> {
+export async function createLinePainter(filePath: string): Promise<LinePainter | null> {
   const lang = languageOf(filePath)
   if (!lang) {
     return null
@@ -242,14 +278,87 @@ export async function tokenizeFile(text: string, filePath: string): Promise<Toke
   if (!shiki) {
     return null
   }
-  try {
-    const lines = linesOf(shiki.codeToHast(text, { lang, theme: THEME }))
-    // **末尾の改行を補う**（設計§6-1 の条件4）
-    if (text.endsWith('\n')) {
-      lines.push([])
+
+  let text: string | null = null
+  let lines: string[] = []
+  let rows: PaintedLine[] = []
+  /** これより前の行は、確かめる必要がない */
+  let first = 0
+
+  function paint(row: PaintedLine, line: string, before: LineState | undefined): void {
+    // CRLF の `\r` は色付けにも画面にも渡さない
+    const code = line.endsWith('\r') ? line.slice(0, -1) : line
+    row.from = before
+    try {
+      const tokens = shiki!.codeToTokensBase(code, {
+        lang: lang!,
+        theme: THEME,
+        tokenizeMaxLineLength: MAX_LINE_CHARS,
+        grammarState: before,
+      })
+      row.tokens = (tokens[0] ?? []).map(({ content, color, fontStyle }) => ({ content, color, fontStyle }))
+      row.out = shiki!.getLastGrammarState(tokens) as LineState | undefined
+    } catch {
+      row.tokens = [{ content: code }]
+      row.out = before
     }
-    return lines
-  } catch {
-    return null
+  }
+
+  return {
+    get lines() {
+      return lines
+    },
+    tokens: (line) => rows[line]?.tokens ?? null,
+    update(next) {
+      if (next === text) {
+        return
+      }
+      text = next
+      const now = next.split('\n')
+      const limit = Math.min(lines.length, now.length)
+      let head = 0
+      while (head < limit && lines[head] === now[head]) {
+        head += 1
+      }
+      let tail = 0
+      while (tail < limit - head && lines[lines.length - 1 - tail] === now[now.length - 1 - tail]) {
+        tail += 1
+      }
+      const added = Array.from({ length: now.length - head - tail }, (): PaintedLine => ({ tokens: null, check: true }))
+      // `splice` に広げて渡すと、行の多い貼り付けで引数の上限を超える
+      rows = rows.slice(0, head).concat(added, rows.slice(rows.length - tail))
+      const after = rows[head + added.length]
+      if (after) {
+        after.check = true
+      }
+      lines = now
+      first = Math.min(first, head)
+    },
+    run(budget) {
+      const until = performance.now() + budget
+      while (first < rows.length) {
+        const row = rows[first]
+        if (row.check) {
+          const before = rows[first - 1]?.out
+          row.check = false
+          if (row.tokens === null || !sameState(row.from, before)) {
+            paint(row, lines[first], before)
+            const next = rows[first + 1]
+            if (next) {
+              next.check = true
+            }
+            if (performance.now() >= until) {
+              first += 1
+              break
+            }
+          }
+        }
+        first += 1
+      }
+      while (first < rows.length && !rows[first].check) {
+        first += 1
+      }
+      return first < rows.length
+    },
   }
 }

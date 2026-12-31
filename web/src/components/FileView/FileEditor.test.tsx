@@ -1,12 +1,15 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { WRITE_DEBOUNCE_MS } from '@/lib/drafts'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FileEditor, PAINT_LIMIT } from './FileEditor'
 
-const 色付け = vi.hoisted(() => vi.fn(async () => null))
-vi.mock('@/lib/highlight', () => ({ tokenizeFile: 色付け }))
+/** 中身は本物。呼ばれたかを数え、1件だけ差し替えられるようにする */
+const 色付け = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/highlight', async (importOriginal) => {
+  const 本物 = await importOriginal<typeof import('@/lib/highlight')>()
+  色付け.mockImplementation(本物.createLinePainter)
+  return { ...本物, createLinePainter: 色付け }
+})
 
 function 出す(上書き: Partial<Parameters<typeof FileEditor>[0]> = {}) {
   const props = {
@@ -24,10 +27,6 @@ function 出す(上書き: Partial<Parameters<typeof FileEditor>[0]> = {}) {
 
 beforeEach(() => {
   色付け.mockClear()
-})
-
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('器から大きさを取る', () => {
@@ -167,43 +166,85 @@ describe('Escape の逃げ道', () => {
   })
 })
 
+function 画面(value: string) {
+  return (
+    <FileEditor value={value} onChange={vi.fn()} onSave={vi.fn()} 保存できる={false} path="/x/a.ts" ラベル="a" />
+  )
+}
+
+const 見える層 = () => document.querySelector('.file-editor-paint') as HTMLElement
+
 describe('色付け', () => {
-  it('打鍵のたびには走らない。止まってから1回だけ', () => {
-    vi.useFakeTimers()
-    const { rerender } = render(
-      <FileEditor
-        value="a"
-        onChange={vi.fn()}
-        onSave={vi.fn()}
-        保存できる={false}
-        path="/x/a.ts"
-        ラベル="a"
-      />,
-    )
-    for (const 次 of ['ab', 'abc', 'abcd']) {
-      rerender(
-        <FileEditor
-          value={次}
-          onChange={vi.fn()}
-          onSave={vi.fn()}
-          保存できる={false}
-          path="/x/a.ts"
-          ラベル="a"
-        />,
-      )
-      vi.advanceTimersByTime(WRITE_DEBOUNCE_MS - 50)
+  it('打った字は、待たずに同じ描画で見える層に出る', async () => {
+    const { rerender } = render(画面('const a = 1'))
+    await waitFor(() => expect(見える層().querySelector('span')).not.toBeNull(), { timeout: 20_000 })
+    for (const 次 of ['const a = 12', 'const a = 123']) {
+      rerender(画面(次))
+      expect(見える層().textContent).toBe(次)
+      expect(見える層().querySelectorAll('span').length).toBeGreaterThan(1)
     }
-    expect(色付け).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(WRITE_DEBOUNCE_MS)
-    expect(色付け).toHaveBeenCalledTimes(1)
   })
 
   it('大きいものは色を付けず、黙らずにそう言う', () => {
-    vi.useFakeTimers()
     出す({ value: 'あ'.repeat(PAINT_LIMIT + 1) })
-    vi.advanceTimersByTime(WRITE_DEBOUNCE_MS * 3)
     expect(色付け).not.toHaveBeenCalled()
     // **黙って色が付かないと、壊れているのと見分けが付かない**
     expect(screen.getByTestId('file-paint-heavy')).toBeInTheDocument()
+  })
+
+  it('1回で付けきれない分は裏で続け、見えている行の色が変わったら描き直す', async () => {
+    let 回数 = 0
+    const 赤 = [{ content: 'あ', color: '#ff0000' }]
+    色付け.mockResolvedValueOnce({
+      update: () => {},
+      run: () => ++回数 < 4,
+      tokens: () => (回数 < 4 ? null : 赤),
+      lines: ['あ'],
+    })
+    render(画面('あ'))
+    await waitFor(() => expect(見える層().querySelector('span')?.style.color).toBe('rgb(255, 0, 0)'))
+  })
+})
+
+describe('見えている行の前後だけを描く', () => {
+  const 全行 = Array.from({ length: 1000 }, (_, i) => `行${i + 1}`).join('\n')
+  const 番号 = () => [...document.querySelectorAll('.file-editor-gutter > div:not([style])')].map((one) => one.textContent)
+  const 本文 = () => [...見える層().querySelectorAll(':scope > div:not([style])')].map((one) => one.textContent)
+  const 上の箱 = () => (見える層().querySelector(':scope > div[style]') as HTMLElement | null)?.style.height
+
+  it('大きさが測れれば前後だけを描き、送ると範囲が動く', () => {
+    const 本物 = window.getComputedStyle.bind(window)
+    const 測り = vi.spyOn(window, 'getComputedStyle').mockImplementation((要素, 擬似) => {
+      // 指定の行送りと実際の1行の高さは少し違う。位置には実際の高さを使う
+      if (要素.classList.contains('file-editor-ruler')) return { height: '16.1875px' } as CSSStyleDeclaration
+      if (要素.classList.contains('file-editor')) return { lineHeight: '16.2px' } as CSSStyleDeclaration
+      return 本物(要素, 擬似)
+    })
+    出す({ value: 全行 })
+    // 表示領域は 600px（`test/setup.ts`）なので、1画面は 39 行
+    expect(番号()).toHaveLength(78)
+    expect(番号()[0]).toBe('1')
+    expect(上の箱()).toBeUndefined()
+
+    const 欄 = screen.getByTestId('file-editor')
+    Object.defineProperty(欄, 'scrollTop', { configurable: true, value: 500 * 16.1875 })
+    fireEvent.scroll(欄)
+    expect(番号()[0]).toBe('462')
+    expect(番号()).toContain('501')
+    expect(本文()).toEqual(番号().map((n) => `行${n}`))
+    expect(上の箱()).toBe(`${461 * 16.1875}px`)
+    expect(見える層().style.transform).toBe(`translate(0px, ${-500 * 16.1875}px)`)
+
+    // 末尾まで飛んでも、最後の行が在る
+    Object.defineProperty(欄, 'scrollTop', { configurable: true, value: 963 * 16.1875 })
+    fireEvent.scroll(欄)
+    expect(番号().at(-1)).toBe('1000')
+    測り.mockRestore()
+  })
+
+  it('大きさが測れない環境では、全部の行を描く', () => {
+    出す({ value: 全行 })
+    expect(番号()).toHaveLength(1000)
+    expect(本文()).toHaveLength(1000)
   })
 })
