@@ -360,7 +360,7 @@ export function FileView({
   const [markdownComposing, setMarkdownComposing] = useState(false)
   const [markdownRevision, setMarkdownRevision] = useState(0)
   const pendingMarkdownMode = useRef(false)
-  const pendingMarkdownSave = useRef(false)
+  const pendingMarkdownSave = useRef<{ overwrite: boolean } | null>(null)
   const 次の依頼 = useRef(0)
   const 保存の門 = useRef(new Map<string, { id: number; done: Promise<void> }>())
   /**
@@ -451,7 +451,7 @@ export function FileView({
     setMarkdownComposing(false)
     setMarkdownRevision(0)
     pendingMarkdownMode.current = false
-    pendingMarkdownSave.current = false
+    pendingMarkdownSave.current = null
     const 読込依頼 = 対象.request
     const 読込中か = () => 現在の文書か(対象) && 対象.request === 読込依頼
     const made = new Set<string>()
@@ -1000,15 +1000,15 @@ export function FileView({
     書きかけを確定する(対象)
   }, [読込世代, 現在の文書か, 書き出しを取り消す, 書きかけを確定する])
 
-  const requestSave = () => {
+  const requestSave = (overwrite = false) => {
     if (markdown && mode === 'viewer') {
       if (markdownEditorRef.current?.isComposing()) {
-        pendingMarkdownSave.current = true
+        pendingMarkdownSave.current = { overwrite }
         return
       }
       if (markdownEditorRef.current && !markdownEditorRef.current.flush(true)) return
     }
-    void 保存する()
+    void 保存する(overwrite)
   }
 
   const toggleMode = () => {
@@ -1017,7 +1017,7 @@ export function FileView({
         pendingMarkdownMode.current = true
         return
       }
-      if (markdownEditorRef.current && !markdownEditorRef.current.flush()) return
+      if (markdownEditorRef.current && !markdownEditorRef.current.flush(true)) return
     }
     setMode((now) => now === 'viewer' ? 'editor' : 'viewer')
     set切替えた(false)
@@ -1307,7 +1307,7 @@ export function FileView({
               data-tip-keys={保存中 ? undefined : 'Ctrl+S'}
               disabled={!保存できる || markdownComposing}
               className={`${モードを切り替えられる ? '' : 'ml-1.5 '}file-save`}
-              onClick={requestSave}
+              onClick={() => requestSave()}
             >
               <SaveGlyph className={保存中 ? 'animate-pulse' : undefined} />
             </Button>
@@ -1505,9 +1505,7 @@ export function FileView({
             size="xs"
             data-testid="file-overwrite"
             disabled={保存中}
-            onClick={() => {
-              void 保存する(true)
-            }}
+            onClick={() => requestSave(true)}
           >
             自分の編集で上書きする
           </Button>
@@ -1770,9 +1768,10 @@ export function FileView({
                     onCompositionChange={(busy) => {
                       setMarkdownComposing(busy)
                       if (busy) return
-                      if (pendingMarkdownSave.current) {
-                        pendingMarkdownSave.current = false
-                        requestSave()
+                      const save = pendingMarkdownSave.current
+                      if (save) {
+                        pendingMarkdownSave.current = null
+                        requestSave(save.overwrite)
                       }
                       if (pendingMarkdownMode.current) {
                         pendingMarkdownMode.current = false

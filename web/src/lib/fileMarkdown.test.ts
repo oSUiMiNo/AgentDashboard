@@ -466,7 +466,8 @@ describe('原文の面で直して戻った時', () => {
     view.dispatch(view.state.tr.insertText('先頭に足す', 7))
     const middle = text()
     const after = reload(middle.replace('最後', '最後に追記'))
-    expect(after.reused).toBe(after.loaded.childCount - 1)
+    // 作り直すのは、整形の面で直した所と、原文の面で直した所の2つ
+    expect(after.reused).toBe(after.loaded.childCount - 2)
     expect(shape(after.loaded)).toBe(shape(after.fresh))
     view.dispatch(view.state.tr.insertText('さらに', 7))
     expect(after.text()).toBe(middle.replace('先頭に足す', 'さらに先頭に足す').replace('最後', '最後に追記'))
@@ -492,6 +493,16 @@ describe('原文の面で直して戻った時', () => {
     }
   })
 
+  it.each([['見出し', 'a# X', 'heading'], ['区切り線', 'a--- X', 'hr']])('段落に残った字が、読み直すと%sになる時は、その形で開く', async (_, first, type) => {
+    const { view, text, reload } = await open(`${first}\n\nb\n`)
+    view.dispatch(view.state.tr.delete(first.length, first.length + 1))
+    view.dispatch(view.state.tr.delete(1, 2))
+    const after = reload(text().replace('b', 'c'))
+    expect(after.loaded.firstChild!.type.name).toBe(after.fresh.firstChild!.type.name)
+    expect(after.loaded.firstChild!.type.name).toBe(type)
+    expect(shape(after.loaded)).toBe(shape(after.fresh))
+  })
+
   it('参照の定義が変わった時は、同じ原文のブロックも読み直す', async () => {
     const { reload } = await open('[例][a] を見る\n\n段落\n\n[a]: https://example.com/1\n')
     const after = reload('[例][a] を見る\n\n段落\n\n[a]: https://example.com/2\n')
@@ -512,5 +523,27 @@ describe('開いた後の先読み', () => {
     expect(text()).toContain('字')
     expect(markdownReadMeter.characters).toBeGreaterThan(0)
     expect(markdownReadMeter.characters).toBeLessThan(source.length / 10)
+  })
+
+  it('参照の定義が多い文書でも、1回の先読みは決めた時間で手を止め、いつかは終わる', () => {
+    const book = new MarkdownSource(Array.from({ length: 600 }, (_, n) =>
+      `[例${n}][r${n}] を見る\n\n[r${n}]: https://example.com/${n}\n`).join('\n'))
+    const pieces = {
+      prefix: book.prefix,
+      chunks: book.slices.map((slice) => slice.raw),
+      gaps: book.slices.slice(0, -1).map((slice) => slice.gap),
+      suffix: book.suffix,
+    }
+    const check = new AdjacentMarkdownCheck()
+    let longest = 0
+    let turns = 0
+    for (let done = false; !done && turns < 2000; turns += 1) {
+      const start = performance.now()
+      done = check.warm(pieces, start + 5)
+      longest = Math.max(longest, performance.now() - start)
+    }
+    // 参照の計算をまとめて行う形だと1回で約0.5秒止まり、覚えた所を通り直すだけで時間を使い切って終わらない
+    expect(turns).toBeLessThan(2000)
+    expect(longest).toBeLessThan(200)
   })
 })

@@ -84,7 +84,7 @@ export default function MarkdownBlockEditor(props: Props) {
     setHistoryDepth((now) => now.undo === undo && now.redo === redo ? now : { undo, redo })
   }
 
-  /** `whole` は保存の前だけ。全体を読み直して確かめるので、文書が長いと0.2秒ほどかかる */
+  /** `whole` は保存と原文への切り替えの前だけ。全体を読み直して確かめるので、文書が長いと0.2秒ほどかかる */
   function flush(whole = false) {
     const current = controller.current
     if (!current || !current.canFlush) return true
@@ -328,7 +328,7 @@ export default function MarkdownBlockEditor(props: Props) {
       <div ref={mountRef} className="md-editor-mount" />
       {protectedCount > 0 && <div className="md-editor-preserved" data-file-find-skip="true">
         <span>{protectedCount}箇所の特殊な記法は、原文のまま保持しています。</span>
-        {props.onSourceRequested && <button type="button" disabled={composing} onClick={() => { if (flush()) latest.current.onSourceRequested?.() }}>ソースで編集</button>}
+        {props.onSourceRequested && <button type="button" disabled={composing} onClick={() => { if (flush(true)) latest.current.onSourceRequested?.() }}>ソースで編集</button>}
       </div>}
       {readOnly && <div className="md-editor-history" data-file-find-skip="true"><span className="md-editor-readonly">読み取り専用</span></div>}
       {!readOnly && historyDepth.undo + historyDepth.redo > 0 && <div className="md-editor-history" data-file-find-skip="true"><div className="md-editor-actions">

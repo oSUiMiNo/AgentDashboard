@@ -14,14 +14,18 @@ let knownIdentifiers: readonly string[] = []
 */
 function remarkKnownDefinitions(this: Processor) {
   const data: Data = this.data()
+  // 1回の読み取りで1度だけ渡す。`]` のたびに全部を見比べると、定義の多い文書で読み取りが何倍も遅くなる
+  const seeded = new WeakSet<object>()
   const extension: NonNullable<Data['micromarkExtensions']>[number] = {
     text: {
       // `]` でリンクかどうかが決まる直前に割り込み、自分は何も読まずに次へ回す
       93: {
         name: 'knownDefinitions',
         tokenize(_effects, _ok, nok) {
-          for (const identifier of knownIdentifiers) {
-            if (!this.parser.defined.includes(identifier)) this.parser.defined.push(identifier)
+          if (knownIdentifiers.length > 0 && !seeded.has(this.parser)) {
+            seeded.add(this.parser)
+            const defined = new Set(this.parser.defined)
+            this.parser.defined.push(...knownIdentifiers.filter((identifier) => !defined.has(identifier)))
           }
           return nok
         },
@@ -260,6 +264,9 @@ export class AdjacentMarkdownCheck {
   private readonly reads = new Recent<ChunkRead>()
   private readonly structures = new Recent<string[]>()
   private readonly passed = new Recent<true>()
+  // 参照の名前の並びの代わりに鍵へ入れる短い札。定義が多いと、並びをそのまま入れるだけで重い
+  private readonly tokens = new Recent<string>()
+  private tokenSequence = 0
 
   /** `whole` は、隣どうしでは決められず全体を読む必要がある形 */
   compare(pieces: MarkdownPieces): 'same' | 'different' | 'whole' {
@@ -269,10 +276,16 @@ export class AdjacentMarkdownCheck {
       done = answer === 'same'
       return answer
     } finally {
-      this.reads.turn(done)
-      this.structures.turn(done)
-      this.passed.turn(done)
+      this.turn(done)
     }
+  }
+
+  /** 世代を1つ進める。`keep` が偽なら、いまの回で覚えた物を残さない */
+  turn(keep: boolean): void {
+    this.reads.turn(keep)
+    this.structures.turn(keep)
+    this.passed.turn(keep)
+    this.tokens.turn(keep)
   }
 
   /** 通すのは隣どうしの答えで足りる。断る前は全体を読んで確かめる（通る編集を断らない） */
@@ -294,7 +307,7 @@ export class AdjacentMarkdownCheck {
     return this.reads.set(key, { meanings: meaningsOf(tree.children), definitions: ownDefinitions(tree), metadata, whole })
   }
 
-  /** 空き時間に少しずつ読んで覚える。`until`（`performance.now()` の時刻）までに済めば true */
+  /** 空き時間に少しずつ読んで覚える。`until`（`performance.now()` の時刻）までに済めば true。1回で必ず1つは進む */
   warm(pieces: MarkdownPieces, until: number): boolean {
     return this.walk(pieces, until) !== 'pending'
   }
@@ -304,7 +317,9 @@ export class AdjacentMarkdownCheck {
   private walk(pieces: MarkdownPieces, until = Infinity): 'same' | 'different' | 'whole' | 'pending' {
     const { chunks } = pieces
     if (chunks.length === 0) return 'whole'
-    const late = () => until !== Infinity && performance.now() > until
+    // 前の回までに覚えた所を通り直すだけで持ち時間を使い切ることがある。新しく1つ読むまでは手を止めない
+    const before = markdownReadMeter.characters
+    const late = () => until !== Infinity && markdownReadMeter.characters !== before && performance.now() > until
     const reads: ChunkRead[] = []
     for (const [index, chunk] of chunks.entries()) {
       if (late()) return 'pending'
@@ -312,17 +327,23 @@ export class AdjacentMarkdownCheck {
     }
     if (reads.some((one) => one.whole)) return 'whole'
     const known = [...new Set(reads.flatMap((one) => one.definitions))].sort()
-    const names = known.join('\0')
+    const joined = known.join('\0')
+    const names = this.tokens.get(joined) ?? this.tokens.set(joined, String(++this.tokenSequence))
     const { output, starts, ends } = joinMarkdownPieces(pieces)
     // 前付け情報でない `---` で始まる文書は、全体で読むと後ろの箇条書きや引用まで段落になる
     if (!reads[0]!.metadata && /^\uFEFF?(?:---|\+\+\+)/.test(output)) return 'whole'
-    const expected = chunks.map((chunk, index) => {
+    const expected: string[][] = []
+    for (const [index, chunk] of chunks.entries()) {
       // 参照の名前が効くのは `]` を持つ塊だけ。ほかは1回目に読んだ構造がそのまま使える
-      if (known.length === 0 || !chunk.includes(']')) return reads[index]!.meanings
+      if (known.length === 0 || !chunk.includes(']')) {
+        expected.push(reads[index]!.meanings)
+        continue
+      }
+      if (late()) return 'pending'
       const head = index === 0
       const key = `${head ? 1 : 0}${names}\0\0${chunk}`
-      return this.structures.get(key) ?? this.structures.set(key, meaningsOf(read(chunk, head, known).children))
-    })
+      expected.push(this.structures.get(key) ?? this.structures.set(key, meaningsOf(read(chunk, head, known).children)))
+    }
     const last = chunks.length - 1
     for (let index = 0; index === 0 || index < last; index++) {
       const next = Math.min(index + 1, last)
@@ -408,11 +429,12 @@ export class MarkdownSource {
     schema: Schema,
     before?: { book: MarkdownSource, doc: ProseNode },
   ): ProseNode {
-    const kept = before?.book.keptNodes(before.doc, serialize, this.references) ?? new Map<string, ProseNode[]>()
+    const kept = before?.book.keptNodes(before.doc, this.references) ?? new Map<string, ProseNode[]>()
     this.originals = new Map()
     this.chunks = new WeakMap()
     this.compared = new WeakMap()
     this.adjacent = before?.book.adjacent ?? new AdjacentMarkdownCheck()
+    this.adjacent.turn(true)
     this.latest = null
     const nodes = this.slices.map((slice, index) => {
       const same = kept.get(slice.raw)
@@ -455,16 +477,21 @@ export class MarkdownSource {
     return this.initialDoc
   }
 
-  /** 原文ごとに、使い回せる節。参照の定義が変わると同じ原文でも読み方が変わるので、その時は使わない */
-  private keptNodes(doc: ProseNode, serializer: MarkdownSerializer, references: string): Map<string, ProseNode[]> {
+  /**
+   * 原文ごとに、使い回せる節。**読み込んだ時から触っていない節だけ**を渡す。直した節は、
+   * 書き出した字が同じでも読み直すと種類が変わりうる（段落に残った `# ` は、読むと見出しになる）。
+   * 参照の定義が変わった時も、同じ原文の読み方が変わるので使わない
+   */
+  private keptNodes(doc: ProseNode, references: string): Map<string, ProseNode[]> {
     const kept = new Map<string, ProseNode[]>()
     if (this.initialDoc === null || references !== this.references) return kept
     const ids = new Set<string>()
     for (const node of this.documentNodes(doc)) {
       const id = node.attrs.sourceId as string | null
-      if (!id || ids.has(id)) continue
-      ids.add(id)
-      const raw = this.chunk(node, doc, serializer)
+      const original = id ? this.originals.get(id) : undefined
+      if (!original || ids.has(id!) || !sameSourceNode(node, original.node)) continue
+      ids.add(id!)
+      const { raw } = original.slice
       const list = kept.get(raw)
       if (list) list.push(node)
       else kept.set(raw, [node])

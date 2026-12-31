@@ -13,6 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { MemoryRouter } from "react-router";
 import { FileView } from "@/components/FileView/FileView";
 import { putEdit, readEdit, WRITE_DEBOUNCE_MS } from "@/lib/fileEdits";
+import { MarkdownSource } from "@/lib/fileMarkdown";
 import { previewUrl, rawUrl } from "@/lib/hostfs";
 import { useSettingsStore } from "@/stores/settings";
 import { fileViewFixture, settingsFixture } from "@/test/fixtures";
@@ -241,6 +242,23 @@ describe("ファイルの見せ方", () => {
 
     await userEvent.click(screen.getByTestId("file-toggle-mode"));
     expect(await screen.findByTestId("file-markdown")).toBeVisible();
+  });
+
+  it("整形した面から原文へ移る時と、競合で上書きする時は、全文を読み直して確かめる", async () => {
+    // 1打ごとの確かめは、変わった所と隣だけを読む。ファイルや原文の面へ渡す前だけは全体を見る
+    const verify = vi.spyOn(MarkdownSource.prototype, "verify");
+    putEdit("local", `${ROOT}/計画.md`, "# 計画\n\n自分の続き\n", null);
+    serve(content("# 計画\n\n本文\n"));
+    show();
+
+    await waitFor(() => expect(screen.getByTestId("file-markdown-editor")).toHaveTextContent("自分の続き"));
+    await userEvent.click(await screen.findByTestId("file-overwrite"));
+    expect(verify).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByTestId("file-toggle-mode"));
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("file-editor")).toHaveValue("# 計画\n\n自分の続き\n");
+    verify.mockRestore();
   });
 
   it("Markdown ではないファイルは、最初からエディタで出る", async () => {
