@@ -2107,7 +2107,7 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
-behavior    = "原文の面で続けて打っている間も、打った字がすぐ見える"
+behavior    = "原文の面で続けて打っているときも、打った字がすぐ見える"
 gate        = "e2e"
 tests       = [
   { file = "web/e2e/file-raw-typing.spec.ts", name = "原文の面で打った字は、すぐ色の層に出る" },
@@ -2154,6 +2154,16 @@ tests       = [
 ]
 breaks_when = "columnRows.ts が開いたタブだけを返す形へ戻すと、開いていない PJT の行が無くて落ちるはず（壊しては確かめていない）"
 verified    = false
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "整形した面から原文へ移るときと、競合で上書きするときは、全文を読み直して確かめてから渡す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/FileView/FileView.test.tsx", name = "整形した面から原文へ移る時と、競合で上書きする時は、全文を読み直して確かめる" },
+]
+breaks_when = "FileView.tsx の切り替えを flush() に、上書きを 保存する(true) の直呼びに戻すと、verify の呼ばれた回数で落ちる"
+verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
@@ -2312,12 +2322,22 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "長い Markdown を整形した面で1字打ったとき、読み直すのは変わった所とその隣だけにする"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "長い文書に1字足しても、読むのは文書の長さの1割に満たない" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "済ませておくと、最初の1打で読むのは変わった所だけになる" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "参照の定義が多い文書でも、1回の先読みは決めた時間で手を止め、いつかは終わる" },
+]
+breaks_when = "fileMarkdown.ts の確かめを文書の全体へ戻すと読んだ字数で落ち、先読みの「1つ読むまでは手を止めない」を外すと、定義600件の文書で終わらずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "長い Markdown を整形した面で打ったときも、打った字が待たされずに出る"
 gate        = "e2e"
 tests       = [
   { file = "web/e2e/file-markdown-typing.spec.ts", name = "長い Markdown を整形した面で打っても、打鍵が待たされない" },
-  { file = "web/src/lib/fileMarkdown.test.ts", name = "長い文書に1字足しても、読むのは文書の長さの1割に満たない" },
-  { file = "web/src/lib/fileMarkdown.test.ts", name = "済ませておくと、最初の1打で読むのは変わった所だけになる" },
 ]
 breaks_when = "MarkdownSource.serialize を、1打ごとに文書の全体を読み直す形へ戻すと、46KB で中央値が約390ms になって落ちる"
 verified    = true
