@@ -103,6 +103,24 @@ describe('行の頭の開き括弧', () => {
     expect(leadBracketMarks(schema.node('doc', null, [段落])).map(({ from, to }) => [from, to])).toEqual([[5, 6]])
   })
 
+  it('ファイルの編集側は、覚えた塊が別の位置へ移っても、その位置に印を付ける', () => {
+    const schema = new Schema({
+      nodes: {
+        doc: { content: 'block+' },
+        paragraph: { group: 'block', content: 'text*' },
+        quote: { group: 'block', content: 'paragraph+' },
+        text: {},
+      },
+    })
+    const 括弧 = schema.node('paragraph', null, [schema.text('「括弧」')])
+    const 引用 = schema.node('quote', null, [括弧])
+    const 前 = schema.node('paragraph', null, [schema.text('前の段落')])
+    const 位置 = (...blocks: ReturnType<typeof schema.node>[]) =>
+      leadBracketMarks(schema.node('doc', null, blocks)).map(({ from, to }) => [from, to])
+    expect(位置(引用)).toEqual([[1, 7]])
+    expect(位置(前, 引用, 括弧)).toEqual([[7, 13], [14, 20]])
+  })
+
   it('括弧で始まる箱にだけ印を付け、字が変わったら外し、桁をそろえる所と行の途中には付けない', async () => {
     document.body.innerHTML =
       '<p id="a"><strong>「太字」</strong>の行</p><p id="b">行の<em>「途中」</em></p><pre id="c">「コード」</pre>'
