@@ -26,6 +26,7 @@ import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 import '@milkdown/crepe/theme/frame-dark.css'
 import { enhanceEditorControls } from './markdown/accessibility'
+import { gapCaretPlugin } from './markdown/gapCaretPlugin'
 import { hideFromReactSelection } from './markdown/reactSelection'
 import './markdown/editor.css'
 import { useKeptEffect } from '@/lib/pjtTabScope'
@@ -127,13 +128,23 @@ export default function MarkdownBlockEditor(props: Props) {
       },
       onError: (message) => { if (alive) setError(message) },
     }
-    let warming: ReturnType<typeof setTimeout> | undefined
+    let stopWarming = () => {}
     const warm = (book: MarkdownSource) => {
-      clearTimeout(warming)
-      const step = () => {
-        if (alive && session.book === book && !book.warm(performance.now() + 6)) warming = setTimeout(step, 12)
+      stopWarming()
+      const step = (budget: number) => {
+        if (alive && session.book === book && !book.warm(performance.now() + budget)) next()
       }
-      warming = setTimeout(step, 100)
+      const next = () => {
+        // 打鍵や描画の合間にだけ走る。無いブラウザ（Safari）では、間をあけて走らせる
+        if (typeof requestIdleCallback === 'function') {
+          const id = requestIdleCallback((idle) => step(idle.timeRemaining()))
+          stopWarming = () => cancelIdleCallback(id)
+        } else {
+          const id = setTimeout(() => step(10), 16)
+          stopWarming = () => clearTimeout(id)
+        }
+      }
+      next()
     }
     const search = markdownSearch()
     const searchApiRef = latest.current.searchApiRef
@@ -143,7 +154,7 @@ export default function MarkdownBlockEditor(props: Props) {
       (message) => { if (alive) setError(message) },
       (src) => latest.current.resolveImage?.(src) ?? src,
     ))
-    crepe.editor.use(protectedSourceSchema).use(sourceIdentityPlugin(session)).use(search.plugin).use(leadBracketPlugin).config((ctx) => configureSourceSchema(ctx, true))
+    crepe.editor.use(protectedSourceSchema).use(sourceIdentityPlugin(session)).use(search.plugin).use(leadBracketPlugin).use(gapCaretPlugin).config((ctx) => configureSourceSchema(ctx, true))
     setReady(false)
     setComposing(false)
     pendingSave.current = false
@@ -161,7 +172,6 @@ export default function MarkdownBlockEditor(props: Props) {
         const load = (source: string): boolean => {
           initialized = false
           if (controller.current) controller.current.canFlush = false
-          root.inert = true
           try {
             const book = new MarkdownSource(source)
             const doc = book.createDoc(parse, serialize, view.state.schema,
@@ -177,12 +187,14 @@ export default function MarkdownBlockEditor(props: Props) {
             crepe.setReadonly(latest.current.readOnly)
             if (controller.current) controller.current.canFlush = true
             initialized = true
-            root.inert = false
+            // 中の全部の見た目を計算し直させるので、変わる時だけ書く
+            if (root.inert) root.inert = false
             setError(null)
             setReady(true)
             warm(book)
             return true
           } catch (failure) {
+            root.inert = true
             setReady(false)
             setError(failure instanceof Error ? failure.message : '編集面を読み込めませんでした。ソース編集は引き続き使えます。')
             return false
@@ -205,7 +217,7 @@ export default function MarkdownBlockEditor(props: Props) {
     })
     return () => {
       alive = false
-      clearTimeout(warming)
+      stopWarming()
       if (searchApiRef?.current === search.adapter) searchApiRef.current = null
       removeAccessibility()
       if (deferred.current !== null) clearTimeout(deferred.current)

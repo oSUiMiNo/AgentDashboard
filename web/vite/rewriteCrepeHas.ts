@@ -1,7 +1,7 @@
 import type { Plugin } from 'vite'
 
 /**
- * `@milkdown/crepe` の見た目から **`:has()` を外す**。
+ * `@milkdown/crepe` の見た目から **`:has()`**（と、同じ重さを招く選択子）を外す。
  *
  * # なぜ外すのか
  *
@@ -49,6 +49,23 @@ const 置き換え表: 置き換え[] = [
     ファイル: 'toolbar.css',
     前: ".milkdown:has(.milkdown-link-edit[data-show='true'])",
     後: ".milkdown[data-link-open='true']",
+  },
+  /*
+    **`:has()` ではないが、同じ重さを招くもの。** 根元の印（`data-dragging`）に「中の全部の」
+    選択色を掛けているので、印が書かれるたびに文書の全部の要素の様式を計算し直す。印は
+    最初の1打でも書かれ、96KB の文書でその1打が約0.8秒止まった（2026-12-31 の実測）。
+    選ばれた節の選択色は別の規則が隠しているので、根元だけに狭める（途中に狭い選択子を
+    挟んでも、右端が「全部」のままなら効かない）。
+  */
+  {
+    ファイル: 'reset.css',
+    前: "[data-dragging='true'] *::selection",
+    後: "[data-dragging='true']::selection",
+  },
+  {
+    ファイル: 'reset.css',
+    前: "[data-dragging='true'] *::-moz-selection",
+    後: "[data-dragging='true']::-moz-selection",
   },
 ]
 

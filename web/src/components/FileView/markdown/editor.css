@@ -6,8 +6,10 @@
 }
 .markdown-block-editor .ProseMirror pre { white-space: pre-wrap; }
 .markdown-block-editor .ProseMirror li { position: relative; }
-.markdown-block-editor .ProseMirror-hideselection *::selection { background: transparent; }
-.markdown-block-editor .ProseMirror-hideselection { caret-color: transparent; }
+/* 根元に付く `ProseMirror-hideselection` へ「中の全部の」規則を掛けない。付くたびに文書の全部の見た目を計算し直す */
+.markdown-block-editor .milkdown .ProseMirror .ProseMirror-selectednode::selection,
+.markdown-block-editor .milkdown .ProseMirror .ProseMirror-selectednode ::selection { background: transparent; }
+.markdown-block-editor .ProseMirror[data-gap-caret] { caret-color: transparent; }
 .markdown-block-editor .ProseMirror [draggable][contenteditable='false'] { user-select: text; }
 .markdown-block-editor .ProseMirror-selectednode { outline: 2px solid #3dd9e6; }
 .markdown-block-editor li.ProseMirror-selectednode { outline: none; }
@@ -87,6 +89,8 @@
 
 .markdown-block-editor .milkdown .ProseMirror {
   padding: .65rem clamp(1.25rem, 4%, 2.25rem) 4rem calc(44px + .5rem);
+  /* 焦点が来た時に値が変わると、中の全部の見た目を計算し直す（長い文書で0.4秒）。先に同じ値を持たせる */
+  --prosemirror-virtual-cursor-color: var(--crepe-color-outline);
   min-height: 12rem;
   max-width: 56rem;
   margin-inline: auto;

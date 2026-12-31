@@ -20,4 +20,8 @@ describe('マークダウンのエディタの見た目', () => {
   it(':has() を使わない', () => {
     expect(素).not.toContain(':has(')
   })
+
+  it('節を選んだ時に根元へ付く印に、規則を掛けない', () => {
+    expect(素).not.toContain('ProseMirror-hideselection')
+  })
 })

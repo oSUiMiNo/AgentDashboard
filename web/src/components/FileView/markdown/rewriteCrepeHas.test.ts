@@ -31,6 +31,12 @@ describe('Crepe の見た目に :has() を残さない', () => {
   })
 
   it('表に無く、:has() も無いファイルは、そのまま（触らない）', () => {
-    expect(置き換える('reset.css', '.a{}')).toBeNull()
+    expect(置き換える('list-item.css', '.a{}')).toBeNull()
+  })
+
+  it('ブロックを運ぶ印が付いても、文書の全部の要素は対象にならない', () => {
+    const 後 = 置き換える('reset.css', readFileSync(path.join(置き場所, 'reset.css'), 'utf8'))
+    expect(後).toContain("[data-dragging='true']::selection")
+    expect(後).not.toMatch(/\[data-dragging='true'\][^,{]* (?:\*|::)/)
   })
 })

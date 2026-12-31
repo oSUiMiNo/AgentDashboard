@@ -3,6 +3,8 @@ import { Crepe } from '@milkdown/crepe'
 import { CodeMirrorBlock } from '@milkdown/kit/component/code-block'
 import { LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
+import { EditorState } from '@codemirror/state'
+import { drawSelection, EditorView } from '@codemirror/view'
 import { safeMarkdownUrl } from '../../../lib/fileMarkdown'
 
 const plainText = LanguageDescription.of({
@@ -21,6 +23,16 @@ const plainText = LanguageDescription.of({
 export const codeLanguages = [plainText, ...languages]
 
 Object.assign(CodeMirrorBlock.prototype, { ignoreMutation: () => true })
+
+/*
+  コードの部品が持つ「焦点が在る要素の、中の全部の選択色」の規則を外す。コードの中に入力欄を
+  埋め込む時の物で、ここでは使わない。在ると、編集面に焦点が来る・離れるたびに、ブラウザが
+  文書の全部の要素の見た目を計算し直す（長い文書で0.2〜0.4秒）。
+*/
+for (const module of EditorState.create({ extensions: drawSelection() }).facet(EditorView.styleModule)) {
+  const sheet = module as unknown as { rules: string[] }
+  sheet.rules = sheet.rules.filter((rule) => !/:focus\b[^{]*::selection/.test(rule))
+}
 
 export function markdownEditorConfig(
   root: HTMLElement,

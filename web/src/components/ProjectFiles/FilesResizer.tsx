@@ -231,10 +231,14 @@ export function FilesResizer({
         見せ方（設計§4）。Default は 1px の静かな線、Hover で Primary Accent が現れ、
         Dragging で太く明るくなる。**傾けたり拡大したりはしない**——`DESIGN.md` §27.5 の
         前2つは「物を掴んで運ぶ」ための候補で、境界線には意味を持たない
+
+        **掴んでいる間の見た目を `group-data-[dragging=true]` で書かない。** 出来上がる規則は
+        「`data-dragging` を持つ物の中の全部」を対象にし、同じ印を使う別の部品（編集面の根元・
+        カード・枠）の印が変わるたびに、その中の全部の見た目が計算し直しになる
       */}
       <span
         aria-hidden
-        className={`${edge === 'folder' ? 'bg-transparent group-hover/resizer:bg-primary group-focus-visible/resizer:bg-primary group-data-[dragging=true]/resizer:bg-primary' : 'rail-divider-line'} group-focus-visible/resizer:w-0.5 group-data-[dragging=true]/resizer:w-0.5 absolute inset-y-0 w-px -translate-x-1/2`}
+        className={`${edge !== 'folder' ? 'rail-divider-line' : dragging ? 'bg-primary' : 'bg-transparent group-hover/resizer:bg-primary group-focus-visible/resizer:bg-primary'} ${dragging ? 'w-0.5' : 'w-px group-focus-visible/resizer:w-0.5'} absolute inset-y-0 -translate-x-1/2`}
         style={{ left: `${線の位置 - 右端 + hit}px` }}
       />
     </div>

@@ -43,8 +43,24 @@ async function open(source: string) {
     session.book = book
     session.serialize = serializer
     view.updateState(EditorState.create({ doc, plugins: view.state.plugins, selection: TextSelection.atStart(doc) }))
+    /** 原文の面で直して戻った時と同じ：いま出している文書を渡して、新しい原文を読み込む */
+    const reload = (next: string) => {
+      const before = view.state.doc
+      const after = new MarkdownSource(next)
+      const loaded = after.createDoc(ctx.get(parserCtx), serializer, view.state.schema, { book: session.book!, doc: before })
+      session.book = after
+      view.updateState(EditorState.create({ doc: loaded, plugins: view.state.plugins, selection: TextSelection.atStart(loaded) }))
+      const fresh = new MarkdownSource(next).createDoc(ctx.get(parserCtx), serializer, view.state.schema)
+      const kept = new Set(before.content.content)
+      return {
+        loaded, fresh,
+        reused: loaded.content.content.filter((node) => kept.has(node)).length,
+        text: () => after.serialize(view.state.doc, serializer),
+        verified: () => after.verify(view.state.doc, serializer),
+      }
+    }
     return {
-      view, book, changed, failed,
+      view, book, changed, failed, reload,
       text: () => book.serialize(view.state.doc, serializer),
       verified: () => book.verify(view.state.doc, serializer),
     }
@@ -426,4 +442,75 @@ describe('1打で読み直す量', () => {
     expect(markdownReadMeter.characters).toBeGreaterThan(0)
     expect(markdownReadMeter.characters).toBeLessThan(source.length / 10)
   }, 60_000)
+})
+
+describe('原文の面で直して戻った時', () => {
+  const SOURCE = '# 見出し\n\n一つ目\n\n* 項目\n* 項目2\n\n同じ段落\n\n同じ段落\n\n<!-- 残す -->\n\n最後\n'
+  /** 節の身元（`sourceId`）と、部品が後から書く見出しの `id` を除いて比べる */
+  const shape = (doc: { toJSON: () => unknown }) => JSON.stringify(doc.toJSON()).replace(/"(?:sourceId|id)":"[^"]*"/g, '')
+  const ids = (doc: { content: { content: readonly { attrs: Record<string, unknown> }[] } }) =>
+    doc.content.content.map((node) => node.attrs.sourceId)
+
+  it('変わったブロックだけを作り直し、出来上がりは一から読んだ時と同じ', async () => {
+    const { reload } = await open(SOURCE)
+    const next = SOURCE.replace('一つ目', '一つ目に追記')
+    const after = reload(next)
+    expect(after.reused).toBe(after.loaded.childCount - 1)
+    expect(shape(after.loaded)).toBe(shape(after.fresh))
+    expect(new Set(ids(after.loaded)).size).toBe(after.loaded.childCount)
+    expect(after.text()).toBe(next)
+  })
+
+  it('整形の面で直した後に戻っても、直したブロックの続きから編集できる', async () => {
+    const { view, text, reload } = await open(SOURCE)
+    view.dispatch(view.state.tr.insertText('先頭に足す', 7))
+    const middle = text()
+    const after = reload(middle.replace('最後', '最後に追記'))
+    expect(after.reused).toBe(after.loaded.childCount - 1)
+    expect(shape(after.loaded)).toBe(shape(after.fresh))
+    view.dispatch(view.state.tr.insertText('さらに', 7))
+    expect(after.text()).toBe(middle.replace('先頭に足す', 'さらに先頭に足す').replace('最後', '最後に追記'))
+    expect(after.text()).toBe(after.verified())
+  })
+
+  it('ブロックを足す・消す・入れ替えても、一から読んだ時と同じ', async () => {
+    const { reload } = await open(SOURCE)
+    for (const next of [
+      SOURCE.replace('同じ段落\n\n同じ段落', '同じ段落'),
+      SOURCE.replace('一つ目\n\n', ''),
+      '最後\n\n同じ段落\n\n同じ段落\n\n同じ段落\n\n# 見出し\n',
+      '---\ntitle: 前付け\n---\n\n' + SOURCE,
+      SOURCE,
+      '',
+      SOURCE,
+    ]) {
+      const after = reload(next)
+      expect(shape(after.loaded), next).toBe(shape(after.fresh))
+      expect(new Set(ids(after.loaded)).size, next).toBe(after.loaded.childCount)
+      expect(after.text()).toBe(next)
+      expect(after.verified()).toBe(next)
+    }
+  })
+
+  it('参照の定義が変わった時は、同じ原文のブロックも読み直す', async () => {
+    const { reload } = await open('[例][a] を見る\n\n段落\n\n[a]: https://example.com/1\n')
+    const after = reload('[例][a] を見る\n\n段落\n\n[a]: https://example.com/2\n')
+    expect(after.reused).toBe(0)
+    expect(shape(after.loaded)).toBe(shape(after.fresh))
+  })
+})
+
+describe('開いた後の先読み', () => {
+  it('済ませておくと、最初の1打で読むのは変わった所だけになる', async () => {
+    const source = Array.from({ length: 60 }, (_, n) => `## 節${n}\n\n段落${n}の本文です。\n`).join('\n')
+    const { view, book, text } = await open(source)
+    let turns = 0
+    while (!book.warm(performance.now() + 1)) turns += 1
+    expect(turns).toBeLessThan(1000)
+    markdownReadMeter.characters = 0
+    view.dispatch(view.state.tr.insertText('字', 2))
+    expect(text()).toContain('字')
+    expect(markdownReadMeter.characters).toBeGreaterThan(0)
+    expect(markdownReadMeter.characters).toBeLessThan(source.length / 10)
+  })
 })
