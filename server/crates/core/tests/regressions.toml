@@ -2094,6 +2094,29 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "原文の面で直して整形の面へ戻っても、一から読み直した時と同じ文書になり、変わっていないブロックは作り直さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "変わったブロックだけを作り直し、出来上がりは一から読んだ時と同じ" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "整形の面で直した後に戻っても、直したブロックの続きから編集できる" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "ブロックを足す・消す・入れ替えても、一から読んだ時と同じ" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "参照の定義が変わった時は、同じ原文のブロックも読み直す" },
+]
+breaks_when = "createDoc へ前の文書を渡すのをやめると使い回した数が0になって落ち、参照の定義の見比べを外すと「参照の定義が変わった時は…」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "原文の面で続けて打っている間も、打った字がすぐ見える"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/file-raw-typing.spec.ts", name = "原文の面で打った字は、すぐ色の層に出る" },
+]
+breaks_when = "FileEditor の色の層を、打つのを止めてから書き換える形へ戻すと、打っている間の字が見えずに落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "同じ名前の PJT に番号が付いたときも、状態の印が右端の1列にそろう"
 gate        = "e2e"
 tests       = [
@@ -2285,6 +2308,28 @@ tests       = [
   { file = "server/crates/server-core/tests/cluster.rs", name = "切れてすぐ戻っても記録を読み直す" },
 ]
 breaks_when = "cluster.rs の watch_state で、前に見た値と同じなら何もしない形へ戻すと「読み直しでの SessionRemoved が届きませんでした」で落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "長い Markdown を整形した面で打ったときも、打った字が待たされずに出る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/file-markdown-typing.spec.ts", name = "長い Markdown を整形した面で打っても、打鍵が待たされない" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "長い文書に1字足しても、読むのは文書の長さの1割に満たない" },
+  { file = "web/src/lib/fileMarkdown.test.ts", name = "済ませておくと、最初の1打で読むのは変わった所だけになる" },
+]
+breaks_when = "MarkdownSource.serialize を、1打ごとに文書の全体を読み直す形へ戻すと、46KB で中央値が約390ms になって落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "長い Markdown を整形した面で直すとき、押す・打つ・改行する・送るのどれでも、文書の全部の見た目を計算し直さない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/file-markdown-typing.spec.ts", name = "長い Markdown を直す操作で、文書の全部の見た目を計算し直さない" },
+]
+breaks_when = "編集面の根元の印（data-dragging・ProseMirror-hideselection・焦点）に「中の全部」の規則を掛け直す、または index.css の端のぼかしの変数を引き継ぐ形へ戻すと、1つの操作で約6万個を計算し直して落ちる（2026-12-31 の版では7つの操作で落ちた）"
 verified    = true
 
 [[entry]]
