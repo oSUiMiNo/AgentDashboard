@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type CDPSession, type Page } from '@playwright/test'
 import { addProject, archiveAll, openDashboard, WORK_DIR } from './helpers'
 
 const FILE = '長い合成文書.md'
@@ -58,8 +58,8 @@ async function medianLatency(page: Page, keys: string[]) {
   return [...await read()].sort((a, b) => a - b)[Math.floor(keys.length / 2)]!
 }
 
-test('長い Markdown を整形した面で打っても、打鍵が待たされない', async ({ page }) => {
-  test.setTimeout(120_000)
+/** 長い文書を整形の面で開き、編集できるようになるまで待つ */
+async function openDocument(page: Page) {
   await openDashboard(page)
   const project = await addProject(page, projectDir)
   await project.dblclick({ position: { x: 5, y: 5 } })
@@ -67,6 +67,39 @@ test('長い Markdown を整形した面で打っても、打鍵が待たされ�
   await page.getByTestId('project-files-panel').getByTestId('folder-entry').filter({ hasText: FILE }).click()
   const editor = page.getByTestId('file-markdown-editor')
   await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 60_000 })
+  return editor
+}
+
+/**
+ * 操作の間に、1回で見た目を計算し直した要素の数の最大を返す。
+ *
+ * **時間ではなく数で見る。** 時間は機械の混み具合で揺れるが、数は揺れない。文書は約1万個の
+ * 要素でできていて、根元の印・引き継ぐ変数・「中の全部」への規則のどれかが1つでも混ざると、
+ * 1打や1押しでその全部を数え直す（46KB で 0.2〜0.8 秒止まる）。
+ */
+async function mostRestyled(cdp: CDPSession, page: Page, act: () => Promise<void>) {
+  type TraceEvent = { name: string, args?: { elementCount?: number } }
+  const events: TraceEvent[] = []
+  const collect = ({ value }: { value: unknown[] }) => { events.push(...value as TraceEvent[]) }
+  cdp.on('Tracing.dataCollected', collect)
+  await cdp.send('Tracing.start', {
+    transferMode: 'ReportEvents',
+    traceConfig: { includedCategories: ['devtools.timeline', 'blink'] },
+  })
+  await act()
+  await page.waitForTimeout(300)
+  const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve))
+  await cdp.send('Tracing.end')
+  await done
+  cdp.off('Tracing.dataCollected', collect)
+  expect(events.length, '記録が採れている').toBeGreaterThan(0)
+  // 見た目が1つも変わらない操作では、計算が1回も走らない（0 が正しい）
+  return Math.max(0, ...events.filter((e) => e.name === 'UpdateLayoutTree').map((e) => e.args?.elementCount ?? 0))
+}
+
+test('長い Markdown を整形した面で打っても、打鍵が待たされない', async ({ page }) => {
+  test.setTimeout(120_000)
+  const editor = await openDocument(page)
   const paragraph = editor.locator('p').filter({ hasText: '目印3 ' }).first()
   await paragraph.click()
   await page.keyboard.press('End')
@@ -82,4 +115,37 @@ test('長い Markdown を整形した面で打っても、打鍵が待たされ�
   const enter = await medianLatency(page, Array.from({ length: 6 }, () => 'Enter'))
   expect(await editor.locator(':scope > *').count()).toBeGreaterThan(blocks)
   expect(enter, `改行して絵が出るまでの中央値 ${enter.toFixed(0)}ms`).toBeLessThan(LIMIT)
+})
+
+test('長い Markdown を直す操作で、文書の全部の見た目を計算し直さない', async ({ page }) => {
+  test.setTimeout(180_000)
+  const editor = await openDocument(page)
+  const all = await editor.locator('*').count()
+  expect(all, '文書の要素の数').toBeGreaterThan(5000)
+  const paragraph = (n: number) => editor.locator('p').filter({ hasText: `目印${n} ` }).first()
+  await editor.locator('h1').first().hover()
+  const operations: [string, () => Promise<void>][] = [
+    // 先頭から離れた時に、端のぼかしの印が変わる
+    ['開いた直後にホイールで送る', async () => { await page.mouse.wheel(0, 400); await page.waitForTimeout(200) }],
+    ['開いた後に最初に段落を押す', () => paragraph(3).click()],
+    ['最初の1打', () => page.keyboard.press('a')],
+    ['改行', () => page.keyboard.press('Enter')],
+    ['範囲を選ぶ', () => page.keyboard.press('Shift+ArrowLeft')],
+    ['表の中を押す', () => editor.locator('td').filter({ hasText: '値2' }).first().click()],
+    ['表の中の1打', () => page.keyboard.press('a')],
+    ['コードの中を押す', () => editor.locator('.cm-line').first().click()],
+    ['コードの中の1打', () => page.keyboard.press('a')],
+    ['段落へ戻る', () => paragraph(4).click()],
+    ['元に戻す', () => page.keyboard.press('Control+z')],
+  ]
+  const cdp = await page.context().newCDPSession(page)
+  const found: string[] = []
+  let most = 0
+  for (const [name, act] of operations) {
+    const count = await mostRestyled(cdp, page, act)
+    most = Math.max(most, count)
+    if (count > all / 4) found.push(`${name}：${count}個`)
+  }
+  expect(most, '数が読めている（記録の形が変わると、どの操作も 0 になる）').toBeGreaterThan(0)
+  expect(found, `文書の要素は ${all} 個`).toEqual([])
 })
