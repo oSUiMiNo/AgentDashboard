@@ -559,6 +559,27 @@
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
   background-color: var(--glass-thumb-tint-hot) !important;
 }
+/*
+  **端のぼかしの変数は、中の要素へ引き継がせない。** 使うのは印が付いた箱だけなのに、
+  引き継がせると、送り始めて印が変わるたびに中の全部（長い文書で1万個）の見た目を
+  計算し直し、0.1秒以上止まる。
+*/
+@property --edge-x-mask {
+  syntax: '*';
+  inherits: false;
+}
+@property --edge-y-mask {
+  syntax: '*';
+  inherits: false;
+}
+@property --edge-start {
+  syntax: '*';
+  inherits: false;
+}
+@property --edge-end {
+  syntax: '*';
+  inherits: false;
+}
 [data-edge='start'] {
   --edge-x-mask: linear-gradient(to right, #000 var(--edge-start, 0px), transparent var(--edge-start, 0px), #000 calc(var(--edge-start, 0px) + 24px));
   mask-image: var(--edge-x-mask);

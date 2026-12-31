@@ -36,3 +36,16 @@ describe('吹き出しの中のスラッシュコマンドの字', () => {
     expect(色相).toBeLessThan(225)
   })
 })
+
+describe('端のぼかしの変数', () => {
+  it('書く変数は全部、中の要素へ引き継がない', () => {
+    const 素 = INDEX.replace(/\/\*[\s\S]*?\*\//g, '')
+    const 規則 = [...素.matchAll(/(\[data-edge(?:-y)?='\w+'\]) \{([^}]*)\}/g)]
+    const 書く = new Set(規則.flatMap((m) => [...m[2].matchAll(/(--[\w-]+):/g)].map((v) => v[1])))
+    expect([...書く].sort()).toEqual(['--edge-x-mask', '--edge-y-mask'])
+    // `--edge-start`・`--edge-end` は `lib/edgeFade.ts` が箱へ直に書く
+    for (const 名 of [...書く, '--edge-start', '--edge-end']) {
+      expect(素, 名).toMatch(new RegExp(`@property ${名} \\{[^}]*inherits: false;`))
+    }
+  })
+})
