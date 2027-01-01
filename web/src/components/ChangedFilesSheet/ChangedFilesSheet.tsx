@@ -23,7 +23,7 @@ import {
   type FileChange,
 } from '@/lib/changedFiles'
 import { RunningRing } from '@/components/ui/RunningRing'
-import { isMoving, type CardId, type NodeId } from '@/lib/protocol'
+import { isMovingSession, type CardId, type NodeId } from '@/lib/protocol'
 import { formatDateTime, formatSentAt } from '@/lib/time'
 import { useSessionCard } from '@/stores/sessions'
 import { getNodes, useNodesVersion } from '@/stores/transcript'
@@ -102,7 +102,8 @@ function Facts({ file, spread }: { file: ChangedFile; spread?: boolean }) {
 
 function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls }) {
   const summary = useChangedFiles(cardId)
-  const moving = isMoving(useSessionCard(cardId)?.status.kind)
+  const session = useSessionCard(cardId)
+  const moving = isMovingSession(session)
   const items: PickItem[] = summary.files.map((file) => ({
     key: file.path,
     search: file.path,
@@ -144,7 +145,9 @@ function FileList({ cardId, controls }: { cardId: CardId; controls: PickControls
           {summary.pending > 0 && (
             <p data-testid="changed-files-pending" className="text-muted-foreground px-2 text-xs">
               {moving && <RunningRing className="mr-1.5 align-[-0.1em]" />}
-              実行中の編集 {summary.pending} 件は、終わると加わります
+              {session?.status.kind === 'ended'
+                ? `途中で止まった編集 ${summary.pending} 件は、含めていません`
+                : `実行中の編集 ${summary.pending} 件は、終わると加わります`}
             </p>
           )}
         </>

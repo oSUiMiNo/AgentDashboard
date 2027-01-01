@@ -226,8 +226,8 @@ function toolMark(node: Node): string {
 }
 
 function RunningMark({ cardId, id, node }: { cardId: CardId; id: NodeId; node: Node }) {
-  const kind = useSessionCard(ownerCardOf(cardId))?.status.kind
-  if (useRunningNow(cardId, [id], kind)) {
+  const owner = useSessionCard(ownerCardOf(cardId))
+  if (useRunningNow(cardId, [id], owner)) {
     return <RunningRing className="self-center" />
   }
   return node.kind === 'tool_call' && node.status === 'pending' ? (
@@ -428,8 +428,8 @@ function RewoundHeader({
  */
 function ActivityHeader({ cardId, row, onToggle }: { cardId: CardId; row: ActivityRow; onToggle: () => void }) {
   const done = activitySummary(row.counts)
-  const kind = useSessionCard(ownerCardOf(cardId))?.status.kind
-  const running = useRunningNow(cardId, row.runningIds ?? [], kind, true)
+  const owner = useSessionCard(ownerCardOf(cardId))
+  const running = useRunningNow(cardId, row.runningIds ?? [], owner, true)
   return (
     <div
       data-testid="transcript-row"

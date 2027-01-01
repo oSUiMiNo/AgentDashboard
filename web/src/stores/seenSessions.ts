@@ -43,10 +43,13 @@ const onScreen = new Map<CardId, number>()
 const shownTabs = new Map<string, number>()
 const listeners = new Set<() => void>()
 
-/** 入力待ちの時の、最後の返事の短いハッシュ（FNV-1a）。それ以外は `null` */
+/** 入力待ち（そのまま止まったものを含む）の時の、最後の返事の短いハッシュ（FNV-1a）。それ以外は `null` */
 function replyMark(meta: SessionMeta): string | null {
   const message = meta.last_assistant_message
-  if (!message || effectiveStatus(meta).kind !== 'waiting_input') return null
+  // 入力待ちのまま止まったカードの返事も、読むまでは新着のまま
+  const waiting =
+    effectiveStatus(meta).kind === 'waiting_input' || meta.stopped_from?.kind === 'waiting_input'
+  if (!message || !waiting) return null
   const held = hashes.get(meta.card_id)
   if (held?.message === message) return held.hash
   let value = 0x811c9dc5

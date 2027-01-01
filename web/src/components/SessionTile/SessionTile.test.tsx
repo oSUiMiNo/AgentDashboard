@@ -11,12 +11,14 @@ import userEvent from '@testing-library/user-event'
 import { clearSelection, getSelection } from '@/stores/selection'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { SessionTile } from './SessionTile'
+import { disconnectedMetas } from '@/test/sessionMeta'
 import type { SessionMeta, SessionStatus } from '@/lib/protocol'
 import {
   statusAccentColor,
   statusGlyph,
   statusInk,
   statusLabel,
+  statusLabelOf,
 } from '@/lib/protocol'
 import {
   applySessionSnapshot,
@@ -1827,5 +1829,68 @@ describe('SessionTile の中クリック', () => {
     中クリック(screen.getByTestId('session-tile'), 2)
 
     expect(open).not.toHaveBeenCalled()
+  })
+})
+
+describe('線の切れた小窓', () => {
+  const PC = '11111111-1111-1111-1111-111111111111'
+
+  it('どの状態で切れても、走る人も ANSWER も輪も出さず、状態の字は見せる', () => {
+    const prompt = {
+      request_id: 'p1',
+      requested_at: 0,
+      kind: 'permission',
+    } as unknown as NonNullable<SessionMeta['pending_prompt']>
+    const list = [
+      ...disconnectedMetas(CARD, { subagent_active: 2 }),
+      ...disconnectedMetas(CARD, { pending_prompt: prompt }),
+    ]
+    for (const session of list) {
+      const what = JSON.stringify([session.status, session.stopped_from, session.pending_prompt?.kind])
+      renderTile(session)
+      expect(screen.queryByTestId('tile-run'), what).toBeNull()
+      expect(screen.queryByTestId('tile-sticker'), what).toBeNull()
+      expect(screen.queryByTestId('tile-lines'), what).toBeNull()
+      expect(screen.queryByTestId('running-ring'), what).toBeNull()
+      expect(screen.getByTestId('tile-shell'), what).toHaveAttribute('data-motion', 'still')
+      const tag = screen.getByTestId('tile-tag')
+      expect(tag, what).toHaveTextContent(statusLabelOf(session))
+      expect(tag, what).not.toHaveClass('tile-tag-raised')
+      if (screen.queryByTestId('tile-zzz') === null) {
+        expect(tag, what).not.toHaveClass('tile-tag-rest')
+      }
+      cleanup()
+      clearSessions()
+    }
+  })
+
+  it('接続断の吹き出しは、起こし直したこの PC のカードと別の PC で言い分ける', () => {
+    renderTile(meta({ agent_connected: false, status: { kind: 'ended', ok: true } }))
+    expect(screen.getByTestId('disconnected-badge')).toHaveAttribute(
+      'data-tip',
+      'ダッシュボードを起こし直してから、まだ動かしていません',
+    )
+    cleanup()
+    clearSessions()
+    renderTile(meta({ agent_id: PC, agent_connected: false }))
+    expect(screen.getByTestId('disconnected-badge')).toHaveAttribute(
+      'data-tip',
+      'この PC からの報告が届いていません',
+    )
+  })
+
+  it('動いている途中で止まったカードは、何の途中だったかを接続断の吹き出しで言う', () => {
+    renderTile(
+      meta({
+        agent_connected: false,
+        status: { kind: 'ended', ok: true },
+        stopped_from: { kind: 'working' },
+      }),
+    )
+    expect(screen.getByTestId('tile-zzz')).toBeInTheDocument()
+    expect(screen.getByTestId('disconnected-badge')).toHaveAttribute(
+      'data-tip',
+      '作業中のまま止まりました',
+    )
   })
 })

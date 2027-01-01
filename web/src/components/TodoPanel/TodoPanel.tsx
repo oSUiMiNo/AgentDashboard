@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RunningRing } from '@/components/ui/RunningRing'
-import { isMoving, type CardId } from '@/lib/protocol'
+import { isMovingSession, type CardId } from '@/lib/protocol'
 import { currentLabel, type TodoStatus } from '@/lib/todos'
 import { useSessionCard } from '@/stores/sessions'
 import { useTodos } from '@/stores/transcript'
@@ -11,6 +11,9 @@ const STATUS_WORD: Record<TodoStatus, string> = {
   completed: '完了',
 }
 
+const wordOf = (status: TodoStatus, ended: boolean) =>
+  ended && status === 'in_progress' ? '途中' : STATUS_WORD[status]
+
 const STATUS_DOT: Record<TodoStatus, string> = {
   pending: 'bg-foreground/25',
   in_progress: 'bg-amber-300',
@@ -19,7 +22,9 @@ const STATUS_DOT: Record<TodoStatus, string> = {
 
 export function TodoPanel({ cardId }: { cardId: CardId }) {
   const todos = useTodos(cardId)
-  const moving = isMoving(useSessionCard(cardId)?.status.kind)
+  const session = useSessionCard(cardId)
+  const moving = isMovingSession(session)
+  const ended = session?.status.kind === 'ended'
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -49,7 +54,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
     return null
   }
 
-  const label = currentLabel(todos)
+  const label = ended && todos.current ? `途中：${todos.current.content}` : currentLabel(todos)
   const complete = todos.done === todos.items.length && todos.updating === 0
 
   return (
@@ -69,8 +74,8 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
             >
               <span
                 role="img"
-                aria-label={STATUS_WORD[item.status]}
-                data-tip={STATUS_WORD[item.status]}
+                aria-label={wordOf(item.status, ended)}
+                data-tip={wordOf(item.status, ended)}
                 className={`todo-state mt-1 size-3 shrink-0 rounded-full ${moving && item.status === 'in_progress' ? 'text-amber-300' : STATUS_DOT[item.status]}`}
               >
                 {item.status === 'completed' && <span aria-hidden className="operation-done" />}

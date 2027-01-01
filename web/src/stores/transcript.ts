@@ -20,7 +20,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import { isMoving, type CardId, type Node, type NodeId, type QueuedImage, type SessionStatus, type TreeNode } from '@/lib/protocol'
+import { isMovingSession, type CardId, type Node, type NodeId, type QueuedImage, type SessionMeta, type SessionStatus, type TreeNode } from '@/lib/protocol'
 import type { ActivitySummaryInput } from '@/lib/markdown'
 import { shouldFoldBodyOf } from '@/lib/markdown'
 import { diffForTool } from '@/lib/diff'
@@ -1854,17 +1854,20 @@ function subagentAround(cardId: CardId, item: TreeNode): NodeId | null {
 }
 
 /** 結果待ちの道具・走っている子が、いま本当に動いているか。サブエージェントの中は本人の状態で決める。 */
-function isRunningNow(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] | undefined): boolean {
+type Owner = Pick<SessionMeta, 'status' | 'agent_connected'> | undefined
+
+function isRunningNow(cardId: CardId, nodeId: NodeId, session: Owner): boolean {
   const item = cards.get(cardId)?.byId.get(nodeId)
-  if (!item || kind === undefined || kind === 'waiting_permission' || kind === 'ended') return false
+  const kind = session?.status.kind
+  if (!item || !session?.agent_connected || kind === 'waiting_permission' || kind === 'ended') return false
   const running = (id: NodeId) => subagentsOf(ownerCardOf(cardId)).some((entry) => entry.id === id && entry.running)
-  if (item.node.kind === 'subagent') return isMoving(kind) && running(item.id)
+  if (item.node.kind === 'subagent') return isMovingSession(session) && running(item.id)
   if (item.node.kind !== 'tool_call' || item.node.status !== 'pending' || ASKING.has(item.node.name)) return false
   const around = subagentAround(cardId, item)
-  return around === null ? isMoving(kind) : running(around)
+  return around === null ? isMovingSession(session) : running(around)
 }
 
-function runsWithin(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] | undefined): boolean {
+function runsWithin(cardId: CardId, nodeId: NodeId, session: Owner): boolean {
   const state = cards.get(cardId)
   const stack = [nodeId]
   const seen = new Set<NodeId>()
@@ -1872,7 +1875,7 @@ function runsWithin(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] 
     const id = stack.pop() as NodeId
     if (seen.has(id)) continue
     seen.add(id)
-    if (isRunningNow(cardId, id, kind)) return true
+    if (isRunningNow(cardId, id, session)) return true
     stack.push(...(state?.children.get(id) ?? []))
   }
   return false
@@ -1881,7 +1884,7 @@ function runsWithin(cardId: CardId, nodeId: NodeId, kind: SessionStatus['kind'] 
 export function useRunningNow(
   cardId: CardId,
   ids: readonly NodeId[],
-  kind: SessionStatus['kind'] | undefined,
+  session: Owner,
   within = false,
 ): boolean {
   const owner = ownerCardOf(cardId)
@@ -1890,7 +1893,7 @@ export function useRunningNow(
       const stops = [subscribe(cardId, listener), ...(owner === cardId ? [] : [subscribe(owner, listener)])]
       return () => stops.forEach((stop) => stop())
     },
-    () => ids.some((id) => (within ? runsWithin : isRunningNow)(cardId, id, kind)),
+    () => ids.some((id) => (within ? runsWithin : isRunningNow)(cardId, id, session)),
     () => false,
   )
 }

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Node, NodeId, TreeNode } from '@/lib/protocol'
 import * as clock from '@/lib/sessions'
 import { revealNode } from '@/stores/historyReveal'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
+import { sessionMeta } from '@/test/sessionMeta'
 import { appendNodes, clearAllTranscripts, getNode, getRows, loadSubagentRoster, subagentViewId } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 import { SubagentPicker, SubagentViewer } from './SubagentSheet'
@@ -107,6 +109,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearAllTranscripts()
+  clearSessions()
   vi.restoreAllMocks()
 })
 
@@ -157,6 +160,22 @@ describe('サブエージェントの一覧（閲覧の作り直し §4.1）', (
     rerender(<Harness />)
     expect(within(running).getByTestId('subagent-elapsed')).toHaveTextContent('経過 6秒')
     expect(within(done).getByTestId('subagent-elapsed')).toHaveTextContent('経過 0秒')
+  })
+
+  it('持ち主の線が切れている間は、実行中の字を残して、輪と経過の伸びを止める', async () => {
+    const now = vi.spyOn(clock, 'useNow').mockReturnValue(7_500)
+    applySessionSnapshot([sessionMeta(CARD, { agent_connected: false })])
+    const u = user()
+    const { rerender } = render(<Harness />)
+    appendNodes(CARD, 会話())
+    await 一覧を開く(u)
+    const [running] = 行()
+    expect(within(running).getByTestId('subagent-state')).toHaveTextContent('実行中')
+    expect(within(running).queryByTestId('running-ring')).toBeNull()
+    const 経過 = within(running).getByTestId('subagent-elapsed').textContent
+    now.mockReturnValue(60_000)
+    rerender(<Harness />)
+    expect(within(running).getByTestId('subagent-elapsed').textContent).toBe(経過)
   })
 
   it('開くと先頭に焦点が入り、↑↓ Home End で動き、Enter で中身が開く', async () => {

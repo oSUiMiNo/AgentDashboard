@@ -94,8 +94,9 @@ export function TranscriptTree({
   const subscribeTranscript = useWsStore((state) => state.subscribeTranscript)
   const scrollRef = useRef<HTMLDivElement>(null)
   const statusRef = useRef<HTMLDivElement>(null)
-  const ownerStatus = useSessionCard(ownerCardOf(cardId))?.status
-  const sessionStatus = running === undefined ? ownerStatus : running ? RUNNING : undefined
+  const owner = useSessionCard(ownerCardOf(cardId))
+  const asked = running === undefined ? owner?.status : running ? RUNNING : undefined
+  const sessionStatus = owner?.agent_connected === false ? undefined : asked
   const working = showsWorking(sessionStatus) && rows.length > 0
   const footer = working ? WORKING_FOOTER_PX : 0
 

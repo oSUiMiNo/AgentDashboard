@@ -99,6 +99,8 @@ export interface SessionMeta {
    */
   model_requested: ModelId | null
   status: SessionStatus
+  /** ダッシュボードごと止まったカードが、直前にしていたこと。このとき `status` は `ended` で届く */
+  stopped_from?: SessionStatus | null
   subagent_active: number
   last_activity_at: number
   last_assistant_message: string | null
@@ -1511,11 +1513,16 @@ export function statusLabel(status: SessionStatus): string {
  * 出すものが無い状態では `undefined` を返す（`data-tip` を空文字で付けると、
  * 何も書いていない吹き出しが出る環境がある）。
  */
-export function statusDetail(status: SessionStatus): string | undefined {
-  if (status.kind !== 'ended') {
+export function statusDetail(
+  meta: Pick<SessionMeta, 'status' | 'stopped_from'>,
+): string | undefined {
+  if (meta.stopped_from) {
+    return `${statusLabel(meta.stopped_from)}のまま止まりました`
+  }
+  if (meta.status.kind !== 'ended') {
     return undefined
   }
-  return status.ok ? '終了コード 0 で終わりました' : '異常終了しました'
+  return meta.status.ok ? '終了コード 0 で終わりました' : '異常終了しました'
 }
 
 /**
@@ -2006,12 +2013,19 @@ export function needsAttention(status: SessionStatus): boolean {
 }
 
 /**
- * 頼んだ仕事が、いま動いているか（回る輪を出してよいか）。
+ * 頼んだ仕事が、いま動いているか（回る輪を出してよいか）。線の切れたカードの状態は最後に聞いた値
+ * なので、動いているとは言わない。
  *
  * 停滞も入れる。長いコマンドは2分で停滞に変わるが、端末に走っている印が無ければサーバが
  * 入力待ちへ戻すので、停滞のまま残っているのは本当に走っている物だけ。
  */
-export function isMoving(kind: SessionStatus['kind'] | undefined): boolean {
+export function isMovingSession(
+  meta: Pick<SessionMeta, 'status' | 'agent_connected'> | undefined,
+): boolean {
+  return meta !== undefined && meta.agent_connected && isMoving(meta.status.kind)
+}
+
+function isMoving(kind: SessionStatus['kind']): boolean {
   switch (kind) {
     case 'working':
     case 'waiting_subagents':
@@ -2022,7 +2036,6 @@ export function isMoving(kind: SessionStatus['kind'] | undefined): boolean {
     case 'waiting_input':
     case 'ended':
     case 'unknown':
-    case undefined:
       return false
   }
 }

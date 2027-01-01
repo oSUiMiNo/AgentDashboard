@@ -194,6 +194,23 @@ describe('PJT タブの中身', () => {
   })
 })
 
+describe('初めての並び', () => {
+  it('線の切れたセッションしか無い PJT は入れない', async () => {
+    置く()
+    await 開く('/p/local/direct')
+    act(() => {
+      applySessionSnapshot([
+        sessionMeta('a', { project: '/dev/live' }),
+        sessionMeta('b', { project: '/dev/cut', agent_connected: false }),
+      ])
+    })
+    act(() => {
+      applyProjectSnapshot([] as never)
+    })
+    expect(usePjtTabs.getState().tabs.map((tab) => tab.project)).toEqual(['/dev/live', 'direct'])
+  })
+})
+
 describe('同じタブの中の別の画面（添付を抱えている間だけ裏に残す）', () => {
   // カード `card-dev` は PJT の画面にも、そのセッションの画面にも出る
   const PJT = '/p/local/dev'

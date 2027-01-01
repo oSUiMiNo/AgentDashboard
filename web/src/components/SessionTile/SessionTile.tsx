@@ -73,6 +73,7 @@ import {
   statusGlyph,
   statusLabelOf,
   effectiveStatus,
+  statusDetail,
   statusMotion,
 } from '@/lib/protocol'
 import type { CardId } from '@/lib/protocol'
@@ -379,8 +380,9 @@ export function SessionTile({
     `null` で、行の場所だけが残る（既存の作りをそのまま使う）。
   */
   const 名前 = nicknameOf(session)
-  // 繋がっていないカードは**薄くして印を付ける**。状態そのものは書き換えない——
-  // 「作業中（接続断）」が要件2-3 の充足形で、最後に知っていた状態は残す（設計§6-3）
+  // 繋がっていないカードは**薄くして印を付け、動いている印・答えを待つ印は出さない**。
+  // 別の PC のカードは最後に聞いた状態の字を残す（設計§6-3）。この PC のカードは claude も
+  // 止まっているので、サーバがスリープとして配ってくる（`stopped_from` に直前の状態）
   const stale = !session.agent_connected
   // 起こし直せるか（復旧設計§3-2）。`live` のときだけボタンごと出さない——
   // 残りは**出したうえで押せなくする**（出さないと「なぜこのカードにだけ無いのか」を
@@ -388,7 +390,8 @@ export function SessionTile({
   const revivable = reviveState(session, agentOf(agents, session.agent_id))
   const reviveWhy = reviveReason(revivable)
   const status = effectiveStatus(session)
-  const motionKind = statusMotion(status)
+  const motionKind = stale ? 'still' : statusMotion(status)
+  const 答えを待っている = !stale && status.kind === 'waiting_permission'
   /*
     右下に走る人を描くのは、作業中と停滞（フェーズ17）。**`statusMotion` は触らない**
     ——あちらを変えると枠線の回転まで巻き込む（設計§22-5）。停滞だけ「休み」の印を
@@ -643,7 +646,13 @@ export function SessionTile({
               <span
                 data-testid="disconnected-badge"
                 className={`${CHIP} border-border ${CHIP_GROUND} text-muted-foreground`}
-                data-tip="この PC からの報告が届いていません"
+                data-tip={
+                  session.agent_id !== null
+                    ? 'この PC からの報告が届いていません'
+                    : session.stopped_from
+                      ? statusDetail(session)
+                      : 'ダッシュボードを起こし直してから、まだ動かしていません'
+                }
               >
                 接続断
               </span>
@@ -654,7 +663,7 @@ export function SessionTile({
                 variant="secondary"
                 className="ml-auto shrink-0 text-violet-300"
               >
-                <RunningRing className="ring-inherit size-2 border-[1.5px]" />
+                {!stale && <RunningRing className="ring-inherit size-2 border-[1.5px]" />}
                 サブエージェント {session.subagent_active}
               </Badge>
             )}
@@ -846,7 +855,7 @@ export function SessionTile({
           切る枠は左上しか切っていないので、右下は `clip-path` に届かない。中身の**後ろ**へ
           置いて、いちばん下の行へ軽く重ねる。
         */}
-        {status.kind === 'waiting_permission' && (
+        {答えを待っている && (
           <span className="tile-sticker" data-testid="tile-sticker" aria-hidden>
             ANSWER
           </span>
@@ -939,7 +948,7 @@ export function SessionTile({
         {(!running || resting) && (
           <span
             className={`tile-tag${
-              status.kind === 'waiting_permission'
+              答えを待っている
                 ? ' tile-tag-raised'
                 : ''
             }${resting || sleeping ? ' tile-tag-rest' : ''}`}

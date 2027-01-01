@@ -1,24 +1,32 @@
-/**
- * セッションの状態の強さ。**PJT タブ（`components/PjtTabs/tabState.ts`）と同じ見分け方・同じ順**
- * ——字の表（`STATE_WORD`）を書いた順が強い順。
- */
+/** セッションの状態の見分けと強さ。字の表（`STATE_WORD`）を書いた順が強い順。 */
 
-import { STATE_WORD, type PjtTabState } from '@/components/PjtTabs/tabState'
 import { effectiveStatus, type SessionMeta } from '@/lib/protocol'
 import { unseenOf } from '@/stores/seenSessions'
+
+export type PjtTabState = 'ask' | 'error' | 'new' | 'running'
+
+export const STATE_WORD: Record<PjtTabState, string> = {
+  ask: '確認待ち',
+  error: 'エラー',
+  new: '新着',
+  running: '動いている',
+}
 
 export const STATE_ORDER = Object.keys(STATE_WORD) as PjtTabState[]
 
 export function sessionStateOf(meta: SessionMeta): PjtTabState | null {
-  const kind = effectiveStatus(meta).kind
-  if (kind === 'waiting_permission') return 'ask'
-  if (
-    kind === 'starting' ||
-    kind === 'working' ||
-    kind === 'waiting_subagents' ||
-    kind === 'stalled'
-  ) {
-    return 'running'
+  // 線の切れたカードの状態は最後に聞いた値。いま待っている・動いているとは言えない
+  if (meta.agent_connected) {
+    const kind = effectiveStatus(meta).kind
+    if (kind === 'waiting_permission') return 'ask'
+    if (
+      kind === 'starting' ||
+      kind === 'working' ||
+      kind === 'waiting_subagents' ||
+      kind === 'stalled'
+    ) {
+      return 'running'
+    }
   }
   return unseenOf(meta)
 }

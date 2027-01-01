@@ -6,7 +6,7 @@ import { usePjtTabState } from '@/components/PjtTabs/tabState'
 import type { SessionMeta, SessionStatus } from '@/lib/protocol'
 import { resetSeenSessions } from '@/stores/seenSessions'
 import { applySessionSnapshot, clearSessions, getSessions } from '@/stores/sessions'
-import { sessionMeta } from '@/test/sessionMeta'
+import { disconnectedMetas, sessionMeta } from '@/test/sessionMeta'
 
 import type { PjtTabState } from '@/components/PjtTabs/tabState'
 import { pickShown, sessionStateOf, STATE_ORDER, strongestOf } from './pjtState'
@@ -49,6 +49,36 @@ describe('状態の強さ', () => {
       receive(...list.slice(0, count))
       expect(strongestOf(getSessions().map(sessionStateOf))).toBe(fromTab)
     }
+  })
+})
+
+describe('線の切れたカード', () => {
+  it('どの状態で切れても、動いているとも確認待ちとも言わない', () => {
+    receive()
+    const prompt = {
+      request_id: 'p1',
+      requested_at: 0,
+      kind: 'permission',
+    } as unknown as NonNullable<SessionMeta['pending_prompt']>
+    const list = [
+      ...disconnectedMetas('a', { last_assistant_message: '返事' }),
+      ...disconnectedMetas('a', { pending_prompt: prompt }),
+    ]
+    for (const meta of list) {
+      const what = JSON.stringify([meta.status, meta.stopped_from, meta.pending_prompt?.kind])
+      expect(['running', 'ask'], what).not.toContain(sessionStateOf(meta))
+    }
+  })
+
+  it('読んでいない返事と異常終了は、切れていても出る', () => {
+    receive(of('old', { kind: 'working' }))
+    const cut = { agent_connected: false, last_assistant_message: '返事' }
+    receive(
+      sessionMeta('local', { ...cut, status: { kind: 'ended', ok: true }, stopped_from: { kind: 'waiting_input' } }),
+      sessionMeta('remote', { ...cut, status: { kind: 'waiting_input' } }),
+      sessionMeta('crashed', { ...cut, status: { kind: 'ended', ok: false } }),
+    )
+    expect(getSessions().map(sessionStateOf)).toEqual(['new', 'new', 'error'])
   })
 })
 

@@ -44,9 +44,14 @@ const OUTCOME_FACE: Record<SubagentOutcome, { word: string; tone: string }> = {
   unknown: { word: '結果不明', tone: 'bg-foreground/10 text-muted-foreground' },
 }
 
-function OutcomeGlyph({ outcome }: { outcome: SubagentOutcome }) {
+/** 持ち主の線が切れている間の「実行中」は最後に聞いた値なので、回しも数えもしない */
+function useOwnerCut(cardId: CardId): boolean {
+  return useSessionCard(ownerCardOf(cardId))?.agent_connected === false
+}
+
+function OutcomeGlyph({ outcome, cut }: { outcome: SubagentOutcome; cut: boolean }) {
   if (outcome === 'running') {
-    return <RunningRing className="ring-inherit" />
+    return cut ? null : <RunningRing className="ring-inherit" />
   }
   if (outcome === 'completed') {
     return <span aria-hidden className="operation-done" />
@@ -58,13 +63,13 @@ function OutcomeGlyph({ outcome }: { outcome: SubagentOutcome }) {
   )
 }
 
-function StateBadge({ outcome }: { outcome: SubagentOutcome }) {
+function StateBadge({ outcome, cut }: { outcome: SubagentOutcome; cut: boolean }) {
   return (
     <span
       data-testid="subagent-state"
       className={`inline-flex min-w-20 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${OUTCOME_FACE[outcome].tone}`}
     >
-      <OutcomeGlyph outcome={outcome} />
+      <OutcomeGlyph outcome={outcome} cut={cut} />
       {OUTCOME_FACE[outcome].word}
     </span>
   )
@@ -91,11 +96,13 @@ function Facts({
   parent,
   model,
   spread,
+  cut,
 }: {
   entry: SubagentEntry
   parent: SubagentEntry | undefined
   model: string | null
   spread?: boolean
+  cut: boolean
 }) {
   return (
     <>
@@ -117,7 +124,7 @@ function Facts({
         </span>
       )}
       <span data-testid="subagent-elapsed" className="shrink-0">
-        経過 {entry.running ? <RunningElapsed entry={entry} /> : formatElapsedShort(elapsedMs(entry, entry.lastAt))}
+        経過 {entry.running && !cut ? <RunningElapsed entry={entry} /> : formatElapsedShort(elapsedMs(entry, entry.lastAt))}
       </span>
       <span data-testid="subagent-tools" className="shrink-0">
         ツール {entry.toolCount} 回
@@ -130,7 +137,9 @@ function SubagentList({
   entries,
   modelOf,
   controls,
+  cut,
 }: {
+  cut: boolean
   entries: SubagentEntry[]
   modelOf: (entry: SubagentEntry) => string | null
   controls: PickControls
@@ -143,7 +152,7 @@ function SubagentList({
     body: (
       <>
         <span className="flex w-full min-w-0 items-start gap-2">
-          <StateBadge outcome={entry.outcome} />
+          <StateBadge outcome={entry.outcome} cut={cut} />
           <span data-tip-cut={entryTitle(entry)} className="line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere">{entryTitle(entry)}</span>
         </span>
         <span className="text-muted-foreground flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
@@ -152,6 +161,7 @@ function SubagentList({
             parent={entries.find((one) => one.id === entry.parentId)}
             model={modelOf(entry)}
             spread
+            cut={cut}
           />
         </span>
       </>
@@ -191,6 +201,7 @@ export function SubagentPicker({
 }) {
   const entries = useSubagents(cardId)
   const modelOf = useModelNames(cardId)
+  const cut = useOwnerCut(cardId)
   return (
     <ViewerPicker
       kind="subagent"
@@ -202,7 +213,7 @@ export function SubagentPicker({
       trigger={trigger}
       quiet={quiet}
     >
-      {(controls) => <SubagentList entries={entries} modelOf={modelOf} controls={controls} />}
+      {(controls) => <SubagentList entries={entries} modelOf={modelOf} controls={controls} cut={cut} />}
     </ViewerPicker>
   )
 }
@@ -391,6 +402,7 @@ export function SubagentViewer({
   const detail = useSubagentDetail(cardId, current?.id ?? null)
   const prompt = current ? (current.prompt ?? promptOfSubagent(detail.rows, current.id)) : null
   const modelOf = useModelNames(cardId)
+  const cut = useOwnerCut(cardId)
   const [listOpen, setListOpen] = useState(false)
   const areaRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -430,8 +442,9 @@ export function SubagentViewer({
       meta={
         current && (
           <>
-            <StateBadge outcome={current.outcome} />
+            <StateBadge outcome={current.outcome} cut={cut} />
             <Facts
+              cut={cut}
               entry={current}
               model={modelOf(current)}
               parent={current.parentId === returnTo ? undefined : entries.find((one) => one.id === current.parentId)}

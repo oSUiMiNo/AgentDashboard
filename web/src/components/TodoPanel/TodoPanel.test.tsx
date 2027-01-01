@@ -53,13 +53,32 @@ describe('固定の「やること」（構造化ビュー強化 設計§4-3）'
   })
 
   it('作業中の項目の輪は、停滞の間も付き、入力待ちでは付かない', async () => {
-    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' } } as SessionMeta])
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' }, agent_connected: true } as SessionMeta])
     render(<TodoPanel cardId={CARD} />)
     appendNodes(CARD, [作る('c1', '調べる', '調べています'), call('s1', null, 'TaskUpdate', { taskId: '1', status: 'in_progress' })])
     await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('調べています'))
     expect(screen.getAllByTestId('running-ring')).toHaveLength(1)
-    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' } } as SessionMeta]))
+    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' }, agent_connected: true } as SessionMeta]))
     await waitFor(() => expect(screen.queryByTestId('running-ring')).toBeNull())
+  })
+
+  it('線が切れている間は、作業中の項目に輪を付けない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'working' }, agent_connected: false } as SessionMeta])
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [作る('c1', '調べる', '調べています'), call('s1', null, 'TaskUpdate', { taskId: '1', status: 'in_progress' })])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('調べています'))
+    expect(screen.queryByTestId('running-ring')).toBeNull()
+  })
+
+  it('止まったセッションの作業中だった項目は、途中と言う', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'ended', ok: true }, agent_connected: false } as SessionMeta])
+    const user = userEvent.setup()
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [作る('c1', '調べる', '調べています'), call('s1', null, 'TaskUpdate', { taskId: '1', status: 'in_progress' })])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('途中：調べる'))
+    await user.click(screen.getByTestId('todo-toggle'))
+    expect(screen.getByRole('img', { name: '途中' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: '作業中' })).toBeNull()
   })
 
   it('完了数が変わると同じ札の進み具合が伸び、全部終わったときだけ札にもチェックが入る', async () => {

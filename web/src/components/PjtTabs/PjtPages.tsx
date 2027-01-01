@@ -87,8 +87,9 @@ function liveTabs(): PjtTab[] {
   return [...getProjectGroups(), ...getHarnessGroups()]
     .filter((group) =>
       group.cards.some((cardId) => {
-        const kind = getSessionCard(cardId)?.status.kind
-        return kind !== undefined && kind !== 'ended' && kind !== 'unknown'
+        const meta = getSessionCard(cardId)
+        if (!meta?.agent_connected) return false
+        return meta.status.kind !== 'ended' && meta.status.kind !== 'unknown'
       }),
     )
     .map(({ host, project }) => ({ host, project, path: projectPath(host, project) }))

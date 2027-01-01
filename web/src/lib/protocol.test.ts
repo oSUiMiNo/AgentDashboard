@@ -2,7 +2,7 @@ import {
   EFFORT_LEVELS,
   isEnded,
   isHookSilent,
-  isMoving,
+  isMovingSession,
   PERMISSION_MODES,
   permissionModeInfo,
   permissionModeLabel,
@@ -30,6 +30,7 @@ import type {
   SessionStatus,
   TreeNode,
 } from './protocol'
+import { ALL_STATUSES, disconnectedMetas } from '@/test/sessionMeta'
 
 const CARD_ID = '11111111-2222-3333-4444-555555555555'
 const SESSION_ID = '66666666-7777-8888-9999-aaaaaaaaaaaa'
@@ -400,13 +401,22 @@ describe('サーバと同じ JSON になること', () => {
   })
 
   it('ok の別は捨てず、title へ回してある', () => {
-    expect(statusDetail({ kind: 'ended', ok: true })).toBe(
+    expect(statusDetail({ status: { kind: 'ended', ok: true } })).toBe(
       '終了コード 0 で終わりました',
     )
-    expect(statusDetail({ kind: 'ended', ok: false })).toBe('異常終了しました')
+    expect(statusDetail({ status: { kind: 'ended', ok: false } })).toBe('異常終了しました')
     // 終わっていない状態には出すものが無い
-    expect(statusDetail({ kind: 'working' })).toBeUndefined()
-    expect(statusDetail({ kind: 'unknown' })).toBeUndefined()
+    expect(statusDetail({ status: { kind: 'working' } })).toBeUndefined()
+    expect(statusDetail({ status: { kind: 'unknown' } })).toBeUndefined()
+  })
+
+  it('ダッシュボードごと止まったカードは、何の途中だったかを言う', () => {
+    const 止まった = (stopped_from: SessionStatus) =>
+      statusDetail({ status: { kind: 'ended', ok: true }, stopped_from })
+    expect(止まった({ kind: 'working' })).toBe('作業中のまま止まりました')
+    for (const status of ALL_STATUSES) {
+      expect(止まった(status)).toBe(`${statusLabel(status)}のまま止まりました`)
+    }
   })
 
   it('枠の増減は Rust と同じ綴りで往復する', () => {
@@ -1162,12 +1172,15 @@ describe('状態から見た目を決める', () => {
     (statusAccent(status) as Record<string, string>)['--tile-floor']
 
   it('回る輪を出すのは、作業中・停滞・サブ待ちのときだけ', () => {
-    expect(ALL.filter((status) => isMoving(status.kind)).map((status) => status.kind)).toEqual([
-      'working',
-      'stalled',
-      'waiting_subagents',
-    ])
-    expect(isMoving(undefined)).toBe(false)
+    const moving = ALL.filter((status) => isMovingSession({ status, agent_connected: true }))
+    expect(moving.map((status) => status.kind)).toEqual(['working', 'stalled', 'waiting_subagents'])
+    expect(isMovingSession(undefined)).toBe(false)
+  })
+
+  it('線の切れたカードは、どの状態でも動いていると言わない', () => {
+    for (const meta of disconnectedMetas('a')) {
+      expect(isMovingSession(meta), JSON.stringify([meta.status, meta.stopped_from])).toBe(false)
+    }
   })
 
   it('9つの姿それぞれに動きの種類が対応づいている', () => {

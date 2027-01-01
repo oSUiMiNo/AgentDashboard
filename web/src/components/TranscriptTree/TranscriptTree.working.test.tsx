@@ -179,6 +179,13 @@ describe('実行中の物に付く、回る輪', () => {
     expect(document.querySelector('.running-ring')).toBeNull()
   })
 
+  it('線が切れている間は、走る人も回る輪も出さない', async () => {
+    await 道具を置く({ kind: 'working' }, 'pending')
+    act(() => applySessionSnapshot([{ ...meta({ kind: 'working' }), agent_connected: false }]))
+    await waitFor(() => expect(走る人()).toBeNull())
+    expect(await 開いて輪を数える()).toBe(0)
+  })
+
   async function 開いて輪を数える() {
     await waitFor(() => expect(document.querySelector('[data-kind="activity"]')).not.toBeNull())
     const まとめ = document.querySelector<HTMLElement>('[data-kind="activity"]')!

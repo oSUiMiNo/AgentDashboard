@@ -18,6 +18,13 @@ const idle = (card: string, message: string) =>
   sessionMeta(card, { status: { kind: 'waiting_input' }, last_assistant_message: message })
 const busy = (card: string, message: string) =>
   sessionMeta(card, { last_assistant_message: message })
+const stopped = (card: string, message: string) =>
+  sessionMeta(card, {
+    status: { kind: 'ended', ok: true },
+    stopped_from: { kind: 'waiting_input' },
+    agent_connected: false,
+    last_assistant_message: message,
+  })
 const crashed = (card: string) => sessionMeta(card, { status: { kind: 'ended', ok: false } })
 const receive = (...list: SessionMeta[]) => applySessionSnapshot(list)
 const unseen = (card: string) => unseenOf(getSession(card)!)
@@ -147,6 +154,40 @@ describe('新着とエラー', () => {
     pane.tell(true)
     expect(Object.keys(stored()).sort()).toEqual(['a', 'z'])
     pane.stop()
+  })
+})
+
+describe('ダッシュボードの起こし直し', () => {
+  it('読んでいない返事は、入力待ちのまま止まった後も新着のまま', () => {
+    receive(busy('a', '1'))
+    receive(idle('a', '2'))
+    receive(stopped('a', '2'))
+    expect(unseen('a')).toBe('new')
+  })
+
+  it('返事が届く前に画面が切れていても、止まったカードの返事は新着になる', () => {
+    receive(busy('a', '1'))
+    receive(stopped('a', '2'))
+    expect(unseen('a')).toBe('new')
+  })
+
+  it('前に見た返事は、止まって起こし直しても新着にならない', () => {
+    const starting = sessionMeta('a', { status: { kind: 'starting' }, last_assistant_message: '2' })
+    receive(busy('a', '1'))
+    const pane = watcher()
+    pane.tell(true)
+    receive(idle('a', '2'))
+    pane.stop()
+    for (const meta of [stopped('a', '2'), starting, idle('a', '2')]) {
+      receive(meta)
+      expect(unseen('a')).toBeNull()
+    }
+    // 見た後に選択の中継で忙しくなり、そのまま止まった場合
+    receive({ ...idle('a', '2'), screen_relay: { requested_at: 1 } as never })
+    for (const meta of [stopped('a', '2'), starting, idle('a', '2')]) {
+      receive(meta)
+      expect(unseen('a')).toBeNull()
+    }
   })
 })
 

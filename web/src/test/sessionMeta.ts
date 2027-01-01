@@ -1,4 +1,4 @@
-import type { SessionMeta } from '@/lib/protocol'
+import type { SessionMeta, SessionStatus } from '@/lib/protocol'
 
 /** PJT タブの試験が使うセッションの雛形。 */
 export function sessionMeta(card: string, overrides: Partial<SessionMeta> = {}): SessionMeta {
@@ -30,4 +30,36 @@ export function sessionMeta(card: string, overrides: Partial<SessionMeta> = {}):
     cost: null,
     ...overrides,
   }
+}
+
+export const ALL_STATUSES: readonly SessionStatus[] = [
+  { kind: 'starting' },
+  { kind: 'working' },
+  { kind: 'waiting_permission' },
+  { kind: 'waiting_input' },
+  { kind: 'waiting_subagents' },
+  { kind: 'stalled' },
+  { kind: 'ended', ok: true },
+  { kind: 'unknown' },
+]
+
+/** 線の切れたカードの届き方の総当たり。この PC のカードは眠りを被せて届き、別の PC は値がそのまま届く */
+export function disconnectedMetas(
+  card: string,
+  overrides: Partial<SessionMeta> = {},
+): SessionMeta[] {
+  return ALL_STATUSES.flatMap((status) => [
+    sessionMeta(card, {
+      ...overrides,
+      agent_connected: false,
+      status: { kind: 'ended', ok: true },
+      stopped_from: status,
+    }),
+    sessionMeta(card, {
+      ...overrides,
+      agent_connected: false,
+      agent_id: '11111111-1111-1111-1111-111111111111',
+      status,
+    }),
+  ])
 }

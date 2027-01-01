@@ -1,22 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-import { effectiveStatus } from '@/lib/protocol'
+import { sessionStateOf, STATE_ORDER, type PjtTabState } from '@/lib/pjtState'
 import { hostOf } from '@/lib/reviveBudget'
 import { tabKey } from '@/stores/pjtTabs'
-import { isSessionOnScreen, subscribeSeen, unseenOf } from '@/stores/seenSessions'
+import { isSessionOnScreen, subscribeSeen } from '@/stores/seenSessions'
 import { getSessions } from '@/stores/sessions'
 
-export type PjtTabState = 'ask' | 'error' | 'new' | 'running'
-
-export const STATE_WORD: Record<PjtTabState, string> = {
-  ask: '確認待ち',
-  error: 'エラー',
-  new: '新着',
-  running: '動いている',
-}
-
-/** 強い順 */
-const ORDER: readonly PjtTabState[] = ['ask', 'error', 'new', 'running']
+export { STATE_WORD, type PjtTabState } from '@/lib/pjtState'
 
 interface States {
   /** 1つの PJT のセッションのうち、いちばん強い1つ */
@@ -33,23 +23,14 @@ function read(): States {
   const strongest = new Map<string, PjtTabState>()
   const askingOffScreen = new Set<string>()
   for (const meta of getSessions()) {
-    const kind = effectiveStatus(meta).kind
-    let state: PjtTabState | null = unseenOf(meta)
-    if (kind === 'waiting_permission') {
-      state = 'ask'
-    } else if (
-      kind === 'starting' ||
-      kind === 'working' ||
-      kind === 'waiting_subagents' ||
-      kind === 'stalled'
-    ) {
-      state = 'running'
-    }
+    const state = sessionStateOf(meta)
     if (state === null) continue
     const key = tabKey(hostOf(meta.agent_id), meta.project)
     if (state === 'ask' && !isSessionOnScreen(meta.card_id)) askingOffScreen.add(key)
     const now = strongest.get(key)
-    if (now === undefined || ORDER.indexOf(state) < ORDER.indexOf(now)) strongest.set(key, state)
+    if (now === undefined || STATE_ORDER.indexOf(state) < STATE_ORDER.indexOf(now)) {
+      strongest.set(key, state)
+    }
   }
   // 聞く人が居ない間は、変わっても捨てる合図が来ないので覚えない
   if (listeners.size > 0) states = { strongest, askingOffScreen }

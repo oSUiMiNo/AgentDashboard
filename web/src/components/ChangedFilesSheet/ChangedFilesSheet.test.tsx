@@ -124,15 +124,34 @@ describe('変更したファイルの一覧（閲覧の作り直し §4.1）', (
   })
 
   it('実行中の編集の行の輪は、停滞の間も付き、入力待ちでは付かない', async () => {
-    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' } } as SessionMeta])
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'stalled' }, agent_connected: true } as SessionMeta])
     const u = user()
     render(<Harness />)
     appendNodes(CARD, [node('p1', null, { ...edit('/w/src/a.ts', []), status: 'pending', result: null } as Node, 1_000)])
     await 一覧を開く(u)
     const 行 = await screen.findByTestId('changed-files-pending')
     expect(within(行).getAllByTestId('running-ring')).toHaveLength(1)
-    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' } } as SessionMeta]))
+    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'waiting_input' }, agent_connected: true } as SessionMeta]))
     await waitFor(() => expect(within(行).queryByTestId('running-ring')).toBeNull())
+  })
+
+  it('線が切れている間は、実行中の編集の行に輪を付けない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'working' }, agent_connected: false } as SessionMeta])
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, [node('p1', null, { ...edit('/w/src/a.ts', []), status: 'pending', result: null } as Node, 1_000)])
+    await 一覧を開く(u)
+    const 行 = await screen.findByTestId('changed-files-pending')
+    expect(within(行).queryByTestId('running-ring')).toBeNull()
+  })
+
+  it('止まったセッションの終わらなかった編集は、実行中と言わない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'ended', ok: true }, agent_connected: false } as SessionMeta])
+    const u = user()
+    render(<Harness />)
+    appendNodes(CARD, [node('p1', null, { ...edit('/w/src/a.ts', []), status: 'pending', result: null } as Node, 1_000)])
+    await 一覧を開く(u)
+    expect(await screen.findByTestId('changed-files-pending')).toHaveTextContent('途中で止まった編集 1 件は、含めていません')
   })
 
   it('行の名前は2行まで見せ、全文の道を title で見られる', async () => {

@@ -1946,3 +1946,46 @@ describe('画面に出ているセッション（PJT タブの「見た」の元
     expect(isSessionOnScreen(CARD)).toBe(false)
   })
 })
+
+describe('線の切れたセッション画面', () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ settings: settingsFixture(), loading: false })
+    clearSessions()
+  })
+
+  it('止まったカードは、状態の字の吹き出しで何の途中だったかを言う', () => {
+    applySessionSnapshot([
+      meta({
+        agent_connected: false,
+        status: { kind: 'ended', ok: true },
+        stopped_from: { kind: 'working' },
+      }),
+    ])
+    renderView()
+    expect(document.querySelector('[data-tip="作業中のまま止まりました"]')).toHaveTextContent('スリープ')
+  })
+
+  it('別の PC との線が切れている間は、サブエージェントの数を残して輪を回さない', async () => {
+    // 同期で呼び返すと、履歴の仮想化が jsdom で回り続ける
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0))
+    applySessionSnapshot([
+      meta({ agent_id: '77777777-7777-7777-7777-777777777777', agent_connected: false }),
+    ])
+    renderView()
+    act(() =>
+      appendNodes(CARD, [
+        {
+          id: 't1',
+          parent: null,
+          ts: 1_000,
+          branch: 0,
+          node: { kind: 'tool_call', name: 'Agent', input: { description: '調査' }, result: null, status: 'pending', subagent: null },
+        },
+        { id: 'agent:a1', parent: 't1', ts: 1_100, branch: 0, node: { kind: 'subagent', agent_type: 'Explore', spawn_depth: 1 } },
+      ]),
+    )
+    const count = await screen.findByTestId('subagent-running-count')
+    expect(count).toHaveTextContent('1')
+    expect(within(count).queryByTestId('running-ring')).toBeNull()
+  })
+})

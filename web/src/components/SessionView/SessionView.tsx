@@ -438,7 +438,9 @@ export function SessionView({
                 data-testid="subagent-running-count"
                 className="flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-300 px-1 text-[0.6875rem] leading-none font-semibold text-black tabular-nums"
               >
-                <RunningRing className="ring-inherit size-2 border-[1.5px]" />
+                {session.agent_connected && (
+                  <RunningRing className="ring-inherit size-2 border-[1.5px]" />
+                )}
                 {実行中のサブエージェント}
               </span>
             )}
@@ -734,7 +736,7 @@ export function SessionView({
             */}
             <span
               className="text-muted-foreground min-w-0 truncate"
-              data-tip={statusDetail(session.status)}
+              data-tip={statusDetail(session)}
             >
               {statusLabelOf(session)}
             </span>
