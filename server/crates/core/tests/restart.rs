@@ -12,8 +12,8 @@
 //! | カードの記録 | ある | **ある**（DB に書いてあるので消えない） |
 //!
 //! だから戻ってきたカードは「履歴だけが読める抜け殻」になる。**それを隠さずに出す**
-//! （利用者判断）——`agent_connected=false` を立てて鮮度が落ちていることを示し、
-//! `status` は最後の既知状態のまま残す。リモートの接続断（設計§6-3）と同じ扱い。
+//! （利用者判断）——`agent_connected=false` を立て、`status` は `Ended` にして配る。
+//! 止まる直前に何をしていたかは `stopped_from` に残る。
 //!
 //! ローカルでも PTY を生き残らせる案（セッションホストを別プロセスで常駐させる）は
 //! 設計§16-2 の持ち越し。ここではそれが**入っていない**ことを前提に固める。
@@ -86,8 +86,27 @@ async fn サーバだけ再起動するとカードは戻り履歴も読める�
         !listed[0].agent_connected,
         "PTY は道連れで死んでいるのに、繋がっているように見えている"
     );
-    // 状態は書き換えない。「最後に知っていた状態＋鮮度が落ちている印」が要件2-3 の充足形
-    assert_eq!(listed[0].status, SessionStatus::Working);
+    // 道連れで止まったカードは「終わった」と配り、何をしていたかは別の欄に残す
+    assert_eq!(listed[0].status, SessionStatus::Ended { ok: true });
+    assert_eq!(listed[0].stopped_from, Some(SessionStatus::Working));
+
+    // 止まったカードは「生きたカード」に数えない（入れ替え・縮小の門が空振りしない）
+    let target = target_of(&server);
+    assert!(
+        agentdashboard_core::client::alive_cards(&target)
+            .await
+            .expect("数えられること")
+            .is_empty(),
+        "止まったカードを生きていると数えている"
+    );
+    let (view, raw) = agentdashboard_core::client::compact_status(&target, "local")
+        .await
+        .expect("様子が返ること");
+    assert_eq!(view["alive_cards"], 0, "{raw}");
+    let (status, body) = server.get("/api/versions").await;
+    assert_eq!(status, 200);
+    let versions: serde_json::Value = serde_json::from_str(&body).expect("読めること");
+    assert_eq!(versions["stranded_cards"], 0, "{body}");
 
     // 履歴の口も開いている（パーサに聞かず DB から返す。設計§3-3）
     let (status, _) = server
@@ -1177,9 +1196,12 @@ async fn 作業中のまま残った抜け殻を確かめ中に終了させる�
         .wait_for_listed("抜け殻が1枚戻る", |listed| listed.len() == 1)
         .await;
     assert!(listed[0].revivable(), "戻せる状態として見えていない");
-    // 最後の既知状態が `Ended` でない形。`Ended` の形は `寝かせた抜け殻を確かめ中に…` が見る
-    // （第5回 Astra 2 までは、`Ended` だと CLI が接続直後の写しで満ち、断りの道を通らなかった）
-    assert_eq!(listed[0].status, SessionStatus::Working, "最後の既知状態");
+    // 道連れで止まった形。利用者が終わらせた形は `寝かせた抜け殻を確かめ中に…` が見る
+    assert_eq!(
+        listed[0].stopped_from,
+        Some(SessionStatus::Working),
+        "最後の既知状態"
+    );
     assert!(server.manager.get(card_id).is_none(), "実体が無いこと");
 
     確かめ中に終了を頼む(&server, card_id).await;

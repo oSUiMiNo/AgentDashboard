@@ -58,6 +58,7 @@ fn meta(card_id: CardId) -> SessionMeta {
         model_label: None,
         model_requested: None,
         status: SessionStatus::Working,
+        stopped_from: None,
         subagent_active: 0,
         last_activity_at: 1,
         last_assistant_message: None,

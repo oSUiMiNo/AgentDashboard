@@ -368,6 +368,13 @@ impl Branch {
 
         // ── ⑥ 元を呼び戻す ───────────────────────────────────────────
         tracing::info!(card_id = %self.card_id, "元の会話を呼び戻します");
+        // 同じ会話を持つ眠ったカードが残っていることがある。呼び戻した席と取り違えない
+        let 前からある席: HashSet<CardId> = self
+            .registry
+            .list(self.account_id)
+            .into_iter()
+            .map(|meta| meta.card_id)
+            .collect();
         // **作業ディレクトリと宛先は控えた `meta` から取る。** 記録を引き直すと、
         // 張り替えの後なので枝の側を指してしまう
         self.agent
@@ -386,7 +393,7 @@ impl Branch {
         // ── ⑦ 待ち②：元の会話を持つ、別のカードが立つ ─────────────────
         let 元の席 = self
             .wait_for(&mut events, RECALL_TIMEOUT, None, move |meta| {
-                meta.card_id != card_id && meta.claude_session_id == Some(元の会話)
+                !前からある席.contains(&meta.card_id) && meta.claude_session_id == Some(元の会話)
             })
             .await?
             .ok_or_else(|| "元の会話の席が立ちませんでした。もう一度呼び戻せます".to_string())?;
@@ -437,9 +444,7 @@ impl Branch {
     /// 元の会話を持つ生きたカードが、押された席以外にあるか。
     fn 已に開いている(&self, 元の会話: ClaudeSessionId) -> bool {
         self.registry.list(self.account_id).into_iter().any(|meta| {
-            meta.card_id != self.card_id
-                && meta.claude_session_id == Some(元の会話)
-                && !matches!(meta.status, SessionStatus::Ended { .. })
+            meta.card_id != self.card_id && meta.claude_session_id == Some(元の会話) && meta.alive()
         })
     }
 
@@ -955,6 +960,7 @@ mod tests {
                 model_label: None,
                 model_requested: None,
                 status,
+                stopped_from: None,
                 subagent_active: 0,
                 last_activity_at: 1,
                 last_assistant_message: None,

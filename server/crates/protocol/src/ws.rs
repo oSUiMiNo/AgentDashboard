@@ -1047,6 +1047,7 @@ mod tests {
             model_label: Some("Opus 5".to_string()),
             model_requested: None,
             status: SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 1,
             last_activity_at: 1_700_000_000_000,
             last_assistant_message: None,

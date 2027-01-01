@@ -414,7 +414,7 @@ pub async fn serve_server(
                     // （ソースビルド）では、落ちると誰も起こさない
                     stop: versions_api::hand_over_process(
                         config.agent().resolved_state_dir(),
-                        // **PTY を持たないので測らない**（設計§25。入れ替えで返るメモリが無い）
+                        // **PTY を持たないので測らず、畳む相手も居ない**（設計§25）
                         None,
                     ),
                 }))
@@ -672,6 +672,7 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
 
     // 版の入れ替えの前後でメモリを測る一式（設計§25）。器を渡す前に借りておく
     let memory_watch = manager.memory_watch();
+    let held_manager = Arc::clone(&manager);
     // ファイル閲覧の上限の決まり（設計§7-4）。既定はローカル（5 GiB）、クラウドは起動時に1回だけ判定する
     let file_view = cloud::policy(Deployment::Local, config.metered_cloud(), Path::new("/"));
     let server = LocalServer::new(manager, registry, Arc::clone(&server_config), auth)
@@ -705,7 +706,7 @@ pub async fn serve(config: Config, config_arg: Option<std::path::PathBuf>) -> an
             },
             stop: versions_api::hand_over_process(
                 agent_config.resolved_state_dir(),
-                Some(Arc::clone(&memory_watch)),
+                Some(Arc::clone(&held_manager)),
             ),
         });
     let listener = bind(&server_config).await?;

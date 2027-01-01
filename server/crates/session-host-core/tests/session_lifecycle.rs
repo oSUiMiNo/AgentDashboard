@@ -61,6 +61,24 @@ async fn ダッシュボードから終了させた場合は正常終了とし�
 }
 
 #[tokio::test]
+async fn 入れ替えで畳んだ分は直前の状態のまま預かり_入れ替えられなければ異常終了と言わない() {
+    // 入れ替えはこちらの都合で全部の claude を止める。「落ちた」と記録すると、入れ替えるたびに
+    // 全部のカードがエラーになる
+    let manager = common::manager();
+    let (session, mut watcher) = common::start_session(&manager).await;
+    let before = session.status();
+
+    manager.begin_take_down();
+    common::send_line(&session, "crash 9");
+    watcher.wait_for(fake_claude::CRASH_MARKER).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(session.status(), before, "止まったことを記録へ書いている");
+
+    manager.cancel_take_down();
+    common::wait_for_status(&session, SessionStatus::Ended { ok: true }).await;
+}
+
+#[tokio::test]
 async fn 誰も指示していない異常終了は異常終了のまま出る() {
     // 「利用者が終わらせた」と「落ちた」を取り違えないことの確認。
     // kill を経由せず、子プロセス自身が非ゼロで終わる経路をたどらせる

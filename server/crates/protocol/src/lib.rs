@@ -723,6 +723,12 @@ pub struct SessionMeta {
     /// bool の印ではなく値そのものを持つのは、「Sonnet へ切替中」と具体的に出せるため。
     pub model_requested: Option<ModelId>,
     pub status: SessionStatus,
+    /// ダッシュボードごと止まったカードが、止まる直前に何をしていたか。
+    ///
+    /// このとき [`SessionMeta::status`] は `Ended` で配る。`None` は「ふつうのカード」。
+    /// 記録（DB）には持たず、サーバが配るときに被せる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_from: Option<SessionStatus>,
     /// 稼働中サブエージェント数。バッジ表示用で、status とは独立に増減する
     pub subagent_active: u32,
     pub last_activity_at: Timestamp,
@@ -745,11 +751,12 @@ pub struct SessionMeta {
     /// # なぜ [`SessionStatus`] の一種にしないのか
     ///
     /// 切断は「最後に知っていた状態」を**上書きする情報ではなく、その鮮度に関する
-    /// 情報**だから。要件2-3 の「作業中のまま固まってはならない」は、状態を偽らずに
-    /// 「古いこと」を明示することで満たす——画面には「作業中（接続断）」と出る。
+    /// 情報**だから。別の PC のカードは claude が動いたままかもしれないので、状態を
+    /// 変えずに「古いこと」だけを示す——画面には「作業中（接続断）」と出る。
     ///
-    /// ローカルモードでも意味を持つ。DB が真実になったので、**再起動前のカードが
-    /// 記録として戻ってくる**（PTY は道連れで死んでいる）。それを `false` で示す。
+    /// ローカルモードの `false` は、**再起動前のカードが記録として戻ってきた**形
+    /// （PTY は道連れで死んでいる）。こちらは配るときに状態を `Ended` にする
+    /// （[`SessionMeta::stopped_from`]）。
     pub agent_connected: bool,
     /// 帰属アカウント名（表示用。セルフホスト化設計§3-1）。
     ///
@@ -1296,9 +1303,12 @@ impl SessionMeta {
     /// （設計§3-3）——ずれても「押せてしまってサーバが断る」に倒れるだけで、
     /// 危険側には倒れないため。
     pub fn revivable(&self) -> bool {
-        let 実体が無い =
-            !self.agent_connected || matches!(self.status, SessionStatus::Ended { .. });
-        実体が無い && self.claude_session_id.is_some()
+        !self.alive() && self.claude_session_id.is_some()
+    }
+
+    /// いま動いている実体があるか。**「生きたカード」はどこで数えるときもこれを使う。**
+    pub fn alive(&self) -> bool {
+        self.agent_connected && !matches!(self.status, SessionStatus::Ended { .. })
     }
 }
 
@@ -1714,6 +1724,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status: SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 0,
             last_assistant_message: None,
@@ -1761,6 +1772,34 @@ mod tests {
     }
 
     #[test]
+    fn 生きたカードは繋がっていて終わっていないものだけ() {
+        assert!(生きたカード().alive());
+        let mut 切れた = 生きたカード();
+        切れた.agent_connected = false;
+        assert!(!切れた.alive());
+        for ok in [true, false] {
+            let mut 終わった = 生きたカード();
+            終わった.status = SessionStatus::Ended { ok };
+            assert!(!終わった.alive());
+        }
+    }
+
+    #[test]
+    fn 止まる前の状態は無ければ線に載せず欠けていても読める() {
+        let mut meta = 生きたカード();
+        let text = serde_json::to_string(&meta).unwrap();
+        assert!(!text.contains("stopped_from"), "{text}");
+        assert_eq!(serde_json::from_str::<SessionMeta>(&text).unwrap(), meta);
+        meta.stopped_from = Some(SessionStatus::Working);
+        let text = serde_json::to_string(&meta).unwrap();
+        assert!(
+            text.contains(r#""stopped_from":{"kind":"working"}"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<SessionMeta>(&text).unwrap(), meta);
+    }
+
+    #[test]
     fn 呼び戻す先を持たないカードは起こし直せない() {
         // `--resume` に渡す値が無い。実体が無くても戻しようが無い
         let mut meta = 生きたカード();
@@ -1799,6 +1838,7 @@ mod tests {
             model_label: Some("Opus 5".to_string()),
             model_requested: Some(ModelId::new("sonnet")),
             status: SessionStatus::WaitingPermission,
+            stopped_from: None,
             subagent_active: 2,
             last_activity_at: 1_700_000_000_000,
             last_assistant_message: Some("実装が完了しました".to_string()),
@@ -1837,6 +1877,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status: SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 1,
             last_assistant_message: None,
@@ -2257,6 +2298,7 @@ mod tests {
                 model_label: None,
                 model_requested: None,
                 status: SessionStatus::Unknown,
+                stopped_from: None,
                 subagent_active: 0,
                 last_activity_at: 0,
                 last_assistant_message: None,
@@ -2322,6 +2364,7 @@ mod tests {
             model_label: Some("Haiku 4.5".to_string()),
             model_requested: Some(ModelId::new("opus")),
             status: SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 1,
             last_assistant_message: None,
@@ -2365,6 +2408,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status: SessionStatus::Starting,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 1,
             last_assistant_message: None,

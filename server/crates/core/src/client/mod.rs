@@ -2754,17 +2754,15 @@ pub async fn version_remove(target: &Target, version: &str) -> Result<String, Cl
     write_ok(target, "DELETE", &path, None).await
 }
 
-/// `version restart` の門：**生きたカード（終了していないもの）の数**。
+/// `version restart` の門：**生きたカード（[`protocol::SessionMeta::alive`]）の数**。
 ///
-/// 画面が出している `stranded_cards` を使わないのは、あちらが「接続中のカード」を
-/// 数えるため——ローカルモードでは**終了済みの抜け殻まで**入ってしまい、守る相手が
-/// 居ないのに止まる道具になる。落とすと道連れになるのは走っている claude だけなので、
-/// `積み残し_運用` 項目11 の言葉どおり「生きたカード」で数える。
+/// 落とすと道連れになるのは走っている claude だけなので、`積み残し_運用` 項目11 の
+/// 言葉どおり「生きたカード」で数える。
 pub async fn alive_cards(target: &Target) -> Result<Vec<String>, ClientError> {
     let (list, _) = sessions(target).await?;
     Ok(list
         .iter()
-        .filter(|meta| !matches!(meta.status, protocol::SessionStatus::Ended { .. }))
+        .filter(|meta| meta.alive())
         .map(|meta| meta.card_id.to_string())
         .collect())
 }

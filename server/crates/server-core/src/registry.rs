@@ -330,8 +330,16 @@ impl SessionRecord {
         }
     }
 
-    /// いまのカード情報。**接続の鮮度はここで被せる**（DB には持たない）。
+    /// いまのカード情報。**接続の鮮度と、道連れで止まった姿はここで被せる**（DB には持たない）。
     pub fn meta(&self) -> SessionMeta {
+        let mut meta = self.held();
+        止まった姿を被せる(&mut meta);
+        meta
+    }
+
+    /// 控えている値に接続の鮮度だけを足したもの。**手直しして控えへ戻すときはこちら**——
+    /// [`Self::meta`] の結果を戻すと、最後に知っていた状態が控えから消える。
+    fn held(&self) -> SessionMeta {
         let mut meta = self.meta.lock().expect("ロックが壊れていない").clone();
         meta.agent_connected = self.live.load(Ordering::Relaxed);
         meta
@@ -2398,7 +2406,7 @@ impl SessionRegistry {
             return;
         };
         let _order = self.ahead.lock().expect("ロックが壊れていない");
-        let mut meta = record.meta();
+        let mut meta = record.held();
         change(&mut meta);
         record.store_meta(meta);
         self.publish(
@@ -4636,6 +4644,7 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
         model_label: None,
         model_requested: None,
         status: SessionStatus::Unknown,
+        stopped_from: None,
         subagent_active: 0,
         last_activity_at: 0,
         last_assistant_message: None,
@@ -4658,6 +4667,26 @@ fn placeholder_meta(card_id: CardId) -> SessionMeta {
     }
 }
 
+/// 繋がっていないこの機械のカードは、claude もダッシュボードの道連れで止まっている。
+/// 最後に知っていた状態のまま配ると「動いている」と読まれるので、終わった姿にして配る。
+///
+/// 別の PC のカードは変えない。線が切れただけで、claude は動いているかもしれない。
+fn 止まった姿を被せる(meta: &mut SessionMeta) {
+    if meta.agent_connected {
+        meta.stopped_from = None;
+        return;
+    }
+    // もう終わった姿なら、`stopped_from` を含めてそのまま残す
+    if meta.agent_id.is_some() || matches!(meta.status, SessionStatus::Ended { .. }) {
+        return;
+    }
+    meta.stopped_from = Some(meta.status);
+    meta.status = SessionStatus::Ended { ok: true };
+    meta.subagent_active = 0;
+    meta.pending_prompt = None;
+    meta.screen_relay = None;
+}
+
 fn running_subagents(status: SessionStatus, reported: u32) -> u32 {
     if matches!(status, SessionStatus::Ended { .. }) {
         0
@@ -4678,6 +4707,7 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         model_requested: row.model_requested.map(ModelId::new),
         // 読めない状態は「不明」に落とす。**捨てずに、分からないと言う**
         status: serde_json::from_value(row.status).unwrap_or(SessionStatus::Unknown),
+        stopped_from: None,
         subagent_active: 0,
         last_activity_at: row.last_activity_at,
         last_assistant_message: row.last_assistant_message,
@@ -4698,5 +4728,88 @@ fn meta_from_row(row: entity::sessions::Model) -> SessionMeta {
         screen_relay: None,
         rate_limits: None,
         cost: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+
+    const 全部の状態: [SessionStatus; 9] = [
+        SessionStatus::Starting,
+        SessionStatus::Working,
+        SessionStatus::WaitingPermission,
+        SessionStatus::WaitingSubagents,
+        SessionStatus::WaitingInput,
+        SessionStatus::Stalled,
+        SessionStatus::Unknown,
+        SessionStatus::Ended { ok: true },
+        SessionStatus::Ended { ok: false },
+    ];
+
+    fn 姿(status: SessionStatus, live: bool, agent_id: Option<AgentId>) -> SessionMeta {
+        SessionMeta {
+            status,
+            agent_connected: live,
+            agent_id,
+            subagent_active: 2,
+            pending_prompt: Some(
+                serde_json::from_value(serde_json::json!({
+                    "request_id": "r",
+                    "kind": "permission",
+                    "tool_name": "Bash",
+                    "tool_input": {},
+                    "requested_at": 0,
+                }))
+                .expect("確認の形として読めること"),
+            ),
+            ..placeholder_meta(CardId::new())
+        }
+    }
+
+    #[test]
+    fn 繋がっていないこの機械のカードは全部の状態で終わった姿になる() {
+        for status in 全部の状態 {
+            let before = 姿(status, false, None);
+            let mut meta = before.clone();
+            止まった姿を被せる(&mut meta);
+            if matches!(status, SessionStatus::Ended { .. }) {
+                assert_eq!(meta, before, "もともと終わっていた物は変えない");
+                continue;
+            }
+            assert_eq!(meta.status, SessionStatus::Ended { ok: true }, "{status:?}");
+            assert_eq!(meta.stopped_from, Some(status));
+            assert_eq!(meta.subagent_active, 0);
+            assert_eq!(meta.pending_prompt, None);
+            assert_eq!(meta.screen_relay, None);
+
+            let once = meta.clone();
+            止まった姿を被せる(&mut meta);
+            assert_eq!(meta, once, "2度被せても元の状態が消えない（{status:?}）");
+        }
+    }
+
+    #[test]
+    fn 繋がっているカードと別のPCのカードは状態を変えない() {
+        let pc = Some(AgentId(Uuid::new_v4()));
+        for status in 全部の状態 {
+            for (live, agent_id) in [(true, None), (true, pc), (false, pc)] {
+                let before = 姿(status, live, agent_id);
+                let mut meta = before.clone();
+                止まった姿を被せる(&mut meta);
+                assert_eq!(meta, before, "{status:?} live={live}");
+            }
+        }
+    }
+
+    #[test]
+    fn 繋がったら止まる前の状態の欄は消える() {
+        let mut meta = 姿(SessionStatus::Working, true, None);
+        meta.stopped_from = Some(SessionStatus::WaitingInput);
+        止まった姿を被せる(&mut meta);
+        assert_eq!(meta.stopped_from, None);
+        assert_eq!(meta.status, SessionStatus::Working);
     }
 }

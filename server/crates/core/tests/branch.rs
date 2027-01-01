@@ -737,6 +737,99 @@ async fn 寝ている元から枝を作ると元は寝たまま枝だけ起き�
 }
 
 #[tokio::test]
+async fn 入力待ちのまま止まったカードは起こしてから枝になる() {
+    // ダッシュボードを起こし直した後のカード。実体は無いので、そのまま `/branch` を
+    // 撃つと届かない
+    let dir = work_dir("stopped-state");
+    let config = agentdashboard_core::config::Config {
+        state_dir: Some(dir.clone()),
+        claude_settings_path: Some(dir.join("claude-settings.json")),
+        database_url: Some(format!("sqlite://{}", dir.join("dashboard.db").display())),
+        ..agentdashboard_core::config::Config::default()
+    };
+    let cwd = work_dir("stopped-branch");
+
+    let (card, 元の会話, 同じ会話のカード, 控え) = {
+        let server = TestServer::start_with(config.clone()).await;
+        let target = target_of(&server);
+        let (card, 元の会話) = 入力待ちのカード(&server, &target, &cwd).await;
+        let 控え = server
+            .manager
+            .get(載っているカードID(&server, &card))
+            .expect("実体があること");
+        // 同じ会話を持つカードがもう1枚残っている形。これも一緒に止まる
+        let 同じ会話のカード = CardId::new();
+        let mut 写し = 引く(&server, &card);
+        写し.card_id = 同じ会話のカード;
+        assert!(
+            server
+                .registry
+                .apply(
+                    &server_core::registry::ReportOrigin::local(),
+                    protocol::ws::ServerMessage::SessionUpsert {
+                        session: Box::new(写し),
+                    },
+                )
+                .await
+        );
+        (card, 元の会話, 同じ会話のカード, 控え)
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let server = TestServer::start_with(config).await;
+    let target = target_of(&server);
+    assert_eq!(
+        引く(&server, &card).stopped_from,
+        Some(SessionStatus::WaitingInput),
+        "止まったカードとして戻っていない"
+    );
+
+    枝分かれを頼む(&target, 載っているカードID(&server, &card)).await;
+    let 目当て = card.clone();
+    server
+        .wait_for_listed("止まっていた席が起きてくる", move |list| {
+            list.iter()
+                .any(|meta| meta.card_id.to_string() == 目当て && meta.alive())
+        })
+        .await;
+    client::send_input(
+        &target,
+        &card[..8],
+        r#"hook Stop {"last_assistant_message":"はい"}"#,
+        false,
+        5,
+    )
+    .await
+    .expect("起きた席へ指示を送れること");
+
+    let list = server
+        .wait_for_listed("呼び戻した席が増える", |list| list.len() == 3)
+        .await;
+    let 戻った席 = list
+        .iter()
+        .find(|meta| meta.card_id.to_string() != card && meta.card_id != 同じ会話のカード)
+        .expect("呼び戻した席が増えていること")
+        .card_id;
+    寝るまで待つ(&server, &戻った席.to_string()).await;
+    assert_eq!(引く(&server, &card).branched_from, Some(元の会話));
+
+    // 元の場所へ戻るのは、止まっていた写しではなく呼び戻した席
+    let 押した席 = 載っているカードID(&server, &card);
+    let 隣り合う = |list: &[SessionMeta]| {
+        並び(list)
+            .windows(2)
+            .any(|pair| pair == [戻った席, 押した席])
+    };
+    server
+        .wait_for_listed("呼び戻した席の右隣に枝が並ぶ", move |list| {
+            隣り合う(list)
+        })
+        .await;
+
+    控え.kill();
+}
+
+#[tokio::test]
 async fn 起きていた元は枝を作っても寝かされない() {
     // §3-4-2。**寝かせ直すのは、押した時点で寝ていたときだけ。** 判断を段取りの途中の
     // 状態で行うと、**自分で起こした結果を「起きていた」と読む**——その裏返しとして、

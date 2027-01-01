@@ -685,6 +685,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: NOW - 5_000,
             last_assistant_message: None,

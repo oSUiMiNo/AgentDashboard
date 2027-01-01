@@ -66,7 +66,8 @@ pub fn bodiless(meta: Option<&SessionMeta>, attempt: Attempt) -> String {
         return "いまは操作できません（起こしている途中かもしれません）。少し待ってからやり直してください"
             .to_string();
     }
-    let ended = matches!(meta.status, SessionStatus::Ended { .. });
+    // 道連れで止まったカードは、利用者が終わらせたわけではないので「眠っている」側
+    let ended = matches!(meta.status, SessionStatus::Ended { .. }) && meta.stopped_from.is_none();
     let (state, how) = match (meta.agent_id.is_some(), ended) {
         (false, false) => ("このセッションは眠っています", "『復旧』で起こしてから"),
         (false, true) => ("このセッションは終了しています", "『復旧』で起こしてから"),

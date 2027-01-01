@@ -36,6 +36,7 @@ fn meta(card_id: CardId) -> SessionMeta {
         model_label: None,
         model_requested: None,
         status: SessionStatus::Working,
+        stopped_from: None,
         subagent_active: 0,
         last_activity_at: 1,
         last_assistant_message: None,
@@ -348,6 +349,177 @@ async fn 外したカードは後から届いた報告で戻らない() {
 }
 
 #[tokio::test]
+async fn 記録から戻したこの機械のカードは全部終わった姿で配られる() {
+    let 全部の状態 = [
+        SessionStatus::Starting,
+        SessionStatus::Working,
+        SessionStatus::WaitingPermission,
+        SessionStatus::WaitingSubagents,
+        SessionStatus::WaitingInput,
+        SessionStatus::Stalled,
+        SessionStatus::Unknown,
+        SessionStatus::Ended { ok: true },
+        SessionStatus::Ended { ok: false },
+    ];
+    for backend in common::backends("stopped").await {
+        let pc = ReportOrigin {
+            agent_id: Some(
+                server_core::db::pairing::ensure_agent(&backend.db, local().account_id, "別の PC")
+                    .await
+                    .expect("PC を登録できること"),
+            ),
+            ..local()
+        };
+        let 別のPCのカード = CardId::new();
+        let カード: Vec<(CardId, SessionStatus)> = 全部の状態
+            .into_iter()
+            .map(|status| (CardId::new(), status))
+            .collect();
+        {
+            let registry =
+                SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                    .await
+                    .expect("記録層を立てられること");
+            let 報告 = |card_id, status| ServerMessage::SessionUpsert {
+                session: Box::new(SessionMeta {
+                    status,
+                    subagent_active: 1,
+                    ..meta(card_id)
+                }),
+            };
+            for (card_id, status) in &カード {
+                assert!(registry.apply(&local(), 報告(*card_id, *status)).await);
+            }
+            assert!(
+                registry
+                    .apply(&pc, 報告(別のPCのカード, SessionStatus::Working))
+                    .await
+            );
+        }
+
+        let restored =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("立て直せること");
+        let listed = restored.list(server_core::db::LOCAL_ACCOUNT_ID);
+        assert_eq!(listed.len(), カード.len() + 1, "[{}]", backend.name);
+
+        for (card_id, status) in &カード {
+            let got = listed
+                .iter()
+                .find(|meta| meta.card_id == *card_id)
+                .expect("戻っていること");
+            assert!(!got.agent_connected);
+            if matches!(status, SessionStatus::Ended { .. }) {
+                assert_eq!(got.status, *status, "[{}]", backend.name);
+                assert_eq!(got.stopped_from, None, "[{}] {status:?}", backend.name);
+            } else {
+                assert_eq!(
+                    got.status,
+                    SessionStatus::Ended { ok: true },
+                    "[{}] {status:?} が動いているように配られている",
+                    backend.name
+                );
+                assert_eq!(got.stopped_from, Some(*status), "[{}]", backend.name);
+            }
+            assert_eq!(got.subagent_active, 0, "[{}]", backend.name);
+        }
+
+        let got = listed
+            .iter()
+            .find(|meta| meta.card_id == 別のPCのカード)
+            .expect("戻っていること");
+        assert_eq!(got.status, SessionStatus::Working, "[{}]", backend.name);
+        assert_eq!(got.stopped_from, None, "[{}]", backend.name);
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn 止まったカードは名前を付けても起こし直しても正しい() {
+    use protocol::{a2s::KillOutcome, ws::OpId};
+
+    for backend in common::backends("stopped-named").await {
+        let card_id = CardId::new();
+        let 報告 = |status| ServerMessage::SessionUpsert {
+            session: Box::new(SessionMeta {
+                claude_session_id: Some(ClaudeSessionId(uuid::Uuid::from_u128(1))),
+                status,
+                ..meta(card_id)
+            }),
+        };
+        {
+            let registry =
+                SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                    .await
+                    .expect("記録層を立てられること");
+            assert!(
+                registry
+                    .apply(&local(), 報告(SessionStatus::WaitingInput))
+                    .await
+            );
+        }
+        let registry =
+            SessionRegistry::load(backend.db.clone(), WINDOW, None, NoticeLimits::default())
+                .await
+                .expect("立て直せること");
+        let 引く = || {
+            registry
+                .list(server_core::db::LOCAL_ACCOUNT_ID)
+                .into_iter()
+                .find(|meta| meta.card_id == card_id)
+                .expect("居ること")
+        };
+        let mut events = registry.subscribe_events();
+
+        for name in ["一つ目", "二つ目"] {
+            registry
+                .set_nickname(local().account_id, card_id, Some(name))
+                .await
+                .expect("名前を付けられること");
+            let got = 引く();
+            assert_eq!(got.nickname.as_deref(), Some(name), "[{}]", backend.name);
+            assert_eq!(got.status, SessionStatus::Ended { ok: true });
+            assert_eq!(
+                got.stopped_from,
+                Some(SessionStatus::WaitingInput),
+                "[{}] 名前を付けたら止まる前の状態が消えた",
+                backend.name
+            );
+            let event = events.recv().await.expect("配られること");
+            let ServerMessage::SessionUpsert { session } = event.message else {
+                panic!("姿の配信ではない: {:?}", event.message);
+            };
+            assert_eq!(*session, got, "[{}]", backend.name);
+        }
+
+        // 止めるものが無いカードの終了は、成功として答える
+        let op = OpId::new();
+        registry.answer_kill(&local(), card_id, op, KillOutcome::Nothing);
+        let event = events.recv().await.expect("配られること");
+        assert!(
+            matches!(
+                &event.message,
+                ServerMessage::Status { op: Some(got), status: SessionStatus::Ended { .. }, .. }
+                    if *got == op
+            ),
+            "[{}] {:?}",
+            backend.name,
+            event.message
+        );
+
+        assert!(registry.apply(&local(), 報告(SessionStatus::Working)).await);
+        let got = 引く();
+        assert!(got.agent_connected, "[{}]", backend.name);
+        assert_eq!(got.status, SessionStatus::Working, "[{}]", backend.name);
+        assert_eq!(got.stopped_from, None, "[{}]", backend.name);
+
+        backend.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn 再起動しても履歴は残り接続していない印が付く() {
     // 利用者判断：戻ってきたカードは一覧に出す。ただし PTY は道連れで死んでいるので、
     // **鮮度が落ちていること**を `agent_connected=false` で示す（設計§6-3 と同型）
@@ -385,10 +557,16 @@ async fn 再起動しても履歴は残り接続していない印が付く() {
             "[{}] 生きているように見えている",
             backend.name
         );
-        // 状態そのものは書き換えない（最後の既知状態のまま）
+        // 配る姿は「終わった」。何をしていたかは別の欄に残す
         assert_eq!(
             listed[0].status,
-            SessionStatus::Working,
+            SessionStatus::Ended { ok: true },
+            "[{}]",
+            backend.name
+        );
+        assert_eq!(
+            listed[0].stopped_from,
+            Some(SessionStatus::Working),
             "[{}]",
             backend.name
         );

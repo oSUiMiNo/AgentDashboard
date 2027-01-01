@@ -76,10 +76,8 @@ fn local_only(host: &str) -> Result<(), (StatusCode, String)> {
 
 /// 生きたカードの枚数。
 ///
-/// **`version restart` の `stranded_cards` とは数え方が違う。** あちらは「繋がっている
-/// カード」を数えるので、ローカルモードでは**終了済みの抜け殻まで**入る。落とすと
-/// 道連れになるのは走っている claude だけなので、`client::alive_cards` と同じく
-/// **終了していないもの**で数える。
+/// 落とすと道連れになるのは走っている claude だけなので、
+/// [`protocol::SessionMeta::alive`] のものを数える。
 ///
 /// **[`Identity`] ではなく `account_id` を受ける。** 自動の見回り（[`一回り`]）には
 /// HTTP の身元が無いが、ローカルモードのアカウントは
@@ -91,7 +89,7 @@ fn alive_cards(state: &CompactApiState, account_id: Uuid) -> usize {
     registry
         .list(account_id)
         .iter()
-        .filter(|meta| !matches!(meta.status, protocol::SessionStatus::Ended { .. }))
+        .filter(|meta| meta.alive())
         .count()
 }
 

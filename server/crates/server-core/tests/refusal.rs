@@ -73,6 +73,7 @@ fn 終了したカードは眠っているとは言わず終了していると�
     let 終了 = SessionStatus::Ended { ok: true };
     let local = SessionMeta {
         status: 終了,
+        stopped_from: None,
         ..眠っている(None)
     };
     let message = bodiless(Some(&local), Attempt::Send);
@@ -82,6 +83,7 @@ fn 終了したカードは眠っているとは言わず終了していると�
 
     let remote = SessionMeta {
         status: 終了,
+        stopped_from: None,
         ..眠っている(Some(protocol::AgentId::new()))
     };
     let message = bodiless(Some(&remote), Attempt::Send);
@@ -113,9 +115,30 @@ fn 動いているはずのカードには待つよう言う() {
         claude_session_id: Some(ClaudeSessionId::new()),
         agent_connected: true,
         status: SessionStatus::Working,
+        stopped_from: None,
         ..common::meta(CardId::new())
     };
     let message = bodiless(Some(&meta), Attempt::Send);
     assert!(message.contains("少し待って"), "{message}");
     assert!(!message.contains("見つかりません"), "{message}");
+}
+
+#[test]
+fn 作業中のまま止まったカードは終了ではなく眠っていると言う() {
+    // 配るときは状態を `Ended` にするが、利用者が終わらせたわけではない
+    for agent_id in [None, Some(protocol::AgentId(uuid::Uuid::new_v4()))] {
+        let meta = SessionMeta {
+            status: SessionStatus::Ended { ok: true },
+            stopped_from: Some(SessionStatus::Working),
+            ..眠っている(agent_id)
+        };
+        for attempt in 全部 {
+            let message = bodiless(Some(&meta), attempt);
+            assert!(
+                message.contains("眠っている") || message.contains("眠っています"),
+                "{message}"
+            );
+            assert!(!message.contains("終了して"), "{message}");
+        }
+    }
 }

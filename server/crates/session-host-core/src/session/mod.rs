@@ -3703,6 +3703,9 @@ impl rewind::Terminal for Session {
     }
 }
 
+/// 版の入れ替えで畳んでいる間に終わった実体と、その終わり方。
+type HeldExits = Vec<(Arc<Session>, PtyExit)>;
+
 /// 全セッションの管理者。
 pub struct SessionManager {
     config: Arc<SessionHostConfig>,
@@ -3729,6 +3732,9 @@ pub struct SessionManager {
     /// 表から畳んだが、終わりをまだ見届けていない実体（実装レビュー第12回 Astra 1。
     /// [`SessionManager::stop_folded`]）。カードごとに持ち、終わりを見届けたら外す
     folded: Mutex<HashMap<CardId, Vec<FoldedSession>>>,
+    /// 版の入れ替えで、抱えている claude を全部畳んでいる最中か。`Some` の間に終わった実体を
+    /// ここへ預かる（[`SessionManager::begin_take_down`]）
+    taking_down: Mutex<Option<HeldExits>>,
     /// 起こし直しの頼みへの成功の答えの手元の配信（[`SessionManager::subscribe_revive_answers`]）
     revive_answers: broadcast::Sender<crate::events::ReviveAnswered>,
     /// パーサへ監視を頼む口。パーサが立ち上がってから差し込まれる。
@@ -4678,6 +4684,7 @@ impl SessionManager {
             kill_answers: broadcast::channel(KILL_ANSWER_QUEUE).0,
             pending_kills: Mutex::new(HashMap::new()),
             folded: Mutex::new(HashMap::new()),
+            taking_down: Mutex::new(None),
             revive_answers: broadcast::channel(KILL_ANSWER_QUEUE).0,
             parser: Mutex::new(None),
             light_sessions: AtomicBool::new(false),
@@ -5130,6 +5137,7 @@ impl SessionManager {
                 // SessionStart フックが届くまでは「起動した」以上のことが分からない。
                 // 設計§5 の定義どおり Starting から始める
                 status: SessionStatus::Starting,
+                stopped_from: None,
                 subagent_active: 0,
                 last_activity_at: created_at,
                 last_assistant_message: None,
@@ -7163,6 +7171,16 @@ impl SessionManager {
     ///
     /// 起こす側が自分の [`Arc<Session>`] を渡す形にして、引き直す道を塞いである。
     fn on_exit(&self, session: &Arc<Session>, exit: PtyExit) {
+        if !session.expected_exit.load(Ordering::SeqCst)
+            && let Some(held) = self
+                .taking_down
+                .lock()
+                .expect("ロックが壊れていない")
+                .as_mut()
+        {
+            held.push((Arc::clone(session), exit));
+            return;
+        }
         let card_id = session.card_id;
         // 死んだプロセスのフックには、もう答えを返せない
         self.close_prompt(session, None, prompt::PromptEnd::SessionEnded);
@@ -7220,6 +7238,32 @@ impl SessionManager {
         // 報告と答えは同じ順の道を通る）。**二重に届いた形でも答える**——預かった番号を
         // 残したまま抜けると、その頼みには誰も答えない
         self.answer_end_waiters(&session.end_waiters);
+    }
+
+    /// 版を入れ替えるために、抱えている claude をこれから全部畳む。
+    ///
+    /// **ここから先に終わる claude を「終わった」と記録しない。** 止めるのはこちらなので、素直に
+    /// 書くと記録に「異常終了」が残り、入れ替えるたびに全部のカードがエラーになる。記録には
+    /// 直前の状態が残り、入れ替わった先の記録層が「〇〇のまま止まった」姿にして配る。
+    pub fn begin_take_down(&self) {
+        *self.taking_down.lock().expect("ロックが壊れていない") = Some(Vec::new());
+    }
+
+    /// 畳んだのに入れ替えられず、このまま続ける。預かった終わりを、こちらの都合で止めた姿で配る。
+    pub fn cancel_take_down(&self) {
+        // 終わりの知らせが遅れて届く実体もあるので、預かった分だけでなく全部に印を付ける
+        for session in self.sessions.lock().expect("ロックが壊れていない").values() {
+            session.expected_exit.store(true, Ordering::SeqCst);
+        }
+        let held = self
+            .taking_down
+            .lock()
+            .expect("ロックが壊れていない")
+            .take();
+        for (session, exit) in held.into_iter().flatten() {
+            session.expected_exit.store(true, Ordering::SeqCst);
+            self.on_exit(&session, exit);
+        }
     }
 
     /// 終わった実体に預けられていた終了の頼みへ、止めたと答える（実装レビュー第6回 Astra 1・
@@ -8078,6 +8122,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status: SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 1,
             last_assistant_message: None,

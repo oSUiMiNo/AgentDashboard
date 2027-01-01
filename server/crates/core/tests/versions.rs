@@ -349,7 +349,7 @@ async fn 入れ替えで抜け殻になる枚数が押す前に分かる() {
         "起こしていないのに数えている"
     );
 
-    let (_session, _watcher) = common::start_session(&server.manager).await;
+    let (session, _watcher) = common::start_session(&server.manager).await;
     server
         .wait_for_listed("1枚が繋がっている", |listed| {
             listed.iter().filter(|meta| meta.agent_connected).count() == 1
@@ -361,6 +361,15 @@ async fn 入れ替えで抜け殻になる枚数が押す前に分かる() {
         1,
         "落とすと道連れになるカードを数えていない"
     );
+
+    // 終わったカードは、繋がっていても失うものが無い
+    session.kill();
+    server
+        .wait_for_listed("終わる", |listed| {
+            listed.iter().all(|meta| !meta.alive())
+        })
+        .await;
+    assert_eq!(view(&server).await["stranded_cards"], 0);
 }
 
 #[tokio::test]

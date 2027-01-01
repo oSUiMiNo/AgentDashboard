@@ -160,7 +160,7 @@ else
   if ! [[ "$TOTAL" =~ ^[0-9]+$ ]]; then
     F5="取れない：JSON解析に失敗（${TOTAL}）"
   else
-    ALIVE=$(printf '%s' "$SESS_JSON" | "$JQ_BIN" '[.[] | select(.status.kind != "ended")] | length')
+    ALIVE=$(printf '%s' "$SESS_JSON" | "$JQ_BIN" '[.[] | select(.status.kind != "ended" and .agent_connected)] | length')
     BREAKDOWN=$(printf '%s' "$SESS_JSON" | "$JQ_BIN" -r '.[].status.kind' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}' | sed 's/ $//')
     [ -z "$BREAKDOWN" ] && BREAKDOWN="なし"
     F5="生きたカード ${ALIVE}／全${TOTAL}（内訳：${BREAKDOWN}）"

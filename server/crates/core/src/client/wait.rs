@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use protocol::ws::{ErrorKind, OpId, ServerMessage};
-use protocol::{CardId, PermissionMode, SessionStatus};
+use protocol::{CardId, PermissionMode, SessionMeta, SessionStatus};
 
 use super::ClientError;
 use super::ws::Ws;
@@ -469,7 +469,7 @@ impl Goal {
                 if let ServerMessage::SessionUpsert { session } = message
                     && session.card_id == *card
                 {
-                    if let SessionStatus::Ended { .. } = session.status {
+                    if ended_while_waiting(session) {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
                     }
                     if session.model_requested.is_some() {
@@ -494,7 +494,7 @@ impl Goal {
                     done(format!("エフォートを切り替えました：{level}"), message)
                 }
                 ServerMessage::SessionUpsert { session } if session.card_id == *card => {
-                    if let SessionStatus::Ended { .. } = session.status {
+                    if ended_while_waiting(session) {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
                     }
                     if session.effort.as_deref() == Some(level.as_str()) {
@@ -522,7 +522,7 @@ impl Goal {
                     }
                 }
                 ServerMessage::SessionUpsert { session } if session.card_id == *card => {
-                    if let SessionStatus::Ended { .. } = session.status {
+                    if ended_while_waiting(session) {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
                     }
                     Step::Continue
@@ -550,7 +550,7 @@ impl Goal {
                     Step::Fail(format!("{}{screen}", outcome.message))
                 }
                 ServerMessage::SessionUpsert { session } if session.card_id == *card => {
-                    if let SessionStatus::Ended { .. } = session.status {
+                    if ended_while_waiting(session) {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
                     }
                     Step::Continue
@@ -561,7 +561,7 @@ impl Goal {
                 if let ServerMessage::SessionUpsert { session } = message
                     && session.card_id == *card
                 {
-                    if let SessionStatus::Ended { .. } = session.status {
+                    if ended_while_waiting(session) {
                         return Step::Fail("待っている間にセッションが終了しました".to_string());
                     }
                     if session.permission_mode.as_ref() == Some(mode) {
@@ -615,10 +615,18 @@ fn done(human: String, message: &ServerMessage) -> Step {
     })
 }
 
+/// 待っている間に終わったか。**眠っているカードは数えない**——頼む前から止まっていて、
+/// 理由はこの後に届くサーバの断りが言う。ここで落ちると、その断りが読まれない。
+fn ended_while_waiting(session: &SessionMeta) -> bool {
+    matches!(session.status, SessionStatus::Ended { .. }) && session.stopped_from.is_none()
+}
+
 /// カード宛ての status を取り出す。`SessionUpsert`（全体）と `Status`（差分）の両方が運ぶ。
 fn status_of(message: &ServerMessage, card: &CardId) -> Option<SessionStatus> {
     match message {
-        ServerMessage::SessionUpsert { session } if session.card_id == *card => {
+        ServerMessage::SessionUpsert { session }
+            if session.card_id == *card && session.stopped_from.is_none() =>
+        {
             Some(session.status)
         }
         ServerMessage::Status {
@@ -791,6 +799,59 @@ mod tests {
     }
 
     #[test]
+    fn 眠っているカードの姿では終了したと言わずにサーバの断りを待つ() {
+        // 接続した直後の一覧にこの姿が載る。ここで落ちると、後から届く「眠っています」の
+        // 断りが利用者へ届かない
+        let card = CardId::new();
+        let mut 眠っている = meta(card, SessionStatus::Ended { ok: true });
+        眠っている.agent_connected = false;
+        眠っている.stopped_from = Some(SessionStatus::Working);
+        let 待ち = || {
+            [
+                Goal::TurnEnded {
+                    card,
+                    seen_busy: false,
+                },
+                Goal::ModelApplied {
+                    card,
+                    seen_requested: false,
+                },
+                Goal::ModeApplied {
+                    card,
+                    mode: protocol::PermissionMode::new("plan"),
+                },
+                Goal::EffortApplied {
+                    card,
+                    level: "high".to_string(),
+                },
+                Goal::PromptAnswered {
+                    card,
+                    op: OpId::new(),
+                },
+                Goal::Rewound {
+                    card,
+                    op: OpId::new(),
+                },
+            ]
+        };
+        for mut goal in 待ち() {
+            assert!(matches!(
+                goal.observe(&upsert(眠っている.clone())),
+                Step::Continue
+            ));
+        }
+        // 終わったカードの姿では、今までどおり落ちる
+        let mut 終わった = 眠っている;
+        終わった.stopped_from = None;
+        for mut goal in 待ち() {
+            assert!(matches!(
+                goal.observe(&upsert(終わった.clone())),
+                Step::Fail(_)
+            ));
+        }
+    }
+
+    #[test]
     fn 外す待ちは持ち主の門の断りでその場で落ちる() {
         // 実装レビュー第2回 Astra 4。**聞き流すのは取り下げた起こし直しの断りだけ。** 解決の後に
         // 別の画面で外されると、持ち主の門は `NotFound` を返す。聞き流すと、もう届かない
@@ -824,6 +885,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 0,
             last_assistant_message: None,

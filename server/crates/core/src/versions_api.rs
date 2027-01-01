@@ -94,14 +94,19 @@ pub fn exit_process() -> Stopper {
 ///
 /// # 入れ替えの前後でメモリを測る
 ///
-/// `memory` を渡すと、入れ替える直前の量を測って印に書き、入れ替えた後のプロセスが残りの
+/// `manager` を渡すと、入れ替える直前の量を測って印に書き、入れ替えた後のプロセスが残りの
 /// 時点を測る（寝ているカードばかりなのに、メモリ不足でセッションを起こせない 設計§25）。
 /// 直前の測りは Windows の答えを最大 [`session_host_core::memory_watch::SWAP_BEFORE_WAIT`]
 /// だけ待つ。**PTY を持たないサーバモードは渡さない**——道連れにする claude が居ないので、
 /// 入れ替えで返るメモリが無い。
+///
+/// # 道連れにする claude を、異常終了と記録しない
+///
+/// 入れ替えの直前に全部の claude を止めるので、その間の終わりは預かってもらう
+/// （[`session_host_core::session::SessionManager::begin_take_down`]）。
 pub fn hand_over_process(
     state_dir: PathBuf,
-    memory: Option<Arc<session_host_core::memory_watch::MemoryWatch>>,
+    manager: Option<Arc<session_host_core::session::SessionManager>>,
 ) -> Stopper {
     Arc::new(move || {
         let Some(target) = version::next_binary(&state_dir) else {
@@ -110,12 +115,18 @@ pub fn hand_over_process(
         };
 
         // 成功すれば返らない（プロセスの中身が入れ替わる）
-        match &memory {
-            Some(memory) => memory.around_swap(
-                &state_dir,
-                session_host_core::memory_watch::SWAP_BEFORE_WAIT,
-                || crate::boot::hand_over_now(&state_dir, &target),
-            ),
+        match &manager {
+            Some(manager) => {
+                manager.memory_watch().around_swap(
+                    &state_dir,
+                    session_host_core::memory_watch::SWAP_BEFORE_WAIT,
+                    || {
+                        manager.begin_take_down();
+                        crate::boot::hand_over_now(&state_dir, &target)
+                    },
+                );
+                manager.cancel_take_down();
+            }
             None => crate::boot::hand_over_now(&state_dir, &target),
         }
 
@@ -525,7 +536,7 @@ fn stranded_cards(state: &VersionsState, identity: &Identity) -> usize {
     registry
         .list(identity.account_id)
         .iter()
-        .filter(|meta| meta.agent_connected)
+        .filter(|meta| meta.alive())
         .count()
 }
 

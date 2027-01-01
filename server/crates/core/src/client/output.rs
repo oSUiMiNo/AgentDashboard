@@ -202,10 +202,14 @@ pub fn render_past_sessions(past: &[PastSession], now_ms: i64, home: Option<&str
 
 /// `session show` の1件表示。表ではなく「欄: 値」の縦並び（欄が多いので）。
 pub fn render_session_detail(meta: &SessionMeta, now_ms: i64, home: Option<&str>) -> String {
+    let mut status = status_label(&meta.status).to_string();
+    if let Some(from) = &meta.stopped_from {
+        status = format!("{status}（{}のまま止まりました）", status_label(from));
+    }
     let mut lines = vec![
         format!("カードID     : {}", meta.card_id),
         format!("PJT          : {}", fold_home(&meta.project.0, home)),
-        format!("状態         : {}", status_label(&meta.status)),
+        format!("状態         : {status}"),
         format!(
             "権限モード   : {}",
             meta.permission_mode
@@ -1203,6 +1207,7 @@ mod tests {
             model_label: None,
             model_requested: None,
             status: protocol::SessionStatus::Working,
+            stopped_from: None,
             subagent_active: 0,
             last_activity_at: 0,
             last_assistant_message: None,
@@ -1223,6 +1228,23 @@ mod tests {
             rate_limits: None,
             cost: None,
         }
+    }
+
+    #[test]
+    fn 止まったカードは詳細に何をしていたかを添え一覧はスリープのまま() {
+        let mut 止まった = meta(None);
+        止まった.agent_connected = false;
+        止まった.status = protocol::SessionStatus::Ended { ok: true };
+        止まった.stopped_from = Some(protocol::SessionStatus::Working);
+
+        let detail = render_session_detail(&止まった, 0, None);
+        assert!(
+            detail.contains("スリープ（作業中のまま止まりました）"),
+            "{detail}"
+        );
+        let table = render_sessions(std::slice::from_ref(&止まった), 0, None);
+        assert!(table.contains("スリープ"), "{table}");
+        assert!(!table.contains("作業中"), "{table}");
     }
 
     #[test]

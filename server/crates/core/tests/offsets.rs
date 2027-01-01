@@ -71,6 +71,7 @@ fn meta(card_id: CardId) -> SessionMeta {
         model_label: None,
         model_requested: None,
         status: SessionStatus::Working,
+        stopped_from: None,
         subagent_active: 0,
         last_activity_at: 1,
         last_assistant_message: None,
@@ -662,8 +663,8 @@ async fn 先に配った状態は後からDBにも書かれ_起こし直しの�
     assert_eq!(
         記録
             .first()
-            .map(|meta| (meta.status, meta.last_activity_at)),
-        Some((SessionStatus::WaitingPermission, 7)),
+            .map(|meta| (meta.stopped_from, meta.last_activity_at)),
+        Some((Some(SessionStatus::WaitingPermission), 7)),
         "★先に配った状態が DB に残らない"
     );
     std::fs::remove_dir_all(&h.dir).ok();
