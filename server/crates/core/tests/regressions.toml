@@ -2436,6 +2436,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "選んだ面の色は、構造化ビューからターミナルへ切り替えたときも同じになる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/active-pane.spec.ts", name = "選んだ面の色は、構造化ビューとターミナルで同じになる（修正ラッシュ_2026-1218-0925 問題24）" },
+]
+breaks_when = "TerminalPane.tsx の theme の地を不透明に戻すか、index.css の .xterm-viewport の透明を外すと落ちる（外すと端末が真っ黒になる）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "長い Markdown を整形した面で1字打ったとき、読み直すのは変わった所とその隣だけにする"
 gate        = "unit"
 tests       = [

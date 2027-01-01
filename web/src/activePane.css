@@ -53,8 +53,13 @@
   }
 
   /* 履歴の端のぼかし・浮いた入力欄の下敷き・大きいファイルの操作の帯は地の色で塗っている。光った面の色に合わせないと、暗い帯になる */
-  [data-rail-pane][data-pane-active] :is(.transcript-edges, .session-dock-float, .file-window-bar, .viewer) {
+  [data-rail-pane][data-pane-active] :is(.transcript-edges, .session-dock-float, .file-window-bar, .file-meta, .viewer) {
     --pane-face: color-mix(in oklab, var(--accent-solid) 11%, var(--background));
+  }
+
+  /* 面の中ほどに立つ物（行番号）は、上下の端より光が弱い所に合わせる */
+  [data-rail-pane][data-pane-active] .file-editor-stack {
+    --pane-mid: color-mix(in oklab, var(--accent-solid) 4.5%, var(--background));
   }
 
   /* 面の下の角まで塗る物は、四角いままだと面の丸い角から出っ張る */

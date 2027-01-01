@@ -529,6 +529,11 @@
 .overlay-scroll-thumb[data-dragging='true'] {
   background-color: var(--glass-thumb-tint-hot);
 }
+/* xterm の付属の CSS は、ここを黒で塗る。端末は地を塗らない（問題24）ので、面の地を見せる。
+   付属の CSS は後から読まれるので、同じ強さでは負ける */
+.xterm .xterm-viewport {
+  background-color: transparent !important;
+}
 .xterm .xterm-scrollable-element > .scrollbar.vertical {
   background: transparent !important;
   opacity: 0 !important;
@@ -665,7 +670,7 @@
   z-index: 2;
   padding-right: 1ch;
   text-align: right;
-  background: var(--background);
+  background: var(--pane-mid, var(--background));
   color: var(--muted-foreground);
   opacity: 0.6;
 }
@@ -674,7 +679,7 @@
   z-index: 3;
   font-size: 0.9em;
   color: var(--muted-foreground);
-  background: var(--background);
+  background: var(--pane-mid, var(--background));
   transition: opacity 120ms ease;
 }
 .file-editor-stack > .file-editor-note {
@@ -682,7 +687,7 @@
   font-size: 0.75rem;
   padding: 0 0.4em;
   border-radius: 4px;
-  background: var(--background);
+  background: var(--pane-mid, var(--background));
 }
 .file-editor-stack:focus-within > .file-editor-hint {
   opacity: 0.7;
@@ -778,7 +783,7 @@
   position: sticky;
   inset-block-end: 0;
   inset-inline-start: 0;
-  background: var(--background);
+  background: var(--pane-face, var(--background));
 }
 
 .file-zoom .file-frame {

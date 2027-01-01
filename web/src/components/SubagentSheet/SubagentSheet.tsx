@@ -509,7 +509,7 @@ export function SubagentViewer({
           )}
           <p
             data-testid="subagent-input-note"
-            className="viewer-note bg-background text-muted-foreground pointer-events-none absolute inset-x-0 z-[3] truncate px-2 py-0.5 text-xs"
+            className="viewer-note bg-[var(--pane-face,var(--background))] text-muted-foreground pointer-events-none absolute inset-x-0 z-[3] truncate px-2 py-0.5 text-xs"
           >
             入力はメインの会話へ届きます
           </p>

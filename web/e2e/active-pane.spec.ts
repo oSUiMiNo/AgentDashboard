@@ -5,6 +5,7 @@ import {
   addProject,
   archiveAll,
   openDashboard,
+  setTerminalView,
   spawnSession,
   WORK_DIR,
   フォルダを展開した状態にする,
@@ -134,4 +135,47 @@ test('面が1つだけのときと、狭い窓では光らない', async ({ page
   await 光っているのは(page, page.getByTestId('file-column'))
   await page.setViewportSize({ width: 400, height: 860 })
   expect(await 光(page.getByTestId('file-column'))).toBe('none')
+})
+
+/** 面の右寄りの何も無い所を、高さの割合ごとに読む（8px 四方のまん中の色） */
+async function 地の色(page: Page, pane: Locator, 高さ: number[]) {
+  const 矩形 = (await pane.boundingBox())!
+  const 絵 = (await page.screenshot({ clip: 矩形, animations: 'disabled' })).toString('base64')
+  return page.evaluate(
+    async ({ 絵, 高さ }) => {
+      const 像 = await createImageBitmap(await (await fetch(`data:image/png;base64,${絵}`)).blob())
+      const 板 = new OffscreenCanvas(像.width, 像.height).getContext('2d')!
+      板.drawImage(像, 0, 0)
+      return 高さ.map((h) => {
+        const d = 板.getImageData(像.width - 70, Math.round(像.height * h), 8, 8).data
+        const 並び = [0, 1, 2].map((c) => Array.from({ length: 64 }, (_, i) => d[i * 4 + c]).sort((a, b) => a - b)[32])
+        return 並び
+      })
+    },
+    { 絵, 高さ },
+  )
+}
+
+test('選んだ面の色は、構造化ビューとターミナルで同じになる（修正ラッシュ_2026-1218-0925 問題24）', async ({ page }) => {
+  await PJTを開く(page, 2)
+  const [左, 右] = [page.getByTestId('session-view').nth(0), page.getByTestId('session-view').nth(1)]
+  const 高さ = [0.3, 0.5, 0.7]
+
+  await 左.getByTestId('session-ops').click({ position: { x: 300, y: 10 } })
+  await 光っているのは(page, 左)
+  await setTerminalView(左, false)
+  await page.waitForTimeout(600)
+  const 会話 = await 地の色(page, 左, 高さ)
+  const 光らない = await 地の色(page, 右, 高さ)
+  expect(会話[1][1], '光っている面は、光っていない面より緑が強いこと').toBeGreaterThan(光らない[1][1] + 3)
+
+  await setTerminalView(左, true)
+  await expect(左.getByTestId('terminal-status')).toHaveAttribute('data-renderer', /webgl|dom/)
+  await page.waitForTimeout(600)
+  const 端末 = await 地の色(page, 左, 高さ)
+  for (let i = 0; i < 高さ.length; i += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      expect(Math.abs(端末[i][c] - 会話[i][c]), `高さ ${高さ[i]} の色：端末 ${端末[i]}・会話 ${会話[i]}`).toBeLessThanOrEqual(2)
+    }
+  }
 })

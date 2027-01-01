@@ -1578,7 +1578,7 @@ export function FileView({
               **原寸への切り替えもここが持つ**——帯に押しボタンを増やさない（§48.2） */}
           <p
             data-testid="file-meta"
-            className="file-meta text-muted-foreground mt-1 flex flex-wrap items-center gap-2 text-[11px]"
+            className="file-meta text-muted-foreground mt-1 px-2 flex flex-wrap items-center gap-2 text-[11px]"
           >
             <span>
               {[

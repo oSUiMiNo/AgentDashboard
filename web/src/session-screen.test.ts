@@ -386,14 +386,11 @@ describe('ターミナルの背景（§5-4）', () => {
     expect(素(TERMINAL)).not.toContain('#0b0f14')
   })
 
-  it('端末側はアプリの地と同じ値で塗る（透明にしない）', () => {
-    // 透かすと裏の要素が透けて文字が読めなくなる。**同じ色で塗る**ほうが結果が安定する
-    expect(TERMINAL).toContain("theme: { background: '#151517' }")
-    expect(素(TERMINAL)).not.toMatch(/background:\s*'transparent'/)
-  })
-
-  it('入れ物の側は変数から取る（リテラルを増やさない）', () => {
-    expect(TERMINAL).toContain('bg-background')
+  it('端末は地を塗らず、面の地と光をそのまま見せる（修正ラッシュ_2026-1218-0925 問題24）', () => {
+    expect(TERMINAL).toContain('allowTransparency: true')
+    // 透明の前の色は、反転表示の字の色に使われる。`--background` と同じ値を保つ
+    expect(TERMINAL).toContain("theme: { background: '#15151700' }")
+    expect(TERMINAL, '入れ物も地を塗らない').not.toContain('bg-background')
   })
 })
 
