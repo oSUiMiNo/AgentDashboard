@@ -194,8 +194,8 @@ async fn プレビューにだけ探す係が足される() {
         "ブラウザのスクロールバーが場所を取らない作法が足されていること"
     );
     assert!(
-        中身.contains("--glass-thumb-blur"),
-        "ガラスのつまみを重ねる係が足されていること"
+        中身.contains("function createScrollLens") && 中身.contains("feDisplacementMap"),
+        "後ろを曲げるつまみを重ねる係が足されていること"
     );
     assert!(中身.contains("<script>"), "係は本文の末尾へ継ぐこと");
     assert!(

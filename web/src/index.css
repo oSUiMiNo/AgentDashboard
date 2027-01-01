@@ -471,21 +471,6 @@
   width: 0;
   height: 0;
 }
-:root {
-  --glass-thumb-y: none;
-  --glass-thumb-x: none;
-  /* **要望72：もっと透かす。** 白は2%だけ（触れたとき6%）に下げ、後ろの字が読めるように */
-  --glass-thumb-tint: rgb(255 255 255 / 2%);
-  --glass-thumb-tint-hot: rgb(255 255 255 / 6%);
-  --glass-thumb-edge: transparent;
-  /* **白い文書の上でも消えない**（レビュー第2回）。外側の枠は付けず、内側に
-     かすかな暗い線を1本だけ置く——平らな板のまま、白地でも形が読める */
-  --glass-thumb-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
-  /* **要望72：ぼかしを減らし、わずかな色の盛りだけでガラスに見せる。**
-     14px では後ろの字が読めなかった。1.5px のゆがみと、わずかな彩度・明るさで
-     「厚みのない板の中を、少しだけ光が曲がって通る」見え方にする */
-  --glass-thumb-blur: blur(1.5px) saturate(1.15) brightness(1.05);
-}
 .overlay-scroll-layer {
   position: fixed;
   inset: 0;
@@ -497,6 +482,8 @@
   overflow: hidden;
   pointer-events: none;
 }
+/* つまみは「つかむ所」だけ。見えるのは中の場（lib/scrollLens.js）で、つまみや枠に
+   opacity・filter・mask・clip-path を付けると、場が後ろを見られず曲がりが消える */
 .overlay-scroll-thumb {
   position: absolute;
   left: 0;
@@ -504,30 +491,18 @@
   box-sizing: border-box;
   border: 0;
   border-radius: 0;
-  background-color: var(--glass-thumb-tint);
-  box-shadow: var(--glass-thumb-shadow);
-  -webkit-backdrop-filter: var(--glass-thumb-blur);
-  backdrop-filter: var(--glass-thumb-blur);
-  opacity: 0;
   pointer-events: none;
   touch-action: none;
-  transition: opacity 320ms ease, background-color 120ms ease;
   will-change: transform;
 }
-.overlay-scroll-thumb[data-axis='y'] {
-  background-image: var(--glass-thumb-y);
-}
-.overlay-scroll-thumb[data-axis='x'] {
-  background-image: var(--glass-thumb-x);
-}
 .overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-active] {
-  opacity: 1;
   pointer-events: auto;
-  transition-duration: 90ms, 120ms;
 }
-.overlay-scroll-thumb:hover,
-.overlay-scroll-thumb[data-dragging='true'] {
-  background-color: var(--glass-thumb-tint-hot);
+.overlay-scroll-terminal {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
 }
 /* xterm の付属の CSS は、ここを黒で塗る。端末は地を塗らない（問題24）ので、面の地を見せる。
    付属の CSS は後から読まれるので、同じ強さでは負ける */
@@ -547,6 +522,7 @@
   pointer-events: auto !important;
   transition-duration: 90ms !important;
 }
+/* xterm の帯は自分の箱で中身を切るので、場は中へ入れず overlayScroll.ts が上へ重ねる */
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
   left: auto !important;
   right: 1px !important;
@@ -554,15 +530,16 @@
   box-sizing: border-box !important;
   border: 0 !important;
   border-radius: 0 !important;
-  background-color: var(--glass-thumb-tint) !important;
-  background-image: var(--glass-thumb-y) !important;
-  box-shadow: var(--glass-thumb-shadow) !important;
-  -webkit-backdrop-filter: var(--glass-thumb-blur);
-  backdrop-filter: var(--glass-thumb-blur);
+  background: transparent !important;
 }
-.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
-.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
-  background-color: var(--glass-thumb-tint-hot) !important;
+/* 強制カラーでは曲がりも光の絵も出ないので、つかむ所そのものを塗る */
+@media (forced-colors: active) {
+  .overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-active] {
+    background: CanvasText;
+  }
+  .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+    background: CanvasText !important;
+  }
 }
 /*
   **端のぼかしの変数は、中の要素へ引き継がせない。** 使うのは印が付いた箱だけなのに、

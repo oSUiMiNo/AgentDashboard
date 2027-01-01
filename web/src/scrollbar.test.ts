@@ -7,6 +7,8 @@ const PREVIEW = readFileSync(
   resolve(process.cwd(), '../server/crates/server-core/src/preview_scroll.js'),
   'utf8',
 )
+const LENS = readFileSync(resolve(process.cwd(), 'src/lib/scrollLens.js'), 'utf8')
+const 隠す指定 = /opacity|filter|mask|clip-path/
 
 function 規則(セレクタ: string): string | null {
   const 当たり = [...素.matchAll(new RegExp(`(^|\\n)${セレクタ.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{`, 'g'))]
@@ -14,12 +16,6 @@ function 規則(セレクタ: string): string | null {
   const 始め = 当たり[0].index! + 当たり[0][0].length
   const 終わり = 素.indexOf('\n}', 始め)
   return 素.slice(始め, 終わり)
-}
-
-function 変数(名前: string): string {
-  const 当たり = new RegExp(`${名前}:\\s*([^;]+);`).exec(素)
-  if (!当たり) throw new Error(`${名前} が index.css に無い`)
-  return 当たり[1].trim()
 }
 
 describe('スクロールバーは場所を取らず、スクロールしている間だけ中身の上に重ねて出る（修正ラッシュ_2026-1206-0342 要望20）', () => {
@@ -44,31 +40,54 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(全部).toEqual(['none'])
   })
 
-  it('つまみは平らな板：丸みも枠線も持たず、後ろをぼかして透かす（2026-12-06 の要望48）', () => {
+  it('つまみは「つかむ所」だけ：地・影・丸み・枠線を持たない', () => {
     const つまみ = 規則('.overlay-scroll-thumb')
     expect(つまみ, 'つまみの規則が見つからない').not.toBeNull()
-    expect(つまみ!).toMatch(/backdrop-filter:\s*var\(--glass-thumb-blur\)/)
-    expect(つまみ!).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-thumb-blur\)/)
     expect(つまみ!).toMatch(/border:\s*0;/)
     expect(つまみ!).toMatch(/border-radius:\s*0;/)
-    expect(変数('--glass-thumb-edge')).toBe('transparent')
-    // **白い文書の上でも消えない**（レビュー第2回）。外枠ではなく、内側の1本の線
-    expect(変数('--glass-thumb-shadow')).toContain('inset')
-    expect(変数('--glass-thumb-shadow')).not.toContain('0 0 0 1px rgb(0 0 0 / 14%)')
-    expect(つまみ!).toMatch(/opacity:\s*0/)
+    expect(つまみ!).not.toMatch(/background|box-shadow|transition/)
     expect(つまみ!).toMatch(/pointer-events:\s*none/)
-    expect(変数('--glass-thumb-blur')).toMatch(/blur\(/)
-    expect(規則(".overlay-scroll-thumb[data-axis='y']")!).toMatch(/background-image:\s*var\(--glass-thumb-y\)/)
-    expect(規則(".overlay-scroll-thumb[data-axis='x']")!).toMatch(/background-image:\s*var\(--glass-thumb-x\)/)
+    expect(素).not.toMatch(/--glass-thumb/)
   })
 
-  it('要望72：もっと透かし、ぼかしを減らして、後ろの情報がはっきり見える', () => {
-    expect(変数('--glass-thumb-tint')).toBe('rgb(255 255 255 / 2%)')
-    expect(変数('--glass-thumb-tint-hot')).toBe('rgb(255 255 255 / 6%)')
-    const ぼかし = /blur\(([\d.]+)px\)/.exec(変数('--glass-thumb-blur'))
-    expect(ぼかし, 'ぼかしの値が読めない').not.toBeNull()
-    // 14px では後ろの字が読めなかった。わずかなゆがみだけ残す
-    expect(Number(ぼかし![1])).toBeLessThanOrEqual(2)
+  it('つまみの見た目はぼかしを使わず、後ろの画素を変位で曲げる', () => {
+    expect(LENS).toContain('feDisplacementMap')
+    expect(LENS).toContain("'backdrop-filter': `url(#${id})`")
+    expect(LENS).not.toContain('blur(')
+    expect(LENS).not.toContain('feGaussianBlur')
+  })
+
+  it('場の部品は、プレビューへそのまま埋め込める形：書き出しは1つで、import が無い', () => {
+    expect(LENS.match(/^\s*export\b/gm)).toHaveLength(1)
+    expect(LENS).toMatch(/^export function createScrollLens\(doc\)/m)
+    expect(LENS).not.toMatch(/^\s*import\b|\bimport\(/m)
+    expect(LENS.toLowerCase()).not.toContain('</script')
+    expect(PREVIEW).toContain('/*SCROLL_LENS*/')
+    expect(PREVIEW.toLowerCase()).not.toContain('</script')
+  })
+
+  it('場の祖先（つまみ・枠・層）に、後ろを見えなくする指定を付けない', () => {
+    for (const セレクタ of [
+      '.overlay-scroll-layer',
+      '.overlay-scroll-frame',
+      '.overlay-scroll-thumb',
+      '.overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-active]',
+      '.overlay-scroll-terminal',
+    ]) {
+      const 中身 = 規則(セレクタ)
+      expect(中身, `${セレクタ} の規則が見つからない`).not.toBeNull()
+      expect(中身!, セレクタ).not.toMatch(隠す指定)
+    }
+  })
+
+  it('強制カラーでは、出ているつまみと端末のつまみを塗って見せる', () => {
+    const 始め = 素.indexOf('@media (forced-colors: active)')
+    expect(始め).toBeGreaterThan(-1)
+    const 中身 = 素.slice(始め, 素.indexOf('\n}', 始め))
+    expect(中身).toMatch(
+      /\.overlay-scroll-frame\[data-shown\] > \.overlay-scroll-thumb\[data-active\] \{\s*background:\s*CanvasText;/,
+    )
+    expect(中身).toMatch(/> \.scrollbar\.vertical > \.slider \{\s*background:\s*CanvasText !important;/)
   })
 
   it('つまみの層は、場所も背景も持たない', () => {
@@ -79,17 +98,16 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(層!).not.toMatch(/background/)
     const 枠 = 規則('.overlay-scroll-frame')
     expect(枠).not.toBeNull()
-    expect(枠!).not.toMatch(/background|opacity|filter|mask|clip-path/)
+    expect(枠!).not.toMatch(/background/)
   })
 
   it('出ている間だけ、つまみを押せる', () => {
     const 出す = 規則('.overlay-scroll-frame[data-shown] > .overlay-scroll-thumb[data-active]')
     expect(出す).not.toBeNull()
-    expect(出す!).toMatch(/opacity:\s*1/)
     expect(出す!).toMatch(/pointer-events:\s*auto/)
   })
 
-  it('端末（xterm）のつまみも同じガラスで、スクロールしている間だけ出る', () => {
+  it('端末（xterm）のつまみも地を持たず、帯はスクロールしている間だけ出る', () => {
     const 帯 = 規則('.xterm .xterm-scrollable-element > .scrollbar.vertical')
     expect(帯).not.toBeNull()
     expect(帯!).toMatch(/opacity:\s*0 !important/)
@@ -104,25 +122,13 @@ describe('スクロールバーは場所を取らず、スクロールしてい�
     expect(つまみ).not.toBeNull()
     expect(つまみ!).toMatch(/width:\s*10px !important/)
     expect(つまみ!).toMatch(/border-radius:\s*0 !important/)
-    expect(つまみ!).toMatch(/background-image:\s*var\(--glass-thumb-y\) !important/)
     expect(つまみ!).toMatch(/border:\s*0 !important/)
-    expect(つまみ!).toMatch(/backdrop-filter:\s*var\(--glass-thumb-blur\)/)
+    expect(つまみ!).toMatch(/background:\s*transparent !important/)
+    expect(つまみ!).not.toMatch(/box-shadow|backdrop-filter|background-image/)
   })
 
-  it('プレビュー（iframe）の中のつまみも、アプリと同じガラスの値を持つ', () => {
-    const 平ら = (値: string) => 値.replace(/\s+/g, ' ')
-    for (const 名前 of [
-      '--glass-thumb-y',
-      '--glass-thumb-x',
-      '--glass-thumb-tint',
-      '--glass-thumb-tint-hot',
-      '--glass-thumb-edge',
-      '--glass-thumb-shadow',
-      '--glass-thumb-blur',
-    ]) {
-      expect(平ら(PREVIEW), `プレビューの係（preview_scroll.js）に ${名前} と同じ値が無い`).toContain(
-        `${名前}:${平ら(変数(名前))}`,
-      )
-    }
+  it('プレビュー（iframe）の中のつまみも、地やガラスの値を持たず、同じ場を入れる', () => {
+    expect(PREVIEW).not.toMatch(/--glass-thumb|backdrop-filter|box-shadow|background-image|blur\(|opacity:/)
+    expect(PREVIEW).toContain('createScrollLens(document)')
   })
 })

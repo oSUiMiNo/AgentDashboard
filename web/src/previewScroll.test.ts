@@ -1,10 +1,32 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const PREVIEW = readFileSync(
-  resolve(process.cwd(), '../server/crates/server-core/src/preview_scroll.js'),
-  'utf8',
+const 読む = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
+// サーバ（hosts.rs）と同じ継ぎ方：場の部品を即時関数の中へ入れ、`export` を外す
+const PREVIEW = 読む('../server/crates/server-core/src/preview_scroll.js').replace('/*SCROLL_LENS*/', () =>
+  読む('src/lib/scrollLens.js').replace('export function ', 'function '),
 )
+
+function 最後のつまみ(軸: 'y' | 'x' = 'y'): HTMLElement {
+  return [...document.querySelectorAll<HTMLElement>(`ad-scroll-thumb[data-axis="${軸}"]`)].at(-1)!
+}
+
+function 場(つまみ: HTMLElement): HTMLElement {
+  return つまみ.querySelector('ad-scroll-lens')!
+}
+
+function 濾し(つまみ: HTMLElement): Element {
+  const id = /#([\w-]+)/.exec(場(つまみ).style.getPropertyValue('backdrop-filter'))![1]
+  return document.getElementById(id)!
+}
+
+function 送り続ける(el: Element, 回数: number): void {
+  for (let i = 1; i <= 回数; i++) {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 }))
+    送る(el, el.scrollTop + 40)
+    vi.advanceTimersByTime(16)
+  }
+}
 
 function 箱を置く(倍率 = 1): HTMLDivElement {
   const el = document.createElement('div')
@@ -32,6 +54,7 @@ function 送る(el: Element, 位置: number): void {
 }
 
 beforeAll(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   new Function(PREVIEW)()
 })
 
@@ -165,7 +188,9 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
     箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
     送る(箱, 100)
     expect(枠.isConnected).toBe(true)
-    expect(枠.querySelector('ad-scroll-thumb[data-axis="y"]')!.getAttribute('style')).toContain('opacity:1')
+    const つまみ = 枠.querySelector('ad-scroll-thumb[data-axis="y"]')!.getAttribute('style')!
+    expect(つまみ).not.toContain('display:none')
+    expect(つまみ).toContain('pointer-events:auto')
   })
 
   it('書く欄の中の矢印では送る意図と見なさない', () => {
@@ -176,5 +201,57 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
     欄.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }))
     送る(箱, 100)
     expect(document.querySelectorAll('ad-scroll-frame')).toHaveLength(0)
+  })
+
+  it('つまみの中に曲げる場が入り、場の上の物には後ろを隠す指定が付かない', () => {
+    const 箱 = 箱を置く()
+    送り続ける(箱, 10)
+    const つまみ = 最後のつまみ()
+    expect(場(つまみ).style.getPropertyValue('backdrop-filter')).toMatch(/^url\(/)
+    expect(場(つまみ).style.getPropertyValue('pointer-events')).toBe('none')
+    expect(濾し(つまみ).querySelector('feDisplacementMap')).not.toBeNull()
+    for (let el: HTMLElement | null = つまみ; el && el !== document.body; el = el.parentElement) {
+      expect(el.getAttribute('style') ?? '').not.toMatch(/opacity|filter|mask|clip-path/)
+    }
+  })
+
+  it('止めた後は場が薄れてからつまみを畳み、輪も止まる', () => {
+    const 箱 = 箱を置く()
+    送り続ける(箱, 10)
+    const つまみ = 最後のつまみ()
+    expect(Number(場(つまみ).style.opacity)).toBeGreaterThan(0.9)
+    vi.advanceTimersByTime(900)
+    expect(つまみ.getAttribute('style'), '薄れている間は畳まない').not.toContain('display:none')
+    expect(つまみ.getAttribute('style')).toContain('pointer-events:none')
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    vi.advanceTimersByTime(2000)
+    expect(つまみ.getAttribute('style')).toContain('display:none')
+    expect(場(つまみ).style.opacity).toBe('0')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    [false, '糸と波が流れる'],
+    [true, '流れず、曲げの強さも変わらない'],
+  ])('動きを減らす設定（%s）では、%s', (減らす) => {
+    const 元 = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: 減らす && query.includes('prefers-reduced-motion'),
+    })) as unknown as typeof window.matchMedia
+    try {
+      const 箱 = 箱を置く()
+      送り続ける(箱, 3)
+      const つまみ = 最後のつまみ()
+      const 姿 = () => [
+        濾し(つまみ).querySelector('feImage[result="w"]')!.getAttribute('y'),
+        濾し(つまみ).querySelector('feDisplacementMap')!.getAttribute('scale'),
+      ]
+      const 前 = 姿()
+      送り続ける(箱, 5)
+      if (減らす) expect(姿()).toEqual(前)
+      else expect(姿()[0]).not.toBe(前[0])
+    } finally {
+      window.matchMedia = 元
+    }
   })
 })

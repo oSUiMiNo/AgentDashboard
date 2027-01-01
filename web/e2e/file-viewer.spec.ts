@@ -93,7 +93,7 @@ test('タブが帯からあふれても、開いたタブは ✕ まで見える
   expect(await strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
 })
 
-test('タブの帯の上でガラスのつまみが出ても、ホイールで帯を横へ送り続けられる（修正ラッシュ_2026-1206-0342 要望20 のレビュー）', async ({
+test('タブの帯の上でつまみが出ても、ホイールで帯を横へ送り続けられる（修正ラッシュ_2026-1206-0342 要望20 のレビュー）', async ({
   page,
 }) => {
   const sidebar = await openProject(page)

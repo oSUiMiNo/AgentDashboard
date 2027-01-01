@@ -1156,10 +1156,12 @@ test('端末のスクロールバーは、他の箱と同じ見た目で、帯�
   await page.mouse.wheel(0, -200)
   await expect(帯).toHaveCSS('opacity', '1')
 
-  // 見た目：他の箱と同じガラスの10px・角丸なし。xterm のインライン指定に負けないこと
+  // 見た目：他の箱と同じで、見えるのは上へ重ねる曲げる場。つかむ所は地を持たない10px・
+  // 角丸なし（xterm のインライン指定に負けないこと）
+  await expect(page.getByTestId('overlay-scroll-terminal').locator('ad-scroll-lens')).toHaveCSS('opacity', '1')
   await expect(つまみ).toHaveCSS('width', '10px')
   await expect(つまみ).toHaveCSS('border-radius', '0px')
-  expect(await つまみ.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')
+  await expect(つまみ).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
 
   /*
     **つまみより上（帯の上端）を押す。** 位置を決めてから押すのは、ホバーで

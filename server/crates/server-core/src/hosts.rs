@@ -188,19 +188,31 @@ const PREVIEW_CHROME_CSS: &str = "<style>\n\
 
 const PREVIEW_SCROLL_JS: &str = include_str!("preview_scroll.js");
 
+/// つまみの見た目（後ろを曲げる場）。**画面（`overlayScroll.ts`）と同じ1ファイル**を使う。
+const SCROLL_LENS_JS: &str = include_str!("../../../../web/src/lib/scrollLens.js");
+
+/// 場の部品を [`PREVIEW_SCROLL_JS`] の即時関数の中へ継いだもの。中へ継ぐのは、
+/// プレビューする文書の大域に名前を漏らさないため。`export` はモジュールでない
+/// `<script>` では構文の誤りになるので外す。
+fn preview_scroll_js() -> String {
+    let lens = SCROLL_LENS_JS.replacen("export function ", "function ", 1);
+    PREVIEW_SCROLL_JS.replacen("/*SCROLL_LENS*/", &lens, 1)
+}
+
 /// プレビューの HTML の末尾へ継ぐ1塊。**丸ごと返す道と流して返す道で同じもの**を使う。
 fn preview_tail() -> Vec<u8> {
+    let scroll = preview_scroll_js();
     let mut tail = Vec::with_capacity(
         PREVIEW_CHROME_CSS.len()
             + FINDER_TAIL_OPEN.len()
-            + PREVIEW_SCROLL_JS.len()
+            + scroll.len()
             + FINDER_JS.len()
             + FINDER_TAIL_CLOSE.len()
             + 16,
     );
     tail.extend_from_slice(PREVIEW_CHROME_CSS.as_bytes());
     tail.extend_from_slice(FINDER_TAIL_OPEN);
-    tail.extend_from_slice(PREVIEW_SCROLL_JS.as_bytes());
+    tail.extend_from_slice(scroll.as_bytes());
     tail.extend_from_slice(FINDER_TAIL_CLOSE);
     tail.extend_from_slice(FINDER_TAIL_OPEN);
     tail.extend_from_slice(FINDER_JS.as_bytes());
@@ -2368,8 +2380,24 @@ mod tests {
             "*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}"
         ));
         assert!(!PREVIEW_CHROME_CSS.contains("-thumb"));
-        assert!(PREVIEW_SCROLL_JS.contains("backdrop-filter:var(--glass-thumb-blur)!important"));
         assert!(PREVIEW_SCROLL_JS.contains("document.addEventListener('scroll'"));
         assert!(!PREVIEW_SCROLL_JS.contains("pointerover"));
+    }
+
+    #[test]
+    fn プレビューの係には曲げる場の部品が1つの即時関数の中へ継がれる() {
+        let js = preview_scroll_js();
+        assert!(js.starts_with("(function(){"), "大域に名前を漏らさないこと");
+        assert!(js.contains("\nfunction createScrollLens(doc) {"));
+        assert!(!js.contains("\nexport "), "`export` は外すこと");
+        assert!(!js.contains("/*SCROLL_LENS*/"), "印の場所へ継ぐこと");
+        assert!(js.contains("feDisplacementMap"));
+        assert!(!js.contains("blur(") && !js.contains("feGaussianBlur"));
+        assert!(!js.contains("--glass-thumb"));
+        assert!(
+            !js.to_ascii_lowercase().contains("</script"),
+            "`<script>` の中へ書くので、閉じタグの字を持たないこと"
+        );
+        assert!(String::from_utf8_lossy(&preview_tail()).contains(&js));
     }
 }

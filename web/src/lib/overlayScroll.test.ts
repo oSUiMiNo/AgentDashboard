@@ -1,3 +1,4 @@
+import { createScrollLens } from './scrollLens'
 import {
   OVERLAY_FLING_GAP_MS,
   OVERLAY_FLING_MAX_MS,
@@ -62,7 +63,66 @@ function つまみ(軸: 'y' | 'x'): HTMLElement | null {
   return document.querySelector(`[data-testid="overlay-scroll-thumb-${軸}"]`)
 }
 
+function 場(台: Element): HTMLElement {
+  return 台.querySelector(':scope > ad-scroll-lens')!
+}
+
+/** 場が使っているフィルタの、波の位置と曲げの強さ */
+function 波と曲げ(台: Element): (string | null)[] {
+  const id = /#([\w-]+)/.exec(場(台).style.getPropertyValue('backdrop-filter'))![1]
+  const 濾し = document.getElementById(id)!
+  return [
+    濾し.querySelector('feImage[result="w"]')!.getAttribute('y'),
+    濾し.querySelector('feDisplacementMap')!.getAttribute('scale'),
+  ]
+}
+
+function 送り続ける(箱: Element, 回数: number): void {
+  for (let i = 1; i <= 回数; i++) {
+    箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 }))
+    送る(箱, 箱.scrollTop + 40)
+    vi.advanceTimersByTime(16)
+  }
+}
+
+function 矩形を置く(el: Element, 値: () => { left: number; top: number; width: number; height: number }): void {
+  Object.defineProperty(el, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => {
+      const r = 値()
+      return { ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => r } as DOMRect
+    },
+  })
+}
+
+/** xterm の帯の形（.xterm > 面 > 帯 > つまみ） */
+function 端末を置く(つまみの上 = { 値: 100 }) {
+  const 端末 = document.createElement('div')
+  端末.className = 'xterm'
+  端末.setAttribute('data-edge-y', 'both')
+  const 面 = document.createElement('div')
+  面.className = 'xterm-scrollable-element'
+  const 帯 = document.createElement('div')
+  帯.className = 'invisible scrollbar vertical'
+  const つまみ = document.createElement('div')
+  つまみ.className = 'slider'
+  帯.appendChild(つまみ)
+  面.appendChild(帯)
+  端末.appendChild(面)
+  document.body.appendChild(端末)
+  矩形を置く(面, () => ({ left: 0, top: 0, width: 400, height: 300 }))
+  矩形を置く(帯, () => ({ left: 386, top: 0, width: 14, height: 300 }))
+  矩形を置く(つまみ, () => ({ left: 389, top: つまみの上.値, width: 10, height: 60 }))
+  const 回す = () => 面.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -50 }))
+  return { 端末, つまみ, 回す, 上: つまみの上 }
+}
+
+function 端末の土台(): HTMLElement | null {
+  return document.querySelector('[data-testid="overlay-scroll-terminal"]')
+}
+
 beforeAll(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   installOverlayScroll()
 })
 
@@ -347,6 +407,25 @@ describe('スクロールしている間だけ、場所を取らないつまみ�
     }
   })
 
+  it('隣の面が箱の端へ少し重なっているだけなら、つまみを出す', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    const 隣 = document.createElement('div')
+    document.body.appendChild(隣)
+    const 右端 = 箱.getBoundingClientRect().left + 箱.clientWidth
+    // 右端から 8px だけ、隣の面が上に載っている
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: (x: number) => (x > 右端 - 8 ? [隣, 箱] : [箱]),
+    })
+    try {
+      箱.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 }))
+      送る(箱, 100)
+      expect(つまみ('y')).toHaveAttribute('data-active')
+    } finally {
+      Reflect.deleteProperty(document, 'elementsFromPoint')
+    }
+  })
+
   it('Ctrl を押したままのホイール（拡大・ピンチ）は、つまみの上でも横取りしない', () => {
     const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
     const 送った = vi.fn()
@@ -448,5 +527,178 @@ describe('スクロールしている間だけ、場所を取らないつまみ�
     document.body.appendChild(端末)
     端末.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
     expect(端末).not.toHaveAttribute('data-overlay-scrolling')
+  })
+})
+
+describe('つまみは、後ろの映像を曲げる透明な「場」で見せる（修正ラッシュ_2026-1218-0925 問題23）', () => {
+  it('つまみの中に場が1つずつ入り、場の上の物には後ろを見えなくする指定が付かない', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    送り続ける(箱, 10)
+    for (const 軸 of ['y', 'x'] as const) {
+      expect(つまみ(軸)!.querySelectorAll('ad-scroll-lens')).toHaveLength(1)
+    }
+    expect(場(つまみ('y')!).style.getPropertyValue('backdrop-filter')).toMatch(/^url\(/)
+    expect(場(つまみ('y')!).style.getPropertyValue('pointer-events')).toBe('none')
+    for (let el: HTMLElement | null = つまみ('y'); el && el !== document.body; el = el.parentElement) {
+      expect(el.getAttribute('style') ?? '').not.toMatch(/opacity|filter|mask|clip-path/)
+    }
+    expect(Number(場(つまみ('y')!).style.opacity)).toBeGreaterThan(0.9)
+    expect(場(つまみ('x')!).style.opacity, '送れない向きの場は出さない').toBe('0')
+  })
+
+  it('画面の倍率が1を下回る時と、縮めて見せる枠の中だけ、場の中を小さく作って拡大する', () => {
+    const 姿 = { 長さ: 100, 流れ: 0, 強さ: 1, 光: 1, 濃さ: 1 }
+    const 測る = (軸: 'y' | 'x', 決めた倍?: number) => {
+      const 台 = document.createElement('div')
+      const 場 = createScrollLens(document).attach(台, 軸, 決めた倍)
+      場.update(姿)
+      const 長 = Number.parseFloat(軸 === 'y' ? 場.el.style.height : 場.el.style.width)
+      const 結果 = { 変形: 場.el.style.transform, 基点: 場.el.style.transformOrigin, 長 }
+      場.remove()
+      return 結果
+    }
+    expect(測る('y')).toEqual({ 変形: 'none', 基点: '100% 0', 長: 116 })
+    expect(測る('y', 4)).toEqual({ 変形: 'scale(4)', 基点: '100% 0', 長: 29 })
+    expect(測る('x', 4)).toEqual({ 変形: 'scale(4)', 基点: '0 100%', 長: 29 })
+    vi.stubGlobal('devicePixelRatio', 0.8)
+    expect(測る('y')).toEqual({ 変形: 'scale(1.25)', 基点: '100% 0', 長: 92.8 })
+    vi.unstubAllGlobals()
+  })
+
+  it('一番上・一番下まで送っても、場は見えている枠からはみ出さない', () => {
+    const 場 = createScrollLens(document).attach(document.createElement('div'), 'y')
+    const 姿 = { 長さ: 100, 流れ: 0, 強さ: 1, 光: 1, 濃さ: 1 }
+    場.update({ ...姿, 手前: 1, 奥: 300 })
+    expect([場.el.style.top, 場.el.style.height]).toEqual(['-1px', '109px'])
+    場.update({ ...姿, 手前: 300, 奥: 1 })
+    expect([場.el.style.top, 場.el.style.height]).toEqual(['-8px', '109px'])
+    // つまみの半分が枠の外（窓の下へはみ出した箱）
+    場.update({ ...姿, 手前: 300, 奥: -40 })
+    expect([場.el.style.top, 場.el.style.height]).toEqual(['-8px', '68px'])
+    場.remove()
+  })
+
+  it('タブの帯のように薄い箱では、曲げの幅を箱の厚みに合わせる', () => {
+    const 場 = createScrollLens(document).attach(document.createElement('div'), 'x')
+    const 姿 = { 長さ: 100, 流れ: 0, 強さ: 1, 光: 1, 濃さ: 1 }
+    場.update({ ...姿, 広さ: 400 })
+    expect(場.el.style.height).toBe('60px')
+    場.update({ ...姿, 広さ: 32 })
+    expect(場.el.style.height).toBe('32px')
+    expect((場.el.firstElementChild as HTMLElement).style.backgroundSize).toContain('32px')
+    場.remove()
+  })
+
+  it('消えた後は場が薄れきるまで描き、そこで輪が止まる', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 800 })
+    送り続ける(箱, 10)
+    vi.advanceTimersByTime(OVERLAY_SHOW_MS)
+    expect(枠()).not.toHaveAttribute('data-shown')
+    expect(Number(場(つまみ('y')!).style.opacity), 'すぐには消さない').toBeGreaterThan(0)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    vi.advanceTimersByTime(2000)
+    expect(場(つまみ('y')!).style.opacity).toBe('0')
+    expect(vi.getTimerCount(), '止まった後に次のコマを予約しない').toBe(0)
+  })
+
+  it('速く送るほど強く曲げ、止まると静まる', () => {
+    const 箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+    const 曲げ = () => Number(波と曲げ(つまみ('y')!)[1])
+    送り続ける(箱, 40)
+    const 速い = 曲げ()
+    箱.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 1 }))
+    vi.advanceTimersByTime(800)
+    expect(速い).toBeGreaterThan(曲げ())
+  })
+
+  it('動きを減らす設定では流れず、曲げの強さも変わらない', () => {
+    const 元 = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+    })) as unknown as typeof window.matchMedia
+    try {
+      const 箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+      送り続ける(箱, 3)
+      const 前 = 波と曲げ(つまみ('y')!)
+      送り続ける(箱, 10)
+      expect(波と曲げ(つまみ('y')!)).toEqual(前)
+      vi.advanceTimersByTime(OVERLAY_SHOW_MS + 2000)
+      expect(場(つまみ('y')!).style.opacity, '出入りは残す').toBe('0')
+    } finally {
+      window.matchMedia = 元
+    }
+  })
+
+  it('静かにした区画（data-quiet="still"）の中の箱でも流れない。外の箱は流れる', () => {
+    const 区画 = document.createElement('div')
+    区画.setAttribute('data-quiet', 'still')
+    document.body.appendChild(区画)
+    const 中の箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+    区画.appendChild(中の箱)
+    const 外の箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+    const 姿 = (el: Element) => {
+      送り続ける(el, 3)
+      const 台 = [...document.querySelectorAll('[data-testid="overlay-scroll-thumb-y"]')].at(-1)!
+      const 前 = 波と曲げ(台)[0]
+      送り続ける(el, 5)
+      return [前, 波と曲げ(台)[0]]
+    }
+    const [静か前, 静か後] = 姿(中の箱)
+    expect(静か後).toBe(静か前)
+    const [前, 後] = 姿(外の箱)
+    expect(後).not.toBe(前)
+  })
+
+  it('端末では xterm のつまみの上へ場を重ね、追いかけ、止めると消えて輪も止まる', () => {
+    const { 回す, 上 } = 端末を置く()
+    回す()
+    vi.advanceTimersByTime(200)
+    const 台 = 端末の土台()!
+    expect(台).not.toBeNull()
+    expect(Number(場(台).style.opacity)).toBeGreaterThan(0.9)
+    expect(台.style.width).toBe(`${OVERLAY_THICKNESS_PX}px`)
+    expect(台.style.height).toBe('60px')
+    expect(台.style.transform).toBe('translate(389px, 100px)')
+    const 前 = 波と曲げ(台)[0]
+    回す()
+    上.値 = 40
+    vi.advanceTimersByTime(16)
+    expect(台.style.transform).toBe('translate(389px, 40px)')
+    expect(波と曲げ(台)[0]).not.toBe(前)
+    vi.advanceTimersByTime(OVERLAY_SHOW_MS + 2000)
+    expect(場(台).style.opacity).toBe('0')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('端末のつまみを掴んでいる間は、印が外れた後も場を出し続ける', () => {
+    const { つまみ: 帯のつまみ, 回す } = 端末を置く()
+    回す()
+    vi.advanceTimersByTime(100)
+    帯のつまみ.classList.add('active')
+    vi.advanceTimersByTime(OVERLAY_SHOW_MS + 2000)
+    expect(場(端末の土台()!).style.opacity).toBe('1')
+    帯のつまみ.classList.remove('active')
+    vi.advanceTimersByTime(2000)
+    expect(場(端末の土台()!).style.opacity).toBe('0')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('遡れる中身が無い端末（端の印が無い）では、場を見せない', () => {
+    const { 端末, 回す } = 端末を置く()
+    端末.removeAttribute('data-edge-y')
+    回す()
+    vi.advanceTimersByTime(200)
+    expect(場(端末の土台()!).style.opacity).toBe('0')
+  })
+
+  it('端末が画面から外れたら、重ねた場とフィルタも片付ける', () => {
+    const { 端末, 回す } = 端末を置く()
+    回す()
+    vi.advanceTimersByTime(100)
+    const id = /#([\w-]+)/.exec(場(端末の土台()!).style.getPropertyValue('backdrop-filter'))![1]
+    端末.remove()
+    vi.advanceTimersByTime(100)
+    expect(端末の土台()).toBeNull()
+    expect(document.getElementById(id)).toBeNull()
   })
 })
