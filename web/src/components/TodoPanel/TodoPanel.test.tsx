@@ -81,6 +81,16 @@ describe('固定の「やること」（構造化ビュー強化 設計§4-3）'
     expect(screen.queryByRole('img', { name: '作業中' })).toBeNull()
   })
 
+  it('止まったセッションの結果の届いていない変更は、反映しているとも更新中とも言わない', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'ended', ok: true }, agent_connected: false } as SessionMeta])
+    const user = userEvent.setup()
+    render(<TodoPanel cardId={CARD} />)
+    appendNodes(CARD, [call('c1', null, 'TaskCreate', { subject: '調べる', activeForm: '調べています' }, null, 'pending')])
+    await waitFor(() => expect(screen.getByTestId('todo-current')).toHaveTextContent('更新の途中で止まりました'))
+    await user.click(screen.getByTestId('todo-toggle'))
+    expect(screen.getByTestId('todo-updating')).toHaveTextContent('更新の途中')
+  })
+
   it('完了数が変わると同じ札の進み具合が伸び、全部終わったときだけ札にもチェックが入る', async () => {
     const user = userEvent.setup()
     render(<TodoPanel cardId={CARD} />)

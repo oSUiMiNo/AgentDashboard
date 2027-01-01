@@ -90,10 +90,10 @@ export function readAskUserQuestion(node: ToolCallNode): AskReading {
   }
 }
 
-export function askOutcomeLabel(outcome: AskOutcome): string | null {
+export function askOutcomeLabel(outcome: AskOutcome, ended: boolean): string | null {
   switch (outcome) {
     case 'pending':
-      return '回答待ち'
+      return ended ? '答える前に止まりました' : '回答待ち'
     case 'declined':
       return '辞退した'
     case 'failed':
@@ -105,9 +105,9 @@ export function askOutcomeLabel(outcome: AskOutcome): string | null {
   }
 }
 
-export function askSummary(node: ToolCallNode): string {
+export function askSummary(node: ToolCallNode, ended: boolean): string {
   const reading = readAskUserQuestion(node)
-  const label = askOutcomeLabel(reading.outcome)
+  const label = askOutcomeLabel(reading.outcome, ended)
   if (label !== null) {
     return label
   }

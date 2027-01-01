@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TreeNode } from '@/lib/protocol'
+import type { SessionMeta, TreeNode } from '@/lib/protocol'
 import * as bridge from '@/lib/composerBridge'
 import * as terminal from '@/lib/terminalBridge'
 import { TranscriptTree } from './TranscriptTree'
 import { resetQueueOps, QUEUE_CONFIRM_MS, CANCEL_TIMEOUT_MESSAGE } from '@/lib/queueActions'
+import { applySessionSnapshot, clearSessions } from '@/stores/sessions'
 import { appendNodes, clearAllTranscripts } from '@/stores/transcript'
 import { useWsStore } from '@/stores/ws'
 
@@ -46,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   resetQueueOps()
   clearAllTranscripts()
+  clearSessions()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -69,6 +71,15 @@ describe('待ちの行の操作（構造化ビュー強化 設計§4-1）', () =
     const 操作 = screen.getByTestId('queued-actions')
     expect(within(操作).getAllByRole('button').map((button) => button.textContent)).toEqual(['取消', '今送る'])
     expect(操作).toHaveTextContent(/^取消今送る$/)
+  })
+
+  it('セッションが止まった後は、待っているとも送れるとも言わず、読まれる前に止まったと言う', async () => {
+    applySessionSnapshot([{ card_id: CARD, status: { kind: 'ended', ok: true }, agent_connected: false } as SessionMeta])
+    await 描く([発言, 待ち('あとで頼む', 0)], 2)
+    expect(screen.queryByTestId('queued-actions')).toBeNull()
+    expect(screen.getByTestId('queued-undelivered')).toHaveTextContent('読まれる前に止まりました')
+    act(() => applySessionSnapshot([{ card_id: CARD, status: { kind: 'working' }, agent_connected: true } as SessionMeta]))
+    expect(screen.getByTestId('queued-actions')).toBeInTheDocument()
   })
 
   it('待っているのがサブエージェントの完了の知らせだけなら、操作は出ない。人の指示が混ざれば出る', async () => {

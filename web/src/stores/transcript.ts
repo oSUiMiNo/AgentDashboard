@@ -903,7 +903,8 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           continue
         }
         if (phaseOf(memberId) === 'held') {
-          const label = child.node.kind === 'tool_call' && child.node.name === 'AskUserQuestion' ? '回答待ち'
+          const label = state.ended ? '途中で止まった操作'
+            : child.node.kind === 'tool_call' && child.node.name === 'AskUserQuestion' ? '回答待ち'
             : state.reveal.status?.kind === 'waiting_permission' || (child.node.kind === 'tool_call' && child.node.name === 'ExitPlanMode')
               ? '承認待ち' : '実行中'
           waiting.set(label, (waiting.get(label) ?? 0) + 1)
@@ -1537,6 +1538,7 @@ export function updateFoldStatus(cardId: CardId, status: SessionStatus, active: 
   if (state.ended !== ended) {
     state.ended = ended
     state.subagents = null
+    state.flat = null
     notify(cardId)
   }
   const r = state.reveal

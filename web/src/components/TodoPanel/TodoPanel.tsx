@@ -54,7 +54,13 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
     return null
   }
 
-  const label = ended && todos.current ? `途中：${todos.current.content}` : currentLabel(todos)
+  const label = !ended
+    ? currentLabel(todos)
+    : todos.current
+      ? `途中：${todos.current.content}`
+      : todos.updating > 0
+        ? '更新の途中で止まりました'
+        : currentLabel(todos)
   const complete = todos.done === todos.items.length && todos.updating === 0
 
   return (
@@ -94,7 +100,7 @@ export function TodoPanel({ cardId }: { cardId: CardId }) {
               </span>
               {item.updating && (
                 <span data-testid="todo-updating" className="text-muted-foreground shrink-0 text-xs">
-                  更新中
+                  {ended ? '更新の途中' : '更新中'}
                 </span>
               )}
             </div>

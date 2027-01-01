@@ -29,6 +29,7 @@ import {
   toggleNode,
   toggleRaw,
   toggleRewound,
+  updateFoldStatus,
 } from './transcript'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
 import { dueAt } from '@/lib/foldReveal'
@@ -700,6 +701,21 @@ describe('活動をまとめた行', () => {
       appendNodes(CARD, [said('a1'), node('t1', 'a1', tool('pending'))])
       expect(activityOf().waiting).toBe('実行中 1件')
       expect(activityOf().failed).toBe(0)
+    })
+
+    it('止まったセッションの結果の無いツールは、実行中とも答え待ちとも言わない', () => {
+      appendNodes(CARD, [
+        said('a1'),
+        node('t1', 'a1', tool('pending')),
+        node('q1', 'a1', { ...tool('pending'), name: 'AskUserQuestion' } as Node),
+        node('p1', 'a1', { ...tool('pending'), name: 'ExitPlanMode' } as Node),
+      ])
+      expect(activityOf().waiting).toBe('実行中 1件・回答待ち 1件・承認待ち 1件')
+      updateFoldStatus(CARD, { kind: 'ended', ok: true }, 0)
+      expect(activityOf().waiting).toBe('途中で止まった操作 3件')
+      expect(activityOf().runningIds).toBeUndefined()
+      updateFoldStatus(CARD, { kind: 'working' }, 0)
+      expect(activityOf().waiting).toBe('実行中 1件・回答待ち 1件・承認待ち 1件')
     })
   })
 

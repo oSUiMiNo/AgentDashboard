@@ -1,9 +1,11 @@
-import type { Node } from '@/lib/protocol'
+import type { CardId, Node } from '@/lib/protocol'
+import { useSessionEnded } from '@/stores/sessions'
+import { ownerCardOf } from '@/stores/transcript'
 import { askOutcomeLabel, readAskUserQuestion } from './askAnswer'
 
-export function AskAnswerBody({ node }: { node: Extract<Node, { kind: 'tool_call' }> }) {
+export function AskAnswerBody({ cardId, node }: { cardId: CardId; node: Extract<Node, { kind: 'tool_call' }> }) {
   const reading = readAskUserQuestion(node)
-  const outcomeLabel = askOutcomeLabel(reading.outcome)
+  const outcomeLabel = askOutcomeLabel(reading.outcome, useSessionEnded(ownerCardOf(cardId)))
   return (
     <ul data-testid="ask-answer" data-outcome={reading.outcome} className="flex flex-col gap-2">
       {reading.lines.map((line) => (

@@ -42,8 +42,8 @@ describe('AskUserQuestion の履歴の行', () => {
       result: { questions: input.questions, answers: { '果物は？': 'りんご', '色は？': '赤, 緑' }, annotations: {} },
     })
     expect(readAskUserQuestion(node).lines.map((line) => line.answer)).toEqual(['りんご', '赤, 緑'])
-    expect(askSummary(node)).toBe('りんご / 赤, 緑')
-    render(<AskAnswerBody node={node} />)
+    expect(askSummary(node, false)).toBe('りんご / 赤, 緑')
+    render(<AskAnswerBody cardId="card" node={node} />)
     expect(screen.getAllByTestId('ask-answer-value').map((el) => el.textContent)).toEqual([
       'りんご',
       '赤, 緑',
@@ -61,13 +61,13 @@ describe('AskUserQuestion の履歴の行', () => {
   it('答えが空のまま送られたものは「答えなし」', () => {
     const node = call({ status: 'ok', result: { answers: {}, annotations: {} } })
     expect(readAskUserQuestion(node).outcome).toBe('unanswered')
-    expect(askSummary(node)).toBe('答えなし')
+    expect(askSummary(node, false)).toBe('答えなし')
   })
 
   it('拒否されたものは「辞退した」と出る', () => {
     const node = call({ status: 'error', result: 'User rejected tool use' })
     expect(readAskUserQuestion(node).outcome).toBe('declined')
-    render(<AskAnswerBody node={node} />)
+    render(<AskAnswerBody cardId="card" node={node} />)
     expect(screen.getAllByTestId('ask-answer-value')[0]).toHaveTextContent('辞退した')
   })
 
@@ -87,8 +87,8 @@ describe('AskUserQuestion の履歴の行', () => {
     const reading = readAskUserQuestion(node)
     expect(reading.outcome).toBe('failed')
     expect(reading.reason).toContain('InputValidationError')
-    expect(askSummary(node)).toBe('質問できませんでした')
-    render(<AskAnswerBody node={node} />)
+    expect(askSummary(node, false)).toBe('質問できませんでした')
+    render(<AskAnswerBody cardId="card" node={node} />)
     expect(screen.getByTestId('ask-answer')).toHaveAttribute('data-outcome', 'failed')
     expect(screen.getByTestId('ask-failure-reason')).toHaveTextContent('InputValidationError')
     expect(screen.queryByText('辞退した')).not.toBeInTheDocument()
@@ -99,6 +99,7 @@ describe('AskUserQuestion の履歴の行', () => {
   })
 
   it('まだ待っているものは「回答待ち」', () => {
-    expect(askSummary(call({ status: 'pending' }))).toBe('回答待ち')
+    expect(askSummary(call({ status: 'pending' }), false)).toBe('回答待ち')
+    expect(askSummary(call({ status: 'pending' }), true)).toBe('答える前に止まりました')
   })
 })

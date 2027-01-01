@@ -50,7 +50,7 @@ import { runningModelName } from '@/lib/models'
 import { useSharedBlob } from '@/lib/sharedBlob'
 import { INLINE_THUMB, hasSentMarks, sentMarkImages, withoutSentMarks } from '@/lib/inlineImages'
 import { hostOf } from '@/lib/reviveBudget'
-import { useSessionCard } from '@/stores/sessions'
+import { useSessionCard, useSessionEnded } from '@/stores/sessions'
 import { modelTableFor, useSettingsStore } from '@/stores/settings'
 import { diffForTool } from '@/lib/diff'
 import { AskAnswerBody } from '@/components/PromptDock/AskAnswerBody'
@@ -257,7 +257,7 @@ function summary(node: Node): string {
     case 'queued_message':
       return ''
     case 'tool_call':
-      return node.name === 'AskUserQuestion' ? askSummary(node) : summarizeInput(node.input)
+      return summarizeInput(node.input)
     // モデルの名前は PC ごとの表から引くので、[`SubagentModel`] が描く
     case 'subagent':
       return ''
@@ -268,6 +268,11 @@ function summary(node: Node): string {
     case 'unknown':
       return ''
   }
+}
+
+/** 質問の行の要約。答えを待ったまま止まったかで言い方が変わるので、部品にしてある。 */
+function AskSummary({ cardId, node }: { cardId: CardId; node: Extract<Node, { kind: 'tool_call' }> }) {
+  return askSummary(node, useSessionEnded(ownerCardOf(cardId)))
 }
 
 /** 本文を常に出す種別か（＝開け閉めが子だけを担う種別か）。 */
@@ -360,6 +365,7 @@ export const TranscriptRow = memo(function TranscriptRow({
  * いちばん下へ回るので、**この行だけが届いた順の位置に取り残されることは無い**。
  */
 function QueuedMore({ cardId, row }: { cardId: CardId; row: QueuedMoreRow }) {
+  const ended = useSessionEnded(ownerCardOf(cardId))
   return (
     <div
       data-testid="transcript-row"
@@ -367,7 +373,7 @@ function QueuedMore({ cardId, row }: { cardId: CardId; row: QueuedMoreRow }) {
       data-count={row.count}
       className="py-1 pl-1 text-sm"
     >
-      <div className="text-muted-foreground">ほか {row.count} 件が待っています</div>
+      <div className="text-muted-foreground">ほか {row.count} 件{ended ? 'も待っていました' : 'が待っています'}</div>
       <QueuedActions cardId={cardId} rowId={row.id} />
     </div>
   )
@@ -518,7 +524,13 @@ function NodeRowView({
         </span>
       )}
       <span className="text-fold-muted min-w-0 shrink truncate">
-        {row.node.kind === 'subagent' ? <SubagentModel cardId={cardId} progress={row.node.progress} /> : summary(row.node)}
+        {row.node.kind === 'subagent' ? (
+          <SubagentModel cardId={cardId} progress={row.node.progress} />
+        ) : row.node.kind === 'tool_call' && row.node.name === 'AskUserQuestion' ? (
+          <AskSummary cardId={cardId} node={row.node} />
+        ) : (
+          summary(row.node)
+        )}
       </span>
       {/* 記号は**テキストのすぐ後ろ**。右端へ寄せない（設計§5-2） */}
       {row.expandable && (
@@ -1563,7 +1575,7 @@ function ToolCallBody({
 
   return (
     <div className="row-shell mt-1 ml-2 space-y-2">
-      {ask && <AskAnswerBody node={node} />}
+      {ask && <AskAnswerBody cardId={cardId} node={node} />}
       {!ask && (
       <div className="record-scope">
         <ToolPartHeading name="入力" copyLabel="入力をコピー" testId="copy-tool-input" text={toolInputCopyOf(node.name, input)} />

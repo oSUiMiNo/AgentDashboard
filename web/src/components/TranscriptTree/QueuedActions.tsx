@@ -3,7 +3,8 @@ import type { CardId } from '@/lib/protocol'
 import { requestSentRestore } from '@/lib/composerBridge'
 import { cancelQueuedToComposer, sendQueuedNow, useQueueOp } from '@/lib/queueActions'
 import { useSentEchoStale } from '@/stores/sentEcho'
-import { useQueuedTail } from '@/stores/transcript'
+import { useSessionEnded } from '@/stores/sessions'
+import { ownerCardOf, useQueuedTail } from '@/stores/transcript'
 
 const BUTTON_CLASS =
   'bg-foreground/10 text-muted-foreground hover:bg-foreground/15 hover:text-foreground h-auto min-h-7 relative min-w-[5.25rem]! touch-manipulation rounded-lg px-3.5 py-1 text-xs touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1'
@@ -11,8 +12,16 @@ const BUTTON_CLASS =
 export function QueuedActions({ cardId, rowId }: { cardId: CardId; rowId: string }) {
   const tail = useQueuedTail(cardId)
   const op = useQueueOp(cardId)
+  const ended = useSessionEnded(ownerCardOf(cardId))
   if (tail !== rowId) {
     return null
+  }
+  if (ended) {
+    return (
+      <p data-testid="queued-undelivered" className="text-muted-foreground mt-1 mr-2 ml-auto text-right text-xs">
+        読まれる前に止まりました
+      </p>
+    )
   }
   return (
     <div
