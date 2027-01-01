@@ -65,6 +65,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { tabLabels } from '@/lib/fileTabs'
 import { FileTypeIcon } from '@/components/ui/fileTypeIcon'
 import { usePoll } from '@/lib/poll'
+import { usePreviewStill } from '@/lib/usePreviewStill'
 import { useFileZoom, ZOOM_STEPS } from '@/lib/fileZoom'
 import { isFindOpen } from '@/lib/keys'
 import { REHYPE_PLUGINS, REMARK_PLUGINS } from '@/lib/markdown'
@@ -408,6 +409,7 @@ export function FileView({
   const bodyRef = useRef<HTMLDivElement>(null)
   /** プレビューの箱。**中を探すときは、ここへ便りを送る** */
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const 静止を知らせる = usePreviewStill(frameRef)
   /** 打つ層（`<textarea>`）。**探す窓が当たりを選択で示すのに要る** */
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const [zoom, 大きさ] = useFileZoom()
@@ -1710,6 +1712,7 @@ export function FileView({
             <div className="file-frame-box">
               <iframe
                 ref={frameRef}
+                onLoad={静止を知らせる}
                 data-testid="file-frame"
                 title={relative}
                 sandbox="allow-scripts"

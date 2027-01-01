@@ -17,4 +17,5 @@ export interface ScrollLens {
 
 export function createScrollLens(doc: Document): {
   attach(つまみ: HTMLElement, 軸: 'y' | 'x', 決めた倍?: number): ScrollLens
+  prepare(軸: 'y' | 'x'): void
 }

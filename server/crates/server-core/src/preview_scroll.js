@@ -1,9 +1,9 @@
 (function(){
 /*SCROLL_LENS*/
 var 太=10,余=1,短=28,見せる=900,窓=1200,続く=150,長く=3000;
-var 層=null,状態=[],意図時=-1e9,意図的=null,意図指=false,押す=null,最後=null,回る=false,場元=null;
+var 層=null,状態=[],意図時=-1e9,意図的=null,意図指=false,押す=null,最後=null,回る=false,場元=createScrollLens(document),止める=false;
 function 媒(q){return !!(window.matchMedia&&window.matchMedia(q).matches)}
-function 新(t,a){場元=場元||createScrollLens(document);return{場:場元.attach(t,a,4),長:0,手前:0,奥:0,広:0,前:null,速:0,強:0,勢:0,濃:0,流:0}}
+function 新(t,a){return{場:場元.attach(t,a,4),長:0,手前:0,奥:0,広:0,前:null,速:0,強:0,勢:0,濃:0,流:0}}
 function 根(){return document.scrollingElement||document.documentElement}
 function 覚(t,指){意図時=Date.now();意図的=t&&t.nodeType?t:null;意図指=!!指}
 function 意(el){if(押す&&el.contains(押す))return true;return !!意図的&&Date.now()-意図時<=窓&&el.contains(意図的)}
@@ -56,7 +56,7 @@ var 残=出||g.濃>=0.01;if(!残){g.濃=0;g.速=0;g.強=0;g.勢=0}
 g.場.update({長さ:g.長,手前:g.手前,奥:g.奥,広さ:g.広,流れ:g.流,強さ:Math.max(0,g.強),光:静?0.75:熱?1:0.5+0.5*Math.min(1,g.速/1.2),濃さ:g.濃});
 return 残}
 function 描(s,今){
-var dt=Math.min(50,Math.max(0,今-s.時刻)),静=媒('(prefers-reduced-motion: reduce)'),残=s.見||!!s.掴;s.時刻=今;
+var dt=Math.min(50,Math.max(0,今-s.時刻)),静=止める||媒('(prefers-reduced-motion: reduce)'),残=s.見||!!s.掴;s.時刻=今;
 ['y','x'].forEach(function(a){var g=s.動[a],位=a==='y'?s.el.scrollTop:s.el.scrollLeft,d=g.前===null?0:位-g.前;g.前=位;
 if(進(g,(s.見||!!s.掴)&&s.可[a],d,dt,s.載||!!s.掴,静))残=true});
 return 残}
@@ -115,6 +115,11 @@ var s=探(el),今=Date.now(),前=s?s.前:-1e9;if(s)s.前=今;if(s&&s.掴){見(s)
 if(s&&s.見&&意図指&&意図的&&el.contains(意図的)&&今-意図時<=長く&&今-前<=続く){見(s);return}
 if(!意(el)){if(s&&s.見)回();return}
 if(s&&!s.見)s.ok=許(el);s=s||作(el);if(s)見(s)},静);
+/* アプリの設定の「静止」は、親からの知らせで受ける（中からは見えない） */
+addEventListener('message',function(e){var d=e.data;if(d&&typeof d==='object'&&typeof d.__scrollStill==='boolean')止める=d.__scrollStill});
+/* 絵の用意は数十 ms 掛かるので、手の空いた時に済ませる */
+var 空いたら=window.requestIdleCallback||function(f){setTimeout(f,500)};
+空いたら(function(){場元.prepare('y');空いたら(function(){場元.prepare('x')})});
 var 地=function(el){return el?getComputedStyle(el).backgroundColor:'rgba(0, 0, 0, 0)'};
 if(地(document.documentElement)==='rgba(0, 0, 0, 0)'&&地(document.body)==='rgba(0, 0, 0, 0)')document.documentElement.style.background='#fff';
 })()

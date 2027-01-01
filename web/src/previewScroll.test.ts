@@ -254,4 +254,21 @@ describe('プレビュー（iframe）の中のつまみの係（preview_scroll.j
       window.matchMedia = 元
     }
   })
+
+  it('親から「静止」の知らせが来たら流れず、解けたらまた流れる', () => {
+    const 波の位置 = (つまみ: HTMLElement) => 濾し(つまみ).querySelector('feImage[result="w"]')!.getAttribute('y')
+    const 知らせる = (still: boolean) =>
+      window.dispatchEvent(new MessageEvent('message', { data: { __scrollStill: still } }))
+    const 箱 = 箱を置く()
+    送り続ける(箱, 3)
+    const つまみ = 最後のつまみ()
+    知らせる(true)
+    送り続ける(箱, 1)
+    const 前 = 波の位置(つまみ)
+    送り続ける(箱, 5)
+    expect(波の位置(つまみ)).toBe(前)
+    知らせる(false)
+    送り続ける(箱, 5)
+    expect(波の位置(つまみ)).not.toBe(前)
+  })
 })

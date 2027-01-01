@@ -185,6 +185,51 @@ test('HTML のプレビューは縮めて見せるが、つまみの端に離れ
   expect(動いた量, '離れた所の絵が混ざっていないこと').toBeLessThan(6)
 })
 
+test('つまみの絵は手の空いた時に用意し、見えている糸はつかめる幅の中に収まる（修正ラッシュ_2026-1218-0925 問題23）', async ({
+  page,
+}) => {
+  // 絵を作った時刻を控える。最初に送った瞬間に作ると、そのコマが数十〜数百 ms 遅れる
+  await page.addInitScript(() => {
+    const 元 = HTMLCanvasElement.prototype.toDataURL
+    const 窓 = window as unknown as { 絵の数: number }
+    窓.絵の数 = 0
+    HTMLCanvasElement.prototype.toDataURL = function (...a) {
+      窓.絵の数 += 1
+      return 元.apply(this, a)
+    }
+  })
+  const 数 = () => page.evaluate(() => (window as unknown as { 絵の数: number }).絵の数)
+  const 箱 = await 会話を流す(page)
+  await expect.poll(数, { message: '送る前に、縦と横の絵がそろうこと' }).toBeGreaterThanOrEqual(12)
+  const 前 = await 数()
+  await 箱.hover()
+  await page.mouse.wheel(0, -120)
+  await expect(page.locator(出ているつまみ)).toBeVisible()
+  expect(await 数(), '送った時に、絵を作り直さないこと').toBe(前)
+
+  // 糸の絵の行ごとに、いちばん明るい所が、つまみ（右端から1〜11px）の中に在るか
+  const 外れ = await page.locator(`${出ているつまみ} ad-scroll-light`).evaluate(async (糸) => {
+    const 像 = new Image()
+    像.src = /url\("?(data:[^")]+)/.exec(getComputedStyle(糸).backgroundImage)![1]
+    await 像.decode()
+    const 板 = new OffscreenCanvas(像.width, 像.height).getContext('2d')!
+    板.drawImage(像, 0, 0)
+    const 色 = 板.getImageData(0, 0, 像.width, 像.height).data
+    const 倍 = 像.width / 糸.getBoundingClientRect().width
+    let 外れた行 = 0
+    for (let y = 0; y < 像.height; y += 1) {
+      let 山 = 0
+      for (let x = 1; x < 像.width; x += 1) {
+        if (色[(y * 像.width + x) * 4 + 3] > 色[(y * 像.width + 山) * 4 + 3]) 山 = x
+      }
+      const 右から = (像.width - 山 - 0.5) / 倍
+      if (右から < 1 || 右から > 11) 外れた行 += 1
+    }
+    return 外れた行
+  })
+  expect(外れ, 'いちばん明るい所が、つかめる幅の外へ出た行').toBe(0)
+})
+
 test('端末でも、ホイールで送っている間だけ曲げる場が xterm のつまみの上に重なる（修正ラッシュ_2026-1218-0925 問題23）', async ({
   page,
 }) => {

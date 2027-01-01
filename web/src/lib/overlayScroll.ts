@@ -1,4 +1,5 @@
 import { createScrollLens, type ScrollLens } from '@/lib/scrollLens'
+import { useSettingsStore } from '@/stores/settings'
 
 type 軸 = 'y' | 'x'
 type 意図の種 = '指' | 'その他'
@@ -374,7 +375,7 @@ function 隠すのを予約(s: 状態): void {
 }
 
 function 動きを止めるか(el: Element): boolean {
-  if (el.closest('[data-quiet="still"]') !== null) {
+  if (useSettingsStore.getState().settings.motion_quiet === 'still' || el.closest('[data-quiet="still"]') !== null) {
     return true
   }
   return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
@@ -899,6 +900,14 @@ export function installOverlayScroll(): void {
   document.addEventListener('contextmenu', 離した, 指で)
   window.addEventListener('blur', 離した)
   document.addEventListener('scroll', 送られた, 指で)
+  // 絵の用意は数十 ms 掛かる。最初に送った瞬間ではなく、手の空いた時に1本ずつ済ませる
+  const 手が空いたら = globalThis.requestIdleCallback ?? ((する: () => void) => setTimeout(する, 500))
+  場の元 ??= createScrollLens(document)
+  const 元 = 場の元
+  手が空いたら(() => {
+    元.prepare('y')
+    手が空いたら(() => 元.prepare('x'))
+  })
 }
 
 export function resetOverlayScrollForTest(): void {

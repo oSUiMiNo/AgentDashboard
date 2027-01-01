@@ -15,7 +15,9 @@ export function createScrollLens(doc) {
   const 外 = 8
   const 先 = 18
   const 周期 = 128
-  const 糸の幅 = 7
+  // 糸は、つかめる所（端から1〜11px）の中で揺れる。外へ出すと、見えている糸をつかんでも動かない
+  const 糸の芯 = 6
+  const 糸の揺れ = 4.4
   const 曲げ = 4.6
   const レンズの割合 = 0.6
   const 一周 = Math.PI * 2
@@ -32,92 +34,120 @@ export function createScrollLens(doc) {
     const c = 幅 - 芯
     return Math.min(1, x < c ? (c - x) / c : (x - c) / 芯)
   }
-  const レンズ = (x) => {
+  /** レンズの傾き。(1 - a²)² の、横の向きの傾き */
+  const レンズの傾き = (x) => {
     const a = 横の端(x)
-    return (1 - a * a) * (1 - a * a)
+    return (4 * a * (1 - a * a)) / (x < 幅 - 芯 ? 幅 - 芯 : -芯)
   }
-  const 波 = (x, y) => {
-    const t = (y / 周期) * 一周
-    return (
-      0.5 * Math.sin(3 * t + x * 0.16 + 0.9 * Math.sin(2 * t)) +
-      0.33 * Math.sin(5 * t - x * 0.21 + 1.1 * Math.sin(t + 0.6)) +
-      0.25 * Math.sin(2 * t + x * 0.3 + 2)
-    )
-  }
-  const 傾き = (f, x, y) => [f(x + 0.5, y) - f(x - 0.5, y), f(x, y + 0.5) - f(x, y - 0.5)]
 
-  /** 縦のつまみの絵を描く。横のつまみは、縦と横（と変位の向き）を入れ替えた同じ絵 */
+  /** 縦のつまみの絵を描く。横のつまみは、縦と横を入れ替えた同じ絵。点 は、その画素の色を 色[q] から書く */
   function 描く(横向き, w, h, 点) {
     const c = doc.createElement('canvas')
-    c.width = (横向き ? h : w) * 細かさ
-    c.height = (横向き ? w : h) * 細かさ
-    const g = c.getContext('2d')
+    c.width = 横向き ? h : w
+    c.height = 横向き ? w : h
+    const g = c.getContext('2d', { willReadFrequently: true })
     if (!g) return ''
     const im = g.createImageData(c.width, c.height)
-    for (let q = 0, j = 0; j < c.height; j += 1) {
-      for (let i = 0; i < c.width; i += 1, q += 4) {
-        const u = (i + 0.5) / 細かさ
-        const v = (j + 0.5) / 細かさ
-        const p = 横向き ? 点(v, u) : 点(u, v)
-        im.data[q] = p[0]
-        im.data[q + 1] = p[1]
-        im.data[q + 2] = p[2]
-        im.data[q + 3] = p[3]
-      }
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) 点(x, y, im.data, (横向き ? x * h + y : y * w + x) * 4)
     }
     g.putImageData(im, 0, 0)
     return c.toDataURL()
   }
 
-  function 絵を用意する(横向き) {
-    const 鍵 = 横向き ? 'x' : 'y'
-    if (絵[鍵]) return 絵[鍵]
-    const 変位 = (dx, dy) => {
-      const a = Math.round(127.5 + 127.5 * dx)
-      const b = Math.round(127.5 + 127.5 * dy)
-      return 横向き ? [b, a, 128, 255] : [a, b, 128, 255]
-    }
+  /** 波の傾き（1px ごと）と、その最大。行ごとに決まる分を先に出し、画素では余弦3つだけにする */
+  function 波の傾き() {
+    const 値 = new Float32Array(幅 * 周期 * 2)
+    const k = 一周 / 周期
     let 山 = 1e-4
-    let 波の山 = 1e-4
-    for (let x = 0; x < 幅; x += 1) {
-      山 = Math.max(山, Math.abs(傾き(レンズ, x, 0)[0]))
-      for (let y = 0; y < 周期; y += 1) 波の山 = Math.max(波の山, Math.hypot(...傾き(波, x, y)))
+    for (let y = 0, q = 0; y < 周期; y += 1) {
+      const t = (y + 0.5) * k
+      const 甲 = 3 * t + 0.9 * Math.sin(2 * t)
+      const 乙 = 5 * t + 1.1 * Math.sin(t + 0.6)
+      const 甲の坂 = 0.5 * k * (3 + 1.8 * Math.cos(2 * t))
+      const 乙の坂 = 0.33 * k * (5 + 1.1 * Math.cos(t + 0.6))
+      for (let i = 0; i < 幅; i += 1, q += 2) {
+        const x = i + 0.5
+        const a = Math.cos(甲 + x * 0.16)
+        const b = Math.cos(乙 - x * 0.21)
+        const c = Math.cos(2 * t + 2 + x * 0.3)
+        値[q] = 0.08 * a - 0.0693 * b + 0.075 * c
+        値[q + 1] = 甲の坂 * a + 乙の坂 * b + 0.5 * k * c
+        山 = Math.max(山, Math.hypot(値[q], 値[q + 1]))
+      }
     }
-    const 糸 = [
+    return { 値, 山 }
+  }
+
+  /** 3本の糸の明るさ。赤・緑・青を少しずつずらして、縁だけを虹色にする */
+  function 糸の明るさ() {
+    const w = 幅 * 細かさ
+    const h = 周期 * 細かさ
+    const 値 = new Float32Array(w * h * 3)
+    const 届く = 14
+    const 形 = Float32Array.from({ length: 届く * 32 + 1 }, (_, i) => {
+      const d = i / 32
+      return Math.exp((-d * d) / 0.605) + 0.16 * Math.exp((-d * d) / 18)
+    })
+    for (const [k, 位相, k2, 強さ] of [
       [1, 0, 1, 0.9],
       [1, 2.3, 2, 0.8],
       [2, 4.1, 1, 0.6],
-    ]
-    const 光 = (x, y) => {
-      const t = (y / 周期) * 一周
-      const r = 糸の幅 * 0.72
-      let v = 0
-      for (const [k, 位相, k2, 強さ] of 糸) {
-        const 中心 = 幅 - 芯 + r * Math.sin(k * t + 位相 + 0.5 * Math.sin(k2 * t + 位相 * 2))
-        const 坂 = (r * Math.cos(k * t + 位相) * k * 一周) / 周期
-        const d = (x - 中心) / Math.sqrt(1 + 坂 * 坂)
-        const 明るさ = 0.55 + 0.45 * Math.sin(k2 * t + 位相 * 1.7)
-        v += 強さ * 明るさ * (Math.exp((-d * d) / 0.605) + 0.16 * Math.exp((-d * d) / 18))
+    ]) {
+      for (let j = 0; j < h; j += 1) {
+        const t = ((j + 0.5) / h) * 一周
+        const 中心 = 幅 - 糸の芯 + 糸の揺れ * Math.sin(k * t + 位相 + 0.5 * Math.sin(k2 * t + 位相 * 2))
+        const 坂 = (糸の揺れ * Math.cos(k * t + 位相) * k * 一周) / 周期
+        const 細り = 1 / Math.sqrt(1 + 坂 * 坂)
+        const 明るさ = 強さ * (0.55 + 0.45 * Math.sin(k2 * t + 位相 * 1.7))
+        for (let i = Math.max(0, Math.floor((中心 - 届く) * 細かさ)); i < w; i += 1) {
+          for (let c = 0; c < 3; c += 1) {
+            const d = Math.abs((i + 0.5) / 細かさ + (c - 1) * 0.35 - 中心) * 細り
+            if (d < 届く) 値[(j * w + i) * 3 + c] += 明るさ * 形[Math.round(d * 32)]
+          }
+        }
       }
-      return v
     }
-    const 分光 = 0.35
+    return 値
+  }
+
+  function 絵を用意する(横向き) {
+    const 鍵 = 横向き ? 'x' : 'y'
+    if (絵[鍵]) return 絵[鍵]
+    const 変位 = (色, q, dx, dy) => {
+      色[q + (横向き ? 1 : 0)] = Math.round(127.5 + 127.5 * dx)
+      色[q + (横向き ? 0 : 1)] = Math.round(127.5 + 127.5 * dy)
+      色[q + 2] = 128
+      色[q + 3] = 255
+    }
+    const 端 = (向き) => (_, y, 色, q) => {
+      色[q] = 色[q + 1] = 色[q + 2] = 128
+      色[q + 3] = Math.round(255 * 向き(寄せ((y + 0.5) / 細かさ / 先)))
+    }
+    const w = 幅 * 細かさ
+    let レンズの山 = 1e-4
+    for (let x = 0.5; x < 幅; x += 1) レンズの山 = Math.max(レンズの山, Math.abs(レンズの傾き(x)))
+    const 波 = 波の傾き()
+    const 糸 = 糸の明るさ()
     絵[鍵] = {
-      レンズ: 描く(横向き, 幅, 1, (x) => 変位(-傾き(レンズ, x, 0)[0] / 山, 0)),
-      波: 描く(横向き, 幅, 周期, (x, y) => {
-        const g = 傾き(波, x, y)
-        const a = 横の端(x)
-        const e = Math.pow(1 - a * a, 1.5) / 波の山
-        return 変位(g[0] * e, g[1] * e)
+      レンズ: 描く(横向き, w, 1, (x, _, 色, q) => 変位(色, q, -レンズの傾き((x + 0.5) / 細かさ) / レンズの山, 0)),
+      波: 描く(横向き, 幅, 周期, (x, y, 色, q) => {
+        const a = 横の端(x + 0.5)
+        const e = Math.pow(1 - a * a, 1.5) / 波.山
+        const i = (y * 幅 + x) * 2
+        変位(色, q, 波.値[i] * e, 波.値[i + 1] * e)
       }),
-      頭: 描く(横向き, 幅, 先, (_, y) => [128, 128, 128, Math.round(255 * (1 - 寄せ(y / 先)))]),
-      尾: 描く(横向き, 幅, 先, (_, y) => [128, 128, 128, Math.round(255 * 寄せ(y / 先))]),
-      光: 描く(横向き, 幅, 周期, (x, y) => {
-        const v = [光(x - 分光, y), 光(x, y), 光(x + 分光, y)]
-        const m = Math.max(v[0], v[1], v[2], 1e-4)
-        return [(255 * v[0]) / m, (255 * v[1]) / m, (255 * v[2]) / m, 255 * Math.min(1, m * 0.38)]
+      頭: 描く(横向き, 1, 先 * 細かさ, 端((t) => 1 - t)),
+      尾: 描く(横向き, 1, 先 * 細かさ, 端((t) => t)),
+      光: 描く(横向き, w, 周期 * 細かさ, (x, y, 色, q) => {
+        const i = (y * w + x) * 3
+        const m = Math.max(糸[i], 糸[i + 1], 糸[i + 2], 1e-4)
+        for (let c = 0; c < 3; c += 1) 色[q + c] = (255 * 糸[i + c]) / m
+        色[q + 3] = 255 * Math.min(1, m * 0.38)
       }),
-      影: 描く(横向き, 幅, 周期, (x, y) => [0, 0, 0, 255 * Math.min(1, 光(x, y) * 0.14)]),
+      影: 描く(横向き, w, 周期 * 細かさ, (x, y, 色, q) => {
+        色[q + 3] = 255 * Math.min(1, 糸[(y * w + x) * 3 + 1] * 0.14)
+      }),
     }
     return 絵[鍵]
   }
@@ -230,6 +260,26 @@ export function createScrollLens(doc) {
     場.appendChild(糸)
     つまみ.appendChild(場)
 
+    // 場が枠や窓の端で切られると、ブラウザは離れた所の絵を写す。切られている間は曲げず、糸だけにする。
+    // プレビューの中からは外の枠が見えないので、位置の計算ではなくブラウザに聞く
+    let 切れている = false
+    const 見張り =
+      typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(
+            (便り) => {
+              const { boundingClientRect: 全, intersectionRect: 出 } = 便り[便り.length - 1]
+              if (全.width < 1 || 全.height < 1) return
+              const 今 = 全.width - 出.width > 0.75 || 全.height - 出.height > 0.75
+              if (今 === 切れている) return
+              切れている = 今
+              const 値 = 今 ? 'none' : `url(#${id})`
+              様(場, { '-webkit-backdrop-filter': 値, 'backdrop-filter': 値 })
+            },
+            { threshold: Array.from({ length: 51 }, (_, i) => 0.5 + i / 100) },
+          )
+        : null
+    見張り?.observe(場)
+
     let 倍 = 0
     let 太 = 0
     let 前 = {}
@@ -289,11 +339,18 @@ export function createScrollLens(doc) {
         if (変わった('濃', Math.round(濃さ * 50) / 50)) 様(場, { opacity: String(前.濃) })
       },
       remove() {
+        見張り?.disconnect()
         f.remove()
         場.remove()
       },
     }
   }
 
-  return { attach }
+  return {
+    attach,
+    /** 絵を先に用意する。最初に送った瞬間に作ると、そのコマが遅れる */
+    prepare(軸) {
+      絵を用意する(軸 === 'x')
+    },
+  }
 }

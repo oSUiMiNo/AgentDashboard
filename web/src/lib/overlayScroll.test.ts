@@ -1,4 +1,5 @@
 import { createScrollLens } from './scrollLens'
+import { useSettingsStore } from '@/stores/settings'
 import {
   OVERLAY_FLING_GAP_MS,
   OVERLAY_FLING_MAX_MS,
@@ -647,6 +648,51 @@ describe('つまみは、後ろの映像を曲げる透明な「場」で見せ�
     expect(静か後).toBe(静か前)
     const [前, 後] = 姿(外の箱)
     expect(後).not.toBe(前)
+  })
+
+  it('設定の「静止」なら、印の無い面（ファイルの欄など）の箱でも流れない', () => {
+    const 元 = useSettingsStore.getState().settings
+    useSettingsStore.setState({ settings: { ...元, motion_quiet: 'still' } })
+    try {
+      const 箱 = 箱を置く({ 高さ: 200, 中身: 40000 })
+      送り続ける(箱, 3)
+      const 前 = 波と曲げ(つまみ('y')!)
+      送り続ける(箱, 10)
+      expect(波と曲げ(つまみ('y')!)).toEqual(前)
+    } finally {
+      useSettingsStore.setState({ settings: 元 })
+    }
+  })
+
+  it('場が枠や窓の端で切られている間は曲げず、全部見えたら戻す', () => {
+    let 知らせる: (便り: unknown[]) => void = () => {}
+    const 外した = vi.fn()
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(受ける: typeof 知らせる) {
+          知らせる = 受ける
+        }
+        observe() {}
+        disconnect = 外した
+      },
+    )
+    try {
+      const 場 = createScrollLens(document).attach(document.createElement('div'), 'y')
+      const 曲げ方 = () => 場.el.style.getPropertyValue('backdrop-filter')
+      const 便り = (出る幅: number) => [
+        { boundingClientRect: { width: 60, height: 200 }, intersectionRect: { width: 出る幅, height: 200 } },
+      ]
+      expect(曲げ方()).toMatch(/^url\(/)
+      知らせる(便り(55))
+      expect(曲げ方()).toBe('none')
+      知らせる(便り(60))
+      expect(曲げ方()).toMatch(/^url\(/)
+      場.remove()
+      expect(外した).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('端末では xterm のつまみの上へ場を重ね、追いかけ、止めると消えて輪も止まる', () => {

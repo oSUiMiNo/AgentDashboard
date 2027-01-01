@@ -2111,7 +2111,7 @@ tests       = [
   { file = "web/e2e/overlay-scroll.spec.ts", name = "送っている間は、つまみの後ろの映像が本当に曲がり、消えると元に戻る（修正ラッシュ_2026-1218-0925 問題23）" },
   { file = "web/e2e/overlay-scroll.spec.ts", name = "HTML のプレビューは縮めて見せるが、つまみの端に離れた所の絵が混ざらない（修正ラッシュ_2026-1218-0925 問題23）" },
 ]
-breaks_when = "出ている間に ad-scroll-lens の backdrop-filter を none にすると、出ている時と消えた後の画素が1つも違わず落ちる（違う割合は、在るとき約18%・外すと0%）。scrollLens.js の 拡大 を 1 に戻すと、0.9倍で見せるプレビューの端に、十数 px 離れた所の絵が混ざって落ちる"
+breaks_when = "出ている間に ad-scroll-lens の backdrop-filter を none にすると、出ている時と消えた後の画素が1つも違わず落ちる（違う割合は、在るとき約18%・外すと0%）。preview_scroll.js が attach へ渡す倍（4）を外すと、0.9倍で見せるプレビューの端に、十数 px 離れた所の絵が混ざって落ちる"
 verified    = true
 
 [[entry]]
@@ -2266,6 +2266,16 @@ tests       = [
   { file = "server/crates/server-core/tests/db.rs", name = "読む側の接続で書こうとしても断られる" },
 ]
 breaks_when = "db/mod.rs の open が、読む側にも書く側の接続を返す形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "最初に送った瞬間でも、スクロールのつまみの用意で画面が止まらず、見えている糸の所をつかめる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/overlay-scroll.spec.ts", name = "つまみの絵は手の空いた時に用意し、見えている糸はつかめる幅の中に収まる（修正ラッシュ_2026-1218-0925 問題23）" },
+]
+breaks_when = "installOverlayScroll の、手が空いた時の用意を外すと、送る前の絵が0枚のまま待ちきれずに落ちる。scrollLens.js の 糸の芯 を 12 に戻すと、明るい所がつかめる幅の外へ出た行が数えられて落ちる"
 verified    = true
 
 [[entry]]
