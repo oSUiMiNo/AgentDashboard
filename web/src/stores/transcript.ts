@@ -119,7 +119,6 @@ export interface NodeRow {
    */
   rawOpen: boolean
   images?: readonly TreeNode[]
-  /** 中身をこの行の中に描かない（下の行に分けて出す） */
   apart?: true
   /**
    * どの畳みに属し、その行の操作がどの元IDを保護するか（設計§10）。
@@ -217,10 +216,6 @@ export interface FoldSpan {
   level: number
 }
 
-/**
- * サブエージェントの会話を載せる面。`from` は見出しの行、`from+1..to` が面の中の行。
- * `spans`・`panes` は面の中だけの畳みと面で、段は面ごとに 0 から数える。`nest` は外側の面の数。
- */
 export interface PaneSpan {
   from: number
   to: number
@@ -229,7 +224,6 @@ export interface PaneSpan {
   panes: PaneSpan[]
 }
 
-/** サブエージェントのカードの末尾の1行。起こした道具の入力と結果を開く。 */
 export interface AgentDetailRow {
   kind: 'agent-detail'
   id: string
@@ -341,7 +335,6 @@ interface CardState {
   expandedDiffs: Set<string>
   /** 「生の JSON」を開いている行（鍵は実ノードのID） */
   rawOpen: Set<string>
-  /** 「入力・結果」を開いているサブエージェントのカード（鍵は道具の呼び出しの実ノードのID） */
   detailOpen: Set<string>
   /** 巻き戻し前の枝を開いているか */
   showRewound: boolean
@@ -777,7 +770,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   /** 直近に並べた行のID（畳みの行も含む）。 */
   let leftBoundary: string | null = null
   let openFoldDepth = 0
-  /** いま畳みと面を積む先（面の中では、その面の物） */
   let spanSink = state.foldSpans
   let paneSink = state.panes
   let paneNest = 0
@@ -854,7 +846,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     span.to = rows.length - 1
   }
 
-  /** 直前に積んだ行を見出しにして、`emit` の行を1つの面に載せる。1行も増えなければ面を作らない。 */
   function withPane(emit: () => void): void {
     const from = rows.length - 1
     const pane: PaneSpan = { from, to: from, nest: paneNest, spans: [], panes: [] }
@@ -871,7 +862,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     pane.to = rows.length - 1
     if (pane.to > from) {
       paneSink.push(pane)
-      // 面の中の行が増えても、この下の区間のIDが変わらないようにする
       leftBoundary = `#pane-end:${rows[from]!.id}`
     }
   }
@@ -1103,7 +1093,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       return
     }
     if (node.node.kind === 'tool_call' && agents.length > 0) {
-      // サブエージェントの会話を先に、起こした道具の入力と結果は末尾の1行に。1体だけなら閉じない
       for (const agent of agents) {
         emitNode(agent, depth, scope, fold, false, agents.length === 1)
       }
@@ -1125,7 +1114,6 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       remember(detail)
     } else if (hasChildren) {
       if (node.node.kind === 'subagent') {
-        // 段は下げない。誰の作業かは面で分かる
         withPane(() => {
           walkSiblings(childIds, 0, () => scope)
           flushRun()
@@ -1723,7 +1711,6 @@ export function toggleActivity(cardId: CardId, rowId: string) {
     state.expandedActivity.delete(rowId)
   } else {
     state.expandedActivity.add(rowId)
-    // 中身がサブエージェントの呼び出し1件だけなら、その中身まで一緒に開く
     const row = snapshot(cardId).find((one) => one.id === rowId)
     const only = row?.kind === 'activity' && row.members.length === 1 ? row.members[0]! : undefined
     if (only !== undefined && startsAgent(state, only)) {
@@ -1739,7 +1726,6 @@ function startsAgent(state: CardState, id: NodeId): boolean {
     (state.children.get(id) ?? []).some((child) => state.byId.get(child)?.node.kind === 'subagent')
 }
 
-/** サブエージェントのカードの「入力・結果」の開け閉めを切り替える。 */
 export function toggleAgentDetail(cardId: CardId, ownerId: NodeId) {
   const state = stateOf(cardId)
   if (state.detailOpen.has(ownerId)) {
@@ -1848,7 +1834,6 @@ export function foldSpansOf(cardId: CardId): readonly FoldSpan[] {
 
 const NO_PANES: readonly PaneSpan[] = []
 
-/** いちばん外の面の一覧。入れ子の面は、それぞれの `panes` が持つ。 */
 export function panesOf(cardId: CardId): readonly PaneSpan[] {
   snapshot(cardId)
   return cards.get(cardId)?.panes ?? NO_PANES

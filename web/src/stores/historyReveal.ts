@@ -52,7 +52,6 @@ function openInside(cardId: CardId, row: NodeRow): void {
   if (row.node.kind === 'tool_call' && row.expandable && !row.expanded) {
     toggleNode(cardId, row.id)
   }
-  // サブエージェントのカードは、入力と結果が末尾の1行に畳まれている
   const detail = getRows(cardId).find((one) => one.kind === 'agent-detail' && one.ownerId === row.id)
   if (detail?.kind === 'agent-detail' && !detail.expanded) {
     toggleAgentDetail(cardId, row.id)

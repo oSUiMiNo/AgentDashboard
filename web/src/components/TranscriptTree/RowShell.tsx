@@ -21,6 +21,7 @@ export function RowShell({
   virtual,
   inBody = false,
   bounds,
+  afterPane = false,
   onToggle,
   onToggleBody,
 }: {
@@ -30,8 +31,8 @@ export function RowShell({
   index: number
   virtual?: { attribute: 'data-outer-index' | 'data-body-index'; index: number; start: number; measure: (element: Element | null) => void }
   inBody?: boolean
-  /** 面の中の行は、面の外の行を隣と見ない（行の番号の範囲） */
   bounds?: { first: number; last: number }
+  afterPane?: boolean
   onToggle: (row: FlatRow) => void
   onToggleBody: (row: NodeRow) => void
 }) {
@@ -53,7 +54,7 @@ export function RowShell({
       data-fold-card={closedCardOf(spans, index, row)}
       data-fold-face={face?.face}
       data-bubble-row={bubble}
-      data-above={bubble && (!bounds || index > bounds.first) ? neighborOf(rows, spans, index - 1, 'above') : undefined}
+      data-above={bubble && (!bounds || index > bounds.first) ? (afterPane ? 'face' : neighborOf(rows, spans, index - 1, 'above')) : undefined}
       data-below={bubble && (!bounds || index < bounds.last) ? neighborOf(rows, spans, index + 1, 'below') : undefined}
       ref={virtual?.measure}
       style={{

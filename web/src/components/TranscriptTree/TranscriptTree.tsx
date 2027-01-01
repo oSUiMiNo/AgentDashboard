@@ -266,7 +266,6 @@ export function TranscriptTree({
   }, [resetToggle])
   useLayoutEffect(() => {
     const open = new Set(items.map((item) => outerKeyOf(rows, item)))
-    // 面は畳みの中や面の中にも在る。開いている面の覚えは全部残す
     const keep = (list: readonly PaneSpan[]) => {
       for (const pane of list) {
         open.add(paneIdOf(rows[pane.from]!.id))
@@ -306,7 +305,6 @@ export function TranscriptTree({
       const box = scrollRef.current
       let settled = false
       if (box) {
-        // 入力・結果を開いたサブエージェントのカードは、そちらの行へ運ぶ
         const detail = 最新の行.current.findIndex((row) => row.kind === 'agent-detail' && row.ownerId === jump.nodeId && row.expanded)
         const index = detail >= 0 ? detail : 最新の行.current.findIndex((row) => row.id === jump.nodeId)
         const element = index >= 0 ? rowElementOf(box, 最新の行.current[index]!.id) : null
@@ -590,6 +588,7 @@ export function TranscriptTree({
                     rows={rows}
                     spans={spans}
                     index={item.index}
+                    afterPane={items[shown.index - 1]?.kind === 'pane'}
                     virtual={{ attribute: 'data-outer-index', index: shown.index, start: shown.start, measure: virtualizer.measureElement }}
                     onToggle={onToggle}
                     onToggleBody={onToggleBody}
@@ -605,6 +604,7 @@ export function TranscriptTree({
                     start={shown.start}
                     measure={virtualizer.measureElement}
                     ends={0}
+                    inPlane={false}
                   >
                     <AgentPane
                       cardId={cardId}

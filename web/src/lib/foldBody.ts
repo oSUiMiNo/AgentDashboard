@@ -34,7 +34,6 @@ export function outerItemsOf(rows: readonly FlatRow[], spans: readonly FoldSpan[
   return itemsOf(0, rows.length - 1, ends, panes)
 }
 
-/** 畳みの箱・面の中の項目（行か面）。 */
 export function innerItemsOf(from: number, last: number, panes: readonly PaneSpan[]): InnerItem[] {
   return itemsOf(from, last, NO_BODIES, panes) as InnerItem[]
 }
@@ -61,7 +60,6 @@ export function outerKeyOf(rows: readonly FlatRow[], item: OuterItem): string {
   return (row.kind === 'node' ? row.key : undefined) ?? row.id
 }
 
-/** 送る箱（畳みの中・面の中）を先祖まで全部重ねた、縦に見える範囲。 */
 export function visibleRangeOf(element: Element, top: number, bottom: number): { top: number; bottom: number } {
   for (let box = element.closest('[data-fold-scroll]'); box; box = box.parentElement?.closest('[data-fold-scroll]') ?? null) {
     const rect = box.getBoundingClientRect()

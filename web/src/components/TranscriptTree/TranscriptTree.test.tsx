@@ -264,6 +264,22 @@ describe('構造化ビュー', () => {
     expect(within(screen.getByTestId('agent-pane')).getByText('子の返答')).toBeInTheDocument()
   })
 
+  it('サブエージェントの会話の面のすぐ下の吹き出しは、面の中の行ではなく面の端を隣と見る', async () => {
+    appendNodes(CARD, [
+      node('a1', null, { kind: 'assistant_text', text: '任せます' }),
+      node('s1', 'a1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+      node('c1', 's1', { kind: 'assistant_text', text: '子の返答' }),
+      node('p1', null, { kind: 'user_message', text: '隣の連絡', origin: { kind: 'peer', name: '隣' } } as Node),
+      node('a2', null, { kind: 'assistant_text', text: '終わりました' }),
+    ])
+    renderTree()
+    await waitForRows(2)
+    await openFolds()
+    await userEvent.click(within(rowsOf('subagent')[0]).getByRole('button', { name: /サブエージェント/ }))
+    expect(within(screen.getByTestId('agent-pane')).getByText('子の返答')).toBeInTheDocument()
+    expect(screen.getByText('隣の連絡').closest<HTMLElement>('[data-row-id]')!.dataset.above).toBe('face')
+  })
+
   it('入れ子の深さが行に出る', async () => {
     appendNodes(CARD, conversation())
     renderTree()

@@ -160,14 +160,11 @@ test('サブエージェントの中まで掘れる', async ({ page }) => {
     .filter({ hasText: 'Agent' })
     .first()
   await expect(agentRow).toBeVisible(届くまで)
-  await agentRow.getByRole('button').first().click()
+  if ((await agentRow.getAttribute('data-expanded')) === 'false') await agentRow.getByRole('button').first().click()
 
-  // サブエージェントの行が現れ、開くとその中の作業が見える
-  await expect(page.locator('[data-kind="subagent"], [data-kind="fold"] button[aria-label*="サブエージェント"]').first()).toBeVisible(届くまで)
-  await openFolds(page)
-  const subagent = page.locator('[data-testid="transcript-row"][data-kind="subagent"]').first()
-  await expect(subagent).toBeVisible(届くまで)
-  await subagent.getByRole('button').first().click()
+  // 子の会話は、もう一度押さなくても面の中に出ている
+  await expect(page.getByTestId('agent-pane').first()).toBeVisible(届くまで)
+  await expect(page.locator('[data-testid="transcript-row"][data-kind="subagent"]').first()).toHaveAttribute('data-expandable', 'false')
   // **中の作業も、また束ねられている。** ここを開き直さないと `Glob` は出てこない
   await openActivities(page)
   await expect(

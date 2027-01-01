@@ -354,7 +354,6 @@ export const TranscriptRow = memo(function TranscriptRow({
   )
 })
 
-/** サブエージェントのカードの末尾の1行。起こした道具の入力と結果は、開いた時だけ出す。 */
 function AgentDetail({ cardId, row, onToggle }: { cardId: CardId; row: AgentDetailRow; onToggle: () => void }) {
   return (
     <div
@@ -539,7 +538,7 @@ function NodeRowView({
       // 見出しは札にすぎず、明るくすると押せるものに見える
       className="enabled:hover:bg-muted/40 flex w-full items-start gap-2 rounded px-2 text-left disabled:cursor-default"
     >
-      <span className={`shrink-0 font-medium ${tone}`}>{label}</span>
+      <span className={`font-medium ${row.node.kind === 'subagent' ? 'min-w-0 truncate' : 'shrink-0'} ${tone}`}>{label}</span>
       {/* **種別名は等幅の札で分ける**（未知のレコード）。
           括弧で見出しへ詰めると、記録の語が本文と同じ字の流れに沈む */}
       {recordTypeTag(row.node)}
@@ -552,7 +551,7 @@ function NodeRowView({
           {mark}
         </span>
       )}
-      <span className="text-fold-muted min-w-0 shrink truncate">
+      <span className="text-fold-muted min-w-0 shrink truncate" style={row.node.kind === 'subagent' ? { flexShrink: 0 } : undefined}>
         {row.node.kind === 'subagent' ? (
           <SubagentModel cardId={cardId} progress={row.node.progress} />
         ) : row.node.kind === 'tool_call' && row.node.name === 'AskUserQuestion' ? (

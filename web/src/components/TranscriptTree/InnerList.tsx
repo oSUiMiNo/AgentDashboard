@@ -8,7 +8,6 @@ import { RowShell } from './RowShell'
 import { ESTIMATED_ROW, PLANE_STEP_REM, measureShownRow, planesEndingAt } from './rowModel'
 import { useToggleAnchor } from './useToggleAnchor'
 
-/** 面の中身の上下の余白（px）。左右は `index.css` が持つ。 */
 const PANE_PAD_PX = 8
 
 export interface BodyMemory {
@@ -31,13 +30,8 @@ interface Shared {
   onShown: () => void
 }
 
-/** 面1つ分の項目の高さの見込み。 */
 export const estimatedPane = (item: { head: number; to: number }) => ESTIMATED_ROW * Math.min(item.to - item.head, 8)
 
-/**
- * 畳みの箱と、サブエージェントの面が共有する中身（行か面の仮想化・送った位置の覚え・末尾の追従）。
- * 面（`inPane`）は、色の面を段 0 から描き、初めて開いた時は末尾から見せる。
- */
 export function useInnerList({
   cardId,
   rows,
@@ -85,6 +79,8 @@ export function useInnerList({
   )
   const itemKey = useCallback((index: number) => (items[index] ? keyOf(items[index]) : index), [items, keyOf])
   const pad = inPane ? PANE_PAD_PX : 0
+  const tail = rows[last]
+  const padEnd = tail?.kind === 'node' && tail.node.kind === 'assistant_text' ? 0 : pad
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
@@ -97,7 +93,7 @@ export function useInnerList({
     indexAttribute: 'data-body-index',
     overscan: 8,
     paddingStart: pad,
-    paddingEnd: pad,
+    paddingEnd: padEnd,
     initialOffset: saved?.top ?? 0,
     initialMeasurementsCache: saved?.sizes,
   })
@@ -146,7 +142,6 @@ export function useInnerList({
         hidden = false
         box.scrollTop = atEnd.current ? box.scrollHeight : top.current
       } else if (inPane && atEnd.current && !suppressed.current && box.scrollHeight - box.clientHeight - box.scrollTop > 1) {
-        // 行の実測で背が伸びても、末尾を見ていた面は末尾に居る
         box.scrollTop = box.scrollHeight
       }
       setScrolls(box.scrollHeight - box.clientHeight > 1)
@@ -216,7 +211,6 @@ export function useInnerList({
             const first = virtualizer.measurementsCache[outerIndexOf(items, start)]
             const final = virtualizer.measurementsCache[outerIndexOf(items, stop)]
             const under = spans.filter((span) => span.to === stop && span.from < span.to && span.level >= planeFrom && span.level < level).length
-            // いちばん外の面は、会話の面と同じく見出しの上端より少し下から敷く
             const lead = level === 0 ? PLANE_STEP_REM : 0
             return (
               first &&
@@ -248,6 +242,7 @@ export function useInnerList({
                   start={shownItem.start}
                   measure={virtualizer.measureElement}
                   ends={planesEndingAt(spans, item.to).filter(({ level }) => level >= planeFrom).length}
+                  inPlane={!inPane || spans.some((span) => span.from <= item.head && span.to >= item.to)}
                 >
                   <AgentPane
                     cardId={cardId}
@@ -270,6 +265,7 @@ export function useInnerList({
                 index={item.index}
                 inBody={!inPane}
                 bounds={inPane ? { first: from, last } : undefined}
+                afterPane={items[shownItem.index - 1]?.kind === 'pane'}
                 virtual={{ attribute: 'data-body-index', index: shownItem.index, start: shownItem.start, measure: virtualizer.measureElement }}
                 onToggle={toggle.onToggle}
                 onToggleBody={toggle.onToggleBody}
@@ -285,27 +281,28 @@ export function useInnerList({
   return { frame, scrolls, toggle }
 }
 
-/** 仮想化の項目として面を置く器。 */
 export function PaneSlot({
   attribute,
   index,
   start,
   measure,
   ends,
+  inPlane,
   children,
 }: {
   attribute: 'data-outer-index' | 'data-body-index'
   index: number
   start: number
   measure: (element: Element | null) => void
-  /** この面の下の端で終わる色の面の数 */
   ends: number
+  inPlane: boolean
   children: ReactNode
 }) {
   return (
     <div
       {...{ [attribute]: index }}
       data-pane-slot=""
+      data-in-plane={inPlane || undefined}
       ref={measure}
       style={{
         position: 'absolute',
@@ -331,7 +328,6 @@ function paneLabel(cardId: CardId, head: FlatRow): string {
   return `サブエージェント「${name}」の会話`
 }
 
-/** サブエージェントの会話を載せる、小さな会話の面。長ければ中で送る。 */
 export function AgentPane({ pane, ...shared }: Shared & { pane: PaneSpan }) {
   const head = shared.rows[pane.from]!
   const key = paneIdOf(head.id)

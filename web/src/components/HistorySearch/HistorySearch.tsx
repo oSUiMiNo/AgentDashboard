@@ -73,7 +73,6 @@ function visibleBand(tree: HTMLElement, bar: HTMLElement | null): { top: number;
   return visibleBandOf(box.top, box.bottom, inset, barBottom)
 }
 
-/** ノードの行を引く。1つのノードに行が2つある時は、言葉の在る方。 */
 function rowElementOf(tree: HTMLElement, id: string, word = ''): HTMLElement | null {
   let first: HTMLElement | null = null
   for (const element of tree.querySelectorAll<HTMLElement>('[data-row-id]')) {

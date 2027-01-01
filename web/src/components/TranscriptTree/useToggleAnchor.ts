@@ -6,6 +6,19 @@ import { SETTLE_CALM_FRAMES, SETTLE_FRAME_LIMIT, planBodyToggle, settled } from 
 import type { FlatRow, NodeRow } from '@/stores/transcript'
 import { toggleActivity, toggleAgentDetail, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound } from '@/stores/transcript'
 
+function 行へ寄せる(box: HTMLElement, rowId: string): boolean {
+  const row = [...box.querySelectorAll<HTMLElement>('[data-row-id]')].find((one) => one.dataset.rowId === rowId)
+  if (!row) return false
+  const area = box.getBoundingClientRect()
+  const shown = row.getBoundingClientRect()
+  const rest = Math.min(shown.bottom - area.bottom, shown.top - area.top)
+  if (rest < 1) return false
+  const lively = box.closest<HTMLElement>('[data-fold-quiet]')?.dataset.foldQuiet === 'lively' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const before = box.scrollTop
+  box.scrollTop += lively ? Math.ceil(rest * 0.28) : rest
+  return box.scrollTop !== before
+}
+
 /**
  * **開け閉めの間だけ、末尾の錨を黙らせる**（細かい修正 項目10）。
  *
@@ -42,6 +55,7 @@ export function useToggleAnchor({
   const 控え = useRef(new Map<string, number>())
   /** 落ち着くまでのあいだ、毎フレーム書き戻す先。`null` なら動かさない */
   const 戻す先 = useRef<number | null>(null)
+  const 見せる行 = useRef<string | null>(null)
 
   const hush = useCallback(() => {
     onHush?.()
@@ -63,6 +77,7 @@ export function useToggleAnchor({
         控え.current.set(id, 手.覚える)
       }
       戻す先.current = 手.戻す
+      見せる行.current = null
       hush()
     },
     [scrollRef, hush],
@@ -104,6 +119,7 @@ export function useToggleAnchor({
         }
         case 'agent-detail':
           turn(target.id, target.expanded)
+          見せる行.current = target.expanded ? null : target.id
           return toggleAgentDetail(cardId, target.ownerId)
         // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
 
@@ -127,6 +143,7 @@ export function useToggleAnchor({
   const reset = useCallback(() => {
     控え.current.clear()
     戻す先.current = null
+    見せる行.current = null
   }, [])
 
   // カードを切り替えたら控えは捨てる。別の会話の位置へ戻ってはいけない
@@ -166,9 +183,11 @@ export function useToggleAnchor({
       if (container && 戻す先.current !== null) {
         container.scrollTop = 戻す先.current
       }
-      続いた = settled(前の高さ, 高さ, frame, SETTLE_FRAME_LIMIT) ? 続いた + 1 : 0
+      const 寄せた = container !== null && 見せる行.current !== null && 行へ寄せる(container, 見せる行.current)
+      続いた = !寄せた && settled(前の高さ, 高さ, frame, SETTLE_FRAME_LIMIT) ? 続いた + 1 : 0
       if (続いた >= SETTLE_CALM_FRAMES || frame >= SETTLE_FRAME_LIMIT) {
         戻す先.current = null
+        見せる行.current = null
         setSuppressed(false)
         return
       }
