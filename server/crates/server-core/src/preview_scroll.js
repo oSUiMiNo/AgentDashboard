@@ -118,7 +118,7 @@ if(s&&!s.見)s.ok=許(el);s=s||作(el);if(s)見(s)},静);
 /* アプリの設定の「静止」は、親からの知らせで受ける（中からは見えない） */
 addEventListener('message',function(e){var d=e.data;if(d&&typeof d==='object'&&typeof d.__scrollStill==='boolean')止める=d.__scrollStill});
 /* 絵の用意は数十 ms 掛かるので、手の空いた時に済ませる */
-var 空いたら=window.requestIdleCallback||function(f){setTimeout(f,500)};
+var 空いたら=window.requestIdleCallback||function(f){setTimeout(f,50)};
 空いたら(function(){場元.prepare('y');空いたら(function(){場元.prepare('x')})});
 var 地=function(el){return el?getComputedStyle(el).backgroundColor:'rgba(0, 0, 0, 0)'};
 if(地(document.documentElement)==='rgba(0, 0, 0, 0)'&&地(document.body)==='rgba(0, 0, 0, 0)')document.documentElement.style.background='#fff';

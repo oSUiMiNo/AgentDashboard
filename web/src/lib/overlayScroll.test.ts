@@ -586,7 +586,9 @@ describe('つまみは、後ろの映像を曲げる透明な「場」で見せ�
     expect(場.el.style.height).toBe('60px')
     場.update({ ...姿, 広さ: 32 })
     expect(場.el.style.height).toBe('32px')
-    expect((場.el.firstElementChild as HTMLElement).style.backgroundSize).toContain('32px')
+    const 糸 = (場.el.firstElementChild as HTMLElement).style
+    expect(糸.backgroundSize, '糸は縮めない').toContain('60px')
+    expect(糸.getPropertyValue('background-position-y'), '糸は箱の端にそろえる').toBe('100%')
     場.remove()
   })
 

@@ -302,7 +302,9 @@ export function createScrollLens(doc) {
       const 端 = `linear-gradient(${横向き ? 'to right' : 'to bottom'},transparent,#000 ${内(先)}px,#000 calc(100% - ${内(先)}px),transparent)`
       様(場, { [太さ]: `${内(太)}px`, transform: 倍 === 1 ? 'none' : `scale(${倍})` })
       様(糸, {
-        'background-size': 横向き ? `${内(周期)}px ${内(太)}px` : `${内(太)}px ${内(周期)}px`,
+        // 薄い箱でも糸は縮めない（縮めると、つかめる幅から外れる）。箱の端にそろえて、余りを切る
+        'background-size': 横向き ? `${内(周期)}px ${内(幅)}px` : `${内(幅)}px ${内(周期)}px`,
+        [横向き ? 'background-position-y' : 'background-position-x']: '100%',
         '-webkit-mask-image': 端,
         'mask-image': 端,
       })

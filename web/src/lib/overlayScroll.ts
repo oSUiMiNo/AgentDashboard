@@ -901,7 +901,7 @@ export function installOverlayScroll(): void {
   window.addEventListener('blur', 離した)
   document.addEventListener('scroll', 送られた, 指で)
   // 絵の用意は数十 ms 掛かる。最初に送った瞬間ではなく、手の空いた時に1本ずつ済ませる
-  const 手が空いたら = globalThis.requestIdleCallback ?? ((する: () => void) => setTimeout(する, 500))
+  const 手が空いたら = globalThis.requestIdleCallback ?? ((する: () => void) => setTimeout(する, 50))
   場の元 ??= createScrollLens(document)
   const 元 = 場の元
   手が空いたら(() => {
