@@ -235,7 +235,9 @@ export default defineConfig({
           '.e2e-state/handover-state/claude-settings.json',
         AGENTDASHBOARD_VERSION_SUPPORTED: '1',
         // **行き先は自分の複製。** ここが `installed` の行として並び、押すとここへ乗る
-        AGENTDASHBOARD_VERSION_SOURCE_DIR: '.e2e-state/handover-state/bin',
+        // 絶対パスで渡す。入れ替わった後はここがフックの実行ファイルになり、相対だと別のフォルダで
+        // 動くセッションから見つからない
+        AGENTDASHBOARD_VERSION_SOURCE_DIR: path.join(repoRoot, 'web/.e2e-state/handover-state/bin'),
         AGENTDASHBOARD_CLAUDE_HOME: '.e2e-state/claude-home',
         // 外の道具は塞ぐ（設計§8）。この土台では押すテストが無く、本物へ落ちる道を残さないため
         AGENTDASHBOARD_OPEN_IN: 'off',

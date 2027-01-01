@@ -17,10 +17,17 @@
  * 役に立っていなかったのは、この1点が成立していなかったためである。
  */
 
-import { expect, test } from '@playwright/test'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
+  fireHook,
   openDashboard,
+  openSession,
   spawnSession,
+  一時の置き場,
   ダッシュボードのPID,
   プロセス表を読める,
   引き取られていない子,
@@ -126,4 +133,118 @@ test('押すと本当に入れ替わり、同じ入口で戻ってくる', async
   await expect
     .poll(() => 引き取られていない子(pid), { timeout: 15_000, intervals: [200] })
     .toBe(入れ替える前のゾンビ)
+})
+
+/** 作業中・確認待ちの2枚を作り、止めてから戻ってきた画面に「動いている」「確認待ち」「エラー」が残らないこと。 */
+async function 止まった後の見え方(page: Page, 止めて起こす: () => Promise<void>) {
+  await openDashboard(page)
+  const 二枚: { 小窓: Locator; 列の行: Locator }[] = []
+  for (const [前置き, 印, 合図] of [
+    ['adash-stopped-run-', 'running', ''],
+    ['adash-stopped-ask-', 'ask', '{"notification_type":"permission_prompt"}'],
+  ] as const) {
+    const 置き場 = 一時の置き場(前置き)
+    await page.goto('/')
+    const カード = await spawnSession(page, 置き場)
+    const cardId = await カード.getAttribute('data-card-id')
+    await openSession(page, カード)
+    await fireHook(page, 'UserPromptSubmit')
+    if (合図) await fireHook(page, 'Notification', 合図)
+    await page.goto('/')
+    const 小窓 = page.locator(`[data-testid="tile-shell"][data-card-id="${cardId}"]`)
+    const 列の行 = page
+      .getByTestId('pjt-tabs')
+      .getByTestId('pjt-tab')
+      .filter({ hasText: path.basename(置き場) })
+    // 止める前は、本当に動いている・本当に待っている
+    await expect(列の行).toHaveAttribute('data-state', 印)
+    二枚.push({ 小窓, 列の行 })
+  }
+  await expect(二枚[0]!.小窓.getByTestId('tile-run')).toBeVisible()
+  await expect(二枚[1]!.小窓.getByTestId('tile-sticker')).toBeVisible()
+
+  await 止めて起こす()
+  await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'open', {
+    timeout: 30_000,
+  })
+
+  for (const 読み直す of [false, true]) {
+    if (読み直す) await page.reload()
+    for (const { 小窓, 列の行 } of 二枚) {
+      await expect(小窓.getByTestId('tile-zzz')).toBeVisible()
+      await expect(小窓.getByTestId('tile-run')).toHaveCount(0)
+      await expect(小窓.getByTestId('tile-sticker')).toHaveCount(0)
+      await expect(列の行).toHaveCount(1)
+      await expect(列の行).not.toHaveAttribute('data-state', /./)
+    }
+  }
+  await expect(二枚[0]!.小窓.getByTestId('disconnected-badge')).toHaveAttribute(
+    'data-tip',
+    '作業中のまま止まりました',
+  )
+  // 道連れにする相手が居ないので、もう一度入れ替えても失う物は無い
+  expect((await (await page.request.get('/api/versions')).json()).stranded_cards).toBe(0)
+}
+
+test('作業中に入れ替えると、止まったセッションを動いているともエラーとも出さない', async ({ page, request }) => {
+  await 止まった後の見え方(page, async () => {
+    const before = await startedAt(request)
+    expect((await request.post('/api/versions/restart')).ok()).toBe(true)
+    await expect
+      .poll(() => startedAt(request).catch(() => before), { timeout: 60_000, intervals: [500] })
+      .not.toBe(before)
+  })
+})
+
+test.describe('急に落ちたとき', () => {
+  // 落とす相手は、この試験だけが使うもう1つのダッシュボード。土台の方を落とすと後の試験が全部落ちる
+  const PORT = 4172
+  test.use({ baseURL: `http://127.0.0.1:${PORT}` })
+
+  const 根 = path.resolve(import.meta.dirname, '../..')
+  const 記録 = '.e2e-state/crash-state'
+  let 走っている: ChildProcess | null = null
+
+  async function 起こす() {
+    走っている = spawn(path.join(根, 'server/target/debug/agentdashboard'), ['--config', 'e2e/config.toml'], {
+      cwd: path.join(根, 'web'),
+      env: {
+        ...process.env,
+        AGENTDASHBOARD_CLAUDE_BIN: path.join(根, 'server/target/debug/fake-claude'),
+        AGENTDASHBOARD_PORT: String(PORT),
+        AGENTDASHBOARD_STATE_DIR: 記録,
+        AGENTDASHBOARD_CLAUDE_SETTINGS_PATH: `${記録}/claude-settings.json`,
+        AGENTDASHBOARD_CLAUDE_HOME: '.e2e-state/claude-home',
+        AGENTDASHBOARD_VERSION_HANDED_OVER: '1',
+        AGENTDASHBOARD_VERSION_SUPPORTED: '0',
+        AGENTDASHBOARD_OPEN_IN: 'off',
+      },
+      stdio: 'ignore',
+    })
+    await expect
+      .poll(() => fetch(`http://127.0.0.1:${PORT}/api/versions`).then((got) => got.ok, () => false), { timeout: 30_000 })
+      .toBe(true)
+  }
+
+  async function 急に落とす() {
+    const 相手 = 走っている
+    走っている = null
+    if (!相手 || 相手.exitCode !== null) return
+    const 落ちた = once(相手, 'exit')
+    相手.kill('SIGKILL')
+    await 落ちた
+  }
+
+  test.beforeEach(async () => {
+    fs.rmSync(path.join(根, 'web', 記録), { recursive: true, force: true })
+    await 起こす()
+  })
+  test.afterEach(急に落とす)
+
+  test('作業中に急に落ちても、起こし直した画面に動いているとも確認待ちとも出さない', async ({ page }) => {
+    await 止まった後の見え方(page, async () => {
+      await 急に落とす()
+      await 起こす()
+    })
+  })
 })
