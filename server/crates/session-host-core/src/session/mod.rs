@@ -3703,8 +3703,13 @@ impl rewind::Terminal for Session {
     }
 }
 
-/// 版の入れ替えで畳んでいる間に終わった実体と、その終わり方。
-type HeldExits = Vec<(Arc<Session>, PtyExit)>;
+/// 版の入れ替えで、抱えている claude を畳んでいる間の控え。
+struct TakeDown {
+    /// 畳み始めた時に生きていた実体。**この後に起きた実体は畳む相手ではない。**
+    targets: Vec<Arc<Session>>,
+    /// 畳んでいる間に終わった実体と、その終わり方。
+    held: Vec<(Arc<Session>, PtyExit)>,
+}
 
 /// 全セッションの管理者。
 pub struct SessionManager {
@@ -3734,7 +3739,7 @@ pub struct SessionManager {
     folded: Mutex<HashMap<CardId, Vec<FoldedSession>>>,
     /// 版の入れ替えで、抱えている claude を全部畳んでいる最中か。`Some` の間に終わった実体を
     /// ここへ預かる（[`SessionManager::begin_take_down`]）
-    taking_down: Mutex<Option<HeldExits>>,
+    taking_down: Mutex<Option<TakeDown>>,
     /// 起こし直しの頼みへの成功の答えの手元の配信（[`SessionManager::subscribe_revive_answers`]）
     revive_answers: broadcast::Sender<crate::events::ReviveAnswered>,
     /// パーサへ監視を頼む口。パーサが立ち上がってから差し込まれる。
@@ -7172,13 +7177,13 @@ impl SessionManager {
     /// 起こす側が自分の [`Arc<Session>`] を渡す形にして、引き直す道を塞いである。
     fn on_exit(&self, session: &Arc<Session>, exit: PtyExit) {
         if !session.expected_exit.load(Ordering::SeqCst)
-            && let Some(held) = self
+            && let Some(down) = self
                 .taking_down
                 .lock()
                 .expect("ロックが壊れていない")
                 .as_mut()
         {
-            held.push((Arc::clone(session), exit));
+            down.held.push((Arc::clone(session), exit));
             return;
         }
         let card_id = session.card_id;
@@ -7246,21 +7251,40 @@ impl SessionManager {
     /// 書くと記録に「異常終了」が残り、入れ替えるたびに全部のカードがエラーになる。記録には
     /// 直前の状態が残り、入れ替わった先の記録層が「〇〇のまま止まった」姿にして配る。
     pub fn begin_take_down(&self) {
-        *self.taking_down.lock().expect("ロックが壊れていない") = Some(Vec::new());
+        let targets: Vec<Arc<Session>> = self
+            .sessions
+            .lock()
+            .expect("ロックが壊れていない")
+            .values()
+            .cloned()
+            .collect();
+        let targets = targets
+            .into_iter()
+            .filter(|session| !matches!(session.status(), SessionStatus::Ended { .. }))
+            .collect();
+        *self.taking_down.lock().expect("ロックが壊れていない") = Some(TakeDown {
+            targets,
+            held: Vec::new(),
+        });
     }
 
     /// 畳んだのに入れ替えられず、このまま続ける。預かった終わりを、こちらの都合で止めた姿で配る。
     pub fn cancel_take_down(&self) {
-        // 終わりの知らせが遅れて届く実体もあるので、預かった分だけでなく全部に印を付ける
-        for session in self.sessions.lock().expect("ロックが壊れていない").values() {
-            session.expected_exit.store(true, Ordering::SeqCst);
-        }
-        let held = self
+        let Some(down) = self
             .taking_down
             .lock()
             .expect("ロックが壊れていない")
-            .take();
-        for (session, exit) in held.into_iter().flatten() {
+            .take()
+        else {
+            return;
+        };
+        // 終わりの知らせが遅れて届く実体もあるので、預かった分だけでなく、畳む相手の全部に印を
+        // 付ける。畳み始めた後に起きた実体には付けない——止めていないのに、後で落ちた時に
+        // 「こちらの都合で止めた」ことになる
+        for session in &down.targets {
+            session.expected_exit.store(true, Ordering::SeqCst);
+        }
+        for (session, exit) in down.held {
             session.expected_exit.store(true, Ordering::SeqCst);
             self.on_exit(&session, exit);
         }

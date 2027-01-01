@@ -108,7 +108,12 @@ pub fn hand_over_process(
     state_dir: PathBuf,
     manager: Option<Arc<session_host_core::session::SessionManager>>,
 ) -> Stopper {
+    // **入れ替えは同時に1つだけ。** 重なると、先の入れ替えが預かっている終わりを後の方が捨てる
+    let running = tokio::sync::Mutex::new(());
     Arc::new(move || {
+        let Ok(_one) = running.try_lock() else {
+            return;
+        };
         let Some(target) = version::next_binary(&state_dir) else {
             // 行き先が分からない。今までどおり落ちて、常駐に任せる
             std::process::exit(0)

@@ -79,6 +79,19 @@ async fn 入れ替えで畳んだ分は直前の状態のまま預かり_入れ�
 }
 
 #[tokio::test]
+async fn 入れ替えを始めた後に起きたセッションは_入れ替えられなくても止めた扱いにしない() {
+    // 止めていない実体に「こちらの都合で止めた」印を付けると、後で本当に落ちた時に正常終了と出る
+    let manager = common::manager();
+    manager.begin_take_down();
+    let (session, mut watcher) = common::start_session(&manager).await;
+    manager.cancel_take_down();
+
+    common::send_line(&session, "crash 9");
+    watcher.wait_for(fake_claude::CRASH_MARKER).await;
+    common::wait_for_status(&session, SessionStatus::Ended { ok: false }).await;
+}
+
+#[tokio::test]
 async fn 誰も指示していない異常終了は異常終了のまま出る() {
     // 「利用者が終わらせた」と「落ちた」を取り違えないことの確認。
     // kill を経由せず、子プロセス自身が非ゼロで終わる経路をたどらせる
