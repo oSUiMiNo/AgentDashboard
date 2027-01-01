@@ -2041,6 +2041,27 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "ダッシュボードが急に落ちたとき、起こし直した画面は、止まったセッションを動いているとも確認待ちとも出さない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/handover.spec.ts", name = "作業中に急に落ちても、起こし直した画面に動いているとも確認待ちとも出さない" },
+]
+breaks_when = "registry.rs の 止まった姿を被せる を外すと、小窓が作業中のまま走り続けて落ちる（0.1.217 の版で落ちるのを見た）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "ダッシュボードを起こし直した後、記録から戻したこの機械のカードは、どの状態で止まっていても終わった姿で配り、止まる前の状態を別の欄に残す"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/server-core/tests/registry.rs", name = "記録から戻したこの機械のカードは全部終わった姿で配られる" },
+  { file = "server/crates/server-core/tests/registry.rs", name = "止まったカードは名前を付けても起こし直しても正しい" },
+]
+breaks_when = "registry.rs の 止まった姿を被せる を、繋がっていないこの機械のカードで何もせず戻るようにすると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "ハーネスのフォルダは、どの口から頼んだときも固定の1グループのままで、固定の見出しと同じ名前のグループも作れない"
 gate        = "unit"
 tests       = [
@@ -2090,6 +2111,14 @@ tests       = [
   { file = "web/src/stores/projectGroups.test.ts", name = "カードの順を続けて送っても、前の返事を待ってから次を送る" },
 ]
 breaks_when = "土台を SentOrders を通さずに届いた並びから取ると、2回目も1歩目と同じ並びを送って落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "入力待ちのまま止まったカードで枝分かれを頼むと、同じ会話の眠ったカードが残っていても、起こしてから枝にし、呼び戻した席を元の場所へ戻す"
+gate        = "unit"
+tests       = [{ file = "server/crates/core/tests/branch.rs", name = "入力待ちのまま止まったカードは起こしてから枝になる" }]
+breaks_when = "branch.rs の呼び戻しを待つ条件を meta.card_id != card_id に戻すと落ちる"
 verified    = true
 
 [[entry]]
@@ -2212,6 +2241,26 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "版を入れ替えたとき、道連れで止めたセッションを、動いているともエラーとも出さない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/handover.spec.ts", name = "作業中に入れ替えると、止まったセッションを動いているともエラーとも出さない" },
+]
+breaks_when = "versions_api.rs の begin_take_down の呼び出しを外すと、止めたセッションが異常終了と記録され、PJT の列がエラーになって落ちる（0.1.217 の版で落ちるのを見た）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "版を入れ替えるために畳んだ claude は、終わっても直前の状態のまま預かり、入れ替えられなかったときは異常終了と言わない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_lifecycle.rs", name = "入れ替えで畳んだ分は直前の状態のまま預かり_入れ替えられなければ異常終了と言わない" },
+]
+breaks_when = "SessionManager::on_exit の冒頭の預かりを外すと、状態が Ended { ok: false } へ動いて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "画面に部品を足しても、マウスを載せたときの説明はブラウザ任せの title に戻らない"
 gate        = "unit"
 tests       = [
@@ -2280,6 +2329,18 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "線の切れたセッションは、どの状態で切れたときも、動いている印も確認待ちの印も出さない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/lib/pjtState.test.ts", name = "どの状態で切れても、動いているとも確認待ちとも言わない" },
+  { file = "web/src/lib/protocol.test.ts", name = "線の切れたカードは、どの状態でも動いていると言わない" },
+  { file = "web/src/components/SessionTile/SessionTile.test.tsx", name = "どの状態で切れても、走る人も ANSWER も輪も出さず、状態の字は見せる" },
+]
+breaks_when = "pjtState.ts の sessionStateOf と protocol.ts の isMovingSession から agent_connected の条件を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "繋ぎ直した直後に一覧の便が溜まっているときも、履歴の作り直しがそれを追い越さない（追い越すと、その会話は二度と更新されない）"
 gate        = "unit"
 tests       = [
@@ -2308,6 +2369,17 @@ tests       = [
   { file = "web/src/components/PjtTabs/PjtColumnSections.live.test.tsx", name = "掴んでいるグループが消えたら、残りの区切りを開き直す" },
 ]
 breaks_when = "useHeadingFold.ts の「掴んだ ID が ids から消えたら reopen」を外すと、箱が0個のまま落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "読んでいない返事の「新着」は、入力待ちのままセッションが止まった後でも消えない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/seenSessions.test.ts", name = "読んでいない返事は、入力待ちのまま止まった後も新着のまま" },
+  { file = "web/src/stores/seenSessions.test.ts", name = "前に見た返事は、止まって起こし直しても新着にならない" },
+]
+breaks_when = "seenSessions.ts の replyMark から stopped_from の条件を外すと落ちる"
 verified    = true
 
 [[entry]]
