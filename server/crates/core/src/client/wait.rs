@@ -357,6 +357,21 @@ impl Goal {
                 )),
             };
         }
+        // **眠っているカードの姿では、切り替えも答えも決めない。** 載っているのは止まる前の値なので、
+        // 頼んだ値とたまたま同じだと、この後に届く断りより先に「できた」と言ってしまう
+        if let ServerMessage::SessionUpsert { session } = message
+            && session.stopped_from.is_some()
+            && matches!(
+                self,
+                Self::ModelApplied { .. }
+                    | Self::EffortApplied { .. }
+                    | Self::ModeApplied { .. }
+                    | Self::PromptAnswered { .. }
+                    | Self::Rewound { .. }
+            )
+        {
+            return Step::Continue;
+        }
         match self {
             Self::NewCard { known, .. } => {
                 if let ServerMessage::SessionUpsert { session } = message {
@@ -806,6 +821,9 @@ mod tests {
         let mut 眠っている = meta(card, SessionStatus::Ended { ok: true });
         眠っている.agent_connected = false;
         眠っている.stopped_from = Some(SessionStatus::Working);
+        // 止まる前の値が、頼む値とたまたま同じ。ここで「できた」と言うと、断りより先に成功が出る
+        眠っている.permission_mode = Some(protocol::PermissionMode::new("plan"));
+        眠っている.effort = Some("high".to_string());
         let 待ち = || {
             [
                 Goal::TurnEnded {
