@@ -287,11 +287,11 @@ function previousCheck(pieces: MarkdownPieces): boolean {
 }
 
 describe('隣どうしだけを読む確かめ', () => {
-  it('合成した文書で、全体を読む確かめと同じ答えになる', () => {
-    const rng = random(20261231)
+  const 合成した文書で確かめる = (seed: number) => {
+    const rng = random(seed)
     const kept = new AdjacentMarkdownCheck()
     const counts = { same: 0, different: 0, whole: 0, passed: 0, refused: 0, compared: 0, saved: 0 }
-    for (let round = 0; round < 6000; round++) {
+    for (let round = 0; round < 2000; round++) {
       const pieces = synthetic(rng)
       const verified = verifyMarkdownPieces(pieces)
       const answer = new AdjacentMarkdownCheck().compare(pieces)
@@ -308,11 +308,16 @@ describe('隣どうしだけを読む確かめ', () => {
         expect(verified, label).toBe(previousCheck(pieces))
       }
     }
-    expect(counts.same).toBeGreaterThan(1000)
-    expect(counts.different).toBeGreaterThan(1000)
-    expect(counts.compared).toBeGreaterThan(2000)
+    expect(counts.same).toBeGreaterThan(330)
+    expect(counts.different).toBeGreaterThan(330)
+    expect(counts.compared).toBeGreaterThan(660)
     expect(counts.saved).toBeLessThan(counts.different / 100)
-  }, 60_000)
+  }
+
+  // 1つに 6000 通りを入れると、PC が混んだ時に1件の制限時間へ届く
+  it('合成した文書で、全体を読む確かめと同じ答えになる', () => 合成した文書で確かめる(20261231), 60_000)
+  it('合成した文書で、全体を読む確かめと同じ答えになる（2組目）', () => 合成した文書で確かめる(20261232), 60_000)
+  it('合成した文書で、全体を読む確かめと同じ答えになる（3組目）', () => 合成した文書で確かめる(20261233), 60_000)
 
   it('覚えた答えを持ち越して、少しずつ変わる文書でも同じ答えになる', () => {
     const rng = random(7)
