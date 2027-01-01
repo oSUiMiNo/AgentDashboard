@@ -72,7 +72,8 @@ export function currentMarkOf(owner: string): Range | null {
 export function rowIdOfRange(range: Range): string | null {
   const start = range.startContainer
   const element = start instanceof Element ? start : start.parentElement
-  return element?.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? null
+  const row = element?.closest<HTMLElement>('[data-row-id]')
+  return row?.dataset.nodeId ?? row?.dataset.rowId ?? null
 }
 
 function isScrollable(element: HTMLElement): boolean {

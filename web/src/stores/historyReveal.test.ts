@@ -97,7 +97,7 @@ describe('revealNode', () => {
     expect(rowOf('old-a')).toBeDefined()
   })
 
-  it('サブエージェントの中の本文を、入れ子と畳みを順に開いて出す', async () => {
+  it('サブエージェントの中の本文と、呼び出しの入力の言葉の両方へ届く', async () => {
     await 届ける([
       node('u1', null, { kind: 'user_message', text: '子に任せて' }, 1_000),
       node('a1', null, { kind: 'assistant_text', text: '任せます' }, 2_000),
@@ -114,5 +114,10 @@ describe('revealNode', () => {
 
     expect(revealNode(CARD, 'inner-a')).toBe(true)
     expect(rowOf('inner-a')).toBeDefined()
+
+    // 呼び出し自体に当たった時は、入力の言葉が見えるように「入力・結果」も開く
+    expect(getRows(CARD).find((row) => row.kind === 'agent-detail')).toMatchObject({ expanded: false })
+    expect(revealNode(CARD, 'call')).toBe(true)
+    expect(getRows(CARD).find((row) => row.kind === 'agent-detail')).toMatchObject({ ownerId: 'call', expanded: true })
   })
 })

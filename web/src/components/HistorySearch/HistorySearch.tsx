@@ -73,13 +73,19 @@ function visibleBand(tree: HTMLElement, bar: HTMLElement | null): { top: number;
   return visibleBandOf(box.top, box.bottom, inset, barBottom)
 }
 
-function rowElementOf(tree: HTMLElement, id: string): HTMLElement | null {
+/** ノードの行を引く。1つのノードに行が2つある時は、言葉の在る方。 */
+function rowElementOf(tree: HTMLElement, id: string, word = ''): HTMLElement | null {
+  let first: HTMLElement | null = null
   for (const element of tree.querySelectorAll<HTMLElement>('[data-row-id]')) {
-    if (element.dataset.rowId === id) {
+    if ((element.dataset.nodeId ?? element.dataset.rowId) !== id) {
+      continue
+    }
+    if (word === '' || findMatches(element, word).length > 0) {
       return element
     }
+    first ??= element
   }
-  return null
+  return first
 }
 
 interface HiddenHit {
@@ -258,8 +264,8 @@ function HistorySearchBar({
             setHiddenHit(null)
             return bringRangeIntoView(range, box, visibleBand(box, barRef.current))
           }
-          const row = rowElementOf(box, id)
           const word = termRef.current.trim()
+          const row = rowElementOf(box, id, word)
           if (row !== null && word !== '' && findMatches(row, word).length === 0) {
             const node = getNode(cardId, id)
             setHiddenHit({ id, excerpt: node ? excerptAround(searchableTextOf(node.node), word) : null })
