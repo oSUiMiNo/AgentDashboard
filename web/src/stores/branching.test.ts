@@ -80,6 +80,17 @@ describe('進行中の印', () => {
     expect(result.current).toBe(true)
   })
 
+  it('同じ会話の眠ったカードが前から在っても、済んだことにせず、断りに呼び戻す道を添える', () => {
+    const { result } = renderHook(() => useBranching(押した席))
+    act(() => applySessionSnapshot([meta(押した席, 元の会話), meta('前からある席', 元の会話)]))
+    act(() => markBranching(押した席, 元の会話))
+    act(() => applySessionSnapshot([meta(押した席, 枝の会話), meta('前からある席', 元の会話)]))
+    expect(result.current).toBe(true)
+    act(() => pushCardNotice(押した席, '元の会話を呼び戻せませんでした', 'branch'))
+    const 断り = renderHook(() => useCardNotices(押した席)).result.current
+    expect(断り.at(-1)?.recover?.claudeSessionId).toBe(元の会話)
+  })
+
   it('元の会話が別の席に立ったら降りる', () => {
     const { result } = renderHook(() => useBranching(押した席))
     act(() => markBranching(押した席, 元の会話))

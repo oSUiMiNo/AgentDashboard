@@ -191,8 +191,11 @@ const reviving = new Set<CardId>()
  * `reviving` と違って `Set` ではないのは、**失敗したときの断りに呼び戻しの道を
  * 添えるため**。元の会話のIDは、押した瞬間の写しからしか取れない——枝分かれが
  * 効いた後のカードは、もう枝のIDを名乗っている。
+ *
+ * **押した時点で在ったカードも控える。** 同じ会話を持つ眠ったカードが残っていることがあり、
+ * それを呼び戻した席と取り違えると、枝ができる前に「済んだ」ことになる（`branch.rs` と同じ）。
  */
-const branching = new Map<CardId, string | null>()
+const branching = new Map<CardId, { readonly 元の会話: string | null; readonly 前からある席: ReadonlySet<CardId> }>()
 
 const branchVeilLifted = new Set<CardId>()
 
@@ -591,13 +594,13 @@ function flush() {
   // **押した席のIDが変わっただけで降ろさない。** そこで降ろすと、呼び戻しが失敗して
   // 席を1つ失っている最中でも、押した人には「終わった」ように見える
   if (branching.size > 0) {
-    for (const [cardId, 元の会話] of [...branching]) {
+    for (const [cardId, { 元の会話, 前からある席 }] of [...branching]) {
       if (元の会話 == null) {
         continue
       }
       const 戻った = [...metas.values()].some(
         (meta) =>
-          meta.card_id !== cardId && meta.claude_session_id === 元の会話,
+          !前からある席.has(meta.card_id) && meta.claude_session_id === 元の会話,
       )
       if (戻った) {
         branching.delete(cardId)
@@ -801,7 +804,7 @@ export function markBranching(cardId: CardId, claudeSessionId: string | null) {
   if (branching.has(cardId)) {
     return
   }
-  branching.set(cardId, claudeSessionId)
+  branching.set(cardId, { 元の会話: claudeSessionId, 前からある席: new Set([...metas.keys(), cardId]) })
   branchVeilLifted.delete(cardId)
   // 前の理由は消す。押し直したのに古い断りが残っていると、今回の結果と読めてしまう
   clearCardNotices(cardId, 'branch')
@@ -939,7 +942,7 @@ export function pushCardNotice(cardId: CardId, message: string, kind: ErrorKind 
   積んだ数 += 1
   // **押した時点の写しから組み立てる**（ブランチ設計§4-3）。枝分かれが断られたとき
   // だけ、元の会話へ戻る道を添える——ここでしか元のIDを持っていない
-  const 控え = branching.get(cardId)
+  const 控え = branching.get(cardId)?.元の会話
   const recover =
     kind === 'branch' && 控え != null
       ? { label: 'もう一度呼び戻す', claudeSessionId: 控え }
@@ -1200,6 +1203,15 @@ export function useSessionCard(cardId: CardId): SessionMeta | undefined {
     (listener) => subscribeCard(cardId, listener),
     () => metas.get(cardId),
     () => undefined,
+  )
+}
+
+/** セッションが止まっているか。**答えが変わったときだけ描き直す**（会話の行ごとに読むため）。 */
+export function useSessionEnded(cardId: CardId): boolean {
+  return useSyncExternalStore(
+    (listener) => subscribeCard(cardId, listener),
+    () => metas.get(cardId)?.status.kind === 'ended',
+    () => false,
   )
 }
 
