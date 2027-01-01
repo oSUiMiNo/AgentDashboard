@@ -2041,6 +2041,28 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "コマンドで眠ったセッションの設定を変えようとしたとき、止まる前の値がたまたま同じでも、切り替えたと答えない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/core/src/client/wait.rs", name = "眠っているカードの姿では終了したと言わずにサーバの断りを待つ" },
+]
+breaks_when = "wait.rs の observe で、眠っているカードの姿を読み飛ばすのをやめると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "セッションが止まったとき、会話に残った結果の無い操作・質問・送った順番待ち・やることの変更を、実行中とも待っているとも言わない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "止まったセッションの結果の無いツールは、実行中とも答え待ちとも言わない" },
+  { file = "web/src/components/TodoPanel/TodoPanel.test.tsx", name = "止まったセッションの結果の届いていない変更は、反映しているとも更新中とも言わない" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.queuedActions.test.tsx", name = "セッションが止まった後は、待っているとも送れるとも言わず、読まれる前に止まったと言う" },
+]
+breaks_when = "transcript.ts・TodoPanel.tsx・QueuedActions.tsx から、止まっている時の言い方を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "ダッシュボードが急に落ちたとき、起こし直した画面は、止まったセッションを動いているとも確認待ちとも出さない"
 gate        = "e2e"
 tests       = [
@@ -2146,6 +2168,16 @@ verified    = true
 
 [[entry]]
 issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "同じ会話の眠ったカードが前から在るときも、枝分かれの途中の印を早く降ろさず、失敗した時に呼び戻す道を残す"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/branching.test.ts", name = "同じ会話の眠ったカードが前から在っても、済んだことにせず、断りに呼び戻す道を添える" },
+]
+breaks_when = "sessions.ts の markBranching で控えた「前からある席」を見るのをやめると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
 behavior    = "同じ名前の PJT に番号が付いたときも、状態の印が右端の1列にそろう"
 gate        = "e2e"
 tests       = [
@@ -2237,6 +2269,16 @@ tests       = [
   { file = "web/src/lib/useActivePane.test.tsx", name = "ファイルを選んだとき、ファイルの面へ移る。同じ回数のままの描き直しでは動かない" },
 ]
 breaks_when = "useActivePane.ts の onFocusIn から pressed の比べを外すと、3本目が落ちる（2026-12-28 に確かめた）"
+verified    = true
+
+[[entry]]
+issue       = "修正ラッシュ_2026-1218-0925"
+behavior    = "版の入れ替えを始めた後に起きたセッションは、入れ替えに失敗したときも、こちらで止めた扱いにしない"
+gate        = "unit"
+tests       = [
+  { file = "server/crates/session-host-core/tests/session_lifecycle.rs", name = "入れ替えを始めた後に起きたセッションは_入れ替えられなくても止めた扱いにしない" },
+]
+breaks_when = "cancel_take_down で、始めた時の相手ではなく全部のセッションに印を付けると落ちる"
 verified    = true
 
 [[entry]]
