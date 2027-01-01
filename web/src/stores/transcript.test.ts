@@ -1969,14 +1969,17 @@ describe('サブエージェントの会話の面', () => {
 
   it('面の中の行が増えても、面の下の畳みのIDは変わらない', () => {
     appendNodes(CARD, [
-      sub('s1', 'nothing'), said('c1', '子の返答', 's1'),
-      said('b1', 'やります'), node('t1', 'b1', tool('ok')), said('b2', '終わりました'),
+      said('a1', '任せます'), sub('s1', 'a1'), said('c1', '子の返答', 's1'),
+      { ...node('t1', 'a1', tool('ok')), branch: 1 }, said('b2', '終わりました'),
     ])
+    const folds = () => rowsOf(CARD).filter((row) => row.kind === 'fold').map((row) => row.id)
+    toggleFold(CARD, folds()[0]!)
     toggleNode(CARD, 's1')
-    const below = () => rowsOf(CARD).filter((row) => row.kind === 'fold').map((row) => row.id)
-    const before = below()
-    expect(before.length).toBeGreaterThan(0)
+    expect(ids()).toContain('c1')
+    const before = folds()
+    expect(before).toHaveLength(2)
     appendNodes(CARD, [said('c2', '子の続き', 's1')])
-    expect(below()).toEqual(before)
+    expect(ids()).toContain('c2')
+    expect(folds()).toEqual(before)
   })
 })

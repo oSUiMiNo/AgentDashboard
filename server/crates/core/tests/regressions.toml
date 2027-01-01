@@ -4162,6 +4162,16 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サブエージェントのカードの「入力・結果」を開いたとき、開いた中身が見える所まで寄る"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/agent-card.spec.ts", name = "まとめ行を開くと、サブエージェントの会話が上に、いつも開いた形で出て、入力と結果はその下の1行に畳まれている" },
+]
+breaks_when = "useToggleAnchor.ts の agent-detail で、見せる行を覚える代入を外すと「開いた中身が見える所まで寄る」で落ちる（viewport ratio 0）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントの一覧から1つ選んだとき、その中身を構造化ビューのまま読める"
 gate        = "e2e"
 tests       = [
@@ -4223,6 +4233,36 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの会話の面で末尾を見ているときは新しい行を追い、上を読んでいるときは読んでいる行を動かさない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/agent-card.spec.ts", name = "サブエージェントの会話は、末尾を見ている間は新しい行を追い、上を読んでいる間は動かさない" },
+]
+breaks_when = "InnerList.tsx で、行が増えた時に末尾へ送る2か所を外すと A が見えずに落ち、いつでも末尾へ送る形にすると B が見えて落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの会話の面のすぐ下に吹き出しが来たとき、間は面の端から空け、面の中の最後の行を隣と見ない"
+gate        = "unit"
+tests       = [
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "サブエージェントの会話の面のすぐ下の吹き出しは、面の中の行ではなく面の端を隣と見る" },
+]
+breaks_when = "RowShell.tsx の data-above で afterPane を見るのをやめると落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントの会話の面の中で行が増えたとき、面の下の畳みの ID を変えない（開いていた畳みが閉じない）"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "面の中の行が増えても、面の下の畳みのIDは変わらない" },
+]
+breaks_when = "transcript.ts の withPane で、面の後の leftBoundary を `#pane-end:` にする行を外すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "サブエージェントの報告が届いたとき、「他セッションから」ではなく「サブエージェントの報告」と作業の名前で名乗り、英語の前置きを出さない"
 gate        = "unit"
 tests       = [
@@ -4263,6 +4303,28 @@ tests       = [
   { file = "web/src/lib/readableNodes.test.ts", name = "サブエージェントへの指示が普通の表の名前と同じ語でも、そのまま本文にする" },
 ]
 breaks_when = "readableNodes.ts の stoppedOf の Object.hasOwn を外して words[said] を直に引く形へ戻すと落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントを起こした道具を開いたとき、画面では会話が上に出て、入力・結果は下の1行に畳まれ、カードは見えている高さの2/3に収まって二重に送る形にならない"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/agent-card.spec.ts", name = "まとめ行を開くと、サブエージェントの会話が上に、いつも開いた形で出て、入力と結果はその下の1行に畳まれている" },
+]
+breaks_when = "transcript.ts の emitNode で、入力・結果の行をサブエージェントより先に積むと落ちる（Expected: <= 306.5, Received: 671.5）"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "サブエージェントを起こした道具を開いたとき、行の並びは見出し・サブエージェント・会話・閉じた「入力・結果」の順で、1体だけなら会話を閉じられず、2体以上なら見出しごとに開け閉めできる"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "見出し、開け閉めしないサブエージェントの見出し、面の中の会話、閉じた「入力・結果」の順に並ぶ" },
+  { file = "web/src/stores/transcript.test.ts", name = "2体以上は見出しごとに開け閉めでき、開いた物だけが面を持つ" },
+  { file = "web/src/components/TranscriptTree/TranscriptTree.test.tsx", name = "「入力・結果」を開くと入力・結果・生の JSON が出て、閉じると消える" },
+]
+breaks_when = "transcript.ts の emitNode で、入力・結果の行を先に積むと上の2件、1体でも開け閉めする形にすると1件目、2体でも全部開く形にすると2件目、apart を外すと1件目と3件目が落ちる"
 verified    = true
 
 [[entry]]
@@ -5354,6 +5416,16 @@ tests       = [
   { file = "server/crates/session-host-core/tests/session_submit.rs", name = "書いた後に取り消した指示は_確定を押し直さない" },
 ]
 breaks_when = "session/mod.rs の is_cancelled を常に偽にする"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
+behavior    = "探している言葉が、サブエージェントの会話の上のほうや、畳んである入力にだけ在るときも、そこまで開いて見せる"
+gate        = "e2e"
+tests       = [
+  { file = "web/e2e/agent-card.spec.ts", name = "検索は、サブエージェントの会話の上のほうの言葉にも、畳んである入力の言葉にも届く" },
+]
+breaks_when = "historyReveal.ts で、閉じた「入力・結果」を開く所を止めると「むらさき」が見つからずに落ちる"
 verified    = true
 
 [[entry]]
@@ -6904,6 +6976,19 @@ verified    = true
 
 [[entry]]
 issue       = "構造化ビュー強化"
+behavior    = "開いた畳みの中の行は、まとめ行を挟むときも、その場で開いたサブエージェントの会話の中でも、段を下げずに親の発言と同じ深さへ置く"
+gate        = "unit"
+tests       = [
+  { file = "web/src/stores/transcript.test.ts", name = "まとめ行は、親の発言と同じ深さに置く" },
+  { file = "web/src/stores/transcript.test.ts", name = "開いても、子の深さは親の発言のまま" },
+  { file = "web/src/stores/transcript.test.ts", name = "回答の子のツールをまとめた畳みは、回答と同じ深さ0になる" },
+  { file = "web/src/stores/transcript.test.ts", name = "開いたサブエージェントの中の畳みは、挟む回答の行と同じ深さになる" },
+]
+breaks_when = "transcript.ts の emitNode で、サブエージェントの中を `walkSiblings(childIds, 0, …)` から depth + 1 に戻すと「開いたサブエージェントの中の畳みは…」が落ちる"
+verified    = true
+
+[[entry]]
+issue       = "構造化ビュー強化"
 behavior    = "開いた畳みの中の行は、まとめ行を挟むときも親の発言と同じ深さに置き、下げるのはその場で開いたサブエージェントの中身だけ"
 gate        = "unit"
 tests       = [
@@ -6915,6 +7000,7 @@ tests       = [
 ]
 breaks_when = "transcript.ts の walkSiblings で、サブエージェント以外の子も depth + 1 に置くと、サブエージェントの畳みの1件を除く4件が落ちる"
 verified    = true
+retired     = { by = "構造化ビュー強化", on = "2027-01-02" }
 
 [[entry]]
 issue       = "構造化ビュー強化"

@@ -188,6 +188,8 @@ test('サブエージェントの会話は、末尾を見ている間は新し�
   const pane = 面(page)
   await expect(pane).toBeVisible(届くまで)
   await 落ち着く(page)
+  // 開いた直後に末尾へ保つ間（約0.5秒）が過ぎてから足す。早いと、行を追う処理が無くても通る
+  await page.waitForTimeout(1500)
   await 子の記録へ足す(page, card, 動いている, 'あとから届いた返答 A です。')
   await expect(pane.getByText('あとから届いた返答 A です。')).toBeInViewport(届くまで)
   await expect.poll(async () => 下の残り(送る箱(pane))).toBeLessThanOrEqual(2)
@@ -196,12 +198,15 @@ test('サブエージェントの会話は、末尾を見ている間は新し�
   await page.mouse.wheel(0, -260)
   await expect.poll(async () => 下の残り(送る箱(pane))).toBeGreaterThan(150)
   await page.waitForTimeout(400)
-  const 前 = (await 量(送る箱(pane))).top
+  const 読んでいる行 = pane.getByText('8 段落目です。', { exact: false }).first()
+  await expect(読んでいる行).toBeInViewport()
+  const 前 = (await 読んでいる行.boundingBox())!.y
+  const 前の全体 = (await 量(送る箱(pane))).全体
   await 子の記録へ足す(page, card, 動いている, 'あとから届いた返答 B です。')
-  await expect.poll(async () => (await 量(送る箱(pane))).全体 - 前, 届くまで).toBeGreaterThan(0)
-  await page.waitForTimeout(1500)
+  await expect.poll(async () => (await 量(送る箱(pane))).全体, 届くまで).toBeGreaterThan(前の全体 + 10)
+  await page.waitForTimeout(800)
   await expect(pane.getByText('あとから届いた返答 B です。')).not.toBeInViewport()
-  expect(Math.abs((await 量(送る箱(pane))).top - 前)).toBeLessThanOrEqual(40)
+  expect(Math.abs((await 読んでいる行.boundingBox())!.y - 前)).toBeLessThanOrEqual(2)
 })
 
 test('短いサブエージェントの会話は、中身の高さだけを使い、中で送らない', async ({ page }) => {
