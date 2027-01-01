@@ -9,6 +9,7 @@ import {
 import type { ActivityRow, FlatRow } from './transcript'
 import {
   foldSpansOf,
+  panesOf,
   ACTIVITY_ROW_PREFIX,
   appendNodes,
   beginTranscriptEpoch,
@@ -658,19 +659,19 @@ describe('活動をまとめた行', () => {
       expect(nodeRowOf('a1').hasChildren).toBe(true)
     })
 
-    it('子がツールコールだけのサブエージェントも、開ける', () => {
-      // 「活動の子は数えない」を**全種別へ当てると、ここが偽になる**。すると、その下の
-      // まとめ行へ辿り着く道が無くなり、「サブエージェント → ツールコール → 差分と掘れる」
-      // という要件そのものが壊れる（実際に踏んだ）
+    it('子がツールコールだけのサブエージェントも、中のまとめ行まで出る', () => {
+      // 中のまとめ行へ辿り着く道が無くなると、「サブエージェント → ツールコール → 差分」と掘れなくなる
       appendNodes(CARD, [
         said('a1'),
         node('t1', 'a1', tool('ok')),
         node('s1', 't1', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
         node('st1', 's1', tool('ok')),
       ])
+      openFolds()
       toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}t1`)
-      toggleNode(CARD, 't1')
-      expect(nodeRowOf('s1').expandable).toBe(true)
+      expect(nodeRowOf('s1').expandable).toBe(false)
+      expect(nodeRowOf('s1').expanded).toBe(true)
+      expect(rowsOf(CARD).some((row) => row.id === `${ACTIVITY_ROW_PREFIX}st1`)).toBe(true)
     })
 
     it('まとめ行の開閉が、描き直しをまたいで残る', () => {
@@ -1869,9 +1870,9 @@ describe('作業の記録の畳み', () => {
       toggleNode(CARD, 's1')
       toggleFold(CARD, foldOf(1).id)
       const b1 = rowsOf(CARD).find((row) => row.kind === 'node' && row.id === 'b1')
-      expect(b1?.kind === 'node' ? b1.depth : undefined).toBe(1)
+      expect(b1?.kind === 'node' ? b1.depth : undefined).toBe(0)
       expect(folds()).toHaveLength(2)
-      expect(foldOf(1).depth).toBe(1)
+      expect(foldOf(1).depth).toBe(0)
     })
   })
 })
@@ -1890,5 +1891,92 @@ describe('同じ子の会話を2つの画面が開いているとき', () => {
     expect(getRows(viewId)).not.toHaveLength(0)
     second()
     expect(getRows(viewId)).toHaveLength(0)
+  })
+})
+
+describe('サブエージェントの会話の面', () => {
+  const said = (id: string, text: string, parent: string | null = null) => node(id, parent, { kind: 'assistant_text', text })
+  const agent = (id: string, parent: string) =>
+    node(id, parent, { kind: 'tool_call', name: 'Agent', input: { description: '調査' }, result: '起こした', status: 'ok', subagent: null })
+  const sub = (id: string, parent: string) =>
+    node(id, parent, { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 })
+  const ids = () => rowsOf(CARD).map((row) => row.id)
+  const rowAt = (id: string) => rowsOf(CARD).find((row) => row.id === id)!
+
+  it('見出し、開け閉めしないサブエージェントの見出し、面の中の会話、閉じた「入力・結果」の順に並ぶ', () => {
+    appendNodes(CARD, [said('a1', '任せます'), agent('call', 'a1'), sub('s1', 'call'), said('c1', '子の返答', 's1')])
+    openFolds()
+    toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}call`)
+
+    expect(ids().slice(ids().indexOf('call'))).toEqual(['call', 's1', 'c1', '#agent-detail:call'])
+    expect(rowAt('call')).toMatchObject({ apart: true, expanded: true })
+    expect(rowAt('s1')).toMatchObject({ expandable: false, expanded: true })
+    expect(rowAt('#agent-detail:call')).toMatchObject({ kind: 'agent-detail', ownerId: 'call', expanded: false, depth: 0 })
+    const s1 = ids().indexOf('s1')
+    expect(panesOf(CARD)).toEqual([{ from: s1, to: s1 + 1, nest: 0, spans: [], panes: [] }])
+  })
+
+  it('サブエージェントの行が無い呼び出しは、行の中に入力と結果を出すまま', () => {
+    appendNodes(CARD, [said('a1', '任せます'), agent('call', 'a1')])
+    openFolds()
+    toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}call`)
+    toggleNode(CARD, 'call')
+
+    expect((rowAt('call') as Extract<FlatRow, { kind: 'node' }>).apart).toBeUndefined()
+    expect(rowsOf(CARD).some((row) => row.kind === 'agent-detail')).toBe(false)
+    expect(panesOf(CARD)).toEqual([])
+  })
+
+  it('2体以上は見出しごとに開け閉めでき、開いた物だけが面を持つ', () => {
+    appendNodes(CARD, [
+      said('a1', '任せます'), agent('call', 'a1'),
+      sub('s1', 'call'), said('c1', '1体目の返答', 's1'),
+      sub('s2', 'call'), said('c2', '2体目の返答', 's2'),
+    ])
+    openFolds()
+    toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}call`)
+    expect(rowAt('s1')).toMatchObject({ expandable: true, expanded: false })
+    expect(panesOf(CARD)).toEqual([])
+
+    toggleNode(CARD, 's2')
+    expect(ids().slice(ids().indexOf('s1'))).toEqual(['s1', 's2', 'c2', '#agent-detail:call'])
+    expect(panesOf(CARD).map((pane) => [pane.from, pane.to])).toEqual([[ids().indexOf('s2'), ids().indexOf('c2')]])
+  })
+
+  it('面の中の畳みは面が段0から持ち、入れ子のサブエージェントは中の面になる', () => {
+    appendNodes(CARD, [
+      said('a1', '任せます'), agent('call', 'a1'), sub('s1', 'call'),
+      said('c1', 'やります', 's1'), node('ct', 'c1', tool('ok')), said('c2', '起こします', 's1'),
+      agent('call2', 'c2'), sub('s2', 'call2'), said('g1', '孫の返答', 's2'),
+    ])
+    openFolds()
+    toggleActivity(CARD, `${ACTIVITY_ROW_PREFIX}call`)
+    const outer = foldSpansOf(CARD).map(({ from, to, level }) => [from, to, level])
+    const pane = panesOf(CARD)[0]!
+    const closed = rowsOf(CARD).find((row): row is FoldRow => row.kind === 'fold' && ids().indexOf(row.id) > pane.from)!
+    toggleFold(CARD, closed.id)
+
+    const opened = panesOf(CARD)[0]!
+    expect(foldSpansOf(CARD).map(({ from, level }) => [from, level])).toEqual(outer.map(([from, , level]) => [from, level]))
+    expect(opened.spans[0]!.level).toBe(0)
+    const call2 = rowsOf(CARD).find((row) => row.kind === 'activity' && row.members.includes('call2'))!
+    toggleActivity(CARD, call2.id)
+    const inner = panesOf(CARD)[0]!.panes[0]!
+    expect(inner.nest).toBe(1)
+    expect(rowsOf(CARD)[inner.from]!.id).toBe('s2')
+    expect(rowsOf(CARD)[inner.to]!.id).toBe('g1')
+  })
+
+  it('面の中の行が増えても、面の下の畳みのIDは変わらない', () => {
+    appendNodes(CARD, [
+      sub('s1', 'nothing'), said('c1', '子の返答', 's1'),
+      said('b1', 'やります'), node('t1', 'b1', tool('ok')), said('b2', '終わりました'),
+    ])
+    toggleNode(CARD, 's1')
+    const below = () => rowsOf(CARD).filter((row) => row.kind === 'fold').map((row) => row.id)
+    const before = below()
+    expect(before.length).toBeGreaterThan(0)
+    appendNodes(CARD, [said('c2', '子の続き', 's1')])
+    expect(below()).toEqual(before)
   })
 })

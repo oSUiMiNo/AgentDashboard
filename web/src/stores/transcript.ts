@@ -119,6 +119,8 @@ export interface NodeRow {
    */
   rawOpen: boolean
   images?: readonly TreeNode[]
+  /** 中身をこの行の中に描かない（下の行に分けて出す） */
+  apart?: true
   /**
    * どの畳みに属し、その行の操作がどの元IDを保護するか（設計§10）。
    *
@@ -215,6 +217,29 @@ export interface FoldSpan {
   level: number
 }
 
+/**
+ * サブエージェントの会話を載せる面。`from` は見出しの行、`from+1..to` が面の中の行。
+ * `spans`・`panes` は面の中だけの畳みと面で、段は面ごとに 0 から数える。`nest` は外側の面の数。
+ */
+export interface PaneSpan {
+  from: number
+  to: number
+  nest: number
+  spans: FoldSpan[]
+  panes: PaneSpan[]
+}
+
+/** サブエージェントのカードの末尾の1行。起こした道具の入力と結果を開く。 */
+export interface AgentDetailRow {
+  kind: 'agent-detail'
+  id: string
+  ownerId: NodeId
+  node: Extract<Node, { kind: 'tool_call' }>
+  depth: number
+  expanded: boolean
+  rawOpen: boolean
+}
+
 export type FlatRow =
   | NodeRow
   | RewoundRow
@@ -224,6 +249,7 @@ export type FlatRow =
   | FoldRow
   | FoldEndRow
   | DiffPreviewRow
+  | AgentDetailRow
 
 /**
  * 続けて出す待ちの上限（設計§7-3 の天井）。
@@ -315,6 +341,8 @@ interface CardState {
   expandedDiffs: Set<string>
   /** 「生の JSON」を開いている行（鍵は実ノードのID） */
   rawOpen: Set<string>
+  /** 「入力・結果」を開いているサブエージェントのカード（鍵は道具の呼び出しの実ノードのID） */
+  detailOpen: Set<string>
   /** 巻き戻し前の枝を開いているか */
   showRewound: boolean
   /** 平らにした結果。変化したら捨てて作り直す */
@@ -328,6 +356,7 @@ interface CardState {
   foldOwners: Map<string, NodeId[]>
   foldInsides: Map<string, string[]>
   foldSpans: FoldSpan[]
+  panes: PaneSpan[]
   immutableRows: WeakMap<TreeNode, NodeRow>
   singleFolds: WeakMap<TreeNode, FoldRow>
   subagents: SubagentEntry[] | null
@@ -371,6 +400,7 @@ function stateOf(cardId: CardId): CardState {
       expandedFolds: new Set(),
       expandedDiffs: new Set(),
       rawOpen: new Set(),
+      detailOpen: new Set(),
       showRewound: false,
       flat: null,
       immutableRows: new WeakMap(),
@@ -378,6 +408,7 @@ function stateOf(cardId: CardId): CardState {
       foldOwners: new Map(),
       foldInsides: new Map(),
       foldSpans: [],
+      panes: [],
       subagents: null,
       born: ++epoch,
       roster: null,
@@ -720,6 +751,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   state.foldOwners.clear()
   state.foldInsides.clear()
   state.foldSpans = []
+  state.panes = []
   state.rewound = rewoundOf(cardId, state.byId)
 
   const phaseOf = (id: NodeId): FoldPhase => {
@@ -745,6 +777,10 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
   /** 直近に並べた行のID（畳みの行も含む）。 */
   let leftBoundary: string | null = null
   let openFoldDepth = 0
+  /** いま畳みと面を積む先（面の中では、その面の物） */
+  let spanSink = state.foldSpans
+  let paneSink = state.panes
+  let paneNest = 0
   const imagesOf = new Map<string, readonly string[]>()
 
   function remember(row: FlatRow): void {
@@ -811,11 +847,33 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
 
   function withPlane(from: number, emit: () => void): void {
     const span: FoldSpan = { from, to: from, level: openFoldDepth }
-    state.foldSpans.push(span)
+    spanSink.push(span)
     openFoldDepth += 1
     emit()
     openFoldDepth -= 1
     span.to = rows.length - 1
+  }
+
+  /** 直前に積んだ行を見出しにして、`emit` の行を1つの面に載せる。1行も増えなければ面を作らない。 */
+  function withPane(emit: () => void): void {
+    const from = rows.length - 1
+    const pane: PaneSpan = { from, to: from, nest: paneNest, spans: [], panes: [] }
+    const outer = { spans: spanSink, panes: paneSink, depth: openFoldDepth }
+    spanSink = pane.spans
+    paneSink = pane.panes
+    openFoldDepth = 0
+    paneNest += 1
+    emit()
+    spanSink = outer.spans
+    paneSink = outer.panes
+    openFoldDepth = outer.depth
+    paneNest -= 1
+    pane.to = rows.length - 1
+    if (pane.to > from) {
+      paneSink.push(pane)
+      // 面の中の行が増えても、この下の区間のIDが変わらないようにする
+      leftBoundary = `#pane-end:${rows[from]!.id}`
+    }
   }
 
   function emitVisible(projection: FoldProjection, foldId: string, scope: FoldScope): void {
@@ -979,7 +1037,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     }
   }
 
-  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding, lone = false): void {
+  function emitNode(id: string, depth: number, scope: FoldScope, fold?: FoldBinding, lone = false, pinned = false): void {
     const node = state.byId.get(id)
     if (!node) {
       return
@@ -990,7 +1048,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
     const imageIds = imagesOf.get(id)
     const images = imageIds?.map((imageId) => state.byId.get(imageId)!)
     const cacheable =
-      !fold && !state.children.has(id) && !imageIds?.some((imageId) => state.children.has(imageId))
+      !pinned && !fold && !state.children.has(id) && !imageIds?.some((imageId) => state.children.has(imageId))
     const cached = cacheable ? state.immutableRows.get(node) : undefined
     if (cached && cached.depth === depth && cached.expanded === state.expanded.has(id) &&
       cached.bodyOpen === state.bodyOpen.has(id) && cached.commandOpen === state.commandOpen.has(id) &&
@@ -1014,7 +1072,10 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
           return child === undefined || !isActivity(child.node)
         })
       : hasChildren
-    const expanded = !lone && state.expanded.has(id)
+    const expanded = pinned || (!lone && state.expanded.has(id))
+    const agents = expanded && node.node.kind === 'tool_call'
+      ? childIds.filter((childId) => state.byId.get(childId)?.node.kind === 'subagent')
+      : []
     const foldable = foldsByLength(node.node) && shouldFoldBodyOf(node.node)
     const row: NodeRow = {
       kind: 'node',
@@ -1024,7 +1085,7 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       ts: node.ts,
       branch: branchOf(state, id),
       depth,
-      expandable: !lone && isExpandable(node.node, ownChildren),
+      expandable: !lone && !pinned && isExpandable(node.node, ownChildren),
       expanded,
       hasChildren,
       foldable,
@@ -1033,13 +1094,45 @@ function flatten(state: CardState, cardId: CardId): FlatRow[] {
       rawOpen: state.rawOpen.has(id),
       ...(images ? { images } : {}),
       ...(fold ? { fold } : {}),
+      ...(agents.length > 0 ? { apart: true as const } : {}),
     }
     rows.push(row)
     remember(row)
     if (cacheable) state.immutableRows.set(node, row)
-    if (expanded && hasChildren) {
-      // 段を下げるのは、その場で開いたサブエージェントの中身だけ（誰の作業かが消えないように）
-      walkSiblings(childIds, node.node.kind === 'subagent' ? depth + 1 : depth, () => scope)
+    if (!expanded) {
+      return
+    }
+    if (node.node.kind === 'tool_call' && agents.length > 0) {
+      // サブエージェントの会話を先に、起こした道具の入力と結果は末尾の1行に。1体だけなら閉じない
+      for (const agent of agents) {
+        emitNode(agent, depth, scope, fold, false, agents.length === 1)
+      }
+      const rest = childIds.filter((childId) => !agents.includes(childId))
+      if (rest.length > 0) {
+        walkSiblings(rest, depth, () => scope)
+      }
+      flushRun()
+      const detail: AgentDetailRow = {
+        kind: 'agent-detail',
+        id: `#agent-detail:${id}`,
+        ownerId: id,
+        node: node.node,
+        depth,
+        expanded: state.detailOpen.has(id),
+        rawOpen: state.rawOpen.has(id),
+      }
+      rows.push(detail)
+      remember(detail)
+    } else if (hasChildren) {
+      if (node.node.kind === 'subagent') {
+        // 段は下げない。誰の作業かは面で分かる
+        withPane(() => {
+          walkSiblings(childIds, 0, () => scope)
+          flushRun()
+        })
+      } else {
+        walkSiblings(childIds, depth, () => scope)
+      }
     }
   }
 
@@ -1630,6 +1723,29 @@ export function toggleActivity(cardId: CardId, rowId: string) {
     state.expandedActivity.delete(rowId)
   } else {
     state.expandedActivity.add(rowId)
+    // 中身がサブエージェントの呼び出し1件だけなら、その中身まで一緒に開く
+    const row = snapshot(cardId).find((one) => one.id === rowId)
+    const only = row?.kind === 'activity' && row.members.length === 1 ? row.members[0]! : undefined
+    if (only !== undefined && startsAgent(state, only)) {
+      state.expanded.add(only)
+    }
+  }
+  state.flat = null
+  notify(cardId)
+}
+
+function startsAgent(state: CardState, id: NodeId): boolean {
+  return state.byId.get(id)?.node.kind === 'tool_call' &&
+    (state.children.get(id) ?? []).some((child) => state.byId.get(child)?.node.kind === 'subagent')
+}
+
+/** サブエージェントのカードの「入力・結果」の開け閉めを切り替える。 */
+export function toggleAgentDetail(cardId: CardId, ownerId: NodeId) {
+  const state = stateOf(cardId)
+  if (state.detailOpen.has(ownerId)) {
+    state.detailOpen.delete(ownerId)
+  } else {
+    state.detailOpen.add(ownerId)
   }
   state.flat = null
   notify(cardId)
@@ -1728,6 +1844,14 @@ const NO_SPANS: readonly FoldSpan[] = []
 export function foldSpansOf(cardId: CardId): readonly FoldSpan[] {
   snapshot(cardId)
   return cards.get(cardId)?.foldSpans ?? NO_SPANS
+}
+
+const NO_PANES: readonly PaneSpan[] = []
+
+/** いちばん外の面の一覧。入れ子の面は、それぞれの `panes` が持つ。 */
+export function panesOf(cardId: CardId): readonly PaneSpan[] {
+  snapshot(cardId)
+  return cards.get(cardId)?.panes ?? NO_PANES
 }
 
 function subscribe(cardId: CardId, listener: () => void): () => void {

@@ -20,6 +20,7 @@ export function RowShell({
   index,
   virtual,
   inBody = false,
+  bounds,
   onToggle,
   onToggleBody,
 }: {
@@ -29,6 +30,8 @@ export function RowShell({
   index: number
   virtual?: { attribute: 'data-outer-index' | 'data-body-index'; index: number; start: number; measure: (element: Element | null) => void }
   inBody?: boolean
+  /** 面の中の行は、面の外の行を隣と見ない（行の番号の範囲） */
+  bounds?: { first: number; last: number }
   onToggle: (row: FlatRow) => void
   onToggleBody: (row: NodeRow) => void
 }) {
@@ -44,13 +47,14 @@ export function RowShell({
       /* **動かす相手と測る相手を分ける**（設計§6・§10）。外側は仮想化専用、
          その内側の `data-fold-motion` が演出の対象、さらに内側が今の 0.9 倍 */
       data-row-id={row.id}
+      data-node-id={row.kind === 'agent-detail' ? row.ownerId : undefined}
       data-inside-fold={insideFoldOf(spans, index, row)}
       data-fold-head={foldHeadOf(spans, index, row)}
       data-fold-card={closedCardOf(spans, index, row)}
       data-fold-face={face?.face}
       data-bubble-row={bubble}
-      data-above={bubble && neighborOf(rows, spans, index - 1, 'above')}
-      data-below={bubble && neighborOf(rows, spans, index + 1, 'below')}
+      data-above={bubble && (!bounds || index > bounds.first) ? neighborOf(rows, spans, index - 1, 'above') : undefined}
+      data-below={bubble && (!bounds || index < bounds.last) ? neighborOf(rows, spans, index + 1, 'below') : undefined}
       ref={virtual?.measure}
       style={{
         ...(bubble &&

@@ -480,7 +480,7 @@ describe("畳まれた行の要約を沈める（細かい修正 項目8）", ()
   it("記号は据え置く", () => {
     // `›` は「押せる場所」の手がかりなので、一緒に沈めると弱くなる
     const 記号 = ROW.match(/chevron-mark text-muted-foreground/g) ?? [];
-    expect(記号).toHaveLength(3);
+    expect(記号).toHaveLength(4);
     expect(ROW).not.toContain("chevron-mark text-fold-muted");
   });
 

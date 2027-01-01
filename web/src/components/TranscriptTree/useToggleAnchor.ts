@@ -4,7 +4,7 @@ import { useKeptEffect } from '@/lib/pjtTabScope'
 import type { CardId } from '@/lib/protocol'
 import { SETTLE_CALM_FRAMES, SETTLE_FRAME_LIMIT, planBodyToggle, settled } from '@/lib/tailAnchor'
 import type { FlatRow, NodeRow } from '@/stores/transcript'
-import { toggleActivity, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound } from '@/stores/transcript'
+import { toggleActivity, toggleAgentDetail, toggleBody, toggleDiff, toggleFold, toggleNode, toggleRewound } from '@/stores/transcript'
 
 /**
  * **開け閉めの間だけ、末尾の錨を黙らせる**（細かい修正 項目10）。
@@ -102,6 +102,9 @@ export function useToggleAnchor({
           if (header?.kind === 'activity') return toggleActivity(cardId, header.id)
           return header?.kind === 'rewound' ? toggleRewound(cardId) : toggleFold(cardId, target.foldId)
         }
+        case 'agent-detail':
+          turn(target.id, target.expanded)
+          return toggleAgentDetail(cardId, target.ownerId)
         // 差分の行はボタン自身が開け閉めする。行全体からは何もしない
 
         default:

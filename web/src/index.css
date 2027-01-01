@@ -2356,11 +2356,13 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   下限は2行分だけ（会話の見える高さが 120px を切る、文字盤を出したスマホの横向きなど。
   2/3 を守ると中身が1行も読めない）
 */
-[data-fold-body] {
+:is([data-fold-body], [data-agent-pane]) {
   --row-right: 0.75rem;
   display: flex;
   flex-direction: column;
   --fold-room: max(0px, calc(var(--view-h, 100vh) - var(--top-inset, 0px) - var(--dock-h, 0px)));
+}
+[data-fold-body] {
   max-height: max(min(2.75rem, var(--fold-room)), calc(var(--fold-room) * 2 / 3 - var(--fold-head-h, 0px)));
   padding-bottom: 0.25rem;
 }
@@ -2379,6 +2381,36 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
 }
 [data-fold-scroll] [data-fold-plane] {
   width: calc(100% - var(--plane-inset) * 2);
+}
+/*
+  サブエージェントの会話の面。会話の面と同じ地の箱で、長ければ中で送る（2027-01-02、利用者の指定）。
+  外のカードが二重に送る形にならないよう、見出し・下の1行の分を引き、入れ子は1段ごとに低くする
+*/
+[data-pane-slot] {
+  padding-block: 0.125rem;
+}
+[data-fold-body] [data-pane-slot] {
+  padding-inline: 0.625rem var(--row-right);
+}
+[data-agent-pane] [data-pane-slot] {
+  padding-inline: 0;
+}
+[data-agent-pane] {
+  overflow: clip;
+  border-radius: 0.625rem;
+  background: var(--pane-face, var(--background));
+  max-height: max(9rem, calc(var(--fold-room) * 2 / 3 - var(--fold-head-h, 2rem) - 8rem - var(--pane-nest) * 6rem));
+}
+[data-agent-pane] > [data-fold-frame] {
+  width: 100%;
+}
+[data-agent-pane] > [data-fold-frame] > [data-fold-scroll] > div {
+  margin-inline: 0.5rem 0.75rem;
+}
+/* 面の中は幅を詰めない（9割にするのは会話の面だけ） */
+[data-agent-pane] [data-fold-card]:not([data-inside-fold]) > [data-fold-motion],
+[data-agent-pane] :is([data-inside-fold='start'], [data-inside-fold='end']) > [data-fold-motion] {
+  width: 100%;
 }
 /*
   **吹き出しと上下の行の間は、相手が何の行でも同じにする**（2026-12-28の利用者の指定
@@ -2545,6 +2577,11 @@ section[data-reorder-kind='section'][data-dragging='true']::after {
   [data-fold-edges]::after {
     bottom: 0;
     transform: scaleY(-1);
+  }
+  /* 面の中は、面の地の色へ溶かす */
+  [data-agent-pane] > [data-fold-frame] > [data-fold-scroll][data-edge-y] ~ [data-fold-edges]::before,
+  [data-agent-pane] > [data-fold-frame] > [data-fold-scroll][data-edge-y] ~ [data-fold-edges]::after {
+    background: linear-gradient(to bottom, var(--pane-face, var(--background)), transparent);
   }
 }
 

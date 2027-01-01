@@ -199,23 +199,21 @@ describe('構造化ビュー', () => {
     expect(within(opened).getByTestId('diff-view')).toBeInTheDocument()
   })
 
-  it('サブエージェントを開くとその中の作業まで掘れる', async () => {
+  it('サブエージェントを持つ呼び出しを開くと、中の会話がそのまま出て、中の作業まで掘れる', async () => {
     appendNodes(CARD, conversation())
     renderTree()
     await waitForRows(4)
     await openFolds()
     await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
 
-    // Agent のツールコールを開く → サブエージェントが現れる
     expect(rowsOf('subagent')).toHaveLength(0)
     await userEvent.click(within(rowsOf('tool_call')[1]).getByRole('button'))
     expect(rowsOf('subagent')).toHaveLength(1)
+    const pane = screen.getByRole('region', { name: 'サブエージェント「調査」の会話' })
 
-    // サブエージェントを開く → その中の活動も、同じ規則で畳みの一行になる
-    await userEvent.click(within(rowsOf('subagent')[0]).getByRole('button'))
     await openFolds()
     fireEvent.scroll(screen.getByTestId('transcript-tree'), { target: { scrollTop: 100_000 } })
-    const inner = rowsOf('activity').find((row) => (row.textContent ?? '').includes('README.md'))
+    const inner = within(pane).getAllByTestId('transcript-row').find((row) => (row.textContent ?? '').includes('README.md'))
     if (!inner) {
       throw new Error('サブエージェントの中のまとめ行が無い')
     }
@@ -224,6 +222,46 @@ describe('構造化ビュー', () => {
     await userEvent.click(within(inner).getByRole('button'))
     const names = rowsOf('tool_call').map((row) => row.textContent ?? '')
     expect(names.some((text) => text.includes('Read'))).toBe(true)
+  })
+
+  it('「入力・結果」を開くと入力・結果・生の JSON が出て、閉じると消える', async () => {
+    appendNodes(CARD, [
+      node('a1', null, { kind: 'assistant_text', text: '任せます' }),
+      node('call', 'a1', { kind: 'tool_call', name: 'Agent', input: { description: '調査', prompt: '合言葉の指示' }, result: '起こした結果の字', status: 'ok', subagent: null }),
+      node('s1', 'call', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+      node('c1', 's1', { kind: 'assistant_text', text: '子の返答' }),
+    ])
+    renderTree()
+    await waitForRows(1)
+    await openFolds()
+    await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
+    const detail = () => rowsOf('agent-detail')[0]
+    expect(detail().textContent).toContain('入力・結果')
+    expect(screen.queryByText(/合言葉の指示/)).toBeNull()
+
+    await userEvent.click(within(detail()).getByRole('button', { name: /入力・結果/ }))
+    expect(detail().dataset.expanded).toBe('true')
+    expect(within(detail()).getByText(/合言葉の指示/)).toBeInTheDocument()
+    expect(within(detail()).getByText(/起こした結果の字/)).toBeInTheDocument()
+    expect(within(detail()).getByRole('button', { name: /生の JSON/ })).toBeInTheDocument()
+
+    await userEvent.click(within(detail()).getByRole('button', { name: /入力・結果/ }))
+    expect(screen.queryByText(/合言葉の指示/)).toBeNull()
+  })
+
+  it('まとめ行の中身がサブエージェントの呼び出し1件なら、まとめ行を開くと中の会話まで出る', async () => {
+    appendNodes(CARD, [
+      node('a1', null, { kind: 'assistant_text', text: '任せます' }),
+      node('call', 'a1', { kind: 'tool_call', name: 'Agent', input: { description: '調査' }, result: '起こした', status: 'ok', subagent: null }),
+      node('s1', 'call', { kind: 'subagent', agent_type: 'general-purpose', spawn_depth: 1 }),
+      node('c1', 's1', { kind: 'assistant_text', text: '子の返答' }),
+    ])
+    renderTree()
+    await waitForRows(1)
+    await openFolds()
+    await userEvent.click(within(rowsOf('activity')[0]).getByRole('button'))
+
+    expect(within(screen.getByTestId('agent-pane')).getByText('子の返答')).toBeInTheDocument()
   })
 
   it('入れ子の深さが行に出る', async () => {

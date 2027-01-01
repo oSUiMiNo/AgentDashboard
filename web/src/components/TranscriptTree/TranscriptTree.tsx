@@ -17,16 +17,17 @@
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { report } from '@/lib/clientLogs'
-import { bodyIdOf, outerIndexOf, outerItemsOf, outerKeyOf } from '@/lib/foldBody'
+import { bodyIdOf, outerIndexOf, outerItemsOf, outerKeyOf, paneIdOf, visibleRangeOf } from '@/lib/foldBody'
 import { resolveEndThreshold } from '@/lib/tailAnchor'
 import { keepAtEnd } from '@/lib/keepAtEnd'
 import type { CardId, SessionStatus } from '@/lib/protocol'
 import { SENT_ECHO_PREFIX } from '@/stores/sentEcho'
-import { foldSpansOf, getNode, isSubagentView, ownerCardOf, useTranscript, type FlatRow } from '@/stores/transcript'
+import { foldSpansOf, getNode, isSubagentView, ownerCardOf, panesOf, useTranscript, type FlatRow, type PaneSpan } from '@/stores/transcript'
 import { useSessionCard } from '@/stores/sessions'
 import { useWsStore } from '@/stores/ws'
 import { ChevronGlyph } from '@/components/ui/glyphs'
-import { FoldBody, type BodyHandle, type BodyMemory } from './FoldBody'
+import { FoldBody } from './FoldBody'
+import { AgentPane, PaneSlot, estimatedPane, type BodyHandle, type BodyMemory } from './InnerList'
 import { RowShell } from './RowShell'
 import { ESTIMATED_ROW, PLANE_STEP_REM, measureShownRow } from './rowModel'
 import { useFoldReveal } from './useFoldReveal'
@@ -88,6 +89,7 @@ export function TranscriptTree({
 }) {
   const rows = useTranscript(cardId)
   const spans = foldSpansOf(cardId)
+  const panes = panesOf(cardId)
   const 最新の行 = useRef(rows)
   最新の行.current = rows
   const 仮想化 = useRef<Virtualizer<HTMLDivElement, Element> | null>(null)
@@ -107,7 +109,7 @@ export function TranscriptTree({
     [cardId, subscribeTranscript],
   )
 
-  const items = useMemo(() => outerItemsOf(rows, spans), [rows, spans])
+  const items = useMemo(() => outerItemsOf(rows, spans, panes), [rows, spans, panes])
   const 最新の項目 = useRef(items)
   最新の項目.current = items
   const 中の位置 = useRef(new Map<string, BodyMemory>())
@@ -164,7 +166,7 @@ export function TranscriptTree({
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
       const item = items[index]
-      return item?.kind === 'body' ? ESTIMATED_ROW * Math.min(item.to - item.head, 8) : ESTIMATED_ROW
+      return item && item.kind !== 'row' ? estimatedPane(item) : ESTIMATED_ROW
     },
     indexAttribute: 'data-outer-index',
     measureElement: measureShownRow,
@@ -264,8 +266,16 @@ export function TranscriptTree({
   }, [resetToggle])
   useLayoutEffect(() => {
     const open = new Set(items.map((item) => outerKeyOf(rows, item)))
+    // 面は畳みの中や面の中にも在る。開いている面の覚えは全部残す
+    const keep = (list: readonly PaneSpan[]) => {
+      for (const pane of list) {
+        open.add(paneIdOf(rows[pane.from]!.id))
+        keep(pane.panes)
+      }
+    }
+    keep(panes)
     for (const key of 中の位置.current.keys()) if (!open.has(key)) 中の位置.current.delete(key)
-  }, [items, rows])
+  }, [items, rows, panes])
   useLayoutEffect(() => {
     const box = scrollRef.current
     if (!box) return
@@ -296,11 +306,15 @@ export function TranscriptTree({
       const box = scrollRef.current
       let settled = false
       if (box) {
-        const index = 最新の行.current.findIndex((row) => row.id === jump.nodeId)
-        const element = index >= 0 ? rowElementOf(box, jump.nodeId) : null
+        // 入力・結果を開いたサブエージェントのカードは、そちらの行へ運ぶ
+        const detail = 最新の行.current.findIndex((row) => row.kind === 'agent-detail' && row.ownerId === jump.nodeId && row.expanded)
+        const index = detail >= 0 ? detail : 最新の行.current.findIndex((row) => row.id === jump.nodeId)
+        const element = index >= 0 ? rowElementOf(box, 最新の行.current[index]!.id) : null
         const outer = index >= 0 ? outerIndexOf(最新の項目.current, index) : -1
         const item = 最新の項目.current[outer]
-        const body = item?.kind === 'body' ? bodyIdOf(最新の行.current[item.head]!.id) : null
+        const body = item && item.kind !== 'row'
+          ? (item.kind === 'body' ? bodyIdOf : paneIdOf)(最新の行.current[item.head]!.id)
+          : null
         if (element) {
           const area = box.getBoundingClientRect()
           const shown = element.getBoundingClientRect()
@@ -308,10 +322,8 @@ export function TranscriptTree({
           const tall = shown.height > (bottom - area.top) * 0.6
           const gap = shown.top + shown.height / 2 - (area.top + (bottom - area.top) / 2)
           settled = tall ? shown.top < bottom && shown.bottom > area.top : Math.abs(gap) < 40
-          const inner = element.closest('[data-fold-scroll]')?.getBoundingClientRect()
-          if (inner) {
-            const top = Math.max(area.top, inner.top)
-            const low = Math.min(bottom, inner.bottom)
+          if (element.closest('[data-fold-scroll]')) {
+            const { top, bottom: low } = visibleRangeOf(element, area.top, bottom)
             const middle = shown.top + shown.height / 2
             settled = tall ? shown.top < low && shown.bottom > top : middle > top && middle < low
           }
@@ -584,6 +596,28 @@ export function TranscriptTree({
                   />
                 ) : null
               }
+              if (item.kind === 'pane') {
+                return (
+                  <PaneSlot
+                    key={shown.key}
+                    attribute="data-outer-index"
+                    index={shown.index}
+                    start={shown.start}
+                    measure={virtualizer.measureElement}
+                    ends={0}
+                  >
+                    <AgentPane
+                      cardId={cardId}
+                      rows={rows}
+                      pane={item.pane}
+                      memory={中の位置.current}
+                      handles={中の箱.current}
+                      onHush={hush}
+                      onShown={rescan}
+                    />
+                  </PaneSlot>
+                )
+              }
               return (
                 <div
                   key={shown.key}
@@ -595,6 +629,7 @@ export function TranscriptTree({
                     cardId={cardId}
                     rows={rows}
                     spans={spans}
+                    panes={panes}
                     head={item.head}
                     to={item.to}
                     headSize={virtualizer.measurementsCache[shown.index - 1]?.size ?? ESTIMATED_ROW}

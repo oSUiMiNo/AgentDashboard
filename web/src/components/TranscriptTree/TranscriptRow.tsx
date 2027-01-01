@@ -74,7 +74,7 @@ import {
   originLabel,
   originOf,
 } from '@/lib/messageOrigin'
-import type { ActivityRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
+import type { ActivityRow, AgentDetailRow, FlatRow, NodeRow, QueuedMoreRow, RewoundRow } from '@/stores/transcript'
 import { getNode, ownerCardOf, toggleCommand, toggleRaw, useRunningNow, useSubagents } from '@/stores/transcript'
 import { toolInputCopyOf, toolOutputOf, toolResultCopyOf, type ToolOutput } from '@/lib/toolText'
 import type { DiffPreviewRow, FoldRow } from '@/lib/transcriptFold'
@@ -332,6 +332,9 @@ export const TranscriptRow = memo(function TranscriptRow({
   if (row.kind === 'queued-more') {
     return <QueuedMore cardId={cardId} row={row} />
   }
+  if (row.kind === 'agent-detail') {
+    return <AgentDetail cardId={cardId} row={row} onToggle={() => onToggle(row)} />
+  }
   if (row.kind === 'images') {
     // **束ねた並びから、画像のノードを引き直す。** 行はIDだけを持つ
     const items = imageItemsOf(row.members.map((id) => getNode(cardId, id)))
@@ -350,6 +353,32 @@ export const TranscriptRow = memo(function TranscriptRow({
     />
   )
 })
+
+/** サブエージェントのカードの末尾の1行。起こした道具の入力と結果は、開いた時だけ出す。 */
+function AgentDetail({ cardId, row, onToggle }: { cardId: CardId; row: AgentDetailRow; onToggle: () => void }) {
+  return (
+    <div
+      data-testid="transcript-row"
+      data-kind="agent-detail"
+      data-expanded={row.expanded}
+      style={{ paddingLeft: `${row.depth * 1.25}rem` }}
+      className="py-1 text-sm"
+    >
+      <button
+        type="button"
+        aria-expanded={row.expanded}
+        onClick={onToggle}
+        className="text-muted-foreground hover:bg-muted/40 hover:text-foreground flex w-full items-center gap-2 rounded px-2 text-left"
+      >
+        {row.node.result == null ? '入力' : '入力・結果'}
+        <span aria-hidden className="chevron-mark text-muted-foreground shrink-0 text-xs">
+          {chevron(row.expanded)}
+        </span>
+      </button>
+      {row.expanded && <ToolCallBody node={row.node} cardId={cardId} row={{ id: row.ownerId, rawOpen: row.rawOpen }} />}
+    </div>
+  )
+}
 
 /**
  * 出し切らなかった待ちの数だけを言う行
@@ -547,7 +576,7 @@ function NodeRowView({
   // **器の作り分けは `MarkdownBody` が持つ**（フェーズ11・設計§6-7-2）。帯を器そのものへ
   // 敷くようになったので、器を知っているのは帯を出す側でなければならない——ここで
   // 吹き出しを巻くと、**帯を出す判断と器が別の部品に分かれて必ずずれる**
-  const body = (alwaysBody || row.expanded) && (
+  const body = !row.apart && (alwaysBody || row.expanded) && (
     <RowBody node={row.node} cardId={cardId} row={row} onToggleBody={onToggleBody} />
   )
 
@@ -1029,7 +1058,7 @@ function RawJsonToggle({
   value,
 }: {
   cardId: CardId
-  row: NodeRow
+  row: Pick<NodeRow, 'id' | 'rawOpen'>
   value: unknown
 }) {
   return (
@@ -1564,7 +1593,7 @@ function ToolCallBody({
 }: {
   node: Extract<Node, { kind: 'tool_call' }>
   cardId: CardId
-  row: NodeRow
+  row: Pick<NodeRow, 'id' | 'rawOpen'>
 }) {
   const { input, result } = node
   // **差分の読み出しは `diffForTool` 1か所**（設計§7）。プレビューと同じ結果を使う

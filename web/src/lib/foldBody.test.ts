@@ -1,5 +1,5 @@
 import type { FlatRow } from '@/stores/transcript'
-import { bodyIdOf, outerIndexOf, outerItemsOf, outerKeyOf } from './foldBody'
+import { bodyIdOf, innerItemsOf, outerIndexOf, outerItemsOf, outerKeyOf, paneIdOf } from './foldBody'
 
 const rows = Array.from({ length: 10 }, (_, i) => ({ id: `r${i}` }) as unknown as FlatRow)
 const spans = [
@@ -24,6 +24,16 @@ describe('開いた範囲の中身を1項目にまとめる', () => {
     expect(rows.map((_, i) => outerIndexOf(items, i))).toEqual([0, 1, 2, 2, 2, 3, 4, 5, 6, 6])
     expect(outerIndexOf(items, 10)).toBe(-1)
     expect(items.map((item) => outerKeyOf(rows, item))).toEqual(['r0', 'r1', bodyIdOf('r1'), 'r5', 'r6', 'r7', bodyIdOf('r7')])
+  })
+
+  it('サブエージェントの面は、見出しの行の次の1項目になる。畳みの箱の中の面は、箱の中の項目になる', () => {
+    const pane = { from: 2, to: 4, nest: 0, spans: [], panes: [] }
+    const inner = innerItemsOf(2, 5, [pane])
+    expect(inner).toEqual([{ kind: 'row', index: 2 }, { kind: 'pane', head: 2, to: 4, pane }, { kind: 'row', index: 5 }])
+    expect([2, 3, 4, 5].map((i) => outerIndexOf(inner, i))).toEqual([0, 1, 1, 2])
+    expect(outerKeyOf(rows, inner[1]!)).toBe(paneIdOf('r2'))
+    expect(outerItemsOf(rows, [], [pane]).map((item) => item.kind)).toEqual(['row', 'row', 'row', 'pane', 'row', 'row', 'row', 'row', 'row'])
+    expect(outerItemsOf(rows, [{ from: 1, to: 4, level: 0 }], [pane]).map((item) => item.kind).slice(0, 3)).toEqual(['row', 'row', 'body'])
   })
 
   it('開いた範囲が無ければ、行と外の項目は1対1', () => {

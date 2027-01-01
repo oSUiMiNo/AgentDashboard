@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { cancelFiling, dueAt, limitReady, setBlocker, startFiling } from '@/lib/foldReveal'
-import { outerIndexOf, type OuterItem } from '@/lib/foldBody'
+import { outerIndexOf, visibleRangeOf, type OuterItem } from '@/lib/foldBody'
 import { SETTLE_FRAME_LIMIT, settled } from '@/lib/tailAnchor'
 import { registerFoldViewport, scheduleNearestDeadline, type FoldChange } from '@/stores/foldScheduler'
 import { commitFoldBatch, foldEpoch, resumeTranscriptView, transcriptRows, type FlatRow } from '@/stores/transcript'
@@ -197,11 +197,12 @@ function viewport(box: HTMLElement, layer: HTMLElement, options: Pick<Options, '
     for (const { row, box: element } of rendered.length ? rendered : renderedRows(box, rows)) {
       const b = element.getBoundingClientRect()
       if (b.bottom <= rect.top || b.top >= rect.bottom) continue
-      const body = element.closest('[data-fold-scroll]')?.getBoundingClientRect()
-      if (body && (b.bottom <= body.top || b.top >= body.bottom)) continue
+      const inner = !!element.closest('[data-fold-scroll]')
+      const range = visibleRangeOf(element, -Infinity, Infinity)
+      if (b.bottom <= range.top || b.top >= range.bottom) continue
       old.set(row.id, b.top - rect.top)
-      // 開いた畳みの中の行は、中の箱が自分で位置を保つ。外を送る目印には使わない
-      if (!body) visible.push(row.id)
+      // 開いた畳み・面の中の行は、中の箱が自分で位置を保つ。外を送る目印には使わない
+      if (!inner) visible.push(row.id)
     }
     const footer = box.querySelector<HTMLElement>('[data-fold-footer]')
     if (footer) old.set('#footer', footer.getBoundingClientRect().top - rect.top)
